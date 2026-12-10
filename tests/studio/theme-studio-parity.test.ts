@@ -55,6 +55,14 @@ describe.each(painters)("%s", (_, paint) => {
   });
 });
 
+it("carries the chosen interface font into Studio on Web", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+  await saveTheme(updateWebTheme(DEFAULT_THEME, { fontId: "inter" }));
+  expect(root().style.getPropertyValue("--studio-font-sans")).toMatch(/^Inter,/);
+  await saveTheme(updateWebTheme(DEFAULT_THEME, { fontId: "geist" }));
+  expect(root().style.getPropertyValue("--studio-font-sans")).toBe("");
+});
+
 it("hands the chosen palette to apps hosted inside Studio on Web", async () => {
   await painters[0]![1]("forest", "dark");
   root().setAttribute("data-studio-active", "");

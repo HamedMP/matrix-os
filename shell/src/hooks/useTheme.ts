@@ -5,7 +5,7 @@ import { legacyThemeMode } from "@matrix-os/brand/themes/customization";
 import { isDataThemeId, RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
 import { ThemeFileSchema, type ThemeFile } from "@matrix-os/contracts/theme-file";
 import { buildWebTheme, deriveEffectiveThemeVariant } from "@matrix-os/brand/themes/web-theme";
-import { paintStudioPalette, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
+import { paintStudioFonts, paintStudioPalette, studioFontVars, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
 import { normalizeAppearance, type AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useFileWatcher } from "./useFileWatcher";
@@ -141,6 +141,7 @@ function applyTheme(saved: Theme) {
   else root.removeAttribute("data-theme-id");
   const chrome = appearance ? deriveEffectiveThemeVariant(appearance, mode, saved.dataTheme).chrome : null;
   paintStudioPalette(root.style, chrome ? studioPaletteVars(chrome, mode) : {});
+  paintStudioFonts(root.style, appearance ? studioFontVars(appearance.fontId, appearance.monoFontId) : {});
 }
 
 /** Infer light/dark mode from the background color luminance */

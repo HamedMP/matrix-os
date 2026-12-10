@@ -46,6 +46,13 @@ describe("appearance store", () => {
   // The Windows titlebar overlay moved to useNativeWindowAppearance, which also follows Studio's
   // chrome; tests/desktop/native-window-appearance.test.tsx keeps both cases.
 
+  it("carries a chosen interface font into Studio and drops it on return to the default", async () => {
+    await useAppearance.getState().update({ fontId: "inter" });
+    expect(document.documentElement.style.getPropertyValue("--studio-font-sans")).toMatch(/^Inter,/);
+    await useAppearance.getState().update({ fontId: "geist" });
+    expect(document.documentElement.style.getPropertyValue("--studio-font-sans")).toBe("");
+  });
+
   it('blocks writes while the initial preferences remain unread', async () => {
     useAppearance.setState({ hydrated: false });
     await useAppearance.getState().setMode('dark');

@@ -1,4 +1,4 @@
-import { contrastRatio, mix } from './customization.js';
+import { contrastRatio, FONT_OPTIONS, mix, MONO_FONT_OPTIONS } from './customization.js';
 import { getThemeVariant } from './index.js';
 import type { ChromeColors } from './theme-types.js';
 import { STUDIO_TOKENS, type StudioThemeMode, type StudioTokenKey } from '../studio/tokens.js';
@@ -56,6 +56,29 @@ export function studioPaletteVars(chrome: ChromeColors, mode: StudioThemeMode): 
     vars['--studio-action-primary-fg'] = chrome.primaryForeground;
   }
   return vars;
+}
+
+const STUDIO_FONT_PROPERTIES = ['--studio-font-sans', '--studio-font-mono'] as const;
+
+/**
+ * The Appearance fonts carried onto Studio. Studio's Figma fonts are Geist and Geist Mono; the
+ * Appearance defaults (Geist, JetBrains Mono) keep them, and only a font the owner picked overrides.
+ */
+export function studioFontVars(fontId: string, monoFontId: string): Record<string, string> {
+  const vars: Record<string, string> = {};
+  const sans = FONT_OPTIONS.find((option) => option.id === fontId);
+  const mono = MONO_FONT_OPTIONS.find((option) => option.id === monoFontId);
+  if (sans && sans.id !== FONT_OPTIONS[0].id) vars['--studio-font-sans'] = sans.family;
+  if (mono && mono.id !== MONO_FONT_OPTIONS[0].id) vars['--studio-font-mono'] = mono.family;
+  return vars;
+}
+
+export function paintStudioFonts(style: Pick<CSSStyleDeclaration, 'setProperty' | 'removeProperty'>, vars: Record<string, string>): void {
+  for (const name of STUDIO_FONT_PROPERTIES) {
+    const value = vars[name];
+    if (value) style.setProperty(name, value);
+    else style.removeProperty(name);
+  }
 }
 
 /** Sets the overrides on the root style and removes any a previous theme left behind. */

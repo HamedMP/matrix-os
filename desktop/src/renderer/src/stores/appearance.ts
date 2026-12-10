@@ -3,6 +3,7 @@ import { applyUnifiedTheme, type ResolvedThemeMode, type ThemeMode } from '../de
 import { FONT_OPTIONS, MONO_FONT_OPTIONS, isThemeId } from '../design/themes';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from '@matrix-os/brand/themes/preferences';
 import { invoke, onEvent } from '../lib/operator';
+import { paintStudioFonts, studioFontVars } from '@matrix-os/brand/themes/studio-palette';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import { accountThemeWriter, watchAccountAppearance } from './appearance-account-sync';
 import { isMatrixClientError } from '@matrix-os/client';
@@ -53,6 +54,7 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
   root.style.colorScheme = painted.mode;
   root.style.setProperty('--font-ui', font);
   root.style.setProperty('--font-mono', monoFont);
+  paintStudioFonts(root.style, studioFontVars(value.fontId, value.monoFontId));
   return { resolvedMode: painted.mode, appliedTheme: hostedAppTheme(painted, font, monoFont) };
 }
 function payload(value: AppearancePreferences, zoom: number) {

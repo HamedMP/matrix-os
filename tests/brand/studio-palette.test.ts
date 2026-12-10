@@ -4,7 +4,7 @@ import { getThemeVariant } from "../../packages/brand/src/themes/index.js";
 import { deriveThemeVariant } from "../../packages/brand/src/themes/derive.js";
 import { contrastRatio } from "../../packages/brand/src/themes/customization.js";
 import { STUDIO_TOKEN_KEYS } from "../../packages/brand/src/studio/tokens.js";
-import { paintStudioPalette, studioPaletteVars } from "../../packages/brand/src/themes/studio-palette.js";
+import { paintStudioFonts, paintStudioPalette, studioFontVars, studioPaletteVars } from "../../packages/brand/src/themes/studio-palette.js";
 
 // Hamed: the theme chosen in Settings → Appearance applies to Studio as well as Desktop and Canvas.
 // Studio chrome reads only --studio-* (fixed Figma values), so without these overrides a palette or
@@ -46,6 +46,26 @@ describe("studioPaletteVars", () => {
       for (const name of Object.keys(vars)) expect(STUDIO_TOKEN_KEYS).toContain(name.replace(/^--studio-/, ""));
     },
   );
+});
+
+describe("studioFontVars", () => {
+  it("keeps Studio's Figma fonts for the default Appearance fonts", () => {
+    expect(studioFontVars("geist", "jetbrains")).toEqual({});
+  });
+
+  it("carries a chosen interface or code font into Studio", () => {
+    const vars = studioFontVars("inter", "system");
+    expect(vars["--studio-font-sans"]).toMatch(/^Inter,/);
+    expect(vars["--studio-font-mono"]).toMatch(/^ui-monospace/);
+  });
+
+  it("clears a chosen font when the owner returns to the defaults", () => {
+    const root = document.createElement("div");
+    paintStudioFonts(root.style, studioFontVars("instrument", "system"));
+    paintStudioFonts(root.style, studioFontVars("geist", "jetbrains"));
+    expect(root.style.getPropertyValue("--studio-font-sans")).toBe("");
+    expect(root.style.getPropertyValue("--studio-font-mono")).toBe("");
+  });
 });
 
 describe("paintStudioPalette", () => {
