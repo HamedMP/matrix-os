@@ -10,6 +10,14 @@ import { StudioPaneHeader, StudioPaneHints, studioPaneHints } from "../../packag
 afterEach(cleanup);
 
 describe("Studio pane header and hints", () => {
+  it("offers Open folder view only when the host can open the pane's live folder", () => {
+    const open = vi.fn();
+    const { rerender } = render(<StudioPaneHeader title="shell" path="~/old" />);
+    expect(screen.queryByRole("button", { name: "Open folder view" })).toBeNull();
+    rerender(<StudioPaneHeader title="shell" path="~/current" onOpenFolder={open} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open folder view" }));
+    expect(open).toHaveBeenCalledOnce();
+  });
   it("names the pane, shows its path and computer, hands out its controls slot and closes once", () => {
     const onClose = vi.fn();
     let slot: HTMLElement | null = null;

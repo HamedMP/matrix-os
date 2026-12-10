@@ -449,6 +449,7 @@
 .st-pane-header-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .st-pane-header-controls:empty { display: none; }
 .st-pane-header > .st-machine-chip, .st-pane-header > button, .st-pane-header > .st-status { flex: none; }
+.st-pane-folder-icon { color: var(--studio-status-info); }
 .st-pane-hints { display: flex; align-items: center; gap: 16px; height: 26px; flex: none; padding: 0 4px; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; }
 .st-pane-hints-spacer { flex: 1; min-width: 8px; }
 /* Web Studio split panes: separate rounded cards 8 px apart (Figma 3b.1 "Panes" `3035:639`, Dark 4.1). */

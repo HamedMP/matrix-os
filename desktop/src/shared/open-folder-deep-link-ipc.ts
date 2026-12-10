@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
 
 /** The longest folder path a link may carry (the CLI sends an absolute path). */
 export const OPEN_FOLDER_MAX_PATH = 4096;
@@ -24,6 +25,10 @@ export const OPEN_FOLDER_DEEP_LINK_INVOKE = {
   "deeplink:take-open-folder": {
     request: z.strictObject({}),
     response: z.strictObject({ link: OpenFolderDeepLinkSchema.nullable() }),
+  },
+  "deeplink:resolve-open-folder": {
+    request: z.strictObject({ path: AbsoluteFolderPath }),
+    response: z.strictObject({ path: z.string().refine(isHomeRelativeFolderPath).nullable() }),
   },
 } as const;
 

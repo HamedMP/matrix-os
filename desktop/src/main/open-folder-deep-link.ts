@@ -1,13 +1,37 @@
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
+import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
 import { OPEN_FOLDER_DEEP_LINK_INVOKE, parseOpenFolderDeepLink, type OpenFolderDeepLink } from "../shared/open-folder-deep-link-ipc";
+
+/** Use the same native home on every request and check actual paths after resolving symlinks. */
+async function localFolderPath(home: string, absolute: string): Promise<string | null> {
+  if (!isAbsolute(absolute)) return null;
+  try {
+    const [root, folder] = await Promise.all([realpath(home), realpath(absolute)]);
+    const path = relative(root, folder).split(sep).join("/");
+    return isHomeRelativeFolderPath(path) && !isAbsolute(path) && (await stat(folder)).isDirectory() ? path : null;
+  } catch (error: unknown) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM" && code !== "ELOOP") {
+      console.warn("[open-folder] local folder resolution failed", error instanceof Error ? error.name : "UnknownError");
+    }
+    return null;
+  }
+}
 
 /** `deeplink:take-open-folder`: the main renderer pulls a link that arrived before it listened. Main window only. */
 export function registerOpenFolderDeepLinkIpc(ipc: {
   handle(channel: string, listener: (event: unknown, payload: unknown) => Promise<unknown>): void;
-}, options: { isMainWindowSender(event: unknown): boolean; take(): OpenFolderDeepLink | null }): void {
+}, options: { isMainWindowSender(event: unknown): boolean; take(): OpenFolderDeepLink | null; home(): string }): void {
   ipc.handle("deeplink:take-open-folder", async (event, payload) => {
     if (!OPEN_FOLDER_DEEP_LINK_INVOKE["deeplink:take-open-folder"].request.safeParse(payload ?? {}).success
       || !options.isMainWindowSender(event)) throw new Error("invalid request");
     return { link: options.take() };
+  });
+  ipc.handle("deeplink:resolve-open-folder", async (event, payload) => {
+    const parsed = OPEN_FOLDER_DEEP_LINK_INVOKE["deeplink:resolve-open-folder"].request.safeParse(payload);
+    if (!options.isMainWindowSender(event) || !parsed.success) throw new Error("invalid request");
+    return { path: await localFolderPath(options.home(), parsed.data.path) };
   });
 }
 

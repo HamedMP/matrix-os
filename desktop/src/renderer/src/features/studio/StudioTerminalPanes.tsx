@@ -302,6 +302,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
             onFocusCapture={() => { if (!focused) focusLeaf(leaf.id); }}>
             {splitTab && pane ? (
                 <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
+                  onOpenFolder={pane.onOpenFolder}
                   action={presencePaneAction(pane.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null)}
                   status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
                   statusStale={pane.stale} statusExplain={pane.explain} children={pane.children}

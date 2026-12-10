@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import { SquareTerminal, X } from "lucide-react";
+import { Folder, SquareTerminal, X } from "lucide-react";
 import { terminalDefaultBindings, terminalKeyboardPlatform } from "@matrix-os/contracts";
 import { AgentLogo } from "../../agent-logo.js";
 import { Button } from "../../Button.js";
@@ -24,6 +24,8 @@ export interface StudioPaneHeaderProps {
   controlsRef?: (element: HTMLElement | null) => void;
   focused?: boolean;
   onClose?: () => void;
+  /** Opens the folder currently reported by this terminal. */
+  onOpenFolder?: () => void;
   /** Herdr F2 rename: the new name, trimmed and non-empty. Without it the title is plain text. */
   onRename?: (name: string) => void;
   /** Bumped by the host (F2) to start renaming this pane. */
@@ -116,7 +118,7 @@ function PaneStatus({ status, statusStale, statusExplain }: Pick<StudioPaneHeade
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onOpenFolder, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
       {status ? <PaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
@@ -134,6 +136,7 @@ export function StudioPaneHeader({ title, path, status, computer, controlsRef, f
         </StudioInfoTip>
       ) : null}
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
+      {onOpenFolder ? <Button tone="studio" variant="outline" size="sm" onClick={onOpenFolder}><Folder className="st-pane-folder-icon" aria-hidden />Open folder view</Button> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />
       {onClose ? <IconButton icon={X} label="Close pane" onClick={onClose} /> : null}
     </div>

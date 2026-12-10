@@ -887,6 +887,7 @@ if (!gotLock) {
       registerOpenFolderDeepLinkIpc(ipcMain, {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.openFolders.take(),
+        home: () => app.getPath("home"),
       });
       registerDesktopNotificationIpc(ipcMain, {
         isMainWindowSender: event => senderRole(windowSenders, event) === "main",

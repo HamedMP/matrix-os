@@ -21,6 +21,7 @@ export const StudioPaneFindRequestContext = createContext(0);
 export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "stale" | "explain" | "children"> {
   title: string;
   cwd?: string | null;
+  onOpenFolder?: () => void;
   computer?: { name: string; kind: import("@matrix-os/ui/studio").StudioComputerIconKind; connection: import("@matrix-os/ui/studio").MachineConnection };
   agent?: string | null;
   status?: import("@matrix-os/ui/studio").StudioStatusKind;

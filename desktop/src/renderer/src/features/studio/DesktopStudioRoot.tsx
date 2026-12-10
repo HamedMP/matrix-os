@@ -11,7 +11,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
-  openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
@@ -40,7 +40,8 @@ import { useDesktopStudioChats } from "./desktop-studio-chats";
 import { presenceBadge, presenceStale, terminalPresence, withLocalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
@@ -86,7 +87,6 @@ const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getS
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 /** Shows the tab an open just made active (scope and folder pages open through the bound host). */
 const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
-const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
 const desktopRailClient = (): RailSdkClient | null => {
   const api = useConnection.getState().api;
@@ -347,6 +347,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     projects: data.projects, openChat: openStudioChatTab, closeChatTabs: closeStudioChatTabs, masterChatIds });
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const eventRuntimeSlot = useTerminalAgentEvents((state) => state.runtimeSlot);
+  const terminalFolderAction = (name: string) => {
+    const pane = data.namedSessions.find((session) => session.name === name);
+    const runtime = data.runtimeSlot;
+    if (!pane || desktopTerminalFolderFor({ tabs: eventTabs, runtimeSlot: eventRuntimeSlot }, runtime, pane) === null) return undefined;
+    return () => {
+      const currentPane = useShellSessions.getState().sessions.find((session) => session.name === name);
+      if (!currentPane || currentPane.incarnation !== pane.incarnation || (useConnection.getState().runtimeSlot ?? "primary") !== runtime) return;
+      const path = desktopTerminalFolderFor(useTerminalAgentEvents.getState(), runtime, currentPane);
+      if (path !== null) openFolderTab({ computerId, path });
+    };
+  };
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   // Slice 2: split Studio tabs with their panes, and the read-only Herdr group.
   const sidebarSplits = useDesktopSidebarSplits();
@@ -614,6 +626,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 <StudioTerminalPane
                   tabId={tab.id}
                   presence={presenceOf(tab.sessionName)}
+                  onOpenFolder={terminalFolderAction(tab.sessionName)}
                   describe={(terminal) => {
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
@@ -622,6 +635,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const [live] = session ? withEventFolders([session], eventTabs) : [];
                     return {
                       title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer,
+                      onOpenFolder: terminalFolderAction(terminal),
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
