@@ -19,7 +19,7 @@ import type { TerminalInputActivity } from "../terminal-agent/input-activity.js"
 
 export type TerminalTabClientFrame = z.infer<typeof TerminalTabClientFrameSchema>;
 type TerminalTabServerFrame = z.infer<typeof TerminalTabServerFrameSchema>;
-export type TerminalTabClientKind = "browser" | "canvas" | "desktop" | "electron" | "mobile" | "cli" | "app";
+export type TerminalTabClientKind = "browser" | "canvas" | "desktop" | "electron" | "mobile" | "studio" | "cli" | "app";
 
 /** Lifecycle metadata only: the session has no way to report terminal input or output. */
 export interface TerminalTabTelemetry {
@@ -266,7 +266,7 @@ export function createTerminalTabSession(
       ownershipKey = null;
       return;
     }
-    const mode = client === "cli"
+    const mode = (client === "cli" || client === "studio")
       && attachmentMode === "owner"
       && terminalLiveOwnership.role(liveKey, ownershipViewerId) === "writer"
       ? "hard" as const
