@@ -88,9 +88,20 @@ describe("studio source control: status", () => {
   });
 
   // Fault (QA home is itself a repo): a project folder without its own repo shows the enclosing repo's changes.
-  it("refuses a project folder that is not its own repository", async () => {
+  // Fault (QA 02:27 incident): a project folder without its own .git makes git act on the owner's HOME repo.
+  // Every operation, reads and writes alike, must refuse, and the home repo must gain no commit or staged file.
+  it("refuses a project folder that is not its own repository, for every operation", async () => {
     const s = setup(); s.git(s.home, "init", "-q", "-b", "main");
-    await expect(sc(s).status(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    writeFileSync(join(s.home, "secret.token"), "do-not-commit\n");
+    writeFileSync(join(s.project, "a.ts"), "x\n");
+    const ops = sc(s);
+    await expect(ops.status(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.diff(s.project, "a.ts")).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.commit(s.project, "Should never land")).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.push(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.pull(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    expect(() => s.git(s.home, "rev-parse", "-q", "--verify", "HEAD")).toThrow();
+    expect(s.git(s.home, "diff", "--cached", "--name-only").trim()).toBe("");
   });
 });
 
