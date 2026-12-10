@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts/routine-cli";
 import { boundedOperation } from "../bounded-operation.js";
 import { parseManagedFrame } from "../coding-agents/managed-launch-protocol.mjs";
-import { TerminalHostFrameSchema, TerminalShimFrameSchema, TerminalProcessSchema, type TerminalShimFrame, type TerminalBoundFrame } from "../coding-agents/terminal-launch-protocol.mjs";
+import { TerminalHostFrameSchema, TerminalShimFrameSchema, TerminalProcessSchema, type TerminalShimFrame, type TerminalBoundFrame, type TerminalNativeSessionObservation } from "../coding-agents/terminal-launch-protocol.mjs";
 import type { LinuxProcessIdentity } from "./process-identity.js";
 export interface TerminalHostIpc {
   connected?: boolean;
@@ -23,9 +23,12 @@ export function terminalUnavailable(operation: RoutineCliOperation): RoutineCliE
 export function createTerminalHostChannel(options: {
   transport: TerminalHostIpc; digest: string; generation: string; signal: AbortSignal;
   identity(): Promise<Pick<TerminalBoundFrame, "host" | "root" | "supervisor" | "invocationId">>;
+  verifyNativeSessionWriter?(writer: LinuxProcessIdentity, claudeExecutable: string): Promise<boolean>;
 }) {
   const shim = randomUUID(), controller = new AbortController(), transport = options.transport;
   let ready = false, admissionId: string | undefined, bound = false, sending = 0;
+  let claudeExecutable: string | undefined, nativeSessionSequence = 0, latestHookStart = 0n;
+  let latestHookPid = 0;
   type Pending = { operation: RoutineCliOperation; finish(result?: RoutineCliEnvelope): void };
   const pending = new Map<string, Pending>(); // <=8, per-action deadline/cancel + source shutdown drains.
   const cancelled = new Map<string, number>(); // <=256,120s TTL + shutdown; only late cancelled replies may be ignored.
@@ -64,7 +67,8 @@ export function createTerminalHostChannel(options: {
       ready = true; return;
     }
     if (frame.type === "host.terminal.admit" && !admissionId) {
-      admissionId = frame.admissionId; clearTimeout(deadline); void bind(admissionId); return;
+      admissionId = frame.admissionId; claudeExecutable = frame.claudeExecutable;
+      clearTimeout(deadline); void bind(admissionId); return;
     }
     if (!bound || !admissionId || frame.type === "host.ready" || frame.admissionId !== admissionId || frame.type === "host.terminal.admit") { close(); return; }
     if (frame.type === "host.terminal.cancel") { close(); return; }
@@ -83,6 +87,20 @@ export function createTerminalHostChannel(options: {
   if (options.signal.aborted) close(); else send({ type: "shim.ready", shim });
   return {
     signal: controller.signal, close,
+    async nativeSessionStarted(observation: TerminalNativeSessionObservation, writer: LinuxProcessIdentity, signal: AbortSignal) {
+      if (!bound || !admissionId || !claudeExecutable || !options.verifyNativeSessionWriter
+        || controller.signal.aborted || signal.aborted) return false;
+      const currentAdmission = admissionId, executable = claudeExecutable;
+      if (!await options.verifyNativeSessionWriter(writer, executable) || signal.aborted || controller.signal.aborted || sending >= 16) return false;
+      const started = BigInt(writer.start);
+      if (started < latestHookStart || (started === latestHookStart && writer.pid === latestHookPid)) return true;
+      // The kernel clock may put distinct hooks in the same tick. Withhold an ambiguous conversation.
+      const currentObservation = started === latestHookStart ? null : observation;
+      latestHookStart = started;
+      latestHookPid = writer.pid;
+      return send({ type: "terminal.native-session-started", admissionId: currentAdmission,
+        sequence: ++nativeSessionSequence, observation: currentObservation });
+    },
     execute(raw: RoutineCliOperation, rawWriter: LinuxProcessIdentity, signal: AbortSignal): Promise<RoutineCliEnvelope> {
       const operation = RoutineCliOperationSchema.parse(raw), writer = TerminalProcessSchema.parse(rawWriter);
       sweep();
