@@ -36,6 +36,7 @@
 .her-progress { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .her-progress li { width: 16px; height: 3px; border-radius: 2px; background: var(--her-border); }
 .her-progress li.is-done { background: var(--her-primary); }
+.her-progress li[aria-current="step"] { width: 28px; }
 .her-topbar__end { flex: 1; display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
 .her-pill { padding: 2px 8px; border-radius: 4px; background: var(--her-surface); color: var(--her-muted); font-size: 11px; }
 .her-pill--local { background: var(--her-ok-muted); color: var(--her-ok-text); }
@@ -49,6 +50,28 @@
 .her-review-grid, .her-suggestion-grid { display: grid; width: 100%; gap: 14px; align-items: start; text-align: left; }
 .her-review-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); }
 .her-review-grid > [role="status"] { grid-column: 1 / -1; }
+.her-stage--hatch { max-width: 900px; gap: clamp(24px, 5vh, 46px); }
+.her-stage--hatch .her-title { font-size: 28px; }
+.her-hatch { display: grid; width: 100%; gap: clamp(16px, 2.25vw, 32px); grid-template-columns: minmax(0, 420px) minmax(0, 440px); align-items: start; }
+.her-hatch .her-card { padding: 24px; box-shadow: var(--studio-shadow-panel, 0 8px 18px color-mix(in srgb, var(--her-text) 12%, transparent)); }
+.her-hatch__rabbit { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.her-hatch__routine { display: flex; flex-direction: column; gap: 14px; }
+.her-hatch h2 { font-size: 18px; margin: 0; }
+.her-hatch__avatar { display: grid; place-items: center; width: min(200px, 100%); aspect-ratio: 1; border-radius: 50%; background: var(--her-ok-muted); color: var(--her-ok-text); }
+.her-hatch__avatar img { width: 80%; height: 80%; object-fit: contain; }
+.her-hatch__traits { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0; padding: 0; }
+.her-hatch__traits li { padding: 2px 6px; border-radius: 4px; background: var(--her-sunken); color: var(--her-muted); font-size: 11px; }
+.her-hatch__sliders { width: min(240px, 100%); min-width: 0; border: 0; padding: 0; margin: 0; }
+.her-hatch__sliders label { display: grid; grid-template-columns: 1fr 1fr; text-align: left; color: var(--her-muted); }
+.her-hatch__sliders label span + span { text-align: right; }
+.her-hatch__sliders input { width: 100%; grid-column: 1 / -1; accent-color: var(--her-primary); }
+.her-hatch__time, .her-hatch__destinations, .her-hatch__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.her-hatch__time input { padding: 4px 8px; border: 1px solid var(--her-border); border-radius: 8px; background: var(--her-surface); color: var(--her-text); font: inherit; }
+.her-hatch__destinations .her-pill { background: var(--her-sunken); border: 0; cursor: pointer; }
+.her-hatch__destinations .her-pill[aria-pressed="true"] { background: var(--her-ok-muted); color: var(--her-ok-text); }
+.her-hatch__destinations .her-pill:disabled { cursor: default; opacity: 0.6; }
+.her-hatch__preview { min-width: 0; padding: 14px; border-radius: 10px; background: var(--her-sunken); overflow-wrap: anywhere; }
+@media (max-width: 650px) { .her-hatch { grid-template-columns: minmax(0, 1fr); } }
 .her-suggestion-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
 .her-suggestion-group { width: 100%; text-align: left; }
 .her-suggestion-group .her-suggestion { min-height: 122px; margin-bottom: 0; }

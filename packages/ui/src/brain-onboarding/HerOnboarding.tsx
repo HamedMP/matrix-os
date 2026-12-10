@@ -78,8 +78,11 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const stage = phase.kind === "done" || phase.kind === "summary" || emptyDone ? "done" : session?.stage ?? "hello";
   const sourceStage = stage === "sources" || stage === "analysing";
   const reviewStage = stage === "learned" || stage === "suggestions";
-  const steps = sources || sourceStage ? VISIBLE_STAGES : VISIBLE_STAGES.filter(entry => entry !== "sources" && entry !== "analysing");
-  const progress = Math.max(0, steps.findIndex(entry => entry === stage));
+  const stages = sources || sourceStage ? VISIBLE_STAGES : VISIBLE_STAGES.filter(entry => entry !== "sources" && entry !== "analysing");
+  const steps = [...stages.slice(0, -1), ...extraSteps.map(step => `extra:${step.id}`), "done"];
+  const extraStep = extraIndex === null ? undefined : extraSteps[extraIndex];
+  const currentStep = stage === "suggestions" && extraStep ? `extra:${extraStep.id}` : stage;
+  const progress = Math.max(0, steps.indexOf(currentStep));
 
   const afterSuggestions = async () => {
     const counts = (await client.suggestions()).counts;
@@ -91,7 +94,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
     if (extraSteps.length > 0) setExtraIndex(0);
     else await her.finish();
   };
-  const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
+  const ExtraStep = extraStep?.component;
   const showPrivacy = loadPrivacy ? () => navigatePrivacy({ kind: "facts" }, "heading") : onPrivacy;
   const paused = sourceStage && sourcesPaused === true;
 
@@ -136,7 +139,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
       <header className="her-topbar">
         <span className="her-brand">Matrix</span>
         <ol className="her-progress" aria-label={`Step ${progress + 1} of ${steps.length}`}>
-          {steps.map((entry, index) => <li key={entry} className={index <= progress ? "is-done" : ""} />)}
+          {steps.map((entry, index) => <li key={entry} className={index <= progress ? "is-done" : ""} aria-current={index === progress ? "step" : undefined} />)}
         </ol>
         <span className="her-topbar__end">
           {voice.talking && voice.locality ? <span className={`her-pill${voice.locality === "on_device" ? " her-pill--local" : ""}`}>{voiceProcessingBadge(voice.locality)}</span> : null}

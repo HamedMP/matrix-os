@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainEntity, BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
 import { HerOnboarding } from "../../../packages/ui/src/brain-onboarding/HerOnboarding";
 import { OnboardingRequestError, type OnboardingClient } from "../../../packages/ui/src/brain-onboarding/onboarding-client";
+import { registerOnboardingStep } from "../../../packages/ui/src/brain-onboarding/onboarding-steps";
 
 void React;
 const at = "2026-12-08T03:00:00.000Z";
@@ -216,6 +217,32 @@ describe("Her onboarding (typed path)", () => {
     expect(screen.getByText("Apps: People")).toBeVisible();
     expect(summary).toHaveBeenCalledTimes(2);
     expect(client.complete).toHaveBeenCalledOnce();
+  });
+
+  it("includes a registered first-rabbit step in progress between suggestions and completion", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "suggestions");
+    await client.decide("22222222-2222-4222-8222-222222222222", "accept", 1);
+    const unregister = registerOnboardingStep({
+      id: "fixture-first-rabbit", title: "First rabbit",
+      component: ({ onDone }) => <button type="button" onClick={onDone}>Finish sample</button>,
+    });
+    try {
+      render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+      const next = await screen.findByRole("button", { name: "Continue" });
+      await waitFor(() => expect(next).toBeEnabled());
+      await act(async () => { fireEvent.click(next); });
+
+      const finish = await screen.findByRole("button", { name: "Finish sample" });
+      expect(screen.getByRole("list", { name: "Step 5 of 6" })).toBeVisible();
+      expect(client.complete).not.toHaveBeenCalled();
+      fireEvent.click(finish);
+      expect(await screen.findByRole("heading", { name: "You're all set" })).toBeVisible();
+      expect(screen.getByRole("list", { name: "Step 6 of 6" })).toBeVisible();
+    } finally {
+      cleanup();
+      unregister();
+    }
   });
 
   it("shows the model route instead of 'on your computer' when chips come from a model", async () => {
