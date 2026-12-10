@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, opendir,readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -12,6 +12,7 @@ export const STAGING_SLOTS = 4;
 export const STAGING_MAX_AGE_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 10 * 60_000;
 const SWEEP_MAX_ENTRIES = 500;
+const NAME_SCAN_FACTOR = 20;
 const JOB_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // Early update attempts used a millisecond timestamp instead of a UUID.
 const INSTALL_STAGE_NAME = new RegExp(`^(?:${JOB_UUID}|update-[a-z][a-z0-9-]{0,47}-(?:${JOB_UUID}|[0-9]{13}))$`);
@@ -142,33 +143,76 @@ const CHECKPOINT_FILE = /^([a-z][a-z0-9-]{0,47})\.json$/;
 const CHECKPOINT_TMP = /^[a-z][a-z0-9-]{0,47}\.json\.[0-9a-f-]{36}\.tmp$/;
 const checkpointDir = (homePath: string) => join(homePath, "data/store-staging/checkpoints");
 const checkpointWritesDir = (homePath: string) => join(homePath, "data/store-staging/checkpoint-writes");
+type CheckpointFolder = "checkpoints" | "checkpoint-writes";
 
-async function writeJsonAtomic(dir: string, slug: string, value: unknown): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `${slug}.json`);
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  let renamed = false;
+/**
+ * Runs `operation` on one of the two checkpoint folders, opened as the real folder it is: no
+ * step of data/store-staging/<folder> is followed when it is a symlink (a restored or tampered
+ * home), so nothing is listed, written or removed in a folder the link points at. Everything that
+ * writes, removes or lists checkpoints goes through here. `operation` gets the open folder; its
+ * path stays that folder whatever happens to the names above it.
+ * - A step that is a link or not a folder: `unavailable`, and nothing is touched (fail closed).
+ * - The folder is absent: created with `create`, otherwise undefined and `operation` does not run.
+ */
+async function inCheckpointFolder<R>(
+  homePath: string, folder: CheckpointFolder, create: boolean, operation: (directory: PinnedDirectory) => Promise<R>,
+): Promise<R | undefined> {
+  const opened: PinnedDirectory[] = [];
   try {
-    await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
-    await rename(tmp, path);
-    renamed = true;
+    let directory: PinnedDirectory;
+    try {
+      directory = await pinDirectory(homePath);
+      opened.push(directory);
+      for (const component of ["data", "store-staging", folder]) {
+        directory = await (create ? directory.ensureChild(component) : directory.child(component));
+        opened.push(directory);
+      }
+    } catch (error) {
+      if (!create && isFsError(error, "ENOENT")) return undefined;
+      if (isFsError(error, "ELOOP") || isFsError(error, "ENOTDIR")) {
+        console.warn("[store] a checkpoint folder is a link or not a folder; it is left alone");
+        throw new StoreError("unavailable");
+      }
+      throw error;
+    }
+    return await operation(directory);
   } finally {
-    if (!renamed) await rm(tmp, { force: true });
+    for (const directory of opened.reverse()) await directory.close();
   }
+}
+
+async function writeJsonAtomic(homePath: string, folder: CheckpointFolder, slug: string, value: unknown): Promise<void> {
+  await inCheckpointFolder(homePath, folder, true, async directory => {
+    const path = join(directory.path, `${slug}.json`);
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    let renamed = false;
+    try {
+      await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+      await rename(tmp, path);
+      renamed = true;
+    } finally {
+      if (!renamed) await rm(tmp, { force: true });
+    }
+  });
+}
+
+/** Removes one entry of a checkpoint folder (the entry itself: a link is not followed). */
+async function removeCheckpointEntry(homePath: string, folder: CheckpointFolder, name: string): Promise<void> {
+  await inCheckpointFolder(homePath, folder, false, directory => rm(join(directory.path, name), { force: true }));
 }
 
 export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
   const { written, ...frozen } = checkpoint;
   // What was written goes first, so a checkpoint of this build is never on disk without it. One
   // left by an earlier checkpoint of this app is not this one's (and would not match its start time).
-  if (written) await writeJsonAtomic(checkpointWritesDir(homePath), checkpoint.slug, { slug: checkpoint.slug, startedAt: checkpoint.startedAt, written });
-  else await rm(join(checkpointWritesDir(homePath), `${checkpoint.slug}.json`), { force: true });
-  await writeJsonAtomic(checkpointDir(homePath), checkpoint.slug, frozen);
+  if (written) await writeJsonAtomic(homePath, "checkpoint-writes", checkpoint.slug, { slug: checkpoint.slug, startedAt: checkpoint.startedAt, written });
+  else await removeCheckpointEntry(homePath, "checkpoint-writes", `${checkpoint.slug}.json`);
+  await writeJsonAtomic(homePath, "checkpoints", checkpoint.slug, frozen);
 }
 
 export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
-  await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
-  await rm(join(checkpointWritesDir(homePath), `${slug}.json`), { force: true });
+  await removeCheckpointEntry(homePath, "checkpoints", `${slug}.json`);
+  await removeCheckpointEntry(homePath, "checkpoint-writes", `${slug}.json`);
 }
 
 /** What this build wrote for the checkpoint that started at `startedAt`; undefined when there is none for it. */
@@ -226,23 +270,33 @@ export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boo
 }
 
 /**
- * The checkpoints on disk (at most 50). A file that is not a readable checkpoint is reported with
- * `checkpoint: null` (SavedInstallCheckpoint). Read-only: a temporary file may be another
- * install's checkpoint between its write and its rename, and is left alone
- * (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
+ * The checkpoints on disk: at most 50 this build reads, then at most 50 it does not. A file that
+ * is not a readable checkpoint is reported with `checkpoint: null` (SavedInstallCheckpoint).
+ * Read-only: a temporary file may be another install's checkpoint between its write and its
+ * rename, and is left alone (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
+ *
+ * The two kinds are counted apart, and the readable ones come first. A journal in an unknown
+ * format is kept for as long as no build decides it, so it is found again by every pass: counted
+ * together, fifty of them that sort ahead would fill every pass and a checkpoint that can be
+ * decided would never be read. Bounded all the same: at most 500 checkpoint names are looked at
+ * (a crash's temporary files do not use them up), each file is read alone and is at most 5 MiB.
  */
 export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
-  // A checkpoint past the entries looked at stays on disk, and its app stays undecided (every
+  // A checkpoint past the names looked at stays on disk, and its app stays undecided (every
   // reader of one app's checkpoint still finds it) until a later start reaches it.
-  const names = await firstNames(checkpointDir(homePath), SWEEP_MAX_ENTRIES);
-  const found: ({ slug: string } & SavedInstallCheckpoint)[] = [];
+  const names = await inCheckpointFolder(homePath, "checkpoints", false,
+    directory => firstNames(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name))) ?? [];
+  const readable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
+  const unreadable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
-    const slug = CHECKPOINT_FILE.exec(name)?.[1];
-    if (!slug || found.length >= MAX_CHECKPOINTS) continue;
+    if (readable.length >= MAX_CHECKPOINTS) break;
+    const slug = CHECKPOINT_FILE.exec(name)![1]!;
     const saved = await readCheckpointFile(homePath, slug);
-    if (saved !== undefined) found.push({ slug, ...saved });
+    if (saved === undefined) continue;
+    if (saved.checkpoint) readable.push({ slug, ...saved });
+    else if (unreadable.length < MAX_CHECKPOINTS) unreadable.push({ slug, ...saved });
   }
-  return found;
+  return [...readable, ...unreadable];
 }
 
 /**
@@ -251,30 +305,39 @@ export async function readInstallCheckpoints(homePath: string): Promise<({ slug:
  * before any install or update, with the owner-file lock held (every checkpoint writer holds it).
  */
 export async function sweepInstallCheckpointTemporaries(homePath: string): Promise<void> {
-  const dir = checkpointDir(homePath);
-  for (const name of await firstNames(dir, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(dir, name), { force: true });
+  // Both folders are opened as real folders (inCheckpointFolder): one that is a symlink is not
+  // swept and stops the sweep, so a file is only ever removed from a checkpoint folder itself.
+  // The entry is what is removed: an entry that is a link loses the link, never its target.
+  await inCheckpointFolder(homePath, "checkpoints", false, async directory => {
+    for (const name of await firstNames(directory.path, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(directory.path, name), { force: true });
+  });
   // The same for what is kept beside the checkpoints, and for an entry whose checkpoint is gone
   // (removed by an earlier build, which does not know this folder, or by a stop between the two
   // removals). Each entry's checkpoint is looked for by name: the checkpoint folder is never listed for it.
-  const writesDir = checkpointWritesDir(homePath);
-  for (const name of await firstNames(writesDir, SWEEP_MAX_ENTRIES)) {
-    if (CHECKPOINT_TMP.test(name) || (CHECKPOINT_FILE.test(name) && !await entryExists(join(dir, name)))) await rm(join(writesDir, name), { force: true });
-  }
+  await inCheckpointFolder(homePath, "checkpoint-writes", false, async writes => {
+    const hasCheckpoint = async (name: string) => await inCheckpointFolder(homePath, "checkpoints", false, directory => entryExists(join(directory.path, name))) ?? false;
+    for (const name of await firstNames(writes.path, SWEEP_MAX_ENTRIES)) {
+      if (CHECKPOINT_TMP.test(name) || (CHECKPOINT_FILE.test(name) && !await hasCheckpoint(name))) await rm(join(writes.path, name), { force: true });
+    }
+  });
 }
 
 /**
  * The first `max` names in a folder (none when it is absent), read one entry at a time: a folder
- * that grew very large is never held in memory whole.
+ * that grew very large is never held in memory whole. With `wanted`, the first `max` names it
+ * accepts: other names are passed over without using the budget up, for at most
+ * NAME_SCAN_FACTOR times `max` entries in all.
  */
-async function firstNames(dir: string, max: number): Promise<string[]> {
+async function firstNames(dir: string, max: number, wanted?: (name: string) => boolean): Promise<string[]> {
   let entries: Awaited<ReturnType<typeof opendir>>;
   try { entries = await opendir(dir); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const names: string[] = [];
+  let seen = 0;
   // Leaving the loop closes the folder.
   for await (const entry of entries) {
-    names.push(entry.name);
-    if (names.length >= max) break;
+    if (!wanted || wanted(entry.name)) names.push(entry.name);
+    if (names.length >= max || (seen += 1) >= max * NAME_SCAN_FACTOR) break;
   }
   return names;
 }

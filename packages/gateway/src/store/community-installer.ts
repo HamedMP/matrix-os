@@ -595,12 +595,16 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     const commit = { awaited: false };
     const publishLocked = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
-      // The caller's last word (an org approval can be revoked while the app is downloaded, staged
-      // and migrated, and while this publication waited for the lock). It is asked here, with the
-      // lock held, so no time passes between the answer and the publication that another writer
-      // could stretch. The lock is held across this one call, for a bounded time: a refusal or no
-      // answer publishes nothing, and the transaction that created the tables rolls back.
-      await authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
+      // The caller's word (the install switch, the org's approval: either can change while the app
+      // is downloaded, staged and migrated, and while this publication waited for the lock). It is
+      // asked with the lock held, so no other writer can stretch the time between the answer and
+      // the publication, and each call is bounded. A refusal or no answer publishes nothing, and
+      // the transaction that created the tables rolls back. Asked twice:
+      // - before anything changes, after every check that only reads (an update scans and hashes
+      //   the installed app first), so a refusal usually leaves nothing to put back;
+      // - again as the last thing before the rename that makes the release visible: an update has
+      //   moved the installed app to Trash by then, and a pause meanwhile takes all of it back.
+      const authorizeNow = () => authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
       // An earlier publication of this app that is still waiting for that answer is decided
       // first, at the next start: publishing over it would overwrite what the decision needs. The
       // same for a checkpoint this build cannot read.
@@ -624,6 +628,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
       const record: InstallRecord = { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, declared: signed.capabilities, files: hashes };
       const recordText = JSON.stringify(record);
+      await authorizeNow();
       // From here the app, its grant and its record change. What they were is on disk first: a
       // gateway that stops before the publish puts them back at its next start. What they become
       // is there too, so a rollback that runs later (after the owner had the app for a while)
@@ -654,6 +659,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await writeFile(join(stage, "matrix.json"), manifestText, { flag: "wx", mode: 0o600 });
         await writeRecordText(homePath, slug, recordText);
         await mkdir(join(homePath, "apps"), { recursive: true });
+        // The last check: nothing but the rename follows it. A refusal (`paused` as it is) puts
+        // the grant, the record and an update's previous app back, below.
+        await authorizeNow();
         signal?.throwIfAborted();
         await rename(stage, target);
         settled = true;

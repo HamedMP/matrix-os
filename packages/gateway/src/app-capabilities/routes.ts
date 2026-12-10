@@ -89,6 +89,9 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         // Authorization may change during discovery or an account lookup.
         const current = await readAppCapabilityAccess(options.homePath, app);
         if (!appCapabilityActionAllowed(current, input.service, input.action)) return context.json(failures.denied, 403);
+        // So may the app itself: an update that began meanwhile has its checkpoint by now, and the
+        // grant just read may be the one that update takes back. Asked last, right before the dispatch.
+        if (await isPublicationPending(options.homePath, app)) return context.json(pendingPublication, 409);
         signal.throwIfAborted();
         const result = await client.callAppAction(owner, {
           service: input.service, action: input.action, label: accounts[0].label,

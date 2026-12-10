@@ -125,6 +125,12 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const denied = await authorizeOsBrowser(c);
       if (denied) return denied;
     } else {
+      // A Store install or update that is not settled may still be taken back: it does not open.
+      // Asked before the manifest is looked up: an update has the previous app in Trash before
+      // the new one is published, and the app is being updated then, not missing.
+      if (await isPublicationPending(homePath, slug)) {
+        return c.json({ error: PUBLICATION_PENDING }, 409);
+      }
       const appsDir = join(homePath, "apps");
       const result = await loadManifest(appsDir, slug);
       if (!result.ok) {
@@ -134,10 +140,6 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const manifest = result.manifest;
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
-      }
-      // A Store install or update that is not settled may still be taken back: it does not open.
-      if (await isPublicationPending(homePath, slug)) {
-        return c.json({ error: PUBLICATION_PENDING }, 409);
       }
       // A verified Store install opens under the community tier (see appDistributionStatus).
       const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
@@ -188,6 +190,11 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const denied = await authorizeOsBrowser(c);
       if (denied) return denied;
     } else {
+      // The same settlement gate as a browser session, asked first for the same reason: a native
+      // launch opens nothing either.
+      if (await isPublicationPending(homePath, slug)) {
+        return c.json({ error: PUBLICATION_PENDING }, 409);
+      }
       const appsDir = join(homePath, "apps");
       const result = await loadManifest(appsDir, slug);
       if (!result.ok) {
@@ -197,10 +204,6 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const manifest = result.manifest;
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
-      }
-      // The same settlement gate as a browser session: a native launch opens nothing either.
-      if (await isPublicationPending(homePath, slug)) {
-        return c.json({ error: PUBLICATION_PENDING }, 409);
       }
       // A verified Store install opens under the community tier (see appDistributionStatus).
       const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);

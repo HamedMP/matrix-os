@@ -40,7 +40,8 @@ beforeEach(async () => {
   await writeFile(join(homePath, "apps/garden/index.html"), "<!doctype html><title>Garden 1.1.0</title>");
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services: { google_calendar: ["list_events"] } } } }));
   invalidateAppIndexCache();
-  transport.mockClear();
+  // Back to the transport above: a test may replace it.
+  transport.mockReset();
 });
 afterEach(async () => {
   for (const manager of managers.splice(0)) await manager.shutdownAll();
@@ -91,6 +92,26 @@ describe("an app whose publication is not settled", () => {
     expect(refused.headers.get("cache-control")).toBe("no-store");
   });
 
+  // Outcome: a window opened in the middle of an update is told the app is still being updated
+  // (and tries again), not that the app is gone. Fault (Codex r11, round-10 P1-1 partial): both
+  // session routes looked the manifest up first, and an update has the previous app in Trash
+  // before the new one is published, so they answered 404 while the checkpoint was there.
+  it("says so while an update has the app's folder out of place, instead of not found", async () => {
+    const app = runtime();
+    await pending();
+    await rm(join(homePath, "apps/garden"), { recursive: true });
+    invalidateAppIndexCache();
+
+    for (const route of ["session", "session-token"]) {
+      const response = await app.request(`/api/apps/garden/${route}`, { method: "POST", body: "{}" });
+      expect({ route, status: response.status, body: await response.json() }).toEqual({ route, status: 409, body: { error: "publication_pending" } });
+    }
+
+    // Taken back with nothing to put back: only then is the app not found.
+    await settled();
+    expect((await app.request("/api/apps/garden/session", { method: "POST", body: "{}" })).status).toBe(404);
+  });
+
   it("reaches no connected service: every capability request is refused before the provider is asked", async () => {
     await pending();
     for (const input of [{ kind: "capabilities" }, { kind: "integrations.list" }, { kind: "integrations.describe", service: "google_calendar" }, CALL]) {
@@ -102,6 +123,26 @@ describe("an app whose publication is not settled", () => {
     await settled();
     expect((await capability(CALL)).status).toBe(200);
     expect(transport).toHaveBeenCalled();
+  });
+
+  // Outcome: an action an open app started before an update began does not reach the owner's
+  // account once the update's checkpoint exists. Fault (Codex r11 P1-2): the check right before
+  // the dispatch re-read the grant alone, so an action waiting on the account lookup went through.
+  it("stops an action that was already under way when the update began", async () => {
+    transport.mockImplementation(async (_owner: string, request: { path: string }) => {
+      if (request.path === "/agent-catalog") return Response.json([{ id: "google_calendar", actions: { list_events: { description: "List events", risk: "read", params: {} } } }]);
+      if (request.path === "/") {
+        // The update writes its checkpoint while the action waits for the account lookup.
+        await pending();
+        return Response.json([{ id: "conn", service: "google_calendar", account_label: "Home", status: "active" }]);
+      }
+      return Response.json({ data: { events: [] } });
+    });
+
+    const response = await capability(CALL);
+
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: "This app is still being installed or updated", code: "publication_pending" } });
+    expect(transport.mock.calls.map(([, request]) => request.path)).toEqual(["/agent-catalog", "/"]);
   });
 
   it("stays closed while its checkpoint is one this build cannot read", async () => {

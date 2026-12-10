@@ -378,7 +378,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const updateBody = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
 
   app.get("/api/store/updates", async c => {
-    try { return c.json(updatesPageForClient(await updates.list(), storeClientShape(c))); }
+    try {
+      const shape = storeClientShape(c);
+      // A row kept for an app the catalog gave no release for is new with shape 2.
+      return c.json(updatesPageForClient(await updates.list({ pendingWithoutRelease: shape === 2 }), shape));
+    }
     catch (error) { return mapStoreError(c, error); }
   });
 
