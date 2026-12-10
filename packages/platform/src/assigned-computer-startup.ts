@@ -60,7 +60,7 @@ export function assignedComputerRoutes(options: {
     async move(input) {
       const machine = await getUserMachine(db, input.machineId);
       if (!machine || machine.clerkUserId !== input.ownerId || machine.runtimeSlot !== input.runtimeSlot || machine.status !== "running"
-        || machine.provisioningClass !== "customer" || machine.substrate !== "hetzner"
+        || machine.provisioningClass !== "customer" || machine.substrate !== "vps" || machine.hetznerServerId === null
         || Date.parse(input.expiresAt) <= Date.now()) throw new Error("Desktop unavailable");
       const address = PublicIPv4Schema.parse(machine.publicIPv4);
       const body = JSON.stringify(input);
