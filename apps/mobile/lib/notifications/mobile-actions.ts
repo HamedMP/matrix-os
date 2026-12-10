@@ -187,6 +187,7 @@ export function outcomeNotice(outcome: SubmitOutcome): string | null {
     return outcome.decision ? `Already answered elsewhere · ${outcome.decision === "approve" ? "Approved" : "Denied"}` : "Already answered elsewhere";
   }
   if (outcome.result === "expired") return "This request expired. Open Matrix to answer it.";
+  if (outcome.result === "changed") return "This request changed. Open the Inbox to look again.";
   return "Couldn't apply. Open Matrix.";
 }
 
@@ -240,8 +241,15 @@ export async function answerPushAction(
   const outcome = await submitPushAction(data, id === ACTION_IDS.approve ? "approve" : "deny", { fetchImpl: options.fetchImpl });
   options.onOutcome?.(outcome);
   const notice = outcomeNotice(outcome);
-  if (notice) await postLocalNotice(notice);
-  return "submitted";
+  if (!notice) return "submitted";
+  try {
+    await postLocalNotice(notice);
+    return "submitted";
+  } catch (error: unknown) {
+    // No notice can say what happened: the app opens the Inbox, where the answer can be given again.
+    console.warn("[mobile] action notice unavailable", error instanceof Error ? error.name : typeof error);
+    return "open";
+  }
 }
 
 /** Lets action responses reach the background task (best effort: older builds lack the module). */

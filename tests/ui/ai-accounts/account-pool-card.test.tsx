@@ -2,6 +2,8 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { providerPoolObservations } from "../../../packages/ui/src/ai-accounts/provider-observations.js";
+import { snapshot as fundedSnapshot } from "../provider-managed-credit-fixture.js";
 import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
 import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
@@ -48,9 +50,9 @@ describe("AccountPoolCard", () => {
     expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
     expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
-    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
-    expect(shared.getAttribute("aria-checked")).toBe("true");
-    expect(shared.hasAttribute("disabled")).toBe(true);
+    // Lead 34.11: Figma's Behavior card has three switches; the fixed team-keys rule is a note, not a fourth switch.
+    expect(screen.queryByRole("switch", { name: /Shared team workers/ })).toBeNull();
+    expect(screen.getByText("Shared team workers always use team keys, never personal subscriptions.")).toBeTruthy();
   });
 
   it("shows measured account windows and saves the limit rule for the selected harness", async () => {
@@ -176,6 +178,56 @@ describe("AccountPoolCard", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
+  });
+
+  // t14m 5.5 vs 34.11: the Accounts card carries Figma 5.5's 'When a limit is hit mid-task' choice, wired to the pool's
+  // onLimit (auto-switch stays opt-in: Ask me is the default); the pool list below is the fallback order.
+  // Fault: a choice that doesn't save, or one out of step with the Behavior card's auto-switch.
+  // ui-review 99bb91202a P2: the gateway records only asked/exhausted at a limit today, so the two switching choices are
+  // shown but disabled with a Coming soon tip until it honours them; Ask me stays the working default.
+  it("shows the limit choice with Ask me working and the switching choices coming soon", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const group = await screen.findByRole("radiogroup", { name: "When a limit is hit mid-task" });
+    expect(within(group).getByRole("radio", { name: "Ask me" }).getAttribute("aria-checked")).toBe("true");
+    for (const name of ["Switch account, same model", "Switch agent with a handoff"]) {
+      expect(within(group).getByRole("radio", { name }).hasAttribute("disabled")).toBe(true);
+    }
+    expect(screen.getAllByRole("button", { name: /About .* \(coming soon\)/ })).toHaveLength(2);
+    fireEvent.click(within(group).getByRole("radio", { name: "Switch agent with a handoff" }));
+    await act(async () => undefined);
+    expect(api.updates).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Fallback order" })).toBeTruthy();
+  });
+
+  // ui-review 99bb91202a P2: a failed save rolls back to the saved value and says so, instead of keeping the optimistic
+  // choice under a misleading "didn't load".
+  it("rolls back a failed save and says it couldn't save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const api = client({ update: vi.fn(async () => { throw new Error("down"); }) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Auto-switch for new runs" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(/didn't load/)).toBeNull();
+  });
+
+  // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
+  it("labels a Matrix AI credit row and explains when its daily spending period starts", async () => {
+    const credit = pool(3, ["key-a"]);
+    credit.members.push({ ...credit.members[0]!, id: id(2), accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit", position: 1 });
+    const now = Date.now();
+    const data = fundedSnapshot();
+    Object.assign(data.accessSources[0]!.usage, { spentTodayMicrousd: 12_000_000, asOf: new Date(now).toISOString() });
+    render(<AccountPoolCard client={client({ get: vi.fn(async () => credit) })}
+      observations={providerPoolObservations(data, now)} />);
+    const rows = within(await screen.findByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows[1]!.querySelector("strong")?.textContent).toBe("Matrix AI credit");
+    expect(rows[1]!.querySelector("small")?.textContent).toBe("Prepaid credit");
+    expect(within(rows[1]!).getByText("$12.00 today")).toBeTruthy();
+    fireEvent.focus(within(rows[1]!).getByRole("button", { name: "About Matrix AI credit usage" }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Since 00:00 UTC");
   });
 });
 

@@ -19,12 +19,12 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db.destroy(); });
 
-function setup(daily: Array<{ day: string; microUsd: number }>) {
+function setup(daily: Array<{ day: string; microUsd: number }>, agentSpend?: ReadonlyMap<string, number>, hasUnpriced = false) {
   const onThreshold = vi.fn();
   const root = new Hono();
   root.route("/", createBudgetRoutes({
     repository: async () => repository,
-    readMonthDaily: async () => ({ today: "2026-12-08", daily }),
+    readMonthDaily: async () => ({ today: "2026-12-08", daily, agentSpend, hasUnpriced }),
     runtimeOwnerId: "user_owner", getOwnerId: () => "user_owner", onThreshold,
     env: { MATRIX_FLAGS: "all" }, now: () => new Date("2026-12-08T12:00:00Z"),
   }));
@@ -57,6 +57,28 @@ describe("budgets", () => {
     await root.request("/api/ai/budgets?timeZone=UTC");
     expect(onThreshold).toHaveBeenCalledTimes(2);
     expect(onThreshold).toHaveBeenLastCalledWith({ scope: "owner", scopeId: "owner", period: "2026-12", threshold: 100 });
+  });
+
+  it("uses the observed agent ID for its cap and fires its threshold once", async () => {
+    const { root, put, onThreshold } = setup([{ day: "2026-12-08", microUsd: dollars(25) }], new Map([["codex", dollars(8)]]));
+    const cap = { scope: "agent", scopeId: "codex", label: "My agent", capMicroUsd: dollars(10), onCap: "ask" };
+    const saved = BudgetsSchema.parse(await (await put({ baseRevision: 0, budgets: [
+      cap, { ...cap, scopeId: "ci-medic", label: "Codex" }, { ...cap, scope: "project" },
+    ] })).json());
+    expect(saved.budgets.map(b => b.spentMicroUsd)).toEqual([dollars(8), null, null]);
+    expect(saved.budgets[0]?.reached).toEqual([80]);
+    await root.request("/api/ai/budgets");
+    expect(onThreshold.mock.calls).toEqual([[{ scope: "agent", scopeId: "codex", period: "2026-12", threshold: 80 }]]);
+  });
+
+  it("keeps an incomplete owner total and forecast unknown while a fully priced agent can reach its cap", async () => {
+    const { put } = setup([{ day: "2026-12-08", microUsd: dollars(85) }], new Map([["claude", dollars(50)]]), true);
+    const saved = BudgetsSchema.parse(await (await put({ baseRevision: 0, budgets: [
+      caps[0], { ...caps[0], scope: "agent", scopeId: "claude", capMicroUsd: dollars(50) },
+    ] })).json());
+    expect(saved).toMatchObject({ spentMicroUsd: null, forecastMicroUsd: null, daily: [] });
+    expect(saved.budgets[0]).toMatchObject({ spentMicroUsd: null, reached: [80] });
+    expect(saved.budgets[1]).toMatchObject({ spentMicroUsd: dollars(50), reached: [80, 100] });
   });
 
   it("refuses a stale revision and shows no forecast without spend", async () => {

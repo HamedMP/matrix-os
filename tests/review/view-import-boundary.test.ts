@@ -53,6 +53,23 @@ describe("view import boundary", () => {
     expect((await run(root, {}, { strictPaths: [] })).violations).toEqual(["No strict paths are configured (a vacuous pass is not allowed)"]);
   });
 
+  // D14 option B: these Studio terminal views reach the gateway and renderer stores only through the host adapters.
+  it("keeps the Studio terminal views at zero direct API/store uses", async () => {
+    const root = join(__dirname, "../..");
+    const files = [
+      "shell/src/components/studio/use-web-studio-terminals.ts",
+      "shell/src/components/studio/web-end-terminal.tsx",
+      "shell/src/components/studio/web-terminal-row-menu.ts",
+      "shell/src/components/studio/use-web-studio-apps.ts",
+      "shell/src/components/studio/WebStudio.tsx",
+      "desktop/src/renderer/src/features/studio/StudioTerminalPanes.tsx",
+      "desktop/src/renderer/src/features/studio/terminal-row-menu.ts",
+    ];
+    const result = await run(root, {});
+    expect(result.scanned).toBeGreaterThan(files.length);
+    expect(Object.fromEntries(files.map((file) => [file, result.counts[file] ?? 0]))).toEqual(Object.fromEntries(files.map((file) => [file, 0])));
+  });
+
   it("is clean on this repository against its baseline", async () => {
     const { readFile } = await import("node:fs/promises");
     const root = join(__dirname, "../..");

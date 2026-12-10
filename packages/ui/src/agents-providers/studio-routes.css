@@ -65,7 +65,7 @@
 /* 3g.1: status pills stay on one line so rows keep 44 px. */
 .matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: nowrap; }
 .matrix-ap-route .matrix-ap-status-chip i { display: none; }
-.matrix-ap-route-accounts > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
+.matrix-ap-route-accounts > [aria-expanded="true"] > svg { transform: rotate(90deg); }
 .matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
 /* 4.5/3g.1: the expanded editor lines up with the row text (16 px). */
 .matrix-ap-routes .matrix-ap-agent-details { padding: 8px 16px; }
@@ -98,6 +98,10 @@
 }
 .matrix-ap-catalog td code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--matrix-ap-muted); }
 .matrix-ap-catalog__muted { color: var(--matrix-ap-muted); }
+.matrix-ap-catalog .st-pill { display: inline-flex; align-items: center; gap: 4px; }
+.matrix-ap-catalog__spinner { animation: matrix-ap-catalog-spin 1s linear infinite; flex: none; }
+@keyframes matrix-ap-catalog-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .matrix-ap-catalog__spinner { animation: none; } }
 .matrix-ap-catalog .matrix-ap-route td:last-child::after { display: none; }
 .matrix-ap-catalog__row[data-open] { background: var(--matrix-ap-sunken); }
 .matrix-ap-catalog__editor { background: var(--matrix-ap-sunken); }

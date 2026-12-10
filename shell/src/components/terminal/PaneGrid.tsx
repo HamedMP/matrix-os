@@ -186,12 +186,13 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
   return (
     <div className="st-terminal-pane st-pane-card" data-focused={focused ? "true" : undefined}>
       <StudioPaneHeader
-        title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
+        title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(chrome.cwdOf?.(sessionId) ?? cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
         onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
         renameRequest={renameRequest}
         onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
       />
+      {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">
           <div className="st-terminal-pane-body">{children}</div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputeNodesClient } from "@matrix-os/client";
 import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
 import type { TreeComputer } from "../studio/model/session-tree.js";
+import type { ComputersPageEntry } from "../studio/computers/ComputersPage.js";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { computeNodesClient } from "./default-client.js";
 import { useLiveRefresh } from "../mission-control/use-live-refresh.js";
@@ -98,4 +99,16 @@ export function useComputeNodeComputers(options: Parameters<typeof useComputeNod
   // Stable between refreshes, so the hosts' sidebar memos only rebuild when the nodes change.
   const { nodes, at } = snapshot;
   return useMemo(() => computeNodesToTree(nodes, at), [nodes, at]);
+}
+
+/**
+ * Paired machines as Computers page cards, read from the sidebar's own source and behind the same flag, so the page
+ * and the sidebar count the same computers (fid-harness on QA 9531bafebe: "Computers 1" beside a listed node).
+ */
+export function useComputeNodePageEntries(options: Parameters<typeof useComputeNodes>[0]): ComputersPageEntry[] {
+  const tree = useComputeNodeComputers(options);
+  return useMemo(() => tree.map((computer) => ({
+    id: computer.id, label: computer.label, kind: computer.kind, kindLabel: "Paired machine", connection: computer.connection,
+    lastSeen: computer.connection === "offline" ? computer.meta : undefined,
+  })), [tree]);
 }

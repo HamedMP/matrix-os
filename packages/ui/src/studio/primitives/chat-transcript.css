@@ -117,6 +117,15 @@
 .st-master-scope { padding: 3px; }
 .st-master-scope-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; }
 
+/* Inline file chip in a reply (ChatMessageFileLink): Studio tokens in both themes; !important beats its inline
+   classic colours (as desktop-chat.css's hover rule does). */
+[data-studio-active] .chat-message-file-link {
+  color: var(--studio-text-primary) !important; background: var(--studio-surface-sunken) !important;
+  border-color: var(--studio-border-default) !important;
+}
+[data-studio-active] .chat-message-file-link:hover { background: var(--studio-surface-hover) !important; }
+[data-studio-active] .chat-message-file-link svg { color: var(--studio-text-muted); }
+
 /* Reply meta (ChatReplyMeta), Figma 34.12 `3148:94694`: copy glyph then "Opus 5 · 14s", 11/14 caption muted. */
 [data-studio-active] .st-reply-meta {
   gap: 8px; margin-top: 6px; color: var(--studio-text-muted);

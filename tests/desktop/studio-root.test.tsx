@@ -343,18 +343,27 @@ describe("Electron Studio root", () => {
     fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true, metaKey: true });
     expect(onViewChange).toHaveBeenCalledWith("canvas");
     const before = useStudioShell.getState().layout.sidebarCollapsed;
-    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    // ⌘B on macOS; Ctrl+Shift+B elsewhere, where bare Ctrl+B is the shell's (t14m, Herdr).
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) });
     expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    if (!mac) {
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+      expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    }
   });
 
   it("⌘⌥B opens and closes the right panel without touching the tabs", () => {
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    // ⌘⌥B on macOS, Ctrl+Alt+B elsewhere.
+    const mac = /mac/i.test(navigator.platform);
+    const chord = { code: "KeyB", key: "∫", altKey: true, metaKey: mac, ctrlKey: !mac };
+    fireEvent.keyDown(window, chord);
     expect(screen.getByRole("complementary", { name: "Right panel" })).toBeInTheDocument();
     expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    fireEvent.keyDown(window, chord);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
 
@@ -608,13 +617,33 @@ describe("Electron Studio root", () => {
       try {
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
         const newOnThisDevice = screen.queryAllByRole("button", { name: /^New in This (Mac|Computer)$/ });
+        // Hamed 2026-12-09: the "+" opens the New… menu; its New terminal starts on that row's computer.
+        const newTerminalFrom = async (plus: HTMLElement) => {
+          await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+          await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        };
         if (newOnThisDevice.length) {
-          await act(async () => { fireEvent.click(newOnThisDevice[0]!); });
+          await newTerminalFrom(newOnThisDevice[0]!);
           expect(localCalls()).toHaveLength(1);
         }
-        await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!); });
+        await newTerminalFrom(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!);
         expect(vpsCreate).toHaveBeenCalledTimes(1);
       } finally { restore(); }
+    });
+
+    // fid-shell: New project from another computer's "+" opened on the current computer; it now preselects that row.
+    it("a computer row's New project opens New project on that row's computer", async () => {
+      const { restore } = await setup({ status: "ready", id: "t9" });
+      const { useStudioNewProjectTarget } = await import("@desktop/renderer/src/features/board/studio-new-project-target");
+      const { useUi } = await import("@desktop/renderer/src/stores/ui");
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        const plus = screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!;
+        await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
+        expect(useUi.getState().createProjectOpen).toBe(true);
+        expect(useStudioNewProjectTarget.getState().target).toMatchObject({ id: expect.stringMatching(/^computer:/), name: plus.getAttribute("aria-label")!.slice("New in ".length) });
+      } finally { restore(); useUi.getState().setCreateProjectOpen(false); useStudioNewProjectTarget.setState({ target: null }); }
     });
 
     it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {

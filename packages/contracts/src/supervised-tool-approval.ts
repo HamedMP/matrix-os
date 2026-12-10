@@ -186,6 +186,17 @@ export function supervisedToolRetryDraft(current: string, prompt: string): strin
 }
 
 /**
+ * The agent-written subject of a waiting request (the command, path or query after "<tool> · "), without its
+ * quotes, for Figma 3b.4's mono line under the tool name. Undefined when the title carries no subject.
+ */
+export function supervisedToolApprovalSubject(approval: Extract<SupervisedToolApproval, { kind: "waiting" }>): string | undefined {
+  const prefix = `${approval.bar} · `;
+  if (!approval.title.startsWith(prefix)) return undefined;
+  const subject = approval.title.slice(prefix.length).trim().replace(/^["“”']+|["“”']+$/g, "").trim();
+  return subject || undefined;
+}
+
+/**
  * The approval card's "in <project> · <computer>" caption (Figma 4.2). Without a project the run is "on <computer>";
  * unknown parts are dropped, none gives no caption.
  */

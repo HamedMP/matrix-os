@@ -1,7 +1,10 @@
 import type { Context, Hono } from "hono";
 import { TASK_LIMITS } from "@matrix-os/contracts/project-tasks";
 import type { LegacyProjectOperationAdmission } from "../collaboration/project-fence.js";
+import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
 import type { createProjectManager } from "../project-manager.js";
+import { createBoardTaskReader } from "../tasks/board-reader.js";
+import { registerTaskOperations } from "../tasks/operations.js";
 import { ProjectTaskCommentRepository } from "../project-tasks/comments.js";
 import { ownerActor, readOwnerMember } from "../project-tasks/members.js";
 import { ProjectTaskService } from "../project-tasks/service.js";
@@ -49,6 +52,8 @@ export function registerProjectTaskRoutes(options: {
   terminalRuntime: TaskSessionPortOptions["terminalRuntime"];
   /** Session records of the previous task list, for their terminals. */
   legacySessions: Parameters<typeof createLegacySessionResolver>[0];
+  /** Studio Tasks (`tasks.*`, spec 2797): this computer's owners and the owner's integrations; absent registers nothing. */
+  assignedTasks?: { ownerIds: readonly string[]; integrations: BotIntegrationTransport | null };
 }): ProjectTaskService | null {
   const admitProjectTaskWrite = createProjectTaskAdmission(options.collaboration?.projectOperationAdmission);
   const ports = createTaskSessionPorts({
@@ -119,5 +124,13 @@ export function registerProjectTaskRoutes(options: {
     getPrincipal: (c) => requireRequestPrincipal(c),
     ...(options.collaboration ? { projectOperationAdmission: options.collaboration.projectOperationAdmission } : {}),
   }));
+  if (options.assignedTasks) {
+    const { ownerIds, integrations } = options.assignedTasks;
+    registerTaskOperations({
+      ownerIds,
+      integrations: integrations ? createBotIntegrationClient(integrations) : null,
+      board: createBoardTaskReader({ projects: options.projectManager, service: () => service }),
+    });
+  }
   return service;
 }

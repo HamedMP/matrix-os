@@ -538,6 +538,22 @@ it("returns detailed allowance windows only on an owner-negotiated Settings read
   expect(await read("?includeAllowanceWindows=true")).not.toHaveProperty("windows");
 });
 
+it("shows today's settled Matrix credit only to an owner requesting the daily reading", async () => {
+  const funded = structuredClone(snapshot);
+  Object.assign(funded.accessSources[0]!.usage, { spentTodayMicrousd: 600 });
+  let owner = true;
+  const routes = createProviderSettingsRoutes({
+    store: { getSnapshot: async () => funded, mutate: vi.fn() },
+    getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner,
+  });
+  const usage = async (query: string) => (await (await routes.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await usage("")).not.toHaveProperty("spentTodayMicrousd");
+  expect(await usage("?includeDailyCreditSpend=true")).toHaveProperty("spentTodayMicrousd", 600);
+  owner = false;
+  expect(await usage("?includeDailyCreditSpend=true")).not.toHaveProperty("spentTodayMicrousd");
+  expect((await routes.request("/provider-settings?includeDailyCreditSpend=all")).status).toBe(400);
+});
+
 it("negotiates owner OpenAI metadata on both read and mutation responses", async () => {
  const connection = { connectionId: "matrix_openai_api" as const, providerId: "openai" as const, executionKind: "direct_pi" as const, billingKind: "api_key" as const,
  revision: 0, enabled: false, credentialGeneration: null, sourceCredentialGeneration: null, state: "disconnected" as const,

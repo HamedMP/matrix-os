@@ -123,7 +123,10 @@ export function resolveTabSurface(ref: StudioTabRef, list = tabSurfaces.list()):
  */
 export interface RightPanelContext {
   computerId: string;
+  /** The project's folder as its computer records it (absolute on a gateway computer): Source control, terminal cwd. */
   projectPath: string | null;
+  /** The active tab's project on that computer; Files/Search resolve their home-relative root from it (files-location). */
+  project?: { id: string | null; slug: string } | null;
   activeTab: StudioTabRef | null;
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
@@ -163,6 +166,7 @@ export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
 export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
 
 export interface RowMenuContext {
+  incarnation?: string;
   rowKind: SidebarRowKind;
   id: string;
   computerId?: string;

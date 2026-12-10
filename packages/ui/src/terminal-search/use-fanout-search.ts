@@ -1,7 +1,7 @@
 // ⌘P / ⌘⇧F fan-out (spec 2772 S2, S5): ask every computer at once, 2 s each.
 // A computer that times out or fails never blanks the others' results; a newer
 // query aborts the older one.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { terminalSearchHeader, type TerminalSearchHit, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
 
 export const PER_COMPUTER_TIMEOUT_MS = 2_000;
@@ -163,28 +163,28 @@ export function useFanoutSearch(
   const { filters, cache } = options;
   const since = filters?.since;
   const agentsOnly = filters?.agentsOnly;
-  const [state, setState] = useState<FanoutState>({ phase: "idle" });
-  const last = useRef<FanoutResult | null>(null);
+  const trimmed = query.trim();
+  const request = useMemo(() => ({ computers, trimmed, since, agentsOnly, cache }), [computers, trimmed, since, agentsOnly, cache]);
+  const [observation, setObservation] = useState<{ request: typeof request; state: FanoutState }>();
   useEffect(() => {
-    const trimmed = query.trim();
-    if (!trimmed) { setState({ phase: "idle" }); return; }
+    if (!request.trimmed) return;
     const controller = new AbortController();
+    let skeleton: ReturnType<typeof setTimeout>;
     const debounce = setTimeout(() => {
-      setState({ phase: "loading", showSkeleton: false, previous: last.current });
-      const skeleton = setTimeout(() => {
-        if (!controller.signal.aborted) setState((current) => (current.phase === "loading" ? { ...current, showSkeleton: true } : current));
+      skeleton = setTimeout(() => {
+        if (!controller.signal.aborted) setObservation({ request, state: { phase: "loading", showSkeleton: true, previous: null } });
       }, SKELETON_DELAY_MS);
-      void fanoutSearch(computers, trimmed, controller.signal, PER_COMPUTER_TIMEOUT_MS, {
-        filters: { ...(since ? { since } : {}), ...(agentsOnly ? { agentsOnly } : {}) },
-        ...(cache ? { cache } : {}),
-      }).then((result) => {
+      void fanoutSearch(request.computers, request.trimmed, controller.signal, PER_COMPUTER_TIMEOUT_MS, {
+        filters: { ...(request.since ? { since: request.since } : {}), ...(request.agentsOnly ? { agentsOnly: true } : {}) },
+        ...(request.cache ? { cache: request.cache } : {}),
+      }).then(result => {
         clearTimeout(skeleton);
-        if (controller.signal.aborted) return;
-        last.current = result;
-        setState({ phase: "done", result });
+        if (!controller.signal.aborted) setObservation({ request, state: { phase: "done", result } });
       });
     }, debounceMs);
-    return () => { clearTimeout(debounce); controller.abort(); };
-  }, [computers, query, debounceMs, since, agentsOnly, cache]);
-  return state;
+    return () => { clearTimeout(debounce); clearTimeout(skeleton); controller.abort(); };
+  }, [request, debounceMs]);
+  if (!trimmed) return { phase: "idle" };
+  // Selection may run before the next debounced request starts. Only expose hits for this render's search.
+  return observation?.request === request ? observation.state : { phase: "loading", showSkeleton: false, previous: null };
 }

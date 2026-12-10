@@ -1,5 +1,17 @@
 import { sql } from "kysely";
 import type { PlatformMigrationExecutor } from "../database/migration-types.js";
+import { migrateComputeEnrollment } from "./enrollment-migration.js";
+
+/**
+ * The compute-node enrollment + network schema, run once per generation. Bump the generation whenever either
+ * migration gains a statement: a database already at this generation skips them entirely.
+ */
+export const COMPUTE_NODE_NETWORK_MIGRATION = { scope: "compute-node-network", revision: { generation: 4, fingerprint: "compute-node-network-node-description-v4" } } as const;
+
+export async function migrateComputeNodeNetworkSchema(db: PlatformMigrationExecutor) {
+  await migrateComputeEnrollment(db);
+  await migrateComputeNetwork(db);
+}
 
 /** Separate additive scope. Persist provider IDs only. */
 export async function migrateComputeNetwork(db: PlatformMigrationExecutor) {

@@ -9,6 +9,7 @@ export function projectManagedCreditUsage(fundingSummary: FundedAiFundingSummary
     scope: "owner_entitlement" as const,
     currency: "USD",
     usedMicrousd: fundingSummary.settledThisMonthMicrousd,
+    ...(fundingSummary.spentTodayMicrousd === undefined ? {} : { spentTodayMicrousd: fundingSummary.spentTodayMicrousd }),
     remainingMicrousd: Math.min(
       fundingSummary.remainingBalanceMicrousd,
       fundingSummary.remainingBudgetMicrousd,

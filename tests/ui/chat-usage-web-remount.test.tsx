@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { TestClerkSession, useTestClerkAuth } from "../helpers/clerk-session.js";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ import { WebChatUsageSettings } from "../../shell/src/components/settings/sectio
 
 const state = vi.hoisted(() => ({ userId: "first-owner", sessionId: "first-session", gateway: "https://matrix.example/vm/first",
   runtimeSlot: "primary", requests: [] as Array<{ owner: string; gateway: string; path: string }> }));
-vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: state.userId, sessionId: state.sessionId, isLoaded: true }) }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => useTestClerkAuth() }));
 vi.mock("../../shell/src/lib/self-host-mode", () => ({ isSelfHostedRuntime: () => false }));
 vi.mock("../../shell/src/lib/gateway", () => ({ getGatewayUrl: () => state.gateway }));
 vi.mock("../../shell/src/lib/ai-credit-checkout", () => ({ currentAiCreditRuntimeSlot: () => state.runtimeSlot }));
@@ -29,13 +30,21 @@ vi.mock("../../shell/src/lib/chat-usage-transport", () => ({
   }, isIdentityCurrent),
 }));
 
+function signedInUsage() {
+  return (
+    <TestClerkSession userId={state.userId} sessionId={state.sessionId}>
+      <WebChatUsageSettings />
+    </TestClerkSession>
+  );
+}
+
 afterEach(() => { cleanup(); state.userId = "first-owner"; state.sessionId = "first-session";
   state.gateway = "https://matrix.example/vm/first"; state.runtimeSlot = "primary"; state.requests.length = 0; });
 
 it("real client and panel load the new owner on the first account-switch attempt", async () => {
-  const view = render(<WebChatUsageSettings />); await screen.findByText("coding");
+  const view = render(signedInUsage()); await screen.findByText("coding");
   state.userId = "second-owner"; state.sessionId = "second-session";
-  view.rerender(<WebChatUsageSettings />);
+  view.rerender(signedInUsage());
   await screen.findByText("writing");
   expect(screen.queryByRole("alert")).toBeNull(); expect(screen.queryByText("coding")).toBeNull();
   expect(state.requests.filter(request => request.owner === "second-owner").map(request => request.path))
@@ -43,9 +52,9 @@ it("real client and panel load the new owner on the first account-switch attempt
 });
 
 it("real client and panel load a newly selected computer before any retry", async () => {
-  const view = render(<WebChatUsageSettings />); await screen.findByText("coding");
+  const view = render(signedInUsage()); await screen.findByText("coding");
   state.gateway = "https://matrix.example/vm/second/~runtime/pr-1"; state.runtimeSlot = "pr-1";
-  view.rerender(<WebChatUsageSettings />);
+  view.rerender(signedInUsage());
   await screen.findByText("writing");
   expect(screen.queryByRole("alert")).toBeNull(); expect(screen.queryByText("coding")).toBeNull();
   expect(state.requests.filter(request => request.gateway.includes("/vm/second/")).map(request => request.path))

@@ -66,15 +66,15 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
   const toolOutput = new Map<string, string[]>();
   const order: Array<{ type: "tool" | "agent"; id: string }> = [];
   // First event per step (bounded by the 500-activity window above).
-  const firstAt = new Map<string, string>();
+  const firstAt = new Map<string, { id: string; occurredAt: string }>();
 
   for (const activity of ordered) {
     if (activity.type === "tool.progress") {
-      if (!toolProgress.has(activity.toolCallId)) { order.push({ type: "tool", id: activity.toolCallId }); firstAt.set(`tool:${activity.toolCallId}`, activity.occurredAt); }
+      if (!toolProgress.has(activity.toolCallId)) { order.push({ type: "tool", id: activity.toolCallId }); firstAt.set(`tool:${activity.toolCallId}`, { id: activity.id, occurredAt: activity.occurredAt }); }
       toolProgress.set(activity.toolCallId, activity);
     } else if (activity.type === "agent.activity") {
       if (isDuplicateProviderModelStatus(run, activity)) continue;
-      if (!agentActivities.has(activity.activityId)) { order.push({ type: "agent", id: activity.activityId }); firstAt.set(`agent:${activity.activityId}`, activity.occurredAt); }
+      if (!agentActivities.has(activity.activityId)) { order.push({ type: "agent", id: activity.activityId }); firstAt.set(`agent:${activity.activityId}`, { id: activity.id, occurredAt: activity.occurredAt }); }
       agentActivities.set(activity.activityId, activity);
     } else if (activity.type === "tool.output") {
       // Managed Pi publishes bounded complete snapshots, not append-only chunks.
@@ -84,10 +84,13 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
     }
   }
 
-  const timing = (key: string, last: { occurredAt: string }, state: CanonicalToolActivityState) => {
-    const startedAt = firstAt.get(key);
-    return { ...(startedAt ? { startedAt } : {}), ...(state !== "running" ? { endedAt: last.occurredAt } : {}) };
+  // An end time needs a separate settle event: a step seen only as its completion has no known duration.
+  const timing = (key: string, last: { id: string; occurredAt: string }, state: CanonicalToolActivityState) => {
+    const first = firstAt.get(key);
+    if (!first) return {};
+    return { startedAt: first.occurredAt, ...(state !== "running" && last.id !== first.id ? { endedAt: last.occurredAt } : {}) };
   };
+
 
   return order.flatMap(({ type, id }): CanonicalToolActivity[] => {
     if (type === "agent") {
@@ -101,7 +104,8 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
         kind: activity.kind,
         state,
         label: activity.label,
-        ...timing(`agent:${id}`, activity, state),
+        // A typed step is one row updated in place: its end is the recorded settle time.
+        ...timing(`agent:${id}`, { id: activity.settledAt ? `${activity.id}:settled` : activity.id, occurredAt: activity.settledAt ?? activity.occurredAt }, state),
         ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
         ...(preview ? { preview, previewKind: activity.previewKind ?? "text" } : {}),
         ...(detail ? { detail } : {}),

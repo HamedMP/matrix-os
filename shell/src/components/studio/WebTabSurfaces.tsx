@@ -40,10 +40,12 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
  * One Web Studio tab body. Built-in paths render through their surface (the four core built-ins here,
  * any other `__name__` through the registry), never `AppViewer` (R25).
  */
-export function WebTabSurface({ win, chat, active, computerLabel }: {
+/** `warm`: a recent Terminal tab that stays attached while inactive, so switching back is instant (6.5). */
+export function WebTabSurface({ win, chat, active, warm = false, computerLabel }: {
   win: AppWindow;
   chat?: ChatState;
   active: boolean;
+  warm?: boolean;
   /** The computer this Studio runs on, for the Chat's context row and approval caption. */
   computerLabel?: string;
 }) {
@@ -51,7 +53,7 @@ export function WebTabSurface({ win, chat, active, computerLabel }: {
   // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
   const [summarySlot, setSummarySlot] = useState<HTMLElement | null>(null);
   const outerChrome = useContext(StudioPaneChromeContext);
-  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot } : null), [outerChrome, summarySlot]);
+  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot, windowId: win.id } : null), [outerChrome, summarySlot, win.id]);
   const onOpenApp = useCallback((name: string, path: string) => {
     // View destinations leave Studio through its own store; the shared bridge only knows Desktop/Canvas modes.
     const target = normalizeAppBridgeLaunchPath(path);
@@ -72,6 +74,8 @@ export function WebTabSurface({ win, chat, active, computerLabel }: {
         persistence={win.terminalPersistence ?? "durable"}
         embeddedChrome
         sessionList={false}
+        // A tab that isn't shown keeps its layout but no panes, so it opens no /ws/terminal/tab until shown.
+        suspended={!active && !warm}
       />
       </StudioPaneChromeContext.Provider>
       </div>

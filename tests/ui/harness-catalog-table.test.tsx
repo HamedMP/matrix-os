@@ -44,3 +44,13 @@ it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Path to Kiro" }), { key: "Escape" });
   expect(screen.queryByRole("textbox", { name: "Path to Kiro" })).toBeNull();
 });
+
+// Lead 93.7 (gallery c9de78e566): status pills carry Figma's tones (Ready green, Sign in orange) and Discovering
+// shows a spinner. Fault: every status a grey chip.
+it("tones status pills and spins while discovering", () => {
+  render(<HarnessCatalogTable rows={[...rows, { ...rows[0]!, id: "cursor", name: "Cursor", mark: { letter: "C" }, status: "Sign in" }]} onSetPath={vi.fn()} />);
+  const pill = (name: string, status: string) => within(screen.getByRole("row", { name: new RegExp(`^${name}`) })).getByText(status).closest(".st-pill");
+  expect(pill("Claude", "Ready")?.getAttribute("data-tone")).toBe("done");
+  expect(pill("Cursor", "Sign in")?.getAttribute("data-tone")).toBe("needs-you");
+  expect(pill("Fx", "Discovering")?.querySelector(".matrix-ap-catalog__spinner")).not.toBeNull();
+});

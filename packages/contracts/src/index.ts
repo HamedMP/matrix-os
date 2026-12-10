@@ -101,6 +101,7 @@ export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
 export * from "#provider-managed-credit";
+export * from "#provider-usage-lines";
 export * from "#funded-ai";
 export * from "#funded-ai-pricing";
 export * from "#jev";
@@ -378,10 +379,14 @@ export const MatrixComputerSchema = z.object({
   label: z.union([MatrixComputerLabelSchema, OwnedMachineDisplayNameSchema]),
   availability: MatrixComputerAvailabilitySchema,
   kind: MatrixComputerKindSchema,
+  hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
   versionLabel: MatrixComputerVersionLabelSchema.optional(),
   gatewayPath: z.string().min(6).max(108),
   capabilities: z.array(MatrixComputerCapabilityIdSchema).max(64),
 }).strict().superRefine((computer, ctx) => {
+  if (computer.kind === "owned" && computer.hostedRegion !== undefined) {
+    ctx.addIssue({ code: "custom", message: "Only hosted computers have a hosted region", path: ["hostedRegion"] });
+  }
   if (computer.kind !== "owned" && !MatrixComputerLabelSchema.safeParse(computer.label).success) {
     ctx.addIssue({ code: "custom", message: "Only owned computers carry a custom label", path: ["label"] });
   }

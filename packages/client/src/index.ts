@@ -33,3 +33,7 @@ export {
   createStudioScheduleGateway, createStudioTaskGateway, StudioGatewayError,
   type StudioRequest, type StudioScheduleGateway, type StudioTaskGateway,
 } from "./studio/schedule-gateways.js";
+export {
+  createStudioSourceControlGateway, StudioSourceControlGatewayError,
+  type StudioSourceControlGateway, type StudioSourceControlProject,
+} from "./studio/source-control-gateway.js";

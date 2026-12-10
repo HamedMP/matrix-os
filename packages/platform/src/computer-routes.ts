@@ -24,6 +24,7 @@ import {
   listUserRuntimeComputersByClerkId,
   type UserRuntimeComputerRecord,
 } from './computer-repository.js';
+import { resolveRuntimePlacement } from './runtime-placement.js';
 import { isPreviewMachine } from './customer-vps-preview.js';
 import { appOrigin } from './origins.js';
 import {
@@ -37,7 +38,7 @@ import { isAppDomainHost, isCodeDomainHost } from './ws-upgrade.js';
 
 const COMPUTER_LIST_LIMIT = 20;
 /** Spec 2707: owned computers are opt-in so released clients keep their strict list. */
-const ComputerListQuerySchema = z.object({ include: z.literal('owned').optional() });
+const ComputerListQuerySchema = z.object({ include: z.literal('owned').optional(), includeHostedRegion: z.literal('1').optional() });
 const COMPUTER_QUERY_LIMIT = COMPUTER_LIST_LIMIT + 1;
 const COMPUTER_CAPABILITIES = ['matrixComputerInventoryV1'] as const;
 const RUNTIME_SELECTION_BODY_LIMIT = 1024;
@@ -85,6 +86,7 @@ export function projectComputer(machine: UserRuntimeComputerRecord, now = Date.n
   }
   // The existing wire category is presentation only; private machine access
   // remains owner-only through accessibleUserMachinePredicate, not shared-preview rules.
+  const placement = resolveRuntimePlacement(machine.location);
   const preview = machine.provisioningClass === 'private-preview' || isPreviewMachine(machine);
   const parsed = MatrixComputerSchema.safeParse({
     handle: machine.handle,
@@ -96,6 +98,7 @@ export function projectComputer(machine: UserRuntimeComputerRecord, now = Date.n
         : 'Additional Computer',
     availability: computerAvailability(machine.status),
     kind: preview ? 'preview' : 'customer',
+    ...(placement ? { hostedRegion: placement.networkZone } : {}),
     versionLabel: computerVersionLabel(machine.imageVersion),
     gatewayPath: machine.runtimeSlot === 'primary'
       ? `/vm/${machine.handle}`
@@ -165,7 +168,7 @@ export function createComputerRoutes(opts: {
   }
 
   routes.get('/api/auth/computers', async (c) => {
-    const query = ComputerListQuerySchema.safeParse({ include: c.req.query('include') });
+    const query = ComputerListQuerySchema.safeParse({ include: c.req.query('include'), includeHostedRegion: c.req.query('includeHostedRegion') });
     if (!query.success) {
       opts.applyNoStoreHeaders(c);
       return c.json({ error: 'Invalid request' }, 400);
@@ -205,7 +208,7 @@ export function createComputerRoutes(opts: {
         identity.userId,
         COMPUTER_QUERY_LIMIT,
         requestedSelectedSlot ?? undefined,
-        { includeOwned: query.data.include === 'owned' },
+        { includeOwned: query.data.include === 'owned', includeHostedRegion: query.data.includeHostedRegion === '1' },
       );
       const projected = records.flatMap((record) => {
         const computer = projectComputer(record);

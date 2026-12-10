@@ -36,6 +36,9 @@ const coreBindings = {
     cli: { group: "computers", verb: "show", positional: ["computer"] },
     mcp: { server: "core" },
   },
+  "computers.update": { title: "Rename an owned computer", stability: "beta", grantableTo: [], http: true },
+  "computers.health": { title: "Read a computer's heartbeat and release status", stability: "beta", grantableTo: ["token"], http: true },
+  "computers.remove": { title: "Disconnect and remove an owned computer", stability: "beta", grantableTo: [], http: true },
   "views.list": {
     title: "List views", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "views", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },

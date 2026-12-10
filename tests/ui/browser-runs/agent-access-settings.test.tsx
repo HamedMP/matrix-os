@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  AgentAccessSettings, computerAccessLine, createBrowserRunsFixtureClient, preapprovalLine,
+  AgentAccessSettings, computerAccessLine, createBrowserRunsFixtureClient, groupCapacityLine, preapprovalLine,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
@@ -56,10 +56,38 @@ describe("Settings › Browser › Agent access (84.16)", () => {
     expect(screen.getByText("No routine is pre-approved.")).toBeTruthy();
   });
 
-  it("formats access and pre-approval lines", () => {
+  it("formats access and pre-approval lines without inferring billing plans from windowCap", () => {
     expect(computerAccessLine({ computerId: "c", state: "unset", mode: "risky", windowsInUse: 0, windowCap: 2, signedInSites: [], revision: 0 })).toBe("2 windows · not asked yet");
+    // Fault: guessing billing plan names (Free/Starter/Builder) from windowCap mislabels a Builder computer capped at 2.
+    expect(computerAccessLine({ computerId: "c1", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 2, signedInSites: [], revision: 1 })).toBe("Cloud · 1/2 windows");
+    expect(computerAccessLine({ computerId: "c2", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 5, windowCap: 5, queued: 1, signedInSites: [], revision: 1 })).toBe("Cloud · 5/5 windows · 1 queued");
+    expect(computerAccessLine({ computerId: "c3", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 0, windowCap: 1, signedInSites: [], revision: 1 })).toBe("Cloud · 1 window");
+    // Explicit plan or machine labels pass through unchanged regardless of windowCap.
+    expect(computerAccessLine({ computerId: "c4", computerKind: "Builder", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 2, signedInSites: [], revision: 1 })).toBe("Builder · 1/2 windows");
+    expect(groupCapacityLine(
+      { computerId: "c2", computerName: "Main computer", live: [], queued: [] },
+      { computerId: "c2", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 5, windowCap: 5, signedInSites: [], revision: 1 },
+    )).toBe("5 of 5 browser windows · Cloud");
     expect(preapprovalLine({ rabbitId: "r", routineId: "t", rabbitName: "R", routineName: "T", items: [
       { id: "p", rabbitId: "r", routineId: "t", routineRevision: 1, origin: "united.com", actionClass: "purchase", maxAmountMinor: 50000, currency: "USD", createdAt: now().toISOString(), revokedAt: null },
     ] })).toBe("Buy on united.com up to $500.00");
+  });
+
+  // Fault: native <details> disclosure renders browser ▶ instead of the library collapsible "Details" trigger.
+  it("uses Radix collapsible disclosures instead of native <details> elements", async () => {
+    const { container } = render(<AgentAccessSettings client={createBrowserRunsFixtureClient({ now })} />);
+    expect(await screen.findByText("When agents ask you")).toBeTruthy();
+    expect(container.querySelectorAll("details")).toHaveLength(0);
+    expect(container.querySelectorAll("summary")).toHaveLength(0);
+    const triggers = screen.getAllByRole("button", { name: "Details" });
+    expect(triggers).toHaveLength(2);
+    expect(triggers[0]!.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/Risky steps are sign-ins/)).toBeNull();
+    fireEvent.click(triggers[0]!);
+    expect(triggers[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Risky steps are sign-ins/)).toBeTruthy();
+    fireEvent.click(triggers[1]!);
+    expect(triggers[1]!.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Only http and https/)).toBeTruthy();
   });
 });

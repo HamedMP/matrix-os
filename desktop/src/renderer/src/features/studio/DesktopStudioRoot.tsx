@@ -4,7 +4,9 @@ import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
-  masterChatTreeRows,
+  masterChatTabViews,
+  useSidebarCollapsed,
+  scopeNewMenu,
 } from "@matrix-os/ui/studio";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -14,6 +16,7 @@ import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { openStudioNewProject } from "../board/studio-new-project-target";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
@@ -38,13 +41,15 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
+/** 5.1: the master chat tab is added once per app start (a view switch remounts this root; it must not re-add it). */
+let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
 
@@ -156,7 +161,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The sidebar selection is shared with ⌘T, + and the palette, so New terminal targets it (item 15).
   const selection = useStudioTarget((s) => s.selection);
   const setSelection = useStudioTarget((s) => s.setSelection);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
+  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -188,7 +194,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useShowReopenedHiddenTab(activeTabId);
   useFocusActivePane(activeTabId, paneFocusRequest);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
-  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
+  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true), isFlagOn });
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
@@ -208,17 +214,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
   const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
-  // 5.1 (Figma 3060:17209): the owner's master chats lead the sidebar's Pinned section, global first.
+  // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
-  // WS-5: a master chat tab's "Matrix" title and Global | computer | project switch read the same rows.
-  const { rows: masters, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: useDesktopStudioV2Chat() === true,
+  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch.
+  const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: useDesktopStudioV2Chat() === true,
     computer: { id: computerId, label: data.label },
     projectLabel: (projectId) => data.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
     openChat: openStudioChatTab });
-  const mastersKey = masters.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
+  const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
-  const pinned = useMemo(() => masterChatTreeRows(masters), [mastersKey]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search, pinned }), [computers, selection, collapsed, search, pinned]);
+  const masters = useMemo(() => masterRows, [mastersKey]);
+  const globalMaster = masters.find((row) => row.scope === "global") ?? null;
+  useEffect(() => {
+    // Once per app start: if the owner closes it later, it stays closed until the next start or a palette command.
+    if (!globalMaster || masterTabEnsured) return;
+    masterTabEnsured = true;
+    ensureMasterChatTabFirst(globalMaster);
+  }, [globalMaster]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
@@ -228,11 +241,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   const tabViews = useMemo(
-    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+    // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
+    () => masterChatTabViews(desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
       const presence = presenceOf(tab.sessionName);
       return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
-    }),
-    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
+    }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
+    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
   );
   // Studio palette (3b.9): open terminals and chats under Recent, registered Studio commands under Actions.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
@@ -279,7 +293,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
-  const addProject = () => useUi.getState().setCreateProjectOpen(true);
+  const addProject = () => openStudioNewProject();
   // Figma L7.1 New… menu on the tab-strip +.
   const newMenu = useNewMenuSections({ isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" }, newProject: { run: addProject } });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -341,7 +355,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
+                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
@@ -410,9 +424,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow}
-            onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
+            onToggle={toggleCollapsed}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
+            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal and New project target that computer.
+            newMenuFor={(id) => scopeNewMenu(newMenu, {
+              "new-terminal": () => { void openNewStudioTerminal(id); },
+              "new-project": () => {
+                const row = computers.find((entry) => entry.id === id);
+                openStudioNewProject(row ? { id: row.id, name: row.label, kind: row.kind } : null);
+              },
+            })}
             onAddComputer={openComputersPage}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}

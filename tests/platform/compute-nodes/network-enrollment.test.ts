@@ -39,7 +39,7 @@ it("serves ordinary enrollment without managed networking installed", async () =
     expect(installed.filter(row => !row.scope.startsWith("compute-node-"))).toEqual(predecessor);
     expect(installed.filter(row => row.scope.startsWith("compute-node-"))).toEqual([
       { scope: HOST_GRANTS_MIGRATION.scope, ...HOST_GRANTS_MIGRATION.revision },
-      { scope: "compute-node-network", generation: 3, fingerprint: "compute-node-network-engine-v3" },
+      { scope: "compute-node-network", generation: 4, fingerprint: "compute-node-network-node-description-v4" },
       { scope: "compute-node-wizard", generation: 1, fingerprint: "compute-node-wizard-pair-codes-v1" },
     ]);
     const request = {

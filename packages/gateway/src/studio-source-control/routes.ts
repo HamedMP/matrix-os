@@ -1,0 +1,240 @@
+import { resolve } from "node:path";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { z } from "zod/v4";
+import {
+  StudioSourceControlCommitRequestSchema,
+  StudioSourceControlCommitResponseSchema,
+  StudioSourceControlDiffQuerySchema,
+  StudioSourceControlDiffSchema,
+  StudioSourceControlProjectQuerySchema,
+  StudioSourceControlRemoteRequestSchema,
+  StudioSourceControlStatusSchema,
+  StudioSourceControlPullRequestResponseSchema,
+  StudioSourceControlCreatePullRequestResponseSchema,
+  type StudioSourceControlErrorCode,
+  type StudioSourceControlProjectRef,
+} from "@matrix-os/contracts/studio";
+import { createProjectManager, type PullRequestSummary } from "../project-manager.js";
+import { ownerScopeFromPrincipal, type RequestPrincipal } from "../request-principal.js";
+import { SourceControlError, type StudioSourceControl } from "./git-repo.js";
+
+const BODY_LIMIT_BYTES = 16 * 1024;
+
+const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 429 | 503> = {
+  invalid_request: 400,
+  not_a_project: 404,
+  not_a_repository: 409,
+  nothing_to_commit: 409,
+  identity_missing: 409,
+  no_remote: 409,
+  push_rejected: 409,
+  pull_conflict: 409,
+  busy: 429,
+  unavailable: 503,
+  github_unavailable: 409,
+  pull_request_exists: 409,
+};
+
+/** What the routes need of a registered project: its repo folder, slug and GitHub repo. */
+export interface ResolvedProject {
+  dir: string;
+  project: { slug: string; github?: { owner: string; repo: string; htmlUrl?: string } };
+}
+export type PullRequestLister = (slug: string, principal: RequestPrincipal) => Promise<PullRequestSummary[]>;
+
+const PR_CACHE_MS = 60_000;
+const PR_CACHE_MAX = 64;
+
+/** The project's open PRs through project-manager's `gh pr list`, kept a minute per project (bounded). */
+export function createPullRequestLister(options: { homePath: string; now?: () => number }): PullRequestLister {
+  const projects = createProjectManager({ homePath: options.homePath });
+  const now = options.now ?? Date.now;
+  const cache = new Map<string, { at: number; prs: PullRequestSummary[] }>();
+  return async (slug, principal) => {
+    const hit = cache.get(slug);
+    if (hit && now() - hit.at < PR_CACHE_MS) return hit.prs;
+    const result = await projects.listPullRequests(slug, ownerScopeFromPrincipal(principal));
+    if (!result.ok) throw new SourceControlError("github_unavailable");
+    cache.delete(slug);
+    cache.set(slug, { at: now(), prs: result.prs.slice(0, 200) });
+    while (cache.size > PR_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+    return result.prs;
+  };
+}
+
+/** The registered, eligible project named by slug or folder path; never a folder the registry doesn't name. */
+export type ProjectResolver = (ref: StudioSourceControlProjectRef, principal: RequestPrincipal) => Promise<ResolvedProject>;
+
+export function createProjectResolver(options: { homePath: string }): ProjectResolver {
+  const projects = createProjectManager({ homePath: options.homePath });
+  return async (ref, principal) => {
+    const ownerScope = ownerScopeFromPrincipal(principal);
+    let project: Awaited<ReturnType<typeof projects.listManagedProjects>>["projects"][number] | undefined;
+    if (ref.slug !== undefined) {
+      const found = await projects.getProject(ref.slug, ownerScope);
+      project = found.ok ? found.project : undefined;
+    } else if (ref.project !== undefined) {
+      const wanted = resolve(ref.project);
+      const { projects: list } = await projects.listManagedProjects({ ownerScope });
+      project = list.find((candidate) => resolve(candidate.localPath) === wanted);
+    }
+    if (!project) throw new SourceControlError("not_a_project");
+    const dir = await projects.resolveProjectWorkingDirectory(project);
+    if (!dir) throw new SourceControlError("not_a_project");
+    return { dir, project: { slug: project.slug, ...(project.github ? { github: { owner: project.github.owner, repo: project.github.repo, htmlUrl: project.github.htmlUrl } } : {}) } };
+  };
+}
+
+/** Figma 3h.1 / 83.7: `/api/studio/source-control/{status,diff,commit,push,pull}`. Owner only, behind the flag. */
+export function createStudioSourceControlRoutes(options: {
+  principal(c: Context): RequestPrincipal | null;
+  isOwner(principal: RequestPrincipal): boolean;
+  flagOn(): Promise<boolean>;
+  resolveProject: ProjectResolver;
+  sourceControl: StudioSourceControl;
+  listPullRequests: PullRequestLister;
+}) {
+  const routes = new Hono();
+  const limit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) });
+
+  async function guard(c: Context): Promise<RequestPrincipal | Response> {
+    c.header("Cache-Control", "no-store");
+    let on = false;
+    try {
+      on = await options.flagOn();
+    } catch (error: unknown) {
+      console.warn("[studio-source-control] flag unavailable", error instanceof Error ? error.name : typeof error);
+    }
+    if (!on) return c.json({ error: "unavailable" }, 503);
+    let principal: RequestPrincipal | null;
+    try {
+      principal = options.principal(c);
+    } catch (error: unknown) {
+      console.warn("[studio-source-control] principal unavailable", error instanceof Error ? error.name : typeof error);
+      return c.json({ error: "unavailable" }, 503);
+    }
+    if (!principal) return c.json({ error: "unauthorized" }, 401);
+    if (!options.isOwner(principal)) return c.json({ error: "forbidden" }, 403);
+    return principal;
+  }
+
+  function failure(c: Context, error: unknown): Response {
+    if (error instanceof SourceControlError) return c.json({ error: error.code }, STATUS_BY_CODE[error.code]);
+    console.warn("[studio-source-control] request failed", error instanceof Error ? error.name : typeof error);
+    return c.json({ error: "unavailable" }, 503);
+  }
+
+  async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T> | null> {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch (error: unknown) {
+      console.warn("[studio-source-control] body unreadable", error instanceof Error ? error.name : typeof error);
+      return null;
+    }
+    const parsed = schema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  }
+
+  routes.get("/api/studio/source-control/status", async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const query = StudioSourceControlProjectQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir } = await options.resolveProject(query.data, principal);
+      return c.json(StudioSourceControlStatusSchema.parse(await options.sourceControl.status(dir)));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  routes.get("/api/studio/source-control/diff", async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const query = StudioSourceControlDiffQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir } = await options.resolveProject(query.data, principal);
+      return c.json(StudioSourceControlDiffSchema.parse(await options.sourceControl.diff(dir, query.data.path)));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  routes.post("/api/studio/source-control/commit", limit, async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const request = await body(c, StudioSourceControlCommitRequestSchema);
+    if (!request) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir } = await options.resolveProject(request, principal);
+      return c.json(StudioSourceControlCommitResponseSchema.parse(await options.sourceControl.commit(dir, request.message, request.paths)));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  for (const action of ["push", "pull"] as const) {
+    routes.post(`/api/studio/source-control/${action}`, limit, async (c) => {
+      const principal = await guard(c);
+      if (principal instanceof Response) return principal;
+      const request = await body(c, StudioSourceControlRemoteRequestSchema);
+      if (!request) return c.json({ error: "invalid_request" }, 400);
+      try {
+        const { dir } = await options.resolveProject(request, principal);
+        await options.sourceControl[action](dir);
+        return c.json({ ok: true });
+      } catch (error: unknown) {
+        return failure(c, error);
+      }
+    });
+  }
+
+  routes.get("/api/studio/source-control/pull-request", async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const query = StudioSourceControlProjectQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir, project } = await options.resolveProject(query.data, principal);
+      const { branch, hasRemote } = await options.sourceControl.branchInfo(dir);
+      const github = project.github;
+      if (!github) return c.json(StudioSourceControlPullRequestResponseSchema.parse({ pullRequest: null, canOpen: false }));
+      let pullRequest = null;
+      try {
+        const open = branch === "detached" ? undefined : (await options.listPullRequests(project.slug, principal)).find((pr) => pr.headRef === branch);
+        const base = github.htmlUrl && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(github.htmlUrl) ? github.htmlUrl : null;
+        if (open) pullRequest = { number: open.number, title: open.title.slice(0, 300), ...(base ? { url: `${base}/pull/${open.number}` } : {}) };
+      } catch (error: unknown) {
+        // The row just shows no PR when GitHub can't be read; opening one reports its own failure.
+        console.warn("[studio-source-control] pull requests unavailable", error instanceof Error ? error.name : typeof error);
+      }
+      return c.json(StudioSourceControlPullRequestResponseSchema.parse({ pullRequest, canOpen: hasRemote && branch !== "detached" }));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  routes.post("/api/studio/source-control/pull-request", limit, async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const request = await body(c, StudioSourceControlRemoteRequestSchema);
+    if (!request) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir, project } = await options.resolveProject(request, principal);
+      if (!project.github) throw new SourceControlError("github_unavailable");
+      const pullRequest = await options.sourceControl.createPullRequest(dir, project.github);
+      return c.json(StudioSourceControlCreatePullRequestResponseSchema.parse({ pullRequest }));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  return routes;
+}

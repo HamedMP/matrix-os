@@ -22,7 +22,9 @@ const DISMISS_DAYS = 14;
 const CONTAINER_STYLE: CSSProperties = {
   position: "fixed",
   left: "50%",
-  bottom: "max(env(safe-area-inset-bottom, 0px), 16px)",
+  // A page with bottom chrome (the Web Mobile tab bar) sets --mx-bottom-chrome, so the
+  // prompt sits above it instead of covering it.
+  bottom: "calc(var(--mx-bottom-chrome, 0px) + max(env(safe-area-inset-bottom, 0px), 16px))",
   transform: "translateX(-50%)",
   zIndex: 9999,
   width: "min(420px, calc(100vw - 24px))",

@@ -64,6 +64,10 @@ export interface StudioV2StartupContext {
   pushAdapter: PushAdapter;
   appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
+  readFleetAccounts?: import("../agents/mission/fleet-accounts.js").ReadMissionFleetAccounts;
+  managedCredit?: import("../agents/mission/operations.js").MissionCreditSource;
+  /** Platform API signing public key from the gateway's host snapshot, including rotations. */
+  readApiPublicKey?: () => Promise<string | null | undefined>;
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
@@ -155,6 +159,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },
   { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
   { id: "fid-studio-ports", start: (ctx) => import("../studio-ports/studio.js").then((m) => m.startStudioPortsStudio(ctx)) },
+  { id: "fid-studio-source-control", start: (ctx) => import("../studio-source-control/studio.js").then((m) => m.startStudioSourceControlStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

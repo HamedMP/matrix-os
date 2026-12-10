@@ -5,14 +5,14 @@
  */
 import { z } from "zod/v4";
 import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
+import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, RerunFailedCiResponseSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type RerunFailedCiResponse, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
@@ -22,6 +22,7 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AgentsTransport {
   request(path: string, init: RequestInit): Promise<Response>;
+  chatNavigation?(signal: AbortSignal): Promise<CanonicalChatNavigationResponse>;
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
   socketUrl(path: string): string | Promise<string>;
   createSocket?(url: string): AgentsSocket;
@@ -55,7 +56,13 @@ export class AgentsClientError extends Error {
   }
 }
 
+export interface RunningChats {
+  chats: { id: string; title: string; needsYou: boolean }[];
+  truncated: boolean;
+}
+
 export interface AgentsClient {
+  chatRuns?(signal: AbortSignal): Promise<RunningChats>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
     list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
@@ -86,6 +93,8 @@ export interface AgentsClient {
     state(projectPath: string): Promise<ProjectTestsState>;
     run(projectPath: string, failedOnly: boolean): Promise<ProjectTestRun>;
     ci(projectPath: string): Promise<ProjectCi>;
+    /** 3h.3 "Rerun failed": reruns the failed GitHub Actions runs of the project's PR. */
+    rerunFailedCi(projectPath: string): Promise<RerunFailedCiResponse>;
   };
   waitGraph: {
     get(cycleId?: string): Promise<WaitGraph>;
@@ -172,7 +181,15 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       (value) => AgentNodeSchema.parse((value as { node?: unknown }).node));
   }
 
+  const { chatNavigation } = transport;
   return {
+    chatRuns: chatNavigation ? async signal => {
+      const { items, truncated } = await chatNavigation(signal);
+      return { chats: items.flatMap(({ chat, activeRun }) => activeRun ? [{
+        id: chat.id, title: chat.title, needsYou: activeRun.status === "waiting_for_input" || activeRun.status === "waiting_for_approval"
+          || chat.attention === "approval_required" || chat.attention === "input_required",
+      }] : []), truncated };
+    } : undefined,
     inbox: {
       stall(itemId, signal) {
         return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
@@ -270,6 +287,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
       ci(projectPath) {
         return request(`/api/agents/project-tests/ci?projectPath=${encodeURIComponent(projectPath)}`, { method: "GET" }, (value) => ProjectCiSchema.parse(value));
+      },
+      rerunFailedCi(projectPath) {
+        return request("/api/agents/project-tests/ci/rerun-failed", { method: "POST", body: JSON.stringify({ projectPath }) }, (value) => RerunFailedCiResponseSchema.parse(value));
       },
     },
     waitGraph: {

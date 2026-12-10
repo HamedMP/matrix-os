@@ -175,6 +175,9 @@ function normalizeEvent(
       status: status === "waiting" ? "running" : status === "unknown" ? "partial" : status,
     })];
   }
+  // OpenCode reports finished tools, start and end together: its own times date the steps (bounded to the run
+  // by the orchestrator). Live-streaming providers keep receipt time.
+  const observed = providerId === "opencode" ? { observedAt: event.occurredAt } : {};
   if (event.type === "tool.started") {
     const toolActivity = {
       ...projectCodingActivity(event),
@@ -194,11 +197,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity.label,
       status: "running",
+      ...observed,
     })];
   }
   if (event.type === "tool.output") {
@@ -228,11 +233,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity?.label ?? "Tool",
       status: event.outcome === "success" ? "completed" : event.outcome,
+      ...observed,
     })];
   }
   if (event.type === "terminal.bound") {

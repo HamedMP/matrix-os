@@ -1,10 +1,34 @@
 import { z } from "zod/v4";
 
+import { computerDisplayName } from "./mobile-rows.js";
+
 /**
  * Studio v2 mobile contracts (spec 2794 §5). Push actions use single-use
  * action tokens plus a device proof, so a leaked push payload alone cannot
  * decide anything.
  */
+
+export * from "./mobile-rows.js";
+export * from "./mobile-more.js";
+export * from "./mobile-settings-computers.js";
+export * from "./mobile-fleet.js";
+export * from "./mobile-needs-you.js";
+export * from "./mobile-mission-actions.js";
+export * from "./mobile-agent-page.js";
+export * from "./mobile-capacity.js";
+export * from "./mobile-providers.js";
+export * from "./mobile-browser-runs.js";
+export * from "./mobile-academy.js";
+export * from "./mobile-chat-branching.js";
+export * from "./mobile-chat-credit.js";
+export * from "./mobile-chat-memory.js";
+export * from "./mobile-session-agents.js";
+export * from "./mobile-races.js";
+export * from "./mobile-own-computer.js";
+export * from "./mobile-offline.js";
+export * from "./mobile-pairing.js";
+export * from "./mobile-rabbits-view.js";
+export * from "./mobile-inbox-segments.js";
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -42,6 +66,8 @@ export const MobileActionResultSchema = z.discriminatedUnion("result", [
   /** `decision` is what won, when the gateway knows it (it is never guessed). */
   z.object({ result: z.literal("already_decided"), decision: MobileActionDecisionSchema.optional() }).strict(),
   z.object({ result: z.literal("expired") }).strict(),
+  /** The approval was reopened after this push (answered, then undone): look again before answering. */
+  z.object({ result: z.literal("changed") }).strict(),
 ]);
 export type MobileActionResult = z.infer<typeof MobileActionResultSchema>;
 
@@ -228,7 +254,7 @@ export function computerCardStatus(
   if (computer.availability === "unavailable" || view === "offline") return "offline";
   if (computer.availability === "starting" || view === "reconnecting") return "reconnecting";
   if (state.kind === "error") return "reconnecting";
-  if (state.kind === "ok" && state.summary.running > 0) return "working";
+  // M2.1: a connected computer keeps its green dot while it runs work; the caption says how much.
   return "online";
 }
 
@@ -500,6 +526,8 @@ export const InboxItemSchema = z.object({
   createdAt: z.number().int(),
   revision: z.number().int().min(0),
   approval: InboxApprovalSchema.optional(),
+  /** The race a "pick a winner" row asks about (M4.7). */
+  raceId: z.string().max(64).optional(),
 });
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 
@@ -649,7 +677,7 @@ export function primaryAction(item: InboxItem): "Review" | "Allow" | "Answer" | 
   if (kind === "approval") return "Review";
   if (kind === "permission") return "Allow";
   if (kind === "question") return "Answer";
-  if (kind === "race") return "Pick";
+  if (kind === "race" || item.raceId) return "Pick";
   if (item.state === "failed" || kind === "failed") return "Retry";
   return "Open";
 }
@@ -786,6 +814,8 @@ const MOBILE_FLAG_PARENTS: Record<string, string | null> = {
   ws17_live_activities: "studio_v2_mobile",
   ws17_widgets: "studio_v2_mobile",
   ws17_watch: "studio_v2_mobile",
+  // WS-8's Store gate (D32): Web Mobile shows More → Store only with it.
+  studio_v2_store: "studio_v2",
 };
 export const MOBILE_FLAG_NAMES = Object.keys(MOBILE_FLAG_PARENTS);
 
@@ -823,6 +853,7 @@ const TerminalTabWireSchema = z.object({
   agent: z.object({ providerId: z.string().max(80) }).optional(),
   /** "chat": a tab owned by a Chat; it opens through its Chat, not as a Studio session. */
   accessScope: z.string().max(32).optional(),
+  updatedAt: z.string().max(64).optional(),
 });
 const TerminalWorkspaceWireSchema = z.object({
   id: z.string().min(1).max(128),
@@ -846,8 +877,14 @@ export function studioSessionsFromWorkspaces(computerId: string, body: unknown):
       const tab = TerminalTabWireSchema.safeParse(rawTab);
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
-      const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
+      // A plain shell's "running" only means its process is alive; without an agent it is
+      // usually sitting at a prompt, so it reads Idle rather than Working.
+      const visual = tab.data.status === "idle" || status === "exited" || (status === "active" && !tab.data.agent)
+        ? "idle"
+        : status === "degraded" ? "waiting" : "running";
+      const updatedAt = tab.data.updatedAt === undefined ? Number.NaN : Date.parse(tab.data.updatedAt);
       sessions.push({
+        ...(Number.isFinite(updatedAt) ? { lastActivityAt: updatedAt } : {}),
         id: `${workspace.data.id}:${tab.data.id}`,
         computerId,
         kind: "terminal",
@@ -989,6 +1026,7 @@ const Ws4TargetSchema = z.object({
   approvalId: z.string().max(64).optional(),
   workspaceId: z.string().max(128).optional(),
   tabId: z.string().max(128).optional(),
+  raceId: z.string().max(64).optional(),
 }).passthrough();
 
 export const Ws4InboxItemSchema = z.object({
@@ -1067,6 +1105,7 @@ export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | nul
     ...(wire.preview ? { preview: wire.preview } : {}),
     actor: { name: wire.source, ...(wire.harness ? { harness: wire.harness } : {}) },
     ...(sessionRef ? { sessionRef } : {}),
+    ...(target.kind === "race" && target.raceId ? { raceId: target.raceId } : {}),
     createdAt: Number.isFinite(createdAt) ? createdAt : 0,
     revision: wire.revision,
     ...(approval && approval.state === "pending" ? {
@@ -1199,6 +1238,8 @@ export interface RabbitRow {
   blockingNeed: RabbitNeedKind | null;
   revision: number;
   asOf: number;
+  /** Measured spend today in micro-USD; null when unknown or paid through a plan (M6.1 card corner). */
+  spendMicroUsd: number | null;
 }
 
 const RABBIT_WORD: Record<RabbitRowState, string> = {
@@ -1221,11 +1262,13 @@ export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow
     career: wire.career,
     state,
     stateWord: RABBIT_WORD[state],
-    where: wire.home.label,
+    // The rabbit record carries no computer kind: only Matrix's fixed names change case.
+    where: computerDisplayName(wire.home.label, "matrix"),
     today: usd ?? paid ?? "—",
     blockingNeed,
     revision: wire.revision,
     asOf: Date.parse(wire.status.asOf) || 0,
+    spendMicroUsd: wire.today.kind === "usd" && typeof wire.today.microUsd === "number" ? wire.today.microUsd : null,
   };
 }
 

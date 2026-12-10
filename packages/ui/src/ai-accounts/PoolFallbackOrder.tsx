@@ -12,7 +12,8 @@ const KIND_LABEL: Record<PoolMember["kind"], string> = {
   personal_subscription: "Subscription",
   team_seat: "Team plan",
   api_key: "Pay as you go",
-  matrix_credit: "Matrix AI credit",
+  // Figma 34.11 sublines name the funding, never repeat the account's name.
+  matrix_credit: "Prepaid credit",
 };
 
 function tightest(observation?: AccountObservation) {
@@ -91,7 +92,11 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove, 
           }} /> : <span className="mx-pool__grip-space" aria-hidden="true" />}
         <AccountMark member={member} observation={observed} />
         <span className="mx-pool__label"><strong>{member.label}</strong><small>{subtitle}</small></span>
-        {usage ? <span className="mx-pool__usage">{usage}</span> : null}
+        {usage ? <span className="mx-pool__usage">{usage}
+          {!worst && observed?.fallbackDetailHint && <> <InfoTip label={`About ${member.label} usage`}>
+            {observed.fallbackDetailHint}
+          </InfoTip></>}
+        </span> : null}
         {atLimit ? <Pill tone="failed">Limit reached</Pill>
           : !automatic ? <Pill title="Used when you choose it; never switched to automatically.">Manual only</Pill>
           : member.id === nextId ? <Pill tone="info">Next</Pill> : <Pill>Standby</Pill>}

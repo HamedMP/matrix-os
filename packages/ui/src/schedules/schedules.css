@@ -79,7 +79,7 @@
 .sch-prompt { height: 90px; padding: 8px 10px; resize: vertical; }
 .sch-row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .sch-row3 .st-select { width: 100%; }
-.sch-at .st-input { width: 90px; }
+.sch-at .st-input { width: 90px; font-variant-numeric: tabular-nums; }
 .sch-segmented { display: flex; padding: 2px; border-radius: var(--studio-radius-md); background: var(--studio-surface-hover); }
 .sch-segmented button {
   flex: 1; height: 24px; border: 0; border-radius: var(--studio-radius-sm); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer;
@@ -87,9 +87,10 @@
 .sch-segmented button[aria-selected="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); box-shadow: var(--studio-shadow-card); }
 .sch-segmented button:focus-visible, .sch-day:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
 .sch-days { display: flex; gap: 4px; }
+/* Unselected days are quiet (Figma 3e.3 shows the weekend chips nearly blank); selected ones are solid. */
 .sch-day {
-  width: 32px; height: 28px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-sm);
-  background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); cursor: pointer;
+  width: 32px; height: 28px; border: 1px solid transparent; border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-hover); color: var(--studio-text-muted); font: var(--studio-text-small-medium); cursor: pointer;
 }
 .sch-day[aria-pressed="true"] { background: var(--studio-action-primary); border-color: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
 .sch-next { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-small); color: var(--studio-text-muted); }

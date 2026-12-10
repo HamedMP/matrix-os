@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionBoard, MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -174,6 +175,13 @@ describe("85.5 Fleet · usage left per provider, account and agent", () => {
       const drawer = await screen.findByTestId("fleet-drawer");
       expect(await within(drawer).findByText(new RegExp(`^${text}`))).toBeTruthy();
       expect(within(drawer).queryByText(new RegExp(`^${absent}`))).toBeNull();
+      // An empty inventory links to where accounts are connected (review nit).
+      if (source === "ok") {
+        const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+        fireEvent.click(within(drawer).getByRole("button", { name: "Agents & providers" }));
+        expect(openSettings).toHaveBeenCalledWith("agents-providers");
+        openSettings.mockRestore();
+      }
       cleanup();
     }
   });
@@ -301,6 +309,58 @@ it("reviews and approves the exact stored plan revision through the human client
   expect(pause).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
   await waitFor(() => expect(pause).toHaveBeenCalledWith({ paused: true }));
+});
+
+// Referee (85.2): the plan block shows only when the owner has to act on it; otherwise the drawer is Figma's
+// header, spec, layers, findings, QA and agents. "No spec linked" is prose, not a path.
+it("shows the plan only while it needs the owner, and writes 'No spec linked' in body text", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Quiet plan", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    clientRequestId: "0f8d5a3e-2b7c-4c1e-9a6d-3e5f7a9b1c2d" });
+  for (const [state, shown] of [[undefined, false], ["approved", false], ["awaiting_approval", true], ["paused", true]] as const) {
+    const human = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+      ...await api.goals.get(...args), ...(state ? { orchestration: { state, allPaused: false } } : {}),
+    }) } };
+    render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+    const spec = await screen.findByText("No spec linked");
+    expect(spec.className).not.toContain("sx-mono");
+    // The job computer is chosen from the 85.19 capacity suggestion (CJ-4), not from every goal's drawer.
+    expect(screen.queryByRole("button", { name: "Review job computer…" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Orchestration plan" }) !== null).toBe(shown);
+    cleanup();
+  }
+  // Review P2: while a goal runs (approved), the plan details hide but Pause all goals stays, with its confirm.
+  const pauseAll = vi.fn().mockResolvedValue({ paused: true });
+  const running = { ...api, conductor: { approve: vi.fn(), pauseAll }, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+    ...await api.goals.get(...args), orchestration: { state: "approved" as const, allPaused: false },
+  }) } };
+  render(<GoalDrawer client={running} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause all goals" }));
+  expect(screen.queryByText("1 × Codex")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
+  await waitFor(() => expect(pauseAll).toHaveBeenCalledWith({ paused: true }));
+});
+
+// 85.2: the Spec row opens the file on the computer the plan recorded; a goal without a plan can't prove where it is.
+it("opens the linked spec on its plan's computer, and offers no Open without a plan", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Spec linked", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    specPath: "specs/2787-desktop-files-browser/spec.md", specComputerId: "computer:build-server",
+    clientRequestId: "5e2c7a1b-8d4f-4b3a-9c6e-1f2a3b4c5d6e" });
+  const openFile = vi.spyOn(studioHost.host, "openFile").mockImplementation(() => undefined);
+  render(<GoalDrawer client={api} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open spec" }));
+  expect(openFile).toHaveBeenCalledWith("computer:build-server", "specs/2787-desktop-files-browser/spec.md");
+  cleanup();
+  const imported = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({ ...await api.goals.get(...args), plan: null }) } };
+  render(<GoalDrawer client={imported} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("specs/2787-desktop-files-browser/spec.md")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open spec" })).toBeNull();
+  openFile.mockRestore();
 });
 
 it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {

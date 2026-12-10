@@ -193,6 +193,14 @@ describe("Settings panel", () => {
 
   // Bug (t14m, fid-chat-qa4/01): the Chat composer's "Open Agents & providers settings" gear landed on Billing for an
   // account with no plan, because an explicit request for the default page looked like a generic opening.
+  // Hosts resolve studioHost.openSettings(pageId) with settings-page-ids.ts (no Settings import). Fault: a section added
+  // here but missing there, so a link to it falls back to the default page.
+  it("keeps the hosts' section id list equal to the Settings sections", async () => {
+    const { SETTINGS_SECTION_IDS } = await import("../../shell/src/components/Settings.js");
+    const { WEB_SETTINGS_SECTION_IDS } = await import("../../shell/src/components/settings/settings-page-ids.js");
+    expect([...WEB_SETTINGS_SECTION_IDS].sort()).toEqual([...SETTINGS_SECTION_IDS].sort());
+  });
+
   it("opens Agents & providers when asked for it explicitly, and Billing only for a generic opening", async () => {
     billingState.active = false;
     const { Settings } = await import("../../shell/src/components/Settings.js");

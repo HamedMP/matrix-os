@@ -49,7 +49,7 @@ export class ProviderSettingsTransportError extends Error {
 
 export interface ProviderSettingsTransport {
   getProgressiveSnapshot?(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
-  getManagedCredit?(signal: AbortSignal): Promise<unknown>;
+  getManagedCredit?(signal: AbortSignal, includeDailyCreditSpend?: boolean): Promise<unknown>;
   getSnapshot(signal: AbortSignal, options?: { refresh?: boolean }): Promise<unknown>;
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<unknown>;
 }

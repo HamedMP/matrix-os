@@ -1,0 +1,62 @@
+// Interim host adapter (D14 option B): swap to client.terminal.tabs.create/rename/delete/interrupt and
+// terminal.workspaces.ensure when WS-1/WS-2 land them.
+//
+// Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
+// D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
+import type { ApiClient } from "./api";
+import { useConnection } from "../stores/connection";
+import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
+import { useTabs } from "../stores/tabs";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
+
+/** Studio-owned pane layout per terminal tab; components subscribe to it directly. */
+export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
+export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
+export type { ShellSessionSummary };
+
+/** The signed-in computer's API client, or null while signed out or switching computers. */
+export function studioApi(): ApiClient | null {
+  return useConnection.getState().api;
+}
+
+/** The current computer's terminal session named `workspaceId:tabId`, if the sidebar list has it. */
+export function findStudioSession(name: string): ShellSessionSummary | undefined {
+  return useShellSessions.getState().sessions.find((session) => session.name === name);
+}
+
+/** Adds a terminal created outside the session store (a split's new pane) to the sidebar list. */
+export function adoptStudioSession(name: string): void {
+  useShellSessions.getState().adoptCreatedSession(name);
+}
+
+/** Starts a new terminal in the `main` workspace; resolves to its session, or null when it could not start. */
+export function createStudioSession(api: ApiClient): Promise<ShellSessionSummary | null> {
+  return useShellSessions.getState().create(api);
+}
+
+/** Optimistic `PATCH …/tabs/:tab/ui-state` (pin); false when signed out or the gateway refused it. */
+export async function patchStudioSessionUiState(name: string, patch: ShellUiStatePatch): Promise<boolean> {
+  const api = studioApi();
+  if (!api) return false;
+  return useShellSessions.getState().patchUiState(api, name, patch);
+}
+
+/** POST …/tabs/:tab/interrupt: Esc for an agent, else Ctrl+C (herdr parity `interrupt`). */
+export async function interruptStudioTerminal(sessionName: string): Promise<void> {
+  const api = studioApi();
+  const [workspaceId, tabId] = sessionName.split(":");
+  if (!api || !workspaceId || !tabId) return;
+  await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}/interrupt`, {})
+    .catch((error: unknown) => console.warn("[studio] stop agent failed:", error instanceof Error ? error.name : "UnknownError"));
+}
+
+/** The active Studio tab (a terminal tab carries its `sessionName`), if any. */
+export function activeStudioTab() {
+  const { tabs, activeTabId } = useTabs.getState();
+  return tabs.find((tab) => tab.id === activeTabId);
+}
+
+/** The active Studio tab's id, or null. */
+export function activeStudioTabId(): string | null {
+  return useTabs.getState().activeTabId;
+}

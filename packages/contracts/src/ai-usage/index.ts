@@ -7,3 +7,4 @@ export * from "./history-report.js";
 export * from "./stream.js";
 export * from "./fleet.js";
 export * from "./status-summary.js";
+export * from "./credit.js";

@@ -53,6 +53,21 @@
 .mx-settings-breadcrumb__close svg { width: 16px; height: 16px; }
 .mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
 .mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
+
+.mx-org-card {
+  background: var(--studio-surface-raised, var(--card));
+  border: 1px solid var(--studio-border-default, var(--border));
+  border-radius: 14px;
+}
+.mx-org-card { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 16px; }
+.mx-org-card__identity { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.mx-org-card__identity h2, .mx-org-sharing h3 { margin: 0; font: var(--studio-text-heading, 600 15px/20px sans-serif); }
+.mx-org-card__identity p { margin: 3px 0 0; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
+.mx-org-card .mx-org-card__mark { width: 40px; height: 40px; padding: 0; }
+.mx-org-sharing { margin-top: 28px; }
+.mx-org-sharing > header { display: flex; align-items: center; gap: 6px; }
+.mx-org-sharing__availability { margin-left: auto; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
+.mx-org-sharing .mx-settings-card { margin-top: 8px; }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }
@@ -122,6 +137,10 @@
 .mx-computer-pill__dot[data-status="offline"] { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .mx-computer-pill__icon { flex: none; opacity: 0.8; }
 .mx-computers__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-computers__row.mx-computers__load-failure { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.mx-computers__load-failure p { margin: 0; color: var(--muted-foreground, #6b6b6b); }
+/* Figma 3g.8: the Defaults card sits apart from the computers list. */
+.mx-computer-defaults { margin-top: 24px; }
 /* 3g.8 row chevron → one computer's view (ComputerDetailView). */
 .mx-computer-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .mx-computer-detail__back {
@@ -181,6 +200,8 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 8px;
   background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 10%, transparent); color: var(--studio-status-failed, #b42318); font-size: 12px;
 }
+.mx-connect__banner-icon { flex: none; }
+.mx-connect__banner > span { flex: 1; min-width: 0; }
 .mx-connect__row[data-expired] { background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 7%, transparent); }
 .mx-connect__row[data-expired] .mx-connect__text small { color: var(--studio-status-failed, #b42318); }
 .mx-connect__none { margin: 0; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
@@ -367,6 +388,20 @@
 .mx-pool__section { margin-top: 24px; }
 .mx-pool__section > .mx-pool__rules-head h3, .mx-pool__section-title { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-pool__section-title { margin-bottom: 8px; }
+/* Figma 5.5 'When a limit is hit mid-task' at the foot of the Accounts card. */
+.mx-limit-choice { padding: 12px 16px 14px; border-top: 1px solid var(--studio-border-default); }
+.mx-limit-choice__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__link {
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 400;
+  color: var(--studio-text-muted); text-decoration: underline; text-underline-offset: 2px;
+}
+.mx-limit-choice__link:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); border-radius: 2px; }
+.mx-limit-choice__option { display: flex; align-items: flex-start; gap: 10px; }
+.mx-limit-choice__option label { flex: 1; min-width: 0; cursor: pointer; }
+.mx-limit-choice__option[data-disabled] label { cursor: default; opacity: 0.6; }
+.mx-limit-choice__option .st-radio { margin-top: 2px; }
+.mx-limit-choice__option strong { display: block; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__option small { display: block; font-size: 12px; color: var(--studio-text-muted); }
 .mx-pool__harness-picker {
   display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; margin-inline-start: -4px; border: 0; border-radius: 4px;
   background: none; color: inherit; font: inherit; cursor: pointer;
@@ -388,7 +423,10 @@
 .mx-pool__usage { font-size: 12px; color: var(--muted-foreground, #6b6b6b); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-pool__order-card .mx-pool__remove { margin-inline-start: 0; opacity: 0.6; }
 .mx-pool__order-card .mx-pool__member:hover .mx-pool__remove, .mx-pool__order-card .mx-pool__remove:focus-visible { opacity: 1; }
-.mx-pool__grip { opacity: 0.45; cursor: grab; }
+/* Figma 34.11 rows show no handle: it appears on hover or keyboard focus, and stays reachable by Tab. */
+.mx-pool__grip { opacity: 0; cursor: grab; transition: opacity var(--studio-motion-status, 120ms) linear; }
+.mx-pool__member:hover .mx-pool__grip, .mx-pool__grip:focus-visible { opacity: 0.6; }
+.mx-pool__note { margin: 8px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__grip-space { flex: none; width: 24px; }
 .mx-pool__order-card .mx-pool__member .st-pill { flex: none; }
 .mx-pool__add-row { padding: 6px 10px; }
@@ -452,6 +490,7 @@
 .mx-usage-breakdown__rank { width: 28px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-breakdown__num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-usage-breakdown__name { display: inline-flex; align-items: center; gap: 8px; }
-.mx-usage-breakdown__name img { width: 14px; height: 14px; object-fit: contain; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo { width: 16px; height: 16px; min-width: 0; flex: none; padding: 0; border-radius: 4px; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo img { width: 14px; height: 14px; object-fit: contain; }
 .mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
 .mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }

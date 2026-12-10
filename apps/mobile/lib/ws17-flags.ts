@@ -53,7 +53,7 @@ function defaultOverrides(): FlagValues {
   return parseMatrixFlags(process.env.EXPO_PUBLIC_MATRIX_FLAGS, typeof __DEV__ !== "undefined" && __DEV__);
 }
 
-let resolved: Promise<Set<string>> | null = null;
+let resolved: { identity: string; flags: Promise<Set<string>> } | null = null;
 
 const PARENT: Record<string, string | null> = {
   [STUDIO_V2_FLAG]: null,
@@ -108,13 +108,61 @@ interface ResolveOptions {
   overrides?: FlagValues;
 }
 
-/** The enabled Studio v2 flags for this launch, resolved once. */
-export function resolveWs17Flags(options: ResolveOptions = {}): Promise<Set<string>> {
-  if (!resolved) {
-    const source = options.source === undefined ? (getAnalyticsClient() as FeatureFlagSource | null) : options.source;
-    resolved = loadFlags(source, options.overrides ?? defaultOverrides());
+// Who the flags are for: PostHog assigns rollouts per person, so flags are read only once the
+// app has said who is signed in ("anonymous" when nobody is), and never reused for another account.
+let identity: string | null = null;
+const identityWaiters = new Set<(value: string) => void>();
+const identityListeners = new Set<() => void>();
+const MAX_IDENTITY_LISTENERS = 64;
+
+/** Called once Clerk has loaded, after analytics `identify`; a different value forgets the earlier flags. */
+export function setWs17FlagIdentity(next: string): void {
+  if (next === identity) return;
+  identity = next;
+  resolved = null;
+  for (const wake of [...identityWaiters]) wake(next);
+  identityWaiters.clear();
+  for (const listener of [...identityListeners]) listener();
+}
+
+/** Screens that read flags read them again when the account changes. */
+export function onWs17FlagIdentityChange(listener: () => void): () => void {
+  if (identityListeners.size >= MAX_IDENTITY_LISTENERS) {
+    const oldest = identityListeners.values().next().value;
+    if (oldest) identityListeners.delete(oldest);
   }
-  return resolved;
+  identityListeners.add(listener);
+  return () => {
+    identityListeners.delete(listener);
+  };
+}
+
+/** The account, or null when the app has not said within the flag timeout (flags then fail closed). */
+function currentIdentity(): Promise<string | null> {
+  if (identity !== null) return Promise.resolve(identity);
+  return new Promise((resolve) => {
+    const wake = (value: string) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      identityWaiters.delete(wake);
+      resolve(null);
+    }, FLAG_RESOLVE_TIMEOUT_MS);
+    identityWaiters.add(wake);
+  });
+}
+
+/** The enabled Studio v2 flags for the signed-in account, resolved once per account. */
+export async function resolveWs17Flags(options: ResolveOptions = {}): Promise<Set<string>> {
+  const overrides = options.overrides ?? defaultOverrides();
+  const who = await currentIdentity();
+  if (who === null) return effective(overrides);
+  if (!resolved || resolved.identity !== who) {
+    const source = options.source === undefined ? (getAnalyticsClient() as FeatureFlagSource | null) : options.source;
+    resolved = { identity: who, flags: loadFlags(source, overrides) };
+  }
+  return resolved.flags;
 }
 
 export async function resolveStudioV2Mobile(options: ResolveOptions = {}): Promise<boolean> {
@@ -130,6 +178,8 @@ export async function resolveWs17SubFlag(flag: Ws17SubFlag, options: ResolveOpti
 /** `null` while flags resolve, then whether the Studio v2 IA is on. */
 export function useStudioV2Mobile(): boolean | null {
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [account, setAccount] = useState(0);
+  useEffect(() => onWs17FlagIdentityChange(() => setAccount((value) => value + 1)), []);
   useEffect(() => {
     let active = true;
     void resolveStudioV2Mobile().then((value) => {
@@ -138,10 +188,14 @@ export function useStudioV2Mobile(): boolean | null {
     return () => {
       active = false;
     };
-  }, []);
+  }, [account]);
   return enabled;
 }
 
-export function resetStudioV2MobileForTests(): void {
+/** Tests start with a known account unless they pass `identity: null`. */
+export function resetStudioV2MobileForTests(options: { identity?: string | null } = {}): void {
   resolved = null;
+  identity = options.identity === undefined ? "test-user" : options.identity;
+  identityWaiters.clear();
+  identityListeners.clear();
 }

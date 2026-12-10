@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
+import { Plus, Users } from "lucide-react";
 import { Button } from "../Button.js";
+import { EmptyState } from "../studio/shell/EmptyState.js";
 import { TeamRoster, type TeamRosterDetails } from "./TeamRoster.js";
 import type { TeamPageView } from "./team-roster-model.js";
 
@@ -36,24 +38,45 @@ function TeamHeader({ title, subtitle, actions }: { title: string; subtitle?: st
   );
 }
 
-export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyInviteLink }: {
+const EMPTY_TITLE = "Invite your team";
+const EMPTY_COPY = "Share boards, rabbits, and computers with your team.";
+/** L6.2's small page header: "Team · <org>" on one line. */
+const compactHeader: CSSProperties = { ...header, padding: "12px 24px" };
+
+export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyInviteLink, studio = false }: {
   organizationName: string;
   canInvite: boolean;
   onInvite?: () => void;
   onCopyInviteLink?: () => void;
+  studio?: boolean;
 }) {
+  const heading = <header style={compactHeader}><h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>{`Team · ${organizationName}`}</h1></header>;
+  if (studio) {
+    // Figma L6.2 (3185:127144) on the Studio empty state (3032:443): people icon in its circle, + Invite people, outlined Copy invite link.
+    return (
+      <div className="team-page" style={page} data-testid="team-empty">
+        {heading}
+        <EmptyState icon={Users} title={EMPTY_TITLE} description={EMPTY_COPY} actions={canInvite ? (
+          <>
+            <Button tone="studio" size="sm" onClick={onInvite} disabled={!onInvite}><Plus aria-hidden />Invite people</Button>
+            {onCopyInviteLink ? <Button tone="studio" variant="outline" size="sm" onClick={onCopyInviteLink}>Copy invite link</Button> : null}
+          </>
+        ) : undefined}>
+          {canInvite ? null : <p style={{ ...muted, margin: 0 }}>Ask an admin to invite people.</p>}
+        </EmptyState>
+      </div>
+    );
+  }
   return (
     <div className="team-page" style={page} data-testid="team-empty">
-      <TeamHeader title="Team" subtitle={organizationName} />
+      {heading}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 24, textAlign: "center" }}>
-        <span aria-hidden style={{ ...avatar, background: "var(--matrix-muted)", color: "var(--matrix-muted-fg)" }}>⌂</span>
-        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Invite your team</h2>
-        <p style={{ ...muted, margin: 0, maxWidth: 320 }}>
-          People and rabbits share boards and computers. You choose what each person can see.
-        </p>
+        <span aria-hidden style={{ ...avatar, background: "var(--matrix-muted)", color: "var(--matrix-muted-fg)" }}><Users size={16} strokeWidth={1.75} /></span>
+        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{EMPTY_TITLE}</h2>
+        <p style={{ ...muted, margin: 0, maxWidth: 320 }}>{EMPTY_COPY}</p>
         {canInvite ? (
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <Button size="sm" onClick={onInvite} disabled={!onInvite}>Invite people</Button>
+            <Button size="sm" onClick={onInvite} disabled={!onInvite}><Plus aria-hidden size={14} />Invite people</Button>
             {onCopyInviteLink ? <Button size="sm" variant="secondary" onClick={onCopyInviteLink}>Copy invite link</Button> : null}
           </div>
         ) : (
@@ -92,7 +115,7 @@ export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore
     case "error":
       return <TeamStatus view={view} onRetry={onRetry} />;
     case "empty":
-      return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
+      return <TeamEmptyState studio={studio} organizationName={view.organizationName} canInvite={view.canInvite} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
     case "roster":
       return <TeamRoster view={view} studio={studio} {...(details ? { details } : {})} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
     default: {

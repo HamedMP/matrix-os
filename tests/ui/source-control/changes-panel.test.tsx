@@ -111,3 +111,36 @@ it("offers Try again after a failed load and recovers when the computer answers"
   await waitFor(() => expect(rows()).toHaveLength(3));
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
+
+// Fault (QA 02:27): a project folder that isn't a git repo reads as "Check that this computer is online".
+it("says the project isn't a Git repository instead of a generic load error", async () => {
+  const { SourceControlPortError } = await import("../../../packages/ui/src/source-control/gateway-source-control-port.js");
+  const { createFixtureSourceControlPort } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const port = { ...createFixtureSourceControlPort(), getStatus: () => Promise.reject(new SourceControlPortError("not_a_repository")) };
+  render(<SourceControlChangesPanel port={port} />);
+  expect(await screen.findByText("This project isn't a Git repository")).toBeTruthy();
+  expect(screen.getByText("Run git init in its folder to see its changes here.")).toBeTruthy();
+  expect(screen.queryByText("Check that this computer is online.")).toBeNull();
+});
+
+// Fault (QA 74ef1ae420 receipt): a local repo with no remote still offered Pull/Push, which can only fail.
+it("offers Push and Pull only when the repo can sync", async () => {
+  const base = createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS });
+  const status = await base.getStatus();
+  const local = { ...base, getStatus: async () => ({ ...status, sync: { push: false, pull: false } }) };
+  const { unmount } = render(<SourceControlChangesPanel port={local} />);
+  await screen.findByText(/ahead of main/);
+  expect(screen.queryByRole("button", { name: "Pull" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+  unmount();
+  render(<SourceControlChangesPanel port={{ ...base, getStatus: async () => ({ ...status, sync: { push: true, pull: true } }) }} />);
+  expect(await screen.findByRole("button", { name: "Pull" })).toBeTruthy();
+});
+
+it("offers Commit and open PR only when a PR can be opened", async () => {
+  const base = createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS });
+  const status = await base.getStatus();
+  render(<SourceControlChangesPanel port={{ ...base, getStatus: async () => ({ ...status, pullRequest: null, sync: { push: true, pull: true, pullRequest: false } }) }} />);
+  await screen.findByText(/ahead of main/);
+  expect(screen.queryByRole("button", { name: /Commit and open PR/ })).toBeNull();
+});

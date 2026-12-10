@@ -53,6 +53,12 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+// Figma 3g.8 header has only Add computer; host choice and refresh are items of one overflow menu.
+async function chooseMore(item: "Choose host computer" | "Refresh") {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More computer actions" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
 // Figma 3g.8: a row's chevron opens that computer's view, where Rename and Remove live.
 async function openComputer(name: string) {
   fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
@@ -116,7 +122,7 @@ describe("OwnedComputersPanel", () => {
       ? { host: null, setupUrl: "/connect?host=1" } : originalGet(path));
     const put = vi.fn(async () => ({ host: election, setupUrl: "/connect?host=1" }));
     render(<OwnedComputersPanel scope="owner" transport={{ ...api, get, put }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await chooseMore("Choose host computer");
     await screen.findByText("Choose the host");
     const make = await screen.findByRole("button", { name: "Make Lab server host" });
     expect(screen.queryByRole("button", { name: "Make Old laptop host" })).toBeNull();
@@ -132,13 +138,13 @@ describe("OwnedComputersPanel", () => {
     const get = async (path: string) => path.endsWith("workspace-host")
       ? { host: null, setupUrl: "/connect?host=1" } : { computers: [computer()], limit: 3 };
     const native = render(<OwnedComputersPanel scope="offline-client" transport={{ ...transport([computer()]), get }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await chooseMore("Choose host computer");
     await screen.findByRole("list", { name: "Host computers" });
     expect(screen.queryByRole("link", { name: "Sign in to choose your host" })).toBeNull();
     native.unmount();
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async path => Response.json(await get(String(path))));
     render(<OwnedComputersPanel scope="enrolled" transport={createOwnedComputersFetchTransport(null)} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await chooseMore("Choose host computer");
     const link = await screen.findByRole("link", { name: "Sign in to choose your host" });
     expect(link.getAttribute("href")).toBe("/connect?host=1");
     expect(fetcher.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
@@ -150,7 +156,7 @@ describe("OwnedComputersPanel", () => {
       ? { host: null, setupUrl: "/connect?host=1" } : api.get(path);
     const put = vi.fn(async () => { throw Object.assign(new Error("Conflict"), { httpStatus: 409, detail: "workspace_on_cloud" }); });
     render(<OwnedComputersPanel scope="owner" transport={{ ...api, get, put }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await chooseMore("Choose host computer");
     fireEvent.click(await screen.findByRole("button", { name: "Make Lab server host" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use this computer" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Matrix cloud computer");
@@ -182,7 +188,8 @@ describe("OwnedComputersPanel", () => {
     expect(connected.querySelector(".mx-computer-pill__icon")).not.toBeNull();
     expect(within(rows[1]!).getByText("Offline", { selector: ".st-pill" })).toBeTruthy();
     expect(screen.queryByText(/of 3 used/)).toBeNull();
-    expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
+    // Lead 3g.8 nit: Figma's list has no update note; it lives in each computer's view.
+    expect(screen.queryByText("To update this computer, run the install command on it again.")).toBeNull();
   });
 
   // Figma 3g.8: the hosted Main computer leads the same list as the owned ones (WS-15: it comes from runtime
@@ -225,6 +232,8 @@ describe("OwnedComputersPanel", () => {
   it("offers no updates or backups switch until those jobs exist, and says how to update (ENG-633, ENG-634)", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer()])} />);
     await screen.findByText("Lab server");
+    expect(screen.queryAllByRole("switch")).toEqual([]);
+    await openComputer("Lab server");
     expect(screen.queryAllByRole("switch")).toEqual([]);
     expect(screen.getByText("To update this computer, run the install command on it again.")).toBeTruthy();
   });
@@ -343,7 +352,7 @@ describe("OwnedComputersPanel", () => {
     // A refresh during the PATCH reads the name from before the change.
     t.get.mockResolvedValue({ computers: [computer()], limit: 3 });
     fireEvent.click(screen.getByRole("button", { name: "← Computers" }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await chooseMore("Refresh");
     await waitFor(() => expect(t.get).toHaveBeenCalledTimes(2));
     t.get.mockResolvedValue({ computers: [computer({ name: "Garage box" })], limit: 3 });
     resolvePatch(computer({ name: "Garage box" }));
@@ -358,7 +367,7 @@ describe("OwnedComputersPanel", () => {
     render(<OwnedComputersPanel scope="a" transport={t} />);
     await screen.findByText("Lab server");
     t.get.mockImplementationOnce(() => new Promise((resolve) => { resolveGet = resolve; }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await chooseMore("Refresh");
     await openComputer("Lab server");
     fireEvent.click(screen.getByRole("button", { name: "Remove Lab server" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -470,6 +479,19 @@ describe("OwnedComputersPanel trailing rows", () => {
     expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
   });
 
+  // Lead 3g.8 (QA 3c74c669e7): with the Main computer listed, an empty owned list adds no install pitch card; installing
+  // stays behind Add computer (Figma keeps that flow on 87.1). Host choice and refresh live in one overflow menu.
+  it("with only the Main computer, shows Add computer and no pitch; host and refresh sit in the overflow menu", async () => {
+    render(<OwnedComputersPanel scope="t4" transport={transport([])} leadingRow={<li>Main computer row</li>} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row"]);
+    expect(screen.queryByText("Use your own computer, free")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Host computer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    await chooseMore("Refresh");
+  });
+
   it("keeps the empty pitch when there are no nodes either", async () => {
     render(<OwnedComputersPanel scope="t3" transport={transport([])} trailingRows={[]} />);
     expect(await screen.findByText("Use your own computer, free")).toBeTruthy();
@@ -481,6 +503,14 @@ describe("OwnedComputersPanel trailing rows", () => {
     render(<OwnedComputersPanel scope="t4" transport={failing} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
     const list = screen.getByRole("list", { name: "Connected computers" });
-    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.slice(0, 2).map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    // Lead 3g.8 (QA 78d7d1c4ae): the header and its actions stay, the list stays full width, and the failure is a
+    // row inside the card. Fault: header gone and the Main row shrunk to a narrow card above a bare error.
+    expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More computer actions" })).toBeTruthy();
+    expect(within(rows[2]!).getByRole("alert").textContent).toContain("could not be loaded");
+    expect(within(rows[2]!).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

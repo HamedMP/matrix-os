@@ -23,6 +23,7 @@ export interface ProviderSnapshotReadOptions {
   includeNativeAccountUsage?: boolean;
   /** Owner Settings may use an available observation while a slow quota probe continues. */
   backgroundNativeAccountUsage?: boolean;
+  includeDailyCreditSpend?: boolean;
   signal?: AbortSignal;
   /** Original server request deadline (epoch ms), including Settings queue time; cannot extend renewal budgets. */
   nativeObservationDeadline?: number;

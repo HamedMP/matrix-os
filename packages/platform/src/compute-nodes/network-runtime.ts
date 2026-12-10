@@ -9,8 +9,7 @@ import { HeadscaleController } from "./headscale-controller.js";
 import { cleanNetworkGrant } from "./network-cleanup.js";
 import { migrateHostGrants, HOST_GRANTS_MIGRATION } from "./host-grants.js";
 import { createTransportVerifier } from "./transport-readiness.js";
-import { migrateComputeEnrollment } from "./enrollment-migration.js";
-import { migrateComputeNetwork } from "./network-migration.js";
+import { COMPUTE_NODE_NETWORK_MIGRATION, migrateComputeNodeNetworkSchema } from "./network-migration.js";
 import { migrateWizardPairCodes, WIZARD_PAIR_CODES_MIGRATION } from "./wizard-pair-codes.js";
 
 /** Installed capability is a dedicated control plane, configured only by its operator. */
@@ -41,10 +40,7 @@ export async function createComputeNetworkRuntime(deps: {
       platformJwtSecret: deps.env.PLATFORM_JWT_SECRET ?? "", publicOrigin: appOrigin(deps.env) }),
   });
   await deps.db.ready;
-  await runPlatformMigration(deps.db.kysely, async trx => {
-    await migrateComputeEnrollment(trx);
-    await migrateComputeNetwork(trx);
-  }, { scope: "compute-node-network", revision: { generation: 3, fingerprint: "compute-node-network-engine-v3" }, deadlockAttempts: 12 });
+  await runPlatformMigration(deps.db.kysely, migrateComputeNodeNetworkSchema, { ...COMPUTE_NODE_NETWORK_MIGRATION, deadlockAttempts: 12 });
   await runPlatformMigration(deps.db.kysely, migrateHostGrants, { ...HOST_GRANTS_MIGRATION, deadlockAttempts: 12 });
   // Section 87 wizard codes: a separate scope, after the enrollment tables exist.
   await runPlatformMigration(deps.db.kysely, migrateWizardPairCodes, { ...WIZARD_PAIR_CODES_MIGRATION, deadlockAttempts: 12 });

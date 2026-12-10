@@ -8,6 +8,7 @@ import { z } from "zod/v4";
 import { atomicWriteJson, readJsonFile, withProjectLock, type OwnerScope } from "./state-ops.js";
 import { containsDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
 import { isMatrixManagedProjectSource } from "./project-registry-layout.js";
+import { initializeScratchRepository, prepareFolderWorktreeBase } from "./project-scratch.js";
 import { createProjectRegistry, PROJECT_SLUG_REGEX } from "./project-registry.js";
 import { removeValidatedLegacyProjectState } from "./legacy-project-state.js";
 import { projectStateRecoveryDir } from "./bounded-json-file.js";
@@ -25,6 +26,7 @@ export interface ProjectConfig {
   name: string;
   description?: string;
   pinned?: boolean;
+  worktreePerTask?: boolean;
   slug: string;
   kind: ProjectKind;
   remote?: string;
@@ -137,6 +139,7 @@ function createRequestFingerprint(input: {
   localPath?: string;
   repositoryUrl?: string;
   branch?: string;
+  worktreePerTask?: boolean;
   ownerScope: OwnerScope;
 }): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -404,6 +407,7 @@ export function createProjectManager(options: {
       path?: string;
       branch?: string;
       mode?: CreateProjectMode;
+      worktreePerTask?: boolean;
       ownerScope?: OwnerScope;
       clientRequestId?: string;
     }): Promise<Result<{ project: ProjectConfig }> | Failure> {
@@ -418,6 +422,8 @@ export function createProjectManager(options: {
         return genericError(400, "invalid_project_description", "Project description is invalid");
       }
       const description = parsedDescription.data || undefined;
+      // Missing stays missing so legacy creation fingerprints still replay.
+      const policy = input.worktreePerTask === undefined ? {} : { worktreePerTask: input.worktreePerTask };
       const mode = input.mode ?? (input.url ? "github" : "scratch");
       if (mode === "folder") {
         const name = input.name?.trim() || "";
@@ -466,10 +472,13 @@ export function createProjectManager(options: {
           }
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
-        const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope });
+        const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope, ...policy });
         return withProjectLock(slug, async () => {
           if (await registry.hasTombstone(slug)) {
             return genericError(409, "slug_conflict", "Project slug already exists");
+          }
+          if (input.worktreePerTask && !await pathExists(registry.configPath(slug)) && !await prepareFolderWorktreeBase(realLocalPath, homePath)) {
+            return genericError(409, "project_requires_git", "Choose an empty folder or a Git repository with a commit");
           }
           const timestamp = nowIso(options.now);
           const project: ProjectConfig = {
@@ -486,6 +495,7 @@ export function createProjectManager(options: {
             addedAt: timestamp,
             updatedAt: timestamp,
             ownerScope,
+            ...policy,
             createRequestId: input.clientRequestId,
             createRequestFingerprint: input.clientRequestId ? fingerprint : undefined,
           };
@@ -515,7 +525,7 @@ export function createProjectManager(options: {
           return genericError(400, "invalid_slug", "Project slug is invalid");
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
-        const fingerprint = createRequestFingerprint({ mode, slug, name, description, ownerScope });
+        const fingerprint = createRequestFingerprint({ mode, slug, name, description, ownerScope, ...policy });
         return withProjectLock(slug, async () => {
           const targetProjectPath = projectPath(homePath, slug);
           if (
@@ -534,7 +544,12 @@ export function createProjectManager(options: {
             return genericError(409, "slug_conflict", "Project slug already exists");
           }
           const repoPath = join(targetProjectPath, "repo");
-          await mkdir(repoPath, { recursive: true });
+          try {
+            await initializeScratchRepository(targetProjectPath, homePath);
+          } catch (error: unknown) {
+            console.warn("[project-manager] scratch Git initialization failed", error instanceof Error ? error.name : "UnknownError");
+            return genericError(503, "project_init_failed", "Project could not be initialized");
+          }
           const timestamp = nowIso(options.now);
           const project: ProjectConfig = {
             id: `proj_${randomUUID()}`,
@@ -543,9 +558,11 @@ export function createProjectManager(options: {
             slug,
             kind: "scratch",
             localPath: repoPath,
+            defaultBranch: "main",
             addedAt: timestamp,
             updatedAt: timestamp,
             ownerScope,
+            ...policy,
             createRequestId: input.clientRequestId,
             createRequestFingerprint: input.clientRequestId ? fingerprint : undefined,
           };
@@ -578,6 +595,7 @@ export function createProjectManager(options: {
         repositoryUrl: github.htmlUrl,
         branch: input.branch,
         ownerScope,
+        ...policy,
       });
       return withProjectLock(slug, async () => {
         const targetProjectPath = projectPath(homePath, slug);
@@ -652,6 +670,7 @@ export function createProjectManager(options: {
           addedAt: timestamp,
           updatedAt: timestamp,
           ownerScope,
+          ...policy,
           createRequestId: input.clientRequestId,
           createRequestFingerprint: input.clientRequestId ? fingerprint : undefined,
           github: {

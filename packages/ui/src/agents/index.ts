@@ -25,6 +25,7 @@ export { RacesTab } from "./RacesTab.js";
 export { ComparisonBar } from "./ComparisonBar.js";
 export { formatMetric } from "./race-metrics.js";
 export { AgentSessionMenu } from "./AgentSessionMenu.js";
+export { SidebarAgentArchive } from "./SidebarAgentArchive.js";
 export { SpaceTree } from "./SpaceTree.js";
 export { sessionMenu } from "./session-menu.js";
 export { PickWinnerDialog } from "./PickWinnerDialog.js";
