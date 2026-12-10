@@ -9,8 +9,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityEditor, ComputerIdentityMarkButton, ComputerIdentityPicker, computerIdentityStore,
-  ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, setComputerName, sidebarRowMenus, StudioSidebar, validateComputerName,
+  ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, setComputerName, setComputerNameTheme, sidebarRowMenus, StudioSidebar, validateComputerName,
 } from "@matrix-os/ui/studio";
+import { COMPUTER_NAME_THEMES } from "@matrix-os/contracts/studio";
 import { ComputeNodeRow } from "../../packages/ui/src/compute-onboarding/ComputeNodeRows.js";
 
 // jsdom has no modal dialog API; the shared Dialog opens a native <dialog>.
@@ -18,7 +19,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
-afterEach(() => { cleanup(); computerIdentityStore.reset(); });
+afterEach(() => { cleanup(); computerIdentityStore.reset(); computerIdentityStore.setKnown([]); });
 
 /** A platform client; `named: false` acts like a platform from before computer names (no named operations). */
 function fakeClient(items: Array<{ computerId: string; identity: unknown; name?: string | null; revision: number }> = [], options: { named?: boolean } = {}) {
@@ -34,7 +35,16 @@ function fakeClient(items: Array<{ computerId: string; identity: unknown; name?:
   });
   const legacyList = vi.fn(async () => ({ items: items.map(({ name: _name, ...legacy }) => legacy) }));
   const namedList = vi.fn(async () => ({ items: items.map((item) => ({ ...item, name: item.name ?? null })) }));
-  const identity = { list: legacyList, set: legacySet, ...(options.named === false ? {} : { named: { list: namedList, set } }) };
+  let themeState = { theme: "plants", revision: 0 };
+  const theme = {
+    get: vi.fn(async () => themeState),
+    set: vi.fn(async (input: { theme: string; baseRevision: number }) => {
+      if (input.baseRevision !== themeState.revision) throw Object.assign(new Error("conflict"), { code: "conflict" });
+      themeState = { theme: input.theme, revision: themeState.revision + 1 };
+      return themeState;
+    }),
+  };
+  const identity = { list: legacyList, set: legacySet, ...(options.named === false ? {} : { named: { list: namedList, set }, theme }) };
   return { set: options.named === false ? legacySet : set, legacySet, client: { computers: { identity } } };
 }
 
@@ -341,5 +351,41 @@ describe("store fences and capability", () => {
     client.computers.identity.named!.list.mockRejectedValueOnce(Object.assign(new Error("update_required"), { code: "update_required" }));
     await act(async () => { await computerIdentityStore.refresh(); });
     expect(computerIdentityStore.getSnapshot().namesSupported).toBe(false);
+  });
+});
+
+// Hamed 16:2x: a generic or duplicate device label shows a friendly name from the owner's theme (stable per
+// machine); meaningful labels and the owner's own names stay; the owner picks the theme.
+describe("smart default names", () => {
+  const node = "node:84a35041-c77f-4272-887c-bda44724ae09";
+
+  it("give generic and duplicate labels a theme word and keep meaningful ones", async () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    computerIdentityStore.setKnown([
+      { id: "computer:primary", name: "Main computer" }, { id: "local", name: "This computer" },
+      { id: node, name: "Ubuntu-noble-latest-amd64-base.zst" }, { id: "ssh:a", name: "kiki" }, { id: "ssh:b", name: "kiki" },
+    ]);
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Main computer");
+    expect(computerIdentityStore.nameOf("local", "This computer")).toBe("This computer");
+    const nodeName = computerIdentityStore.nameOf(node, "Ubuntu-noble-latest-amd64-base.zst");
+    expect(COMPUTER_NAME_THEMES.plants.words).toContain(nodeName);
+    expect(computerIdentityStore.nameOf(node, "Ubuntu-noble-latest-amd64-base.zst")).toBe(nodeName);
+    const names = ["ssh:a", "ssh:b"].map((id) => computerIdentityStore.nameOf(id, "kiki"));
+    expect(names).toContain("kiki");
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it("follow the owner's theme, which saves against the revision read", async () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    computerIdentityStore.setKnown([{ id: node, name: "localhost" }]);
+    expect(COMPUTER_NAME_THEMES.plants.words).toContain(computerIdentityStore.nameOf(node, "localhost"));
+    expect(await setComputerNameTheme("sky")).toEqual({ ok: true });
+    expect(computerIdentityStore.getSnapshot().theme).toEqual({ theme: "sky", revision: 1 });
+    expect(COMPUTER_NAME_THEMES.sky.words).toContain(computerIdentityStore.nameOf(node, "localhost"));
+    expect(client.computers.identity.theme!.set).toHaveBeenLastCalledWith({ theme: "sky", baseRevision: 0 });
   });
 });

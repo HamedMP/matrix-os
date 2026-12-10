@@ -3,10 +3,12 @@
 //
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
+import { useEffect, useState } from "react";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
 import { AppError } from "./errors";
+import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
 import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
@@ -17,6 +19,26 @@ import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
+
+/**
+ * This device's host name (main reads it once; Hamed 16:2x: the local computer's default name), null until main
+ * answers, "" when it has none.
+ */
+export function useStudioDeviceName(): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke("app:get-device-name", {}).then(
+      (result) => { if (live) setName(typeof result?.deviceName === "string" ? result.deviceName : ""); },
+      (err: unknown) => {
+        console.warn("[studio] device name unavailable", err instanceof Error ? err.name : "unknown");
+        if (live) setName("");
+      },
+    );
+    return () => { live = false; };
+  }, []);
+  return name;
+}
 
 /** The signed-in computer's API client, or null while signed out or switching computers. */
 export function studioApi(): ApiClient | null {

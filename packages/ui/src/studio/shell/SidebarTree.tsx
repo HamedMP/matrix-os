@@ -73,6 +73,8 @@ export interface SidebarTreeProps {
   onRenameSession?: (row: Extract<SidebarRow, { type: "session" }>, name: string) => void;
   /** Inline rename of a computer row (Hamed 15:3x: double-click, F2 or the row menu's Rename…); the host saves it. */
   onRenameComputer?: (computerId: string, name: string) => void;
+  /** Hamed 16:2x: the suggested names shown under a computer's rename field (`sidebarComputerNameChips`). */
+  computerNameChips?: (computerId: string) => readonly string[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -100,7 +102,22 @@ export interface SidebarInlineCreateSpec {
 
 /** The inline create row's slots in the list (it is INLINE_CREATE_ROWS rows tall; slot 0 renders it). */
 interface InlineSlot { type: "inline-create"; key: string; depth: number; slot: number }
-type TreeRow = SidebarRow | InlineSlot;
+/** The second row a computer's rename takes for its suggestion chips; the computer row renders over it. */
+interface RenameChipsSlot { type: "rename-chips"; key: string; depth: number }
+type TreeRow = SidebarRow | InlineSlot | RenameChipsSlot;
+type FillerSlot = InlineSlot | RenameChipsSlot;
+
+const isFiller = (row: TreeRow | undefined): row is FillerSlot => row?.type === "inline-create" || row?.type === "rename-chips";
+
+/** Rows a computer rename with chips takes: its own and the chip row under it. */
+const RENAME_CHIPS_ROWS = 2;
+
+function withRenameChipsRow(rows: readonly TreeRow[], editingKey: string): readonly TreeRow[] {
+  const index = rows.findIndex((row) => row.key === editingKey);
+  if (index < 0) return rows;
+  const slot: RenameChipsSlot = { type: "rename-chips", key: "rename-chips", depth: rows[index]!.depth + 1 };
+  return [...rows.slice(0, index + 1), slot, ...rows.slice(index + 1)];
+}
 
 /** The computer a header row belongs to (for matching a "+" to the inline row's place). */
 function rowComputer(row: SidebarRow): string | undefined {
@@ -155,7 +172,7 @@ function sessionSub(row: Extract<SidebarRow, { type: "session" }>): string | und
 
 function parentIndex(rows: readonly TreeRow[], index: number): number {
   const depth = rows[index]?.depth ?? 0;
-  for (let i = index - 1; i >= 0; i -= 1) if ((rows[i]?.depth ?? 0) < depth && rows[i]!.type !== "section") return i;
+  for (let i = index - 1; i >= 0; i -= 1) if ((rows[i]?.depth ?? 0) < depth && rows[i]!.type !== "section" && !isFiller(rows[i])) return i;
   return -1;
 }
 
@@ -165,7 +182,7 @@ function parentIndex(rows: readonly TreeRow[], index: number): number {
  * parent, → expands, Enter opens.
  */
 function isFocusable(row: TreeRow | undefined): boolean {
-  return row !== undefined && row.type !== "section" && row.type !== "cap" && row.type !== "inline-create" && !(row.type === "group" && !row.collapsible);
+  return row !== undefined && row.type !== "section" && row.type !== "cap" && !isFiller(row) && !(row.type === "group" && !row.collapsible);
 }
 
 /** Nearest focusable row at or after `from` in `direction`; -1 when none. */
@@ -174,12 +191,17 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
   const anchor = inlineCreate ? inlineAnchor(sourceRows, inlineCreate, plusKey.current) : -1;
   const anchorKey = anchor >= 0 ? sourceRows[anchor]!.key : null;
-  const rows: readonly TreeRow[] = inlineCreate ? withInlineRow(sourceRows, anchor) : sourceRows;
+  // A computer being renamed shows its suggested names on a second row under it (Hamed 16:2x).
+  const editingComputer = editingKey && onRenameComputer ? sourceRows.find((row) => row.key === editingKey && row.type === "computer") : undefined;
+  const renameChips = editingComputer?.type === "computer" ? computerNameChips?.(editingComputer.computer.id) ?? [] : [];
+  const withInline: readonly TreeRow[] = inlineCreate ? withInlineRow(sourceRows, anchor) : sourceRows;
+  const rows = renameChips.length > 0 && editingKey ? withRenameChipsRow(withInline, editingKey) : withInline;
   const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
     plusKey.current = null;
@@ -200,7 +222,6 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
   const [focusIndex, setFocusIndex] = useState(0);
-  const [editingKey, setEditingKey] = useState<string | null>(null);
   // The row menu's Rename asks by terminal id; only this tree's row for it starts editing.
   useEffect(() => {
     if (!onRenameSession) return;
@@ -233,7 +254,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = rows[focus];
-    if (!row || row.type === "inline-create") return;
+    if (!row || isFiller(row)) return;
     switch (event.key) {
       case "ArrowDown": event.preventDefault(); move(focus + 1, 1); break;
       case "ArrowUp": event.preventDefault(); move(focus - 1, -1); break;
@@ -269,6 +290,8 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
 
   const renderRow = (index: number, style: CSSProperties) => {
     const row = rows[index]!;
+    // The computer row above renders its chip row over this slot.
+    if (row.type === "rename-chips") return <div key={row.key} style={style} role="none" />;
     if (row.type === "inline-create") {
       if (row.slot > 0 || !inlineCreate) return <div key={row.key} style={style} role="none" />;
       return (
@@ -296,12 +319,15 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
     };
     const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope ? () => onOpenScope(scope) : undefined);
     let element: RowElement;
+    let rowStyle = style;
     switch (row.type) {
       case "computer": {
         const computerRow = row;
         const editing = editingKey === row.key && Boolean(onRenameComputer);
+        const chips = editing && renameChips.length > 0 ? renameChips : undefined;
+        if (chips) rowStyle = { ...style, height: RENAME_CHIPS_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 };
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
-          editing={editing}
+          editing={editing} renameChips={chips}
           onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(computerRow.key); }}
           onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(computerRow.key); }}
           onDoubleClick={onRenameComputer ? () => setEditingKey(computerRow.key) : undefined} />;
@@ -370,7 +396,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         return never;
       }
     }
-    return <div key={row.key} style={style} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}>{wrapRow ? wrapRow(row, element) : element}</div>;
+    return <div key={row.key} style={rowStyle} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}>{wrapRow ? wrapRow(row, element) : element}</div>;
   };
 
   return (

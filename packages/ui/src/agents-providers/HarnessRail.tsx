@@ -116,14 +116,15 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  // Lead qa14: once local discovery has answered, a row the snapshot still has as checking settles (93.6 and 93.7).
+  // Lead qa14 + dc44611355: a row the loaded snapshot still has as checking settles, from local discovery when All
+  // harnesses asked for it, else as 'Not installed' (never a spinner waiting on a page the owner didn't open).
   const discovered = studioSnapshot?.harnessDiscovery?.state === "ready" ? studioSnapshot.harnessDiscovery.harnesses : [];
-  for (const row of rows) {
+  for (const row of studioSnapshot ? rows : []) {
     if (row.status !== "Checking installation") continue;
     const binary = discovered.find((entry) => entry.id === row.harness)?.binary;
-    if (binary?.state === "not_found_on_path") row.status = "Not installed";
-    else if (binary?.state === "blocked") row.status = "Not used";
+    if (binary?.state === "blocked") row.status = "Not used";
     else if (binary?.state === "found") row.status = "Installed";
+    else row.status = "Not installed";
   }
   if (studioSnapshot && catalogView) {
     return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery)}

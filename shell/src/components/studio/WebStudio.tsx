@@ -17,7 +17,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
-  renameComputerFromSidebar, useNamedSidebarSources,
+  renameComputerFromSidebar, sidebarComputerNameChips, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -165,9 +165,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
+    // Hamed 16:2x: device names feed default names: "Main computer" for the primary, the platform name for paired nodes.
     return [
-      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
-      ...nodeComputers.map(sidebarComputerFromTree),
+      { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
     ];
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
@@ -176,6 +177,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
   const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
@@ -511,14 +513,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
-            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            computers={sidebarTreeComputers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
             thenBy={sidebarThenBy} onThenByChange={setSidebarThenBy}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
-            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: unnamedSidebarSources.computers.find((computer) => computer.id === computerId)?.label }); }}
+            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
+            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId)}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
               "new-folder": () => openInline(computerId, "folder", project),
               "open-folder-git-url": () => openInline(computerId, "git-url", project),

@@ -29,7 +29,7 @@ describe("createDesktopBrowserPreviewSource", () => {
     expect(pageProps(source.renderPage(context("computer:primary"), "http://localhost:5173/"))).toMatchObject({ kind: "browser", url: "http://localhost:5173/", route: "primary", active: true });
   });
 
-  it("loads This Mac's preview directly", () => {
+  it("loads this computer's preview directly", () => {
     const props = pageProps(createDesktopBrowserPreviewSource({ ports }).renderPage(context("local"), "http://localhost:3000/"));
     expect(props).toMatchObject({ kind: "browser", url: "http://localhost:3000/" });
     expect(props.route).toBeUndefined();

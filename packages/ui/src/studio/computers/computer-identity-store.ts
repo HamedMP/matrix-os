@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   ComputerIdentityKeySchema, ComputerIdentityListOutputSchema, ComputerIdentityNamedListOutputSchema, ComputerIdentityNamedRecordSchema,
-  ComputerIdentityNamedSetOutputSchema, ComputerIdentityNameSchema, ComputerIdentitySetOutputSchema, MAX_COMPUTER_IDENTITIES, STUDIO_LOCAL_COMPUTER_ID,
+  ComputerIdentityNamedSetOutputSchema, ComputerIdentityNameSchema, ComputerIdentitySetOutputSchema, ComputerNameThemeStateSchema,
+  computerDisplayName, DEFAULT_COMPUTER_NAME_THEME, MAX_COMPUTER_IDENTITIES, STUDIO_LOCAL_COMPUTER_ID,
   type ComputerIdentityChoice, type ComputerIdentityNamedRecord, type ComputerIdentityNamedSetInput, type ComputerIdentitySetInput,
+  type ComputerNameTheme, type ComputerNameThemeSetInput, type ComputerNameThemeState,
 } from "@matrix-os/contracts/studio";
 import { assignComputerIdentities, COMPUTER_EMOJI, type ComputerIdentity } from "./computer-identity.js";
 
@@ -13,6 +15,8 @@ export interface ComputerIdentityClient {
     set(input: ComputerIdentitySetInput): Promise<unknown>;
     /** The named operations; a platform from before computer names lacks them, and the store falls back. */
     named?: { list(input: Record<string, never>): Promise<unknown>; set(input: ComputerIdentityNamedSetInput): Promise<unknown> };
+    /** The owner's theme for default names; absent on a platform from before it (the default theme applies). */
+    theme?: { get(input: Record<string, never>): Promise<unknown>; set(input: ComputerNameThemeSetInput): Promise<unknown> };
   } };
 }
 
@@ -34,6 +38,7 @@ export function validateComputerName(input: string): { ok: true; value: string }
 interface StoredEntry { identity: ComputerIdentity | null; name: string | null; revision: number }
 
 const LOCAL_STORAGE_KEY = "matrix.studio.computerIdentities.v1";
+const LOCAL_THEME_KEY = "matrix.studio.computerNameTheme.v1";
 
 /**
  * Identities kept on this device when there is no account (Hamed: names stored locally without one). Same contract and
@@ -67,7 +72,28 @@ function localIdentityClient(storage: Pick<Storage, "getItem" | "setItem">): Com
       return record;
     },
   };
-  return { computers: { identity: { list: named.list, set: named.set, named } } };
+  const readThemeRow = (): unknown => {
+    try {
+      return JSON.parse(storage.getItem(LOCAL_THEME_KEY) ?? "null");
+    } catch (err: unknown) {
+      console.warn("[studio] local computer name theme unreadable", err instanceof Error ? err.name : "unknown");
+      return null;
+    }
+  };
+  const theme = {
+    async get(): Promise<ComputerNameThemeState> {
+      const parsed = ComputerNameThemeStateSchema.safeParse(readThemeRow());
+      return parsed.success ? parsed.data : { theme: DEFAULT_COMPUTER_NAME_THEME, revision: 0 };
+    },
+    async set(input: ComputerNameThemeSetInput): Promise<ComputerNameThemeState> {
+      const current = await theme.get();
+      if (input.baseRevision !== current.revision) throw conflict();
+      const next = { theme: input.theme, revision: current.revision + 1 };
+      storage.setItem(LOCAL_THEME_KEY, JSON.stringify(next));
+      return next;
+    },
+  };
+  return { computers: { identity: { list: named.list, set: named.set, named, theme } } };
 }
 interface State {
   /** Keyed by identity key (`computer:<slot>`, `node:<uuid>`, `device:<id>`). */
@@ -84,11 +110,20 @@ interface State {
    * null until the first read (then the client's having the named operations decides).
    */
   namesSupported: boolean | null;
+  /** The owner's theme for default names (null until read: the default theme applies). */
+  theme: ComputerNameThemeState | null;
 }
 
 /** Computers Studio can list (STUDIO_MAX_COMPUTERS 85) plus paired nodes. */
 const MAX_KNOWN = 128;
-const EMPTY: State = { entries: new Map(), editing: null, known: new Map(), namesSupported: null };
+const EMPTY: State = { entries: new Map(), editing: null, known: new Map(), namesSupported: null, theme: null };
+
+/**
+ * Every known computer's display name for one snapshot (Hamed 16:2x): the owner's name, else the label when it means
+ * something and is free, else a free word of the owner's theme stable per computer. Computers resolve in id order so
+ * the same set always gets the same names; cached per snapshot.
+ */
+const resolvedNameCache = new WeakMap<State, Map<string, string>>();
 
 function errorCode(err: unknown): string | undefined {
   return typeof err === "object" && err !== null && "code" in err && typeof err.code === "string" ? err.code : undefined;
@@ -117,6 +152,27 @@ function createComputerIdentityStore() {
   function keyFor(computerId: string): string | null {
     const key = computerId === STUDIO_LOCAL_COMPUTER_ID ? deviceKey : computerId;
     return key && ComputerIdentityKeySchema.safeParse(key).success ? key : null;
+  }
+
+  const themeOf = (snapshot: State): ComputerNameTheme => snapshot.theme?.theme ?? DEFAULT_COMPUTER_NAME_THEME;
+
+  function resolvedNames(snapshot: State): Map<string, string> {
+    const cached = resolvedNameCache.get(snapshot);
+    if (cached) return cached;
+    const theme = themeOf(snapshot);
+    const ids = [...snapshot.known.keys()].sort();
+    const result = new Map<string, string>();
+    for (const id of ids) {
+      const key = keyFor(id);
+      const own = key ? snapshot.entries.get(key)?.name : null;
+      if (own) result.set(id, own);
+    }
+    for (const id of ids) {
+      if (result.has(id)) continue;
+      result.set(id, computerDisplayName({ name: null, deviceName: snapshot.known.get(id)!, machineId: keyFor(id) ?? id, theme, taken: [...result.values()] }));
+    }
+    resolvedNameCache.set(snapshot, result);
+    return result;
   }
 
   function storedFor(ids: readonly string[], entries: ReadonlyMap<string, StoredEntry>): Map<string, ComputerIdentity> {
@@ -156,14 +212,24 @@ function createComputerIdentityStore() {
     return { items: legacy.items.map((item) => ({ ...item, name: null })), named: false };
   }
 
+  async function readTheme(client: ComputerIdentityClient): Promise<ComputerNameThemeState | null> {
+    if (!client.computers.identity.theme) return null;
+    try {
+      return ComputerNameThemeStateSchema.parse(await client.computers.identity.theme.get({}));
+    } catch (err: unknown) {
+      if (MISSING_OPERATION.has(errorCode(err) ?? "")) return null;
+      throw err;
+    }
+  }
+
   async function refresh(): Promise<void> {
     const client = getClient?.();
     if (!client) return;
     const at = generation;
     try {
-      const { items, named } = await readItems(client);
+      const [{ items, named }, theme] = await Promise.all([readItems(client), readTheme(client)]);
       if (at !== generation) return;
-      publish({ ...state, namesSupported: named, entries: new Map(items.map((item) => [item.computerId, { identity: toIdentity(item.identity), name: item.name, revision: item.revision }])) });
+      publish({ ...state, namesSupported: named, theme, entries: new Map(items.map((item) => [item.computerId, { identity: toIdentity(item.identity), name: item.name, revision: item.revision }])) });
     } catch (err: unknown) {
       console.warn("[studio] computer identities read failed", errorCode(err) ?? (err instanceof Error ? err.name : "unknown"));
     }
@@ -222,10 +288,36 @@ function createComputerIdentityStore() {
       const valid = validateComputerName(name);
       return valid.ok ? save(computerId, { name: valid.value }) : { ok: false, reason: "invalid" };
     },
-    /** A computer's display name: the owner's name for it, else `fallback` (its default label). */
+    /**
+     * A computer's display name: the owner's name for it, else its label (`fallback`) when that means something and
+     * no other computer has it, else a friendly name from the owner's theme (stable per computer).
+     */
     nameOf(computerId: string, fallback: string, snapshot: State = state): string {
       const key = keyFor(computerId);
-      return (key ? snapshot.entries.get(key)?.name : null) ?? fallback;
+      const own = key ? snapshot.entries.get(key)?.name : null;
+      if (own) return own;
+      const names = resolvedNames(snapshot);
+      return names.get(computerId) ?? computerDisplayName({ name: null, deviceName: fallback, machineId: key ?? computerId, theme: themeOf(snapshot), taken: [...names.values()] });
+    },
+    /** The owner's theme for default computer names, changed against the revision read. */
+    async setTheme(theme: ComputerNameTheme): Promise<ComputerIdentitySaveResult> {
+      const client = getClient?.();
+      if (!client?.computers.identity.theme) return { ok: false, reason: client ? "unsupported" : "failed" };
+      const at = generation;
+      try {
+        const committed = ComputerNameThemeStateSchema.parse(await client.computers.identity.theme.set({ theme, baseRevision: state.theme?.revision ?? 0 }));
+        if (at !== generation) return { ok: false, reason: "stale" };
+        publish({ ...state, theme: committed });
+        return { ok: true };
+      } catch (err: unknown) {
+        if (at !== generation) return { ok: false, reason: "stale" };
+        if (errorCode(err) === "conflict") {
+          await refresh();
+          return at !== generation ? { ok: false, reason: "stale" } : { ok: false, reason: "conflict" };
+        }
+        console.warn("[studio] computer name theme write failed", errorCode(err) ?? (err instanceof Error ? err.name : "unknown"));
+        return { ok: false, reason: "failed" };
+      }
     },
     /** The owner's own name for a computer, or null while it shows its default. */
     customName(computerId: string, snapshot: State = state): string | null {
@@ -262,6 +354,13 @@ export const computerIdentityStore = createComputerIdentityStore();
 
 /** Rename a computer (null restores its default label); `{ ok: false, reason }` when it isn't saved. */
 export const setComputerName = (computerId: string, name: string | null) => computerIdentityStore.setName(computerId, name);
+/** Pick the theme for default computer names (Settings › Computers). */
+export const setComputerNameTheme = (theme: ComputerNameTheme) => computerIdentityStore.setTheme(theme);
+
+/** The owner's theme for default computer names and its revision (plants until read or picked). */
+export function useComputerNameTheme(): ComputerNameThemeState {
+  return useComputerIdentityState().theme ?? { theme: DEFAULT_COMPUTER_NAME_THEME, revision: 0 };
+}
 
 /** Re-renders when stored identities or the open picker change. */
 export function useComputerIdentityState(): State {

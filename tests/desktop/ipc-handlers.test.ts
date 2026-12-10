@@ -199,6 +199,15 @@ describe("registerIpcHandlers", () => {
     );
   });
 
+  // Hamed 16:2x: This computer is named after its device when that means something. Main reads the host name once, at
+  // registration, and gives the renderer only its allowed characters (the device sign-in's rule).
+  // Faults detected: no device name for the local computer; a raw host name with control characters reaching the page.
+  it("returns this computer's host name, read once at registration and reduced to its allowed characters", async () => {
+    const harness = makeHarness({ deviceName: "Hamed-MacBook-Pro.local\u0007" });
+    await expect(harness.invoke("app:get-device-name")).resolves.toEqual({ deviceName: "Hamed-MacBook-Pro.local" });
+    await expect(makeHarness({ deviceName: "\u0000" }).invoke("app:get-device-name")).resolves.toEqual({ deviceName: "" });
+  });
+
   it("returns the trusted native app version", async () => {
     const getAppVersion = vi.fn(() => "1.4.0-canary.2");
     const harness = makeHarness({ getAppVersion });

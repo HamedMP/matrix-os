@@ -6,7 +6,7 @@ import { readReferralProgress } from '../growth/referrals.js';
 import { ownerStoragePrefixes, type AccountDeletionObjectStore } from './storage.js';
 import { AccountOwnerIdSchema } from './owner-id.js';
 import { exportStudioRailOwner } from '../studio-rail/account-data.js';
-import { exportComputerIdentitiesOwner } from '../computer-identities/account-data.js';
+import { exportComputerIdentitiesOwner, exportComputerNameThemeOwner } from '../computer-identities/account-data.js';
 
 const WAITLIST_PAGE_SIZE = 1000;
 
@@ -133,7 +133,8 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
     }
     const studioRail = await exportStudioRailOwner(trx.executor as never, owner);
     const computerIdentities = await exportComputerIdentitiesOwner(trx.executor as never, owner);
-    return { version:3,studioRail,computerIdentities,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+    const computerNameTheme = await exportComputerNameThemeOwner(trx.executor as never, owner);
+    return { version:3,studioRail,computerIdentities,computerNameTheme,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
       growth: {
         milestones, ...waitlistPage,
         referrals: { code: referral?.code ?? null, ...referralProgress },

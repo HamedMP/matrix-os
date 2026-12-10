@@ -420,6 +420,15 @@
   background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-border-default);
   color: var(--studio-text-primary); font: inherit; letter-spacing: inherit; outline: none;
 }
+/* Computer rename suggestions (Hamed 16:2x): one compact chip row under the field, in the row's second slot. */
+.st-row-rename-area { display: flex; flex-direction: column; gap: 1px; height: 100%; }
+.st-row-rename-chips { display: flex; align-items: center; gap: 4px; height: var(--studio-size-row); padding-right: 8px; overflow: hidden; }
+.st-row-rename-chip {
+  flex: none; height: 20px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent;
+  box-shadow: inset 0 0 0 1px var(--studio-border-default); color: var(--studio-text-muted); font: var(--studio-text-caption); white-space: nowrap; cursor: pointer;
+}
+.st-row-rename-chip:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
+.st-row-rename-chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; color: var(--studio-text-primary); }
 /* Sidebar inline create (Figma 99.2): segmented text picker, a field with its prefix, then the hint or the error. */
 .st-inline-create { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding-right: 8px; }
 .st-inline-create-modes { display: flex; gap: 2px; }

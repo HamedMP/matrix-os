@@ -79,6 +79,8 @@ export interface AgentsProvidersViewProps {
   onLoadUsageHistory?: (cursor: string | null, signal: AbortSignal) => Promise<import("@matrix-os/contracts").AiCreditHistoryResponse>;
   /** 93.7 Set path (WS-15): resolves true once saved and re-read; false shows an error on All harnesses. */
   onSetHarnessPath?: (id: string, path: string) => Promise<boolean>;
+  /** All harnesses (93.7) opened or closed: the host asks for harness discovery only while it's open (lead #24e). */
+  onHarnessesOpen?: (open: boolean) => void;
   speechClient?: {
     capabilities(signal?: AbortSignal): Promise<SpeechCapabilitiesResponse>;
   };

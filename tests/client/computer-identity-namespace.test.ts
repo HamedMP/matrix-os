@@ -21,4 +21,12 @@ describe("client.computers.identity", () => {
     expect(await client.computers.identity.named.set({ computerId: "computer:primary", name: "Lab", baseRevision: 0 })).toMatchObject({ name: "Lab" });
     expect(platform).toHaveBeenCalledWith("computers.identity.named.set", { computerId: "computer:primary", name: "Lab", baseRevision: 0 }, undefined);
   });
+
+  it("reaches the name theme operations", async () => {
+    const platform = vi.fn(async () => ({ theme: "sky", revision: 1 }));
+    const client = createMatrixClient({ platformUrl: "", gatewayTransport: { call: vi.fn() }, platformTransport: { call: platform }, auth: { kind: "session" } });
+    expect(await client.computers.identity.theme.set({ theme: "sky", baseRevision: 0 })).toEqual({ theme: "sky", revision: 1 });
+    expect(await client.computers.identity.theme.get({})).toEqual({ theme: "sky", revision: 1 });
+    expect(platform).toHaveBeenCalledWith("computers.identity.theme.set", { theme: "sky", baseRevision: 0 }, undefined);
+  });
 });

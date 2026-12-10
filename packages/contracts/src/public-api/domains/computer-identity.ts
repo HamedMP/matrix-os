@@ -4,6 +4,7 @@ import type { PublicApiBinding } from "#public-api/bindings";
 import {
   ComputerIdentityListInputSchema, ComputerIdentityListOutputSchema, ComputerIdentityNamedListOutputSchema, ComputerIdentityNamedSetInputSchema,
   ComputerIdentityNamedSetOutputSchema, ComputerIdentitySetInputSchema, ComputerIdentitySetOutputSchema,
+  ComputerNameThemeGetInputSchema, ComputerNameThemeSetInputSchema, ComputerNameThemeStateSchema,
 } from "#studio/computer-identity";
 
 /**
@@ -39,6 +40,16 @@ export const OPERATIONS = {
     input: ComputerIdentityNamedSetInputSchema,
     output: ComputerIdentityNamedSetOutputSchema,
   },
+  "computers.identity.theme.get": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.identity.read",
+    input: ComputerNameThemeGetInputSchema,
+    output: ComputerNameThemeStateSchema,
+  },
+  "computers.identity.theme.set": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.identity.write",
+    input: ComputerNameThemeSetInputSchema,
+    output: ComputerNameThemeStateSchema,
+  },
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const BINDINGS = {
@@ -46,4 +57,6 @@ export const BINDINGS = {
   "computers.identity.set": { title: "Change a computer's icon and color", stability: "beta", grantableTo: [], http: true },
   "computers.identity.named.list": { title: "Read your computers' icons, colors and names", stability: "beta", grantableTo: [], http: true },
   "computers.identity.named.set": { title: "Change a computer's icon, color or name", stability: "beta", grantableTo: [], http: true },
+  "computers.identity.theme.get": { title: "Read the theme for your computers' default names", stability: "beta", grantableTo: [], http: true },
+  "computers.identity.theme.set": { title: "Change the theme for your computers' default names", stability: "beta", grantableTo: [], http: true },
 } as const satisfies Record<string, PublicApiBinding>;

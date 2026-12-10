@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ComputerBinding } from "../../packages/ui/src/computers/computer-binding";
-import { createBoundProviderSettingsTransport, ProviderSettingsTransportError } from "../../packages/ui/src/agents-providers/bound-settings-transport";
+import { createBoundProviderSettingsTransport, ProviderSettingsTransportError, withHarnessDiscovery } from "../../packages/ui/src/agents-providers/bound-settings-transport";
 import { providerSettingsSnapshotPath } from "../../packages/ui/src/provider-projection-paths";
 
 // WS-15 93.7 (2798 §3.5.1): the snapshot read opts into local harness discovery; Set path is a PUT on the bound
@@ -11,11 +11,26 @@ function binding(response: Response): ComputerBinding & { request: ReturnType<ty
     signal: new AbortController().signal, request: vi.fn(async () => response) };
 }
 
-it("asks for harness discovery, with its safety detail, on the snapshot read", () => {
-  const params = new URL(providerSettingsSnapshotPath(), "https://x").searchParams;
+// Lead #24e: harness discovery probes CLIs, so the snapshot read opts in only while All harnesses (93.7) is open.
+it("asks for harness discovery, with its safety detail, only when asked", () => {
+  const plain = new URL(providerSettingsSnapshotPath(), "https://x").searchParams;
+  expect(plain.has("includeHarnessDiscovery")).toBe(false);
+  const params = new URL(providerSettingsSnapshotPath(false, true), "https://x").searchParams;
   expect(params.get("includeHarnessDiscovery")).toBe("true");
   // WS-15 3529bd37cc: without this opt-in a blocked executable comes back as legacy not_found_on_path.
   expect(params.get("includeHarnessDiscoverySafety")).toBe("true");
+});
+
+it("adds discovery to snapshot reads only while the flag is on", async () => {
+  const bound = binding(Response.json({}));
+  const flag = { current: false };
+  const transport = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), flag);
+  await transport.getSnapshot().catch(() => undefined);
+  expect(String(bound.request.mock.calls[0]![0])).not.toContain("includeHarnessDiscovery");
+  bound.request.mockResolvedValueOnce(Response.json({}));
+  flag.current = true;
+  await transport.getSnapshot().catch(() => undefined);
+  expect(String(bound.request.mock.calls[1]![0])).toContain("includeHarnessDiscovery=true");
 });
 
 it("puts a harness path on the bound computer", async () => {

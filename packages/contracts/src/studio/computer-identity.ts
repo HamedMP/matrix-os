@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { STUDIO_LOCAL_COMPUTER_ID, StudioComputerIdSchema } from "#studio/computer-id";
+import type { ComputerNameTheme } from "#studio/computer-names";
 
 /**
  * Computer identity (Figma section 89 `3431:237035`): each computer's mark is an emoji or icon on a tile in one of 8
@@ -115,3 +116,20 @@ export const ComputerIdentityNamedSetOutputSchema = ComputerIdentitySetOutputSch
   name: ComputerIdentityNameSchema.nullable(),
 });
 export type ComputerIdentityNamedSetOutput = z.infer<typeof ComputerIdentityNamedSetOutputSchema>;
+
+// ── computers.identity.theme.get / .set: the owner's theme for default computer names (Hamed 2026-12-10 16:2x),
+// one row per owner; picked in Settings › Computers. Without a row it is "plants" at revision 0.
+
+export const COMPUTER_NAME_THEME_IDS = ["plants", "places", "sky"] as const satisfies readonly ComputerNameTheme[];
+export const ComputerNameThemeSchema = z.enum(COMPUTER_NAME_THEME_IDS);
+export const DEFAULT_COMPUTER_NAME_THEME: ComputerNameTheme = "plants";
+
+export const ComputerNameThemeStateSchema = z.strictObject({
+  theme: ComputerNameThemeSchema,
+  /** 0 until the owner first picks a theme; a write names the revision it read. */
+  revision: RevisionSchema,
+});
+export type ComputerNameThemeState = z.infer<typeof ComputerNameThemeStateSchema>;
+export const ComputerNameThemeGetInputSchema = z.strictObject({});
+export const ComputerNameThemeSetInputSchema = z.strictObject({ theme: ComputerNameThemeSchema, baseRevision: RevisionSchema });
+export type ComputerNameThemeSetInput = z.infer<typeof ComputerNameThemeSetInputSchema>;

@@ -865,6 +865,23 @@ describe("Electron Studio root", () => {
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByText("Toggle sidebar")).toBeInTheDocument();
   });
+
+  // Hamed 16:2x: a new computer uses its own device name when meaningful. On Electron the local computer's device name
+  // is the host name main reads (app:get-device-name), shown with the quiet "This computer" badge.
+  // Faults detected: the local row still saying "This computer" when the host name is known; the host name not asked
+  // for; the badge missing beside the device name.
+  it("the local computer's sidebar row is named after this device's host name, with the This computer badge", async () => {
+    vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "app:get-device-name" ? { deviceName: "Hameds-MacBook-Pro" } : { value: null }) as never);
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await groupByComputer();
+      const local = await screen.findByRole("treeitem", { name: /^Hameds-MacBook-Pro, This computer/ });
+      expect(within(local).getByText("This computer")).toHaveClass("st-row-badge");
+      expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "app:get-device-name").length).toBeGreaterThan(0);
+    } finally {
+      vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+    }
+  });
 });
 
 // Fault: Electron Studio passed "system", so with the OS dark and Settings → Appearance on Light the

@@ -28,7 +28,7 @@ import { FilesTrashView } from "./FilesTrash";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFilePath, parentFilePath } from "./file-presentation";
-import type { FilesComputer } from "./files-provider";
+import type { FilesComputer, FilesErrorCode } from "./files-provider";
 import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSelection } from "./selection-model";
 import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
 import { useNewFolderRequest, type FilesExplorerRequest } from "./use-new-folder-request";
@@ -316,8 +316,10 @@ function FilesList({
 }
 
 /** Shared folder-error copy for the window and the right-panel tree. */
-export function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+export function errorCopy(code: FilesErrorCode, computer: FilesComputer): { headline: string; body: string } {
   switch (code) {
+    case "excluded":
+      return { headline: "Files doesn't show this folder", body: `It's one of the private folders Files leaves out on ${computer.name}, like keys and passwords.` };
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
     case "no_access":
