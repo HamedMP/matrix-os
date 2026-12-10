@@ -241,10 +241,17 @@ describe("PlatformCollaborationRepository", () => {
     expect(await repository.listForActor(platformCollaborationActors.recipientWithoutComputer)).toEqual([]);
     await repository.applyDirectoryEvent({
       ...base, eventId: "20000000-0000-4000-8000-000000000304", metadataRevision: 4, authorityGeneration: 3,
+      audience: "organization", organizationGrantId: "70000000-0000-4000-8000-000000000002",
       recipients: [{ actorId: platformCollaborationActors.owner, status: "accepted" }],
     });
     expect(await repository.listForActor(platformCollaborationActors.owner)).toMatchObject([{ authorityGeneration: 3 }]);
     expect(await repository.listForActor(platformCollaborationActors.outsider)).toEqual([]);
+    const formerMember = platformCollaborationActors.recipientWithoutComputer;
+    expect(await repository.listForActor(formerMember)).toEqual([]);
+    const rediscovered = await repository.listOrganizationSharesForActorPage(formerMember, ["org_matrix_team"], { limit: 100 });
+    expect(rediscovered.items).toMatchObject([{
+      scopeId, authorityGeneration: 3, grantId: "70000000-0000-4000-8000-000000000002",
+    }]);
   });
 
   it("keeps a member grant pointer only while the grant is pending for that member", async () => {

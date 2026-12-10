@@ -575,7 +575,11 @@ export class PlatformCollaborationRepository {
           not(exists(
             selectFrom("collaboration_user_index as user_index").select("user_index.scope_id")
               .whereRef("user_index.scope_id", "=", "directory.scope_id")
-              .where("user_index.actor_id", "=", actorId),
+              .where("user_index.actor_id", "=", actorId)
+              .where(({ eb, or }) => or([
+                eb("directory.kind", "!=", "chat"),
+                eb("user_index.locator_generation", "=", eb.ref("directory.authority_generation")),
+              ])),
           )),
         ]),
       ]));

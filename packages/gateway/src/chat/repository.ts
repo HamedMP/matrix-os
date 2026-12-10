@@ -227,6 +227,8 @@ export interface ChatTurnRunContext {
   userMessages: CanonicalChatMessage[];
   turn: CanonicalChatTurn;
   latestRun: CanonicalChatRun;
+  /** Earlier releases could retain Team discussion in a private Retry snapshot. */
+  rebuildPrivateHistory?: true;
 }
 
 export interface SharedPendingApproval {
@@ -1535,6 +1537,7 @@ export class ChatRepository {
     ownerInput: ChatOwner,
     chatId: string,
     turnId: string,
+    { retry = false } = {},
   ): Promise<ChatTurnRunContext | null> {
     const owner = validateOwner(ownerInput);
     const parsedChatId = CanonicalChatIdSchema.parse(chatId);
@@ -1560,12 +1563,20 @@ export class ChatRepository {
         .orderBy("attempt", "desc").executeTakeFirst(),
     ]);
     if (!messageRow || !runRow) return null;
+    const latestRun = toRun(runRow);
+    const teamDiscussion = retry && latestRun.context?.history
+      && await this.kysely.selectFrom("chat_messages").select("id")
+        .where("chat_id", "=", parsedChatId).where("seq", "<=", turnRow.base_message_seq)
+        .where("purpose", "=", "discussion")
+        .where(sql<boolean>`NOT ${notTeamDiscussionPredicate()}`)
+        .limit(1).executeTakeFirst();
     return {
       chat,
       message: toMessage(messageRow),
       userMessages: userMessageRows.map(toMessage),
       turn: toTurn(turnRow),
-      latestRun: toRun(runRow),
+      latestRun,
+      ...(teamDiscussion ? { rebuildPrivateHistory: true as const } : {}),
     };
   }
 

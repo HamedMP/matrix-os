@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
 import { CollaborationScopeSchema } from "@matrix-os/contracts";
+import { jsonb } from "../../packages/gateway/src/collaboration/repository-shared.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import {
   CanonicalChatProviderRegistry,
@@ -111,6 +112,30 @@ describe("Stop sharing, then private use and a fresh re-share", () => {
     await vi.waitFor(() => expect(orchestrator.activeCount).toBe(0), { timeout: 5_000 });
     return admitted;
   }
+
+  it("rebuilds a legacy private Retry snapshot without the retained team discussion", async () => {
+    const shared = await shareThroughRoutes(80);
+    await postDiscussion(actors.owner, TEAM_DISCUSSION, 81, shared.revision);
+    const stopped = await harness.signedJson({
+      actorId: actors.owner, scopeId, method: "POST", path: stopPath,
+      body: { clientRequestId: request(82), expectedRevision: shared.revision },
+    });
+    expect(stopped.status).toBe(200);
+    const admitted = await sendPrivate(PRIVATE_PROMPT, 83);
+    const original = admitted.run.context!;
+    expect(original.history?.text).not.toContain(TEAM_DISCUSSION);
+    // A prior release captured the same immutable prefix before the model-history filter existed.
+    await harness.fixture.db.updateTable("chat_runs").set({ context_snapshot: jsonb({
+      ...original, history: { ...original.history, text: TEAM_DISCUSSION },
+    }) }).where("id", "=", admitted.run.id).execute();
+    const revision = (await harness.chatRepository.get(owner, chatId))!.chat.revision;
+    await orchestrator.retryTurn(principal, owner, chatId, admitted.turn.id, {
+      clientRequestId: "req_retry_legacy_private", baseRevision: revision,
+    });
+    await vi.waitFor(() => expect(orchestrator.activeCount).toBe(0), { timeout: 5_000 });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.context?.history?.text).not.toContain(TEAM_DISCUSSION);
+  });
 
   it("runs privately without discussion history after Stop, then re-shares with a fresh generation", async () => {
     // 1. Share, and the team talks in the Chat: discussion rows land in the canonical transcript.
