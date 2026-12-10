@@ -56,18 +56,18 @@ export default function AiUsageSection() {
         key={`${userId}:${runtimeSlot}:${authGeneration}:${source}`}
         load={load}
         loadingLabel={
-          source === "matrix" ? "Syncing Mac usage to Matrix…" : undefined
+          source === "matrix" ? "Syncing usage from this computer…" : undefined
         }
         sourceLabel={
           source === "local"
-            ? "this Mac"
+            ? "this computer"
             : delivery?.scope !== scope
               ? "your Matrix computer"
               : delivery.sync === "synced"
-                ? "Mac + Matrix · synced"
+                ? "This computer + Matrix · synced"
                 : delivery.sync === "failed"
-                  ? "Matrix history · Mac sync failed, will retry"
-                  : "Matrix history · Mac sync not paired"
+                  ? "Matrix history · Local sync failed, will retry"
+                  : "Matrix history · Local sync not paired"
         }
       />
     </div>

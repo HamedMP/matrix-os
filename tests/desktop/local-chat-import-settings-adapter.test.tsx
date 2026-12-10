@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NativeChatImportAdapter } from "@matrix-os/ui";
 import ChatImportSection from "@desktop/renderer/src/features/settings/sections/ChatImportSection";
@@ -8,14 +8,23 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), adapter: null as NativeChatImportAdapter | null }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: mocks.invoke, onEvent: vi.fn() }));
-vi.mock("@matrix-os/ui", () => ({ ChatImportPanel: ({ native }: { native: NativeChatImportAdapter }) => {
+vi.mock("@matrix-os/ui", () => ({ ChatImportPanel: ({ native, deviceLabel }: { native: NativeChatImportAdapter; deviceLabel: string }) => {
   mocks.adapter = native;
-  return null;
+  return <span>{deviceLabel}</span>;
 } }));
 // A real connection API answers the growth probe ChatImportSection sends on mount (ENG-772, spec 2793 D1); the
 // old `{}` fake had no get(), so the effect threw before the local-import adapter under test was exercised.
 const api = () => ({ get: vi.fn(async () => ({ enabled: false })) }) as never;
 afterEach(() => { cleanup(); mocks.invoke.mockReset(); useConnection.setState(useConnection.getInitialState(), true); });
+
+it.each(["MacIntel", "Win32", "Linux x86_64"])("labels the local import as this computer on %s", platform => {
+  const platformGetter = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  try {
+    useConnection.setState({ api: api() });
+    render(<ChatImportSection />);
+    expect(screen.getByText("this computer")).toBeTruthy();
+  } finally { platformGetter.mockRestore(); }
+});
 
 it("releases every late prepared preview before rejecting a stopped Settings request", async () => {
   useConnection.setState({ api: api(), runtimeSlot: "primary", authGeneration: 7 });
