@@ -236,17 +236,14 @@ describe("desktop shared agents and providers adapter", () => {
     expect(read.mock.calls.map(([url]) => String(url).includes("includeHarnessDiscovery=true"))).toEqual([false, true]);
   });
 
-  // #14d (QA Laptop): a good capabilities reply was still dropped by the identity check. The check now names the
-  // first false term (names only, no values) so the next Laptop run tells which. Fault: a silent, unexplained drop.
-  it("names the false identity term when a scoped workflow request is refused", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("refuses an old workflow client's capability read before it reaches the gateway after credentials change", async () => {
+    const get = vi.fn();
+    useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get, post: vi.fn() })) } as never });
     render(<AgentsProvidersAdapter />);
     const client = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient as { capabilities(signal: AbortSignal): Promise<unknown> };
     act(() => useConnection.setState({ authGeneration: 8 }));
     await expect(client.capabilities(new AbortController().signal)).rejects.toThrow();
-    // A new credential remounts the scope here, so the old client's first false term is its ended lifetime.
-    expect(warn).toHaveBeenCalledWith("[provider-settings] identity check failed:",
-      expect.stringMatching(/^(lifetime|binding-aborted|identity-key|selection)$/), "vm-2");
+    expect(get).not.toHaveBeenCalled();
   });
 
   // #14d root cause (Visual QA on 76e1a14dcf: 'identity check failed: lifetime'): React runs the child view's
@@ -254,7 +251,6 @@ describe("desktop shared agents and providers adapter", () => {
   // didn't exist yet, was refused before it left Electron, and was never retried. The lifetime exists before any
   // child effect now. Fault: capability-gated actions hidden on every fresh mount (first seen on QA Laptop).
   it("lets the view's mount-time capability read through on the first commit", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const get = vi.fn(async () => []);
     useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get, post: vi.fn() })) } as never });
     mocks.view.mockImplementationOnce((props: { workflowClient?: { capabilities(signal: AbortSignal): Promise<unknown> } }) => {
@@ -262,8 +258,7 @@ describe("desktop shared agents and providers adapter", () => {
       return <div data-testid="shared-agents-providers-view">ready</div>;
     });
     render(<AgentsProvidersAdapter />);
-    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining("/workflows/"), expect.anything()));
-    expect(warn).not.toHaveBeenCalledWith("[provider-settings] identity check failed:", "lifetime", expect.anything());
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/api/ai/provider-settings/workflows/v2/capabilities", expect.anything()));
   });
 
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {

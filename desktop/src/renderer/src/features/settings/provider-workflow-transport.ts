@@ -25,9 +25,7 @@ function scopedProviderRequest(api: ApiClient, isIdentityCurrent: () => boolean)
         : error instanceof AppError && error.detail === "rejected" ? "rejected"
         : error instanceof AppError && error.detail === "key_workspace_required" ? "key_workspace_required" : "unavailable");
     }
-    // #14d: a good reply dropped because its request was cancelled (superseded) says so; the identity case logs itself.
-    if (input.signal.aborted) { console.warn("[provider-workflow] reply dropped:", "aborted"); throw unavailable(); }
-    if (!isIdentityCurrent()) throw unavailable();
+    if (input.signal.aborted || !isIdentityCurrent()) throw unavailable();
     return value;
   };
 }
