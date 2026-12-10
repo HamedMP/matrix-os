@@ -8,7 +8,10 @@ import type { StudioComputersState } from "../../lib/studio/use-studio-computers
 
 jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ userId: "user_1" }) }));
 const mockPush = jest.fn();
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+const mockSetParams = jest.fn();
+const mockParams: { selectComputer?: string } = {};
+const mockRouter = { push: mockPush, setParams: mockSetParams };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => mockParams }));
 const mockCreate = jest.fn(async () => "main:t9");
 const mockRename = jest.fn(async () => undefined);
 jest.mock("../../lib/client", () => ({
@@ -52,7 +55,11 @@ function renderScreen(value: StudioComputersState) {
 }
 
 describe("Studio screen (M2.1, M2.3)", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    delete mockParams.selectComputer;
+    mockSetParams.mockClear();
+  });
 
   it("shows All computers first, then each computer in inventory order", async () => {
     renderScreen(data());
@@ -86,6 +93,19 @@ describe("Studio screen (M2.1, M2.3)", () => {
     expect(screen.getByTestId("computer-card-alice:primary").props.accessibilityState).toEqual({ selected: true });
     expect(screen.queryByTestId("studio-section-error-alice:mac")).toBeNull();
     expect(AsyncStorage.setItem).toHaveBeenCalledWith("matrix.studio.selection.user_1", "alice:primary");
+  });
+
+  it("keeps the computer requested by Settings when a saved selection loads late", async () => {
+    const AsyncStorage = jest.requireMock("@react-native-async-storage/async-storage");
+    let finishRead!: (value: string) => void;
+    AsyncStorage.getItem.mockImplementationOnce(() => new Promise<string>((resolve) => { finishRead = resolve; }));
+    mockParams.selectComputer = mac.id;
+
+    renderScreen(data());
+    await act(async () => { finishRead(main.id); });
+    expect(screen.getByTestId(`computer-card-${mac.id}`).props.accessibilityState).toEqual({ selected: true });
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith("matrix.studio.selection.user_1", mac.id);
+    expect(mockSetParams).toHaveBeenCalledWith({ selectComputer: undefined });
   });
 
   it("shows no skeleton before 150 ms and one after", () => {

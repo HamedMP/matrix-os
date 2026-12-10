@@ -12,7 +12,7 @@ import type { StudioComputersState } from "../../lib/studio/use-studio-computers
 
 jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ userId: "user_1" }) }));
 const mockPush = jest.fn();
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }), useLocalSearchParams: () => ({}) }));
 const mockCreate = jest.fn(async () => "main:t9");
 const mockRename = jest.fn(async (..._args: unknown[]) => undefined);
 const mockSpawn = jest.fn(async (..._args: unknown[]): Promise<unknown> => ({ node: { id: "n1", workspaceId: "matrix-os", tabId: "tt_1" }, replayed: false }));

@@ -1,5 +1,5 @@
 import { useAuth } from "@clerk/clerk-expo";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -88,7 +88,13 @@ function StudioNavBar({ subtitle, query, onQuery, onNewSession }: {
 export function StudioScreen({ data }: StudioScreenProps) {
   const { userId } = useAuth();
   const router = useRouter();
+  const { selectComputer: requestedComputer } = useLocalSearchParams<{ selectComputer?: string }>();
   const [selection, select] = useStudioSelection(userId);
+  useEffect(() => {
+    if (!requestedComputer || data.loading) return;
+    if (data.computers.some((computer) => computer.id === requestedComputer)) select(requestedComputer);
+    router.setParams({ selectComputer: undefined });
+  }, [data.computers, data.loading, requestedComputer, router, select]);
   const [filter, setFilter] = useState<SessionFilter>("all");
   const [pages, setPages] = useState<Record<string, number>>({});
   const [refreshing, setRefreshing] = useState(false);

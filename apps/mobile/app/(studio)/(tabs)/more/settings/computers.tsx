@@ -13,6 +13,7 @@ import { Button } from "@/components/ui";
 import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
 import { settingsComputersSubtitle, type SettingsComputer } from "@matrix-os/contracts/mobile";
 import { settingsQueryKeys, useSettingsComputers, useSettingsOwner } from "@/lib/studio/settings-queries";
+import { STUDIO_SHELL_HREF } from "@/lib/studio/shell-href";
 
 function subtitleOf(computers: readonly SettingsComputer[] | undefined): string | undefined {
   return computers ? settingsComputersSubtitle(computers) : undefined;
@@ -62,6 +63,7 @@ export default function ComputersSettingsScreen() {
             <ComputerSettingsRow
               key={computer.id}
               computer={computer}
+              onOpen={() => router.navigate({ pathname: STUDIO_SHELL_HREF, params: { selectComputer: computer.id } })}
               onWake={() => wake.mutate(computer.id)}
               waking={wake.isPending && wake.variables === computer.id}
               wakeMessage={wakeMessage?.id === computer.id ? wakeMessage.text : null}
