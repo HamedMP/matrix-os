@@ -586,6 +586,17 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
   });
 
+  // Fault (WS-9 via t1jb on QA 74ef1ae420): the palette's "Toggle right panel" did nothing; only Ctrl+Alt+B opened it.
+  it("the palette's Toggle right panel runs the same toggle as Ctrl+Alt+B", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    const open = useWebStudioShell.getState().layout.rightPanel.open;
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", bubbles: true, cancelable: true, ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) })); });
+    fireEvent.click(screen.getByRole("option", { name: /Toggle right panel/ }));
+    expect(useWebStudioShell.getState().layout.rightPanel.open).toBe(!open);
+  });
+
   // t14m: every Studio chord is the app's before a focused terminal; off macOS bare Ctrl keys stay the shell's.
   // Fault: Ctrl/Cmd+Alt+B, the sidebar or the palette swallowed by xterm, or Studio stealing Ctrl+B / Ctrl+K from the shell.
   it("Studio chords win over a focused terminal, and bare Ctrl keys reach the shell off macOS", () => {

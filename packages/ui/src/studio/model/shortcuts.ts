@@ -135,8 +135,11 @@ export function studioCommandForEvent<T extends Pick<StudioCommand, "shortcut" |
 
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */
 export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform()): ShortcutEntry[] {
-  const registered = commands.filter((command) => command.shortcut && !omit.includes(command.shortcut)).map((command) => ({ id: command.id, title: command.title, group: command.group, shortcut: platformShortcut(command.shortcut!, mac) }));
-  const core = STUDIO_CORE_SHORTCUTS.filter((entry) => !omit.includes(entry.shortcut)).map((entry) => ({ ...entry, shortcut: coreShortcut(entry, mac, platform) }));
+  // A command that runs a core key from the palette (Toggle right panel) shares its id and is listed once, as core.
+  const coreIds = new Set(STUDIO_CORE_SHORTCUTS.map((entry) => entry.id));
+  const omitted = new Set(omit);
+  const registered = commands.filter((command) => command.shortcut && !coreIds.has(command.id) && !omitted.has(command.shortcut)).map((command) => ({ id: command.id, title: command.title, group: command.group, shortcut: platformShortcut(command.shortcut!, mac) }));
+  const core = STUDIO_CORE_SHORTCUTS.filter((entry) => !omitted.has(entry.shortcut)).map((entry) => ({ ...entry, shortcut: coreShortcut(entry, mac, platform) }));
   const all = [...core, ...registered];
   const q = query.trim().toLowerCase();
   return q ? all.filter((entry) => entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q)) : all;

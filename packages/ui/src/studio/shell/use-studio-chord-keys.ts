@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent } from "react";
+import { PanelRight } from "lucide-react";
 import { studioChordAction, studioCommandForEvent, type StudioChordAction } from "../model/shortcuts.js";
 import { isMacPlatform } from "../primitives/primitive-model.js";
 import { useRegistry } from "../registry/create-registry.js";
-import { studioCommands } from "../registry/registries.js";
+import { registerStudioCommand, studioCommands } from "../registry/registries.js";
 
 type Run = () => void;
 
@@ -44,4 +45,11 @@ export function useStudioChordKeys(handlers: StudioChordHandlers): void {
     window.addEventListener("keydown", listener, true);
     return () => window.removeEventListener("keydown", listener, true);
   }, []);
+  // The palette's "Toggle right panel" runs the same toggle as its key (WS-9 on QA 74ef1ae420: it did nothing on Web).
+  // It shares the core entry's id, so the sheet lists the key once; the chord above handles the key itself.
+  const toggleRightPanel = useEffectEvent(() => handlers.rightPanel());
+  useEffect(() => (studioCommands.get("studio.right-panel") ? undefined : registerStudioCommand({
+    id: "studio.right-panel", title: "Toggle right panel", group: "General", shortcut: "Mod+Alt+B", icon: PanelRight,
+    keywords: ["panel", "files", "changes", "inspector"], run: () => toggleRightPanel(),
+  })), []);
 }
