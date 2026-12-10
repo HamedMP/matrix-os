@@ -180,8 +180,9 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
     expect(onDecide).toHaveBeenCalledWith("not_now");
   });
 
-  // Fault: a purchase whose page fields omit the price asks the owner to approve blind.
-  it("always shows the server-set amount of a purchase alongside Total, Card and origin", () => {
+  // Fault: a purchase whose page fields omit the price asks the owner to approve blind,
+  // or duplicates Amount + Total while omitting Merchant (Figma 84.3: Amount / Card / Merchant).
+  it("normalizes purchase title to include the amount and renders Amount / Card / Merchant without duplicating Total", () => {
     render(
       <ApprovalCard
         approval={{
@@ -199,10 +200,25 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
       />,
     );
     const card = screen.getByTestId("browser-approval");
+    expect(within(card).getByText("Pay $412.30 · 1 ticket")).toBeTruthy();
     expect(within(card).getByText("Checkout · example.org")).toBeTruthy();
+    expect(within(card).getByText("Amount")).toBeTruthy();
     expect(within(card).getByText("$412.30 USD")).toBeTruthy();
-    expect(within(card).getByText("$412.30")).toBeTruthy();
+    expect(within(card).queryByText("Total")).toBeNull();
+    expect(within(card).getByText("Card")).toBeTruthy();
     expect(within(card).getByText("hidden")).toBeTruthy();
+    expect(within(card).getByText("Merchant")).toBeTruthy();
+    expect(within(card).getByText("example.org")).toBeTruthy();
+  });
+
+  // Fault: Chat RunCard shows a generic task title instead of naming the site ("Browsing example.com" / "Browsed example.org").
+  it("names the site on RunCard when a run has a URL", async () => {
+    const baseRun = await createBrowserRunsFixtureClient({ now }).get({ runId: "run-booking" });
+    render(<RunCard run={{ ...baseRun, title: "Book the 9:40 flight", url: "https://www.example.com/booking/details" }} />);
+    expect(screen.getByRole("heading", { name: "Browsing example.com" })).toBeTruthy();
+    cleanup();
+    render(<RunCard run={{ ...baseRun, state: "failed", title: "Download last month's receipts", url: "https://example.org/receipts" }} />);
+    expect(screen.getByRole("heading", { name: "Browsed example.org" })).toBeTruthy();
   });
 
   it("offers Approve once for a delete", () => {
