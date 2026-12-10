@@ -72,4 +72,24 @@ describe("host-held Terminal private channel (named IPC fixture, no Matrix autho
       { ...child, start: "49" }, AbortSignal.timeout(1000))).resolves.toBe(true);
     expect(f.frames.slice(2)).toEqual([{ type: "terminal.native-session-started", admissionId, sequence: 1, observation }]);
   });
+
+  it("keeps the first native session and only invalidates it when the verified conversation changes", async () => {
+    const f = fixture(undefined, vi.fn(async () => true));
+    const first = { nativeSessionId: randomUUID(), cwd: "/tmp/project" };
+    const later = { ...first, nativeSessionId: randomUUID() };
+    const child = { ...root, ppid: root.pid, pid: 40, start: "50" };
+    f.ready();
+    f.admit("/installed/claude");
+    await vi.waitFor(() => expect(f.frames).toHaveLength(2));
+    const observe = (observation: typeof first, pid: number, start: string) =>
+      f.channel.nativeSessionStarted(observation, { ...child, pid, start }, AbortSignal.timeout(1000));
+    await expect(observe(first, 40, "50")).resolves.toBe(true);
+    await expect(observe({ ...first, cwd: "/tmp/other" }, 41, "51")).resolves.toBe(true);
+    await expect(observe(later, 42, "52")).resolves.toBe(true);
+    await expect(observe(first, 43, "53")).resolves.toBe(true);
+    expect(f.frames.slice(2)).toEqual([
+      { type: "terminal.native-session-started", admissionId, sequence: 1, observation: first },
+      { type: "terminal.native-session-started", admissionId, sequence: 2, observation: null },
+    ]);
+  });
 });

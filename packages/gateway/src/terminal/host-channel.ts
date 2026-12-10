@@ -27,8 +27,8 @@ export function createTerminalHostChannel(options: {
 }) {
   const shim = randomUUID(), controller = new AbortController(), transport = options.transport;
   let ready = false, admissionId: string | undefined, bound = false, sending = 0;
-  let claudeExecutable: string | undefined, nativeSessionSequence = 0, latestHookStart = 0n;
-  let latestHookPid = 0;
+  let claudeExecutable: string | undefined, latestHookStart = 0n;
+  let firstNativeSession: string | null | undefined;
   type Pending = { operation: RoutineCliOperation; finish(result?: RoutineCliEnvelope): void };
   const pending = new Map<string, Pending>(); // <=8, per-action deadline/cancel + source shutdown drains.
   const cancelled = new Map<string, number>(); // <=256,120s TTL + shutdown; only late cancelled replies may be ignored.
@@ -93,13 +93,16 @@ export function createTerminalHostChannel(options: {
       const currentAdmission = admissionId, executable = claudeExecutable;
       if (!await options.verifyNativeSessionWriter(writer, executable) || signal.aborted || controller.signal.aborted || sending >= 16) return false;
       const started = BigInt(writer.start);
-      if (started < latestHookStart || (started === latestHookStart && writer.pid === latestHookPid)) return true;
-      // The kernel clock may put distinct hooks in the same tick. Withhold an ambiguous conversation.
-      const currentObservation = started === latestHookStart ? null : observation;
+      if (started < latestHookStart || firstNativeSession === null) return true;
       latestHookStart = started;
-      latestHookPid = writer.pid;
-      return send({ type: "terminal.native-session-started", admissionId: currentAdmission,
-        sequence: ++nativeSessionSequence, observation: currentObservation });
+      if (firstNativeSession === observation.nativeSessionId) return true;
+      if (firstNativeSession === undefined) {
+        firstNativeSession = observation.nativeSessionId;
+        return send({ type: "terminal.native-session-started", admissionId: currentAdmission, sequence: 1, observation });
+      }
+      // A verified clear or fork makes the admitted conversation stale for this incarnation.
+      firstNativeSession = null;
+      return send({ type: "terminal.native-session-started", admissionId: currentAdmission, sequence: 2, observation: null });
     },
     execute(raw: RoutineCliOperation, rawWriter: LinuxProcessIdentity, signal: AbortSignal): Promise<RoutineCliEnvelope> {
       const operation = RoutineCliOperationSchema.parse(raw), writer = TerminalProcessSchema.parse(rawWriter);

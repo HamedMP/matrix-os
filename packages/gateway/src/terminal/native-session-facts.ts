@@ -15,8 +15,14 @@ export type TerminalNativeSessionFactsReader = (key: TerminalNativeSessionKey) =
 export async function claudeNativeSessionFacts(input: unknown, homePath: string): Promise<TerminalNativeSessionFacts | null> {
   const parsed = TerminalNativeSessionObservationSchema.safeParse(input);
   if (!parsed.success) return null;
-  const [home, cwd] = await Promise.all([realpath(homePath), realpath(parsed.data.cwd)]);
-  const path = relative(home, cwd);
-  if (isAbsolute(path) || path === ".." || path.startsWith(".." + sep) || /[\u0000-\u001f]/u.test(path) || !(await stat(cwd)).isDirectory()) return null;
-  return { harness: "claude", nativeSessionId: parsed.data.nativeSessionId, cwd: path };
+  const home = await realpath(homePath);
+  try {
+    const cwd = await realpath(parsed.data.cwd);
+    const path = relative(home, cwd);
+    if (isAbsolute(path) || path === ".." || path.startsWith(".." + sep) || /[\u0000-\u001f]/u.test(path) || !(await stat(cwd)).isDirectory()) return null;
+    return { harness: "claude", nativeSessionId: parsed.data.nativeSessionId, cwd: path };
+  } catch (error) {
+    if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "EACCES"].includes(String(error.code))) return null;
+    throw error;
+  }
 }
