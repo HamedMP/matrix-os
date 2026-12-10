@@ -95,6 +95,10 @@ function SourcesCard({ data, missing, pending }: { data: StoreListingAnalytics |
           ))}
         </ul>
       ) : missing}
+      {/* The platform folds this week's installs and sources under its privacy threshold into Other. */}
+      {data?.sources.some(source => source.label === "Other") ? (
+        <p className="mxst-muted">Other includes this week&apos;s installs and small groups, which aren&apos;t broken down so installers stay private.</p>
+      ) : null}
     </section>
   );
 }

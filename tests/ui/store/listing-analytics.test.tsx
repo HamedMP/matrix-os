@@ -87,6 +87,17 @@ describe("Listing analytics (Figma 79.19)", () => {
     expect(screen.getByText("No installs in the last 30 days.")).toBeTruthy();
   });
 
+  // Codex r9 P2-3 follow-up. Fault: this week's installs and small sources fold into "Other" for
+  // privacy, which read as if people found the app somewhere else.
+  it("says what Other holds when the sources include it, and nothing when they don't", () => {
+    const folded = { ...analytics, sources: [{ label: "Search", share: 0.6 }, { label: "Other", share: 0.4 }] };
+    const { rerender } = render(<StoreListingAnalyticsView listing={listing} analytics={{ status: "ready", value: folded }} onBack={() => undefined} />);
+    const sources = screen.getByRole("region", { name: "Where installs came from" });
+    expect(within(sources).getByText("Other includes this week's installs and small groups, which aren't broken down so installers stay private.")).toBeTruthy();
+    rerender(<StoreListingAnalyticsView listing={listing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
+    expect(screen.queryByText(/Other includes/)).toBeNull();
+  });
+
   it("a live listing without a version record still renders its banner", () => {
     render(<StoreListingAnalyticsView listing={{ ...listing, latest: null, live: null } as unknown as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
     expect(screen.getByText("Garden Planner is live in the Matrix Store")).toBeTruthy();
