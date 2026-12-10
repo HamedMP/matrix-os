@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
-import { PROJECT_SLUG_REGEX, validateGitHubUrl } from "./project-manager.js";
+import { PROJECT_SLUG_REGEX } from "./project-registry.js";
+import { validateGitHubUrl } from "./github-project-clone.js";
 import { canonicalProjectFolder, eligibleFolderPath } from "./project-folder-path.js";
 import {
   containsDeniedFileApiPath,

@@ -16,10 +16,12 @@ import { createProjectRegistry, PROJECT_SLUG_REGEX } from "./project-registry.js
 import { removeValidatedLegacyProjectState } from "./legacy-project-state.js";
 import { projectStateRecoveryDir } from "./bounded-json-file.js";
 import { reconcileProjectIdentityIndex } from "./project-identity-index.js";
-import { getGithubDeveloperStatus, githubDeveloperSshCommand } from "./github-developer-status.js";
+import { getGithubDeveloperStatus } from "./github-developer-status.js";
+import { createGithubProjectCloner, validateGitHubUrl } from "./github-project-clone.js";
 import { githubOwnerEnvironment } from "./github-owner-environment.js";
 
 export { PROJECT_SLUG_REGEX } from "./project-registry.js";
+export { validateGitHubUrl } from "./github-project-clone.js";
 
 export type ProjectKind = "scratch" | "github" | "folder";
 export type ProjectVisibility = "active" | "archived" | "all";
@@ -105,10 +107,8 @@ type Failure = { ok: false; status: number; error: WorkspaceError };
 type CreateProjectMode = ProjectKind;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const CLONE_TIMEOUT_MS = 5 * 60_000;
 const MAX_PROJECT_ID_INDEX_ENTRIES = 10_000;
 
-const GitHubUrlSchema = z.string().trim().min(1).max(512);
 const SlugSchema = z.string().trim().regex(PROJECT_SLUG_REGEX);
 const ProjectIdSchema = z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/);
 const ProjectNameSchema = z.string().trim().min(1).max(128);
@@ -224,36 +224,6 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 63);
   return slug.length > 0 ? slug : `repo-${randomUUID().slice(0, 8)}`;
-}
-
-export function validateGitHubUrl(input: string):
-  | { ok: true; owner: string; repo: string; htmlUrl: string; cloneUrl: string }
-  | { ok: false; code: "invalid_repository_url"; message: string } {
-  const parsed = GitHubUrlSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, code: "invalid_repository_url", message: "Repository URL must point to GitHub" };
-  }
-  const value = parsed.data;
-  const patterns = [
-    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
-    /^github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
-    /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/,
-  ];
-  for (const pattern of patterns) {
-    const match = pattern.exec(value);
-    if (!match) continue;
-    const owner = match[1];
-    const repo = match[2];
-    if (!owner || !repo || owner.startsWith(".") || repo.startsWith(".")) break;
-    return {
-      ok: true,
-      owner,
-      repo,
-      htmlUrl: `https://github.com/${owner}/${repo}`,
-      cloneUrl: `git@github.com:${owner}/${repo}.git`,
-    };
-  }
-  return { ok: false, code: "invalid_repository_url", message: "Repository URL must point to GitHub" };
 }
 
 function projectPath(homePath: string, slug: string): string {
@@ -405,25 +375,7 @@ export function createProjectManager(options: {
   const registry = createProjectRegistry({ homePath });
   const runtimeSlot = options.runtimeSlot ?? "primary";
 
-  async function cloneInto(url: string, destination: string, cwd: string, branch?: string): Promise<void> {
-    await runCommand(
-      "git",
-      ["clone", ...(branch ? ["--branch", branch] : []), "--", url, destination],
-      {
-        cwd,
-        timeout: CLONE_TIMEOUT_MS,
-        env: {
-          ...env,
-          // Owner Git URL rewrites must not bypass the account and host checked above.
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_ALLOW_PROTOCOL: "ssh",
-          GIT_SSH_COMMAND: githubDeveloperSshCommand(homePath),
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-    );
-  }
+  const cloner = createGithubProjectCloner({ homePath, runCommand, env });
 
   const folderProjects = createFolderProjectMetadata({
     homePath, runtimeSlot, now: options.now,
@@ -438,15 +390,7 @@ export function createProjectManager(options: {
   return {
     readFolderMetadata: folderProjects.readFolderMetadata,
     ensureFolderProject: folderProjects.ensureFolderProject,
-    async cloneRepositoryToFolder(url: string, destination: string, parent: string): Promise<void> {
-      const repository = validateGitHubUrl(url);
-      if (!repository.ok) throw new Error("Invalid repository");
-      const github = await getGithubDeveloperStatus({ homePath, runCommand });
-      if (!github.authenticated || github.gitProtocol !== "ssh" || github.sshStatus !== "verified") {
-        throw new Error("GitHub Developer connection unavailable");
-      }
-      await cloneInto(repository.cloneUrl, destination, parent);
-    },
+    cloneRepositoryToFolder: cloner.cloneRepositoryToFolder,
     async createProject(input: {
       url?: string;
       slug?: string;
@@ -683,7 +627,7 @@ export function createProjectManager(options: {
         await mkdir(stagingRoot, { recursive: true });
 
         try {
-          await cloneInto(github.cloneUrl, stagingPath, stagingRoot, input.branch);
+          await cloner.cloneInto(github.cloneUrl, stagingPath, stagingRoot, input.branch);
           if (!await pathExists(stagingPath)) {
             await mkdir(stagingPath, { recursive: true });
           }

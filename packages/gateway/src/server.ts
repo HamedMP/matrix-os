@@ -158,7 +158,7 @@ import { createToolPackRoutes } from "./onboarding/tool-pack-routes.js";
 import { createHostToolPackInstaller, createToolPackService, InMemoryToolPackRepository } from "./onboarding/tool-packs.js";
 import { createPreviewManager } from "./preview-manager.js";
 import { createProjectManager } from "./project-manager.js";
-import { registerGithubDeveloperSetup } from "./github-developer-setup.js";
+import { registerGithubDeveloperSettings } from "./github-developer-setup.js";
 import { createProvisioner } from "./provisioner.js";
 import { getOptionalRequestPrincipal, requireRequestPrincipal } from "./request-principal.js";
 import { createCodexNativeKeyReadinessReader } from "./ai-providers/codex-native-key-readiness.js";
@@ -1752,15 +1752,8 @@ export async function createGateway(config: GatewayConfig) {
     chatCatalog: botServices?.adapter ? withBotProviderInstance(canonicalChatProviderCatalog) : canonicalChatProviderCatalog,
     terminalRuntime: terminalWorkspaceRuntime, legacySessions: codingAgentSessionManager, assignedTasks: { ownerIds: terminalRuntimeOwnerIds, integrations: internalIntegrationBaseUrl && internalPlatformToken ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken }) : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null } });
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
-  const githubSettingsStore = providerSettingsStore;
-  const githubDeveloperSetup = registerGithubDeveloperSetup({
-    app, homePath,
-    ownerId: terminalRuntimeOwnerId ?? (!process.env.MATRIX_AUTH_TOKEN && process.env.NODE_ENV !== "production" ? "default" : null),
-    getPrincipal: getOptionalRequestPrincipal,
-    canWrite: async signal => (await githubSettingsStore.getSnapshot({
-      refresh: true, signal, suppressFundedProbes: true,
-    })).access.mode === "writable",
-    checkReady: async () => (await codingAgentProjectManager.getGithubStatus()).ready,
+  const githubDeveloperSetup = registerGithubDeveloperSettings({
+    app, homePath, ownerId: terminalRuntimeOwnerId, settings: providerSettingsStore, projectManager: codingAgentProjectManager,
   });
   const workflowStore = createProviderTerminalLoginHandoff(providerSettingsStore, providerLoginTerminalRegistry.resolveTerminalRef, providerLoginCoordinator.resolveTerminalIdentity);
   matrixAnthropicRuntime ??= createMatrixAnthropicRuntime({ app, homePath, ownerId: terminalRuntimeOwnerId ?? null, providerSnapshotReader: aiProviderService,

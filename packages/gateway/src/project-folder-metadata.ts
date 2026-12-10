@@ -7,7 +7,7 @@ import type { createProjectFolderLock } from "./project-folder-lock.js";
 import type { ProjectConfig } from "./project-manager.js";
 import type { OwnerScope } from "./state-ops.js";
 
-interface FolderInput {
+export interface FolderInput {
   path: string;
   ownerScope: OwnerScope;
 }

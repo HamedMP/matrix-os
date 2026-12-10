@@ -59,6 +59,12 @@ describe("folder-first projects", () => {
     await symlink(join(homePath, "data"), join(homePath, "alias"), "dir");
     expect((await request({ ...input, parentFolder: "alias/browser-profiles", clientRequestId: "req_protected" })).status).toBe(400);
     expect(clone).toHaveBeenCalledTimes(1);
+
+    const retry = { ...input, name: "retry", clientRequestId: "req_clone_retry" };
+    clone.mockRejectedValueOnce(new Error("Fixture clone failed"));
+    expect(await (await request(retry)).json()).toMatchObject({ error: { code: "clone_failed" } });
+    await expect(access(join(homePath, "retry"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await (await request(retry)).json()).toEqual({ folder: "retry" });
   });
 
   it("shows source control on a Git folder and rejects a different signed-in owner", async () => {
@@ -122,6 +128,14 @@ describe("folder-first projects", () => {
       body: JSON.stringify({ mode: "folder", name: "Another name", path: "work/sample" }),
     });
     expect(legacy.status).toBe(409);
+    expect((await projectManager.listManagedProjects({ ownerScope })).projects).toHaveLength(1);
+    const laptopHome = join(homePath, "laptop");
+    await mkdir(join(laptopHome, "work", "sample"), { recursive: true });
+    const laptop = createProjectManager({ homePath: laptopHome, runtimeSlot: "owned-fixture", ownerDatabase: () => db });
+    const laptopTarget = await laptop.ensureFolderProject({ path: "work/sample", ownerScope });
+    expect(laptopTarget.ok).toBe(true);
+    if (!laptopTarget.ok) throw new Error("Missing Laptop folder project");
+    expect(laptopTarget.project.id).not.toBe(first.projectId);
     expect((await projectManager.listManagedProjects({ ownerScope })).projects).toHaveLength(1);
     expect(await (await read()).json()).toEqual({
       ...first, hasMetadata: true, tabs: ["files", "chats", "agents", "terminals", "board"],
