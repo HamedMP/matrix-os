@@ -49,3 +49,12 @@ describe("~/matrix.md", () => {
     expect((await lstat(join(dir, "matrix.md"))).isSymbolicLink()).toBe(false);
   });
 });
+
+describe("matrix-ui skill", () => {
+  it("names every matrix ui verb and every surface, and points at ~/matrix.md", async () => {
+    const skill = await readFile(new URL("../../skills/matrix/matrix-ui/SKILL.md", import.meta.url), "utf8");
+    for (const verb of Object.keys(uiCommand.subCommands as object)) expect(skill, verb).toContain(`matrix ui ${verb}`);
+    for (const surface of UI_CONFIG_SURFACES) expect(skill).toContain(`\`${surface}\``);
+    expect(skill).toContain("~/matrix.md");
+  });
+});
