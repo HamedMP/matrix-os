@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { sql, type QueryExecutorProvider } from "kysely";
+import { sql, type Kysely } from "kysely";
 import {
   MCP_BUILTIN_SETTINGS_PATH, McpBuiltinIdSchema, McpBuiltinSettingSchema, McpBuiltinListSchema, McpBuiltinSetResultSchema,
   type McpBuiltinId,
@@ -69,13 +69,17 @@ export function createMcpBuiltinSettingsRoutes(options: SettingsOptions): Hono {
 }
 
 /** One owner-owned computer preference. Concurrent toggles of different groups update separate rows. */
-export function createMcpBuiltinPreferences(db: QueryExecutorProvider, ownerId: string, slot: string) {
+export function createMcpBuiltinPreferences<Database>(db: Kysely<Database>, ownerId: string, slot: string) {
   let ready: Promise<unknown> | undefined;
   async function bootstrap() {
-    ready ??= sql`CREATE TABLE IF NOT EXISTS studio_mcp_disabled_builtins (
-      owner_id TEXT NOT NULL, runtime_slot TEXT NOT NULL, server_id TEXT NOT NULL,
-      PRIMARY KEY (owner_id, runtime_slot, server_id)
-    )`.execute(db).catch((error: unknown) => { ready = undefined; throw error; });
+    ready ??= db.transaction().execute(async tx => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('studio_mcp_disabled_builtins'))`.execute(tx);
+      await sql`CREATE TABLE IF NOT EXISTS studio_mcp_disabled_builtins (
+        owner_id TEXT NOT NULL, runtime_slot TEXT NOT NULL,
+        server_id TEXT NOT NULL CHECK (server_id IN ('matrix-core', 'matrix-agents', 'matrix-browser', 'matrix-memory')),
+        PRIMARY KEY (owner_id, runtime_slot, server_id)
+      )`.execute(tx);
+    }).catch((error: unknown) => { ready = undefined; throw error; });
     await ready;
   }
 
