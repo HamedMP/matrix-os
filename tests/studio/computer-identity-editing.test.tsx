@@ -8,9 +8,10 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityPicker, computerIdentityStore, FIXTURE_COMPUTERS,
-  registerStudioBuiltins, sidebarRowMenus, StudioSidebar,
+  assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityEditor, ComputerIdentityMarkButton, ComputerIdentityPicker, computerIdentityStore,
+  ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, sidebarRowMenus, StudioSidebar,
 } from "@matrix-os/ui/studio";
+import { ComputeNodeRow } from "../../packages/ui/src/compute-onboarding/ComputeNodeRows.js";
 
 // jsdom has no modal dialog API; the shared Dialog opens a native <dialog>.
 beforeAll(() => {
@@ -83,7 +84,7 @@ describe("row menu → picker → every mark", () => {
     expect(item!.when!({ rowKind: "computer", id: "local", computerId: "local" })).toBe(false);
     computerIdentityStore.bind(() => client, { deviceKey: "device:mac-abcdef12" });
     expect(item!.when!({ rowKind: "computer", id: "local", computerId: "local" })).toBe(true);
-    render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    render(<><StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} /><ComputerIdentityEditor /></>);
     act(() => { item!.run!({ rowKind: "computer", id: computers[1]!.id, computerId: computers[1]!.id }); });
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🧊" }));
@@ -129,7 +130,7 @@ describe("Icon and color picker keyboard and conflicts", () => {
     const { client, set } = fakeClient();
     computerIdentityStore.bind(() => client, {});
     const computers = FIXTURE_COMPUTERS.slice(0, 1).concat(FIXTURE_COMPUTERS.filter((c) => c.id === "ssh:build-server"));
-    render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    render(<><StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} /><ComputerIdentityEditor /></>);
     act(() => { computerIdentityStore.open("ssh:build-server"); });
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🧊" }));
@@ -139,5 +140,63 @@ describe("Icon and color picker keyboard and conflicts", () => {
     const still = await screen.findByRole("dialog", { name: "Icon and color" });
     expect(within(still).getByRole("alert")).toHaveTextContent(/another device/);
     expect(within(still).getByRole("radio", { name: "Emoji 🧊" })).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+// Hamed: edit from Settings › Computers and the computer page too, with the same identity the sidebar shows.
+describe("Settings rows and the computer page", () => {
+  const node = { id: "84a35041-c77f-4272-887c-bda44724ae09", displayName: "old-thinkpad", transport: "ssh", online: true, lastSeenAt: null, issues: [], capacity: null } as never;
+
+  it("the host-root editor names and resolves a computer the sidebar listed", async () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    const computers = FIXTURE_COMPUTERS.filter((c) => c.id === "computer:main" || c.id === "ssh:build-server");
+    render(<><StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} /><ComputerIdentityEditor /></>);
+    act(() => { computerIdentityStore.open("ssh:build-server"); });
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("build-server");
+    const shown = assignComputerIdentities(computers.map((c) => c.id)).get("ssh:build-server")!;
+    expect(within(picker).getByRole("radio", { name: `Emoji ${shown.emoji}` })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("a mark button opens the picker for its own computer, even one the sidebar doesn't list", async () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    render(<><ComputerIdentityMarkButton computerId={`node:${"84a35041-c77f-4272-887c-bda44724ae09"}`} name="old-thinkpad" /><ComputerIdentityEditor /></>);
+    fireEvent.click(screen.getByRole("button", { name: "Change icon and color for old-thinkpad" }));
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("old-thinkpad");
+  });
+
+  it("Settings › Computers node rows and the computer page lead with the editable mark", () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    render(<><ul><ComputeNodeRow node={node} now={Date.now()} /></ul><ComputerTab computer={FIXTURE_COMPUTERS.find((c) => c.id === "ssh:build-server")!} /></>);
+    expect(screen.getByRole("button", { name: "Change icon and color for old-thinkpad" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change icon and color for build-server" })).toBeInTheDocument();
+  });
+});
+
+// fid-settings asked: the Main computer row and owned rows of Settings › Computers (3g.8) lead with the editable mark
+// too, keyed as the sidebar keys them (computer:primary, computer:<runtimeSlot>); their chevron still opens the detail.
+describe("Settings › Computers Main and owned rows", () => {
+  it("lead with the editable mark and keep the chevron to the detail", async () => {
+    const { OwnedComputersPanel } = await import("../../packages/ui/src/owned-computers/OwnedComputersPanel.js");
+    const { HostedComputerRow } = await import("../../packages/ui/src/owned-computers/HostedComputerRow.js");
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    const owned = { machineId: "0a1b2c3d-0000-4000-8000-000000000001", handle: "alice", runtimeSlot: "owned-0a1b2c3d", name: "Lab server", status: "online",
+      lastSeenAt: null, os: null, arch: null, agentVersion: null, autoSecurityUpdates: true, backupsEnabled: false };
+    const transport = { get: vi.fn(async () => ({ computers: [owned], limit: 3 })), patch: vi.fn(), remove: vi.fn() };
+    const onOpenMain = vi.fn();
+    render(<><OwnedComputersPanel scope="owner" transport={transport as never} leadingRow={<HostedComputerRow computerId="computer:primary" name="Main computer" detail="Matrix computer" connection="connected" onOpen={onOpenMain} />} /><ComputerIdentityEditor /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Change icon and color for Lab server" }));
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("Lab server");
+    fireEvent.click(within(picker).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Change icon and color for Main computer" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Main computer" }));
+    expect(onOpenMain).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Open Lab server" })).toBeInTheDocument();
   });
 });

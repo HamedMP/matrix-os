@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -10,7 +10,6 @@ import { clampPaneSplit } from "../model/layout.js";
 import { ComputerRow } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
-import { ComputerIdentityEditor } from "../computers/ComputerIdentityEditor.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
@@ -214,7 +213,12 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
-  // with several computers. The Icon and color picker edits them, so it is mounted here with the computer list.
+  // with several computers. The sidebar publishes its computers so Settings, the computer page and the picker resolve
+  // the same identities.
+  const known = computers.map((computer) => `${computer.id}\t${computer.label}`).join("\n");
+  useEffect(() => {
+    computerIdentityStore.setKnown(known ? known.split("\n").map((line) => { const [id, name] = line.split("\t"); return { id: id!, name: name ?? id! }; }) : []);
+  }, [known]);
   const computerIds = computers.map((computer) => computer.id).join("\n");
   const { entries } = useComputerIdentityState();
   const assigned = useMemo(() => {
@@ -222,10 +226,9 @@ export function StudioSidebar(props: StudioSidebarProps) {
     return assignComputerIdentities(ids, computerIdentityStore.stored(ids, entries));
   }, [computerIds, entries]);
   const identities = computers.length > 1 ? assigned : null;
-  const editor = <ComputerIdentityEditor current={(id) => assigned.get(id)} nameOf={(id) => computers.find((c) => c.id === id)?.label ?? id} />;
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
-  if (props.groupBy) return <><GroupedSidebar {...props} groupBy={props.groupBy} />{editor}</>;
+  if (props.groupBy) return <GroupedSidebar {...props} groupBy={props.groupBy} />;
   const selected = computers.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();
@@ -234,7 +237,6 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const dockRows = firstSection < 0 ? [] : rows.slice(firstSection);
   return (
     <div className="st-sidebar ph-no-capture" ref={container}>
-      {editor}
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={<>

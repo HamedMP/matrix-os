@@ -2,22 +2,19 @@ import { useState } from "react";
 import { Dialog } from "../../Dialog.js";
 import { ComputerIdentityPicker, type ComputerIdentityPickerChoice } from "./ComputerIdentityPicker.js";
 import { computerIdentityStore, useComputerIdentityState } from "./computer-identity-store.js";
-import type { ComputerIdentity } from "./computer-identity.js";
-
 /**
- * The open Icon and color picker (section 89), for whichever computer `computerIdentityStore.open` named. Mounted
- * once with the sidebar; `current` gives each computer's identity as shown (stored or default). It closes only after
- * the platform committed the change; a conflict reloads and keeps it open with a short note.
+ * The open Icon and color picker (section 89), for whichever computer `computerIdentityStore.open` named. Mounted once
+ * at each host's Studio root (so Settings and the computer page reach it too); it names and resolves the computer from
+ * the store, as every mark does. It closes only after the platform committed the change; a conflict reloads and keeps
+ * it open, with the owner's draft, and a short note.
  */
-export function ComputerIdentityEditor({ current, nameOf }: {
-  current: (computerId: string) => ComputerIdentity | undefined;
-  nameOf: (computerId: string) => string;
-}) {
-  const { editing } = useComputerIdentityState();
+export function ComputerIdentityEditor() {
+  const snapshot = useComputerIdentityState();
+  const { editing } = snapshot;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!editing) return null;
-  const identity = current(editing.computerId);
+  const identity = computerIdentityStore.resolve([editing.computerId], snapshot).get(editing.computerId);
   if (!identity) return null;
   const close = () => { setError(null); computerIdentityStore.close(); };
   const done = async (choice: ComputerIdentityPickerChoice | null) => {
@@ -35,7 +32,7 @@ export function ComputerIdentityEditor({ current, nameOf }: {
     <Dialog open onClose={close} tone="studio" aria-label="Icon and color" className="st-identity-dialog">
       {/* Keyed by computer only: a conflict reload must not replace the owner's draft (t22n). */}
       <ComputerIdentityPicker key={editing.computerId} hosted
-        name={nameOf(editing.computerId)} identity={identity} busy={busy} error={error} onDone={(choice) => { void done(choice); }} onClose={close} />
+        name={snapshot.known.get(editing.computerId) ?? editing.computerId} identity={identity} busy={busy} error={error} onDone={(choice) => { void done(choice); }} onClose={close} />
     </Dialog>
   );
 }
