@@ -8,6 +8,8 @@ import {
   filterSummaryStates,
   groupSessions,
   allSessions,
+  offlineRowDetail,
+  phoneOfflineView,
   sessionKindLabel,
   studioSubtitle,
   type SessionSection,
@@ -59,13 +61,26 @@ export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
   const counts = filterCounts(allSessions(states).filter((s) => effective === "all" || s.computerId === effective));
   const labelOf = (id: string) => data.computers.find((c) => c.id === id)?.label ?? "";
   const aggregate = allComputersStatus(data);
-  const subtitle = data.computers.length > 0 && aggregate.status === "offline"
-    ? aggregate.caption : studioSubtitle(data.totals);
+  // M2.12: with the browser offline, keep the last known state and say how old it is.
+  const lastUpdateAt = Object.values(data.updatedAt).reduce<number | null>((latest, at) => (latest === null || at > latest ? at : latest), null);
+  const offlineView = data.online === false ? phoneOfflineView(lastUpdateAt, now) : null;
+  const subtitle = offlineView ? offlineView.subtitle
+    : data.computers.length > 0 && aggregate.status === "offline" ? aggregate.caption : studioSubtitle(data.totals);
+  const detailOf = (session: StudioSession) => {
+    const detail = [session.project, effective === "all" ? undefined : labelOf(session.computerId), sessionKindLabel(session)].filter(Boolean).join(" · ");
+    return offlineView ? offlineRowDetail(session, detail, lastUpdateAt, now) : detail;
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <StudioHeader query={query} onQuery={setQuery} onNewSession={onNewSession} subtitle={data.loading ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
-      {data.failed && data.computers.length === 0 ? (
+      <StudioHeader query={query} onQuery={setQuery} onNewSession={onNewSession} subtitle={data.loading && !offlineView ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
+      {offlineView ? (
+        <div role="status" data-testid="web-studio-phone-offline" className="mx-4 my-1 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
+          {offlineView.banner}
+          <Button variant="ghost" className="min-h-11" onClick={() => void data.refresh()}>Retry</Button>
+        </div>
+      ) : null}
+      {data.failed && data.computers.length === 0 && !offlineView ? (
         <div role="alert" className="mx-4 flex items-center justify-between rounded-md border border-destructive px-3 py-2 text-sm">
           Couldn&apos;t load your computers.
           <Button variant="ghost" className="min-h-11" onClick={() => void data.refresh()}>Retry</Button>
@@ -101,7 +116,7 @@ export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
           section={section}
           updatedAt={data.updatedAt[section.computerId]}
           now={now}
-          detailOf={(session) => [session.project, effective === "all" ? undefined : labelOf(session.computerId), sessionKindLabel(session)].filter(Boolean).join(" · ")}
+          detailOf={detailOf}
           onOpenComputer={effective === "all" ? () => select(section.computerId) : undefined}
           computerLabel={labelOf(section.computerId)}
           onOpen={onOpen}
