@@ -1,7 +1,7 @@
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useSidebarConfig, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
@@ -242,7 +242,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     masterTabEnsured = true;
     ensureMasterChatTabFirst(globalMaster);
   }, [globalMaster]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
+  // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
+  const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(useConnection((s) => s.userId));
+  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
+  const sidebarComputers = useMemo(() => [
+    sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }),
+    ...computers.slice(1).map(sidebarComputerFromTree),
+  ], [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers]);
+  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
+    [sidebarConfig, sidebarComputers, selectedSpace, collapsed, search]);
+  const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
@@ -432,6 +441,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             computers={computers}
             onNewChat={newChat}
             rows={rows}
+            groupBy={sidebarConfig.groupBy}
+            onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
+            spaceRows={sidebar.spaces}
+            onSelectSpace={setSelectedSpace}
             selection={selection}
             onSelect={setSelection}
             signedIn={status === "signed-in"}

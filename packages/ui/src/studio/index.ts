@@ -44,6 +44,7 @@ export * from "./shell/SectionHeader.js";
 export * from "./shell/ShellLayout.js";
 export * from "./shell/SidebarRows.js";
 export * from "./shell/SidebarTree.js";
+export * from "./shell/GroupBySwitcher.js";
 export * from "./shell/StatusBar.js";
 export * from "./shell/StudioDialog.js";
 export * from "./shell/TabBar.js";

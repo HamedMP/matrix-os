@@ -269,7 +269,7 @@ describe("Web Studio", () => {
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
       fireEvent.click(appsTab());
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
@@ -327,13 +327,13 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -467,7 +467,7 @@ describe("Web Studio", () => {
   it("the sidebar is excluded from session replay", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.getByRole("listbox", { name: "Computers" }).closest(".ph-no-capture")).not.toBeNull();
+    expect(screen.getByRole("tree", { name: "Spaces" }).closest(".ph-no-capture")).not.toBeNull();
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.

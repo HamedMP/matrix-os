@@ -1,9 +1,10 @@
 import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, Plus, type LucideIcon } from "lucide-react";
+import { ChevronDown, Folder, GitBranch, Pin, Plus, type LucideIcon } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
-import type { ComputerIdentity } from "../computers/computer-identity.js";
+import type { ComputerColor, ComputerIdentity } from "../computers/computer-identity.js";
+import type { SidebarGroupKind } from "../model/session-tree.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
 
@@ -184,6 +185,59 @@ export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, 
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         : <span className="st-row-label">{title}</span>}
       {meta && !editing ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
+      {base.hoverAction}
+    </div>
+  );
+}
+
+export interface SpaceRowProps extends RowBase {
+  name: string;
+  color: ComputerColor;
+  /** Repo or branch (repo-bound), "Herdr" (adopted). */
+  meta?: string;
+  indent?: number;
+}
+
+/** Figma 95.1 space row: a 10 px colored rounded square, the space name, its repo at the end. */
+export function SpaceRow({ name, color, meta, indent = 0, ...base }: SpaceRowProps) {
+  return (
+    <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} data-space="" style={{ ...base.style, paddingLeft: 8 + indent }}>
+      <span className="st-space-square" data-color={color} aria-hidden />
+      <span className="st-row-label">{name}</span>
+      <span className="st-row-spacer" aria-hidden />
+      {meta ? <span className="st-row-meta">{meta}</span> : null}
+      {base.hoverAction}
+    </div>
+  );
+}
+
+const GROUP_ICONS: Partial<Record<SidebarGroupKind, LucideIcon>> = {
+  project: GitBranch,
+  "no-project": Folder,
+  folder: Folder,
+  chats: STUDIO_KIND_ICONS.chat,
+  pinned: Pin,
+};
+
+export interface GroupRowProps extends RowBase {
+  group: SidebarGroupKind;
+  label: string;
+  count: number;
+  meta?: string;
+  indent?: number;
+}
+
+/** A group head (95.1b): chevron, project/folder/chats glyph, label, count, and the computer when it is only one. */
+export function GroupRow({ group, label, count, meta, indent = 0, ...base }: GroupRowProps) {
+  const Icon = GROUP_ICONS[group];
+  return (
+    <div {...rowProps(base, `${label}, ${count}`)} data-group={group} style={{ ...base.style, paddingLeft: 6 + indent }}>
+      <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
+      {Icon ? <Icon aria-hidden strokeWidth={1.75} /> : null}
+      <span className="st-row-label" data-weight={group === "idle" ? undefined : "medium"}>{label}</span>
+      <span className="st-group-count">{count}</span>
+      <span className="st-row-spacer" aria-hidden />
+      {meta ? <span className="st-row-meta">{meta}</span> : null}
       {base.hoverAction}
     </div>
   );

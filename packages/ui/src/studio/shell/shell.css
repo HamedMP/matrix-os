@@ -643,6 +643,25 @@
 /* Figma 3b.2 `3036:826`: Pinned and Chats dock at the bottom of the sidebar, below a divider, with their own scroll. */
 .st-sidebar-dock { flex: 0 1 auto; max-height: 40%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--studio-border-default); }
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
+/* Sidebar option A (Figma 95.1 / 95.1b): Group by under search, the Spaces pane, space squares and group heads. */
+.st-group-by { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 8px; flex: none; }
+.st-group-by-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-group-by-trigger {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px; border: 1px solid var(--studio-border-default);
+  border-radius: 6px; background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); cursor: pointer;
+}
+.st-group-by-trigger:hover, .st-group-by-trigger[data-state="open"] { background: var(--studio-surface-hover); }
+.st-group-by-trigger:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
+.st-group-by-trigger svg { width: 12px; height: 12px; color: var(--studio-text-muted); }
+.st-menu-item-check { margin-left: auto; display: inline-flex; }
+.st-sidebar-spaces { display: flex; flex-direction: column; min-height: 0; }
+.st-sidebar-spaces > .st-vlist { flex: 0 1 auto; }
+.st-sidebar-spaces .st-row > svg.st-row-chevron { width: 12px; height: 12px; }
+.st-space-square { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--st-computer-accent); }
+.st-row[data-space] { gap: 8px; }
+.st-group-count { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: none; }
+.st-row[data-group] .st-row-label, .st-row[data-space] .st-row-label { flex: 0 1 auto; }
+.st-row[data-group] .st-row-spacer, .st-row[data-space] .st-row-spacer { flex: 1; min-width: 1px; }
 /* L10.1: a submenu entry ("Move to project ›") ends with a chevron. */
 .st-menu-item-chevron { margin-left: auto; width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 

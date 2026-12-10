@@ -171,7 +171,7 @@ describe("Electron Studio root", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
-    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
   });
 
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
@@ -182,7 +182,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "settings", title: "Settings" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
     const settingsPane = () => screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"))!;
     expect(settingsPane()).toHaveAttribute("data-section", "agents-providers");
     fireEvent.click(within(nav).getByRole("button", { name: "Appearance" }));
@@ -190,7 +190,7 @@ describe("Electron Studio root", () => {
     act(() => { useUi.getState().requestSettingsSection("shortcuts"); });
     expect(settingsPane()).toHaveAttribute("data-section", "shortcuts");
     act(() => { runStudioShortcut("app.switch-1"); });
-    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
@@ -256,13 +256,13 @@ describe("Electron Studio root", () => {
     const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();

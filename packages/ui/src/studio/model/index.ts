@@ -12,3 +12,5 @@ export * from "./palette-score.js";
 export * from "./rail-layout.js";
 export * from "./terminal-presence.js";
 export * from "./sidebar-collapsed.js";
+export * from "./sidebar-config.js";
+export * from "./sidebar-model.js";

@@ -1,6 +1,7 @@
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
+import type { ComputerColor } from "../computers/computer-identity.js";
 
 /** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
 export const SIDEBAR_ROW_CAP = 10_000;
@@ -44,13 +45,37 @@ export interface TreeComputer {
 
 export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef }
 
+/** Where a space comes from (sidebar option A): a user space, an adopted Herdr space, a repo-bound project, or the
+ * computer's catch-all "Terminals" space for terminals in no other space. Only user spaces are editable. */
+export type SidebarSpaceKind = "user" | "herdr" | "project" | "terminals";
+
+export interface SidebarSpace {
+  id: string;
+  name: string;
+  kind: SidebarSpaceKind;
+  /** The 10 px square's accent (a computer identity color token). */
+  color: ComputerColor;
+  /** Repo or branch shown at the row's end. */
+  meta?: string;
+  projectId?: string;
+  readOnly: boolean;
+  /** Terminals and chats listed in the space, and how many of them are working or need you. */
+  count: number;
+  running: number;
+}
+
+/** Group heads: "In <space>" (not collapsible), a project, No project, a folder, Chats, Pinned, and the Idle shelf. */
+export type SidebarGroupKind = "in-space" | "project" | "no-project" | "folder" | "chats" | "pinned" | "idle";
+
 export type SidebarRow =
   | { type: "computer"; key: string; depth: 0; computer: TreeComputer; running: number; meta: string; expanded: boolean }
   | { type: "project"; key: string; depth: 1; computerId: string; project: TreeProject; expanded: boolean }
   | { type: "workspace"; key: string; depth: 2; computerId: string; projectId: string; workspace: TreeWorkspace; expanded: boolean }
-  | { type: "session"; key: string; depth: 2 | 3; computerId: string; projectId: string; session: TreeSession }
+  | { type: "session"; key: string; depth: 1 | 2 | 3; computerId: string; projectId: string; session: TreeSession }
   | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
-  | { type: "chat"; key: string; depth: 1; chat: TreeChat; pinned: boolean }
+  | { type: "chat"; key: string; depth: 1 | 2 | 3; chat: TreeChat; pinned: boolean }
+  | { type: "space"; key: string; depth: 1; computerId: string; space: SidebarSpace; selected: boolean }
+  | { type: "group"; key: string; depth: 0 | 1 | 2; group: SidebarGroupKind; label: string; count: number; collapsible: boolean; expanded: boolean; meta?: string; computerId?: string; projectId?: string }
   | { type: "cap"; key: string; depth: 0; shown: number };
 
 export interface SessionTreeInput {

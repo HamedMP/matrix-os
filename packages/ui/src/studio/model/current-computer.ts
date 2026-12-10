@@ -20,6 +20,8 @@ export interface SessionSummaryLike {
   agent?: string;
   updatedAt?: string;
   branch?: string;
+  /** Start folder (Web: relative to home, "" is home); the sidebar's Folder grouping reads it. */
+  cwd?: string;
 }
 
 export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string; /** The project's folder on its computer (right panel context). */ localPath?: string }
@@ -51,13 +53,13 @@ export function relativeAge(iso: string | undefined, now: number): string | unde
   return `${Math.round(hours / 24)}d`;
 }
 
-function sessionMeta(session: SessionSummaryLike, status: StudioStatusKind, now: number): string | undefined {
+export function sessionMeta(session: SessionSummaryLike, status: StudioStatusKind, now: number): string | undefined {
   if (status === "needs-you") return "Needs you";
   if (status === "failed") return "Failed";
   return relativeAge(session.updatedAt, now);
 }
 
-function sessionTitle(session: SessionSummaryLike): string {
+export function sessionTitle(session: SessionSummaryLike): string {
   const label = session.title?.trim() || session.name;
   return session.agent ? `${label} · ${session.agent}` : label;
 }
