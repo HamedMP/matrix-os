@@ -20,6 +20,7 @@ import { createOwnerAnthropicKeyPreflight } from "./ai-providers/owner-key-prefl
 import { serve } from "@hono/node-server";
 import { configureEdgeRequestDeadlines } from "@matrix-os/contracts/http-request-deadlines";
 import { createNodeWebSocket } from "@hono/node-ws";
+import { attachGatewayWebSockets } from "./server/websocket-upgrade.js";
 import {
   backupModule,
   checkModuleHealth,
@@ -1667,7 +1668,7 @@ export async function createGateway(config: GatewayConfig) {
 
   const server = serve({ fetch: app.fetch, hostname: process.env.MATRIX_BIND_HOST, port });
   configureEdgeRequestDeadlines(server);
-  injectWebSocket(server);
+  attachGatewayWebSockets(server, injectWebSocket);
   if (nativeClaudeRecovery) server.once("listening", () => {
     if (!nativeClaudeRecovery) return;
     void startGatewayClaudeNativeRecovery(nativeClaudeRecovery).catch((error: unknown) => {
