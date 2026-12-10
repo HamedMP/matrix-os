@@ -40,7 +40,8 @@ beforeEach(async () => {
   await writeFile(join(homePath, "apps/garden/index.html"), "<!doctype html><title>Garden 1.1.0</title>");
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services: { google_calendar: ["list_events"] } } } }));
   invalidateAppIndexCache();
-  transport.mockClear();
+  // Back to the transport above: a test may replace it.
+  transport.mockReset();
 });
 afterEach(async () => {
   for (const manager of managers.splice(0)) await manager.shutdownAll();
@@ -102,6 +103,26 @@ describe("an app whose publication is not settled", () => {
     await settled();
     expect((await capability(CALL)).status).toBe(200);
     expect(transport).toHaveBeenCalled();
+  });
+
+  // Outcome: an action an open app started before an update began does not reach the owner's
+  // account once the update's checkpoint exists. Fault (Codex r11 P1-2): the check right before
+  // the dispatch re-read the grant alone, so an action waiting on the account lookup went through.
+  it("stops an action that was already under way when the update began", async () => {
+    transport.mockImplementation(async (_owner: string, request: { path: string }) => {
+      if (request.path === "/agent-catalog") return Response.json([{ id: "google_calendar", actions: { list_events: { description: "List events", risk: "read", params: {} } } }]);
+      if (request.path === "/") {
+        // The update writes its checkpoint while the action waits for the account lookup.
+        await pending();
+        return Response.json([{ id: "conn", service: "google_calendar", account_label: "Home", status: "active" }]);
+      }
+      return Response.json({ data: { events: [] } });
+    });
+
+    const response = await capability(CALL);
+
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: "This app is still being installed or updated", code: "publication_pending" } });
+    expect(transport.mock.calls.map(([, request]) => request.path)).toEqual(["/agent-catalog", "/"]);
   });
 
   it("stays closed while its checkpoint is one this build cannot read", async () => {
