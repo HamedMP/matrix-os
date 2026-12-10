@@ -29,9 +29,11 @@ export function readShellSharedScope(api: Pick<CollaborationDirectApi, "direct">
  * incarnation it attaches to is written back into the tab. Other kinds keep the placeholder until their owners' views land.
  */
 export const renderShellShared: NonNullable<StudioSharedHost["renderShared"]> = (access, locator, view) => {
-  if (locator.kind !== "terminal") return renderStudioSharedPlaceholder(access, locator, view);
+  // The gate only grants "ok" for the selected organization, so a verified scope always names it; refuse defensively.
+  const organizationId = access.scope.organizationId;
+  if (locator.kind !== "terminal" || !organizationId) return renderStudioSharedPlaceholder(access, locator, view);
   const team = {
-    scopeId: locator.scopeId, ownerId: locator.ownerId, runtimeId: locator.runtimeId, organizationId: access.scope.organizationId,
+    scopeId: locator.scopeId, ownerId: locator.ownerId, runtimeId: locator.runtimeId, organizationId,
     ...(locator.terminalIncarnation ? { incarnation: locator.terminalIncarnation } : {}),
   };
   return <ShellSharedTerminal scopeId={locator.scopeId} team={team} {...(view ? { onIncarnation: view.onTerminalBound } : {})} />;
