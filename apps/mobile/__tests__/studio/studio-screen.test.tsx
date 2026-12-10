@@ -104,8 +104,20 @@ describe("Studio screen (M2.1, M2.3)", () => {
     renderScreen(data({ computers: [], states: {}, totals: studioTotals([]) }));
     await act(async () => undefined);
     expect(screen.getByTestId("studio-empty")).toBeTruthy();
-    expect(screen.getByText("Add a computer")).toBeTruthy();
     expect(screen.queryByText("Nothing running")).toBeNull();
+  });
+
+  it("M1.5: offers your own computer through matrix-node, never a cloud computer, and opens pairing", async () => {
+    mockPush.mockClear();
+    renderScreen(data({ computers: [], states: {}, totals: studioTotals([]) }));
+    await act(async () => undefined);
+    expect(screen.getByRole("header", { name: "Where should agents run?" })).toBeTruthy();
+    expect(screen.getByText("Use your own computer")).toBeTruthy();
+    expect(screen.getByText("Free")).toBeTruthy();
+    expect(screen.getByText("On that computer, install matrix-node and run matrix-node pair. Then scan or type its code here.")).toBeTruthy();
+    expect(screen.queryByText(/cloud/i)).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Add a computer" }));
+    expect(mockPush).toHaveBeenCalledWith("/(studio)/(tabs)/more/settings/pair");
   });
 
   it("shows the whole-list error with Retry when the inventory fails", async () => {

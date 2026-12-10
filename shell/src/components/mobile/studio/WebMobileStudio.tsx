@@ -22,6 +22,7 @@ import { isThisComputer } from "./web-mobile-data";
 import { useWebNewSession } from "./use-web-new-session";
 import { WebNewSessionSheet } from "./WebNewSessionSheet";
 import { WebSessionAgents } from "./WebSessionAgents";
+import { PairComputer } from "./PairComputer";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 
 function useNow(intervalMs: number): number {
@@ -148,6 +149,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   // M5: Chat opens in place, inside Studio, on the same shared chat the classic launcher draws.
   const chat = useChatContext();
   const [chatOpen, setChatOpen] = useState(false);
+  const [pairing, setPairing] = useState(false);
   // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
   const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "this computer";
   const newSession = useWebNewSession({
@@ -162,7 +164,11 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   });
 
   const thisComputer = data.computers.find((computer) => isThisComputer(computer, gateway));
-  useBottomChrome(!chatOpen && !openSession);
+  useBottomChrome(!chatOpen && !openSession && !pairing);
+  if (pairing) {
+    // M1.5 → M19: Add a computer opens pairing in place.
+    return <PairComputer onBack={() => setPairing(false)} />;
+  }
   if (chatOpen) {
     // A shared app opened from Chat needs the classic launcher's app frame.
     return <WebMobileChatScreen onBack={() => setChatOpen(false)} onOpenSharedApp={onClassic} />;
@@ -183,7 +189,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       <WebMobileOverlays openChat={() => setChatOpen(true)} />
       {tab === "studio" ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <StudioTab data={data} now={now} onOpen={open} onNewSession={newSession.show} />
+          <StudioTab data={data} now={now} onOpen={open} onNewSession={newSession.show} onAddComputer={() => setPairing(true)} />
           <WebNewSessionSheet
             open={newSession.open}
             computerLabel={thisComputerLabel}

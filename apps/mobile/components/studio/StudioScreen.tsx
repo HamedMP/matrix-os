@@ -5,7 +5,7 @@ import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
-import { MEmptyState } from "@/components/m/EmptyState";
+import { OwnComputerChoice } from "@/components/studio/OwnComputerChoice";
 import { AddIcon, CloseIcon, SearchIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
 import { MToast } from "@/components/m/Toast";
@@ -155,12 +155,9 @@ export function StudioScreen({ data }: StudioScreenProps) {
     </View>
   );
 
+  // M1.5: own compute first; a Matrix cloud computer is not offered (Hamed, 2026-12-09).
   const empty = !data.loading && data.computers.length === 0 && !data.failed ? (
-    <MEmptyState
-      testID="studio-empty"
-      title="Add a computer"
-      description="Pair a Mac or start your free Matrix computer to run agents here."
-    />
+    <OwnComputerChoice onAddComputer={() => router.push("/(studio)/(tabs)/more/settings/pair" as never)} />
   ) : null;
 
   return (

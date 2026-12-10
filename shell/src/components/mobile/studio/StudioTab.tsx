@@ -23,6 +23,7 @@ import { AddGlyph, CloseGlyph, SearchGlyph } from "../m/icons";
 import { WebSessionRow } from "../m/SessionRow";
 import { useMobileShellStore, type WebMobileFilter } from "@/stores/mobile-shell-store";
 import type { WebMobileData } from "./use-web-mobile-data";
+import { WebOwnComputerChoice } from "./WebOwnComputerChoice";
 
 function allComputersStatus({ computers, states, totals }: WebMobileData) {
   // M2.1: the All card's dot carries the attention colour while anything runs or needs you.
@@ -37,12 +38,14 @@ const FILTERS: WebMobileFilter[] = ["all", "needs_you", "working", "done"];
 const NO_PREFS = { pinned: new Set<string>(), archived: new Set<string>() };
 
 /** M2 Studio on Web Mobile (`3215:294`): the same derivations as Native. */
-export function StudioTab({ data, now, onOpen, onNewSession }: {
+export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
   data: WebMobileData;
   now: number;
   onOpen: (session: StudioSession) => void;
   /** "+" (M2.1): opens the New session sheet (M2.11). */
   onNewSession: () => void;
+  /** M1.5 with no computer: opens pairing (M19). */
+  onAddComputer: () => void;
 }) {
   const selection = useMobileShellStore((state) => state.selection);
   const filter = useMobileShellStore((state) => state.filter);
@@ -89,10 +92,8 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
           </div>
         </>
       ) : !data.loading && !data.failed ? (
-        <div data-testid="web-studio-empty" className="px-8 py-12 text-center">
-          <p className="font-semibold">Add a computer</p>
-          <p className="text-sm text-muted-foreground">Pair a Mac or start your free Matrix computer to run agents here.</p>
-        </div>
+        // M1.5: own compute first; a Matrix cloud computer is not offered (Hamed, 2026-12-09).
+        <WebOwnComputerChoice onAddComputer={onAddComputer} />
       ) : null}
       {sections.map((section) => (
         <SectionBlock
