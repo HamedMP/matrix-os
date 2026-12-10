@@ -21,6 +21,7 @@ import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { AccountPoolFigmaGallery } from "./gallery/AccountPoolFigmaGallery.js";
+import { ConnectAppsGallery, ConnectionExpiredGallery, McpServerFailedGallery } from "./gallery/SettingsConnectGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
@@ -125,6 +126,9 @@ export function StudioGallery({ children, showAgentFixtures = false, showTermina
       <BudgetsGallery />
       <AccountPoolGallery />
       <AccountPoolFigmaGallery />
+      <ConnectAppsGallery />
+      <ConnectionExpiredGallery />
+      <McpServerFailedGallery />
       <ExhaustedAccountsGallery />
       <AccountGallery />
       <FirstAgentGallery />
