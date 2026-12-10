@@ -45,6 +45,7 @@
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
+    "./agents-orchestration": "./src/agents-orchestration/index.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts"
   },
   "imports": {

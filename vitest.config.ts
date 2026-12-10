@@ -85,6 +85,7 @@ export default defineConfig({
       "@matrix-os/contracts/local-chat-import": path.resolve(__dirname, "packages/contracts/src/local-chat-import/index.ts"),
       "@matrix-os/contracts/routine-destination": path.resolve(__dirname, "packages/contracts/src/routine-destination.ts"),
       "@matrix-os/contracts/herdr-terminals": path.resolve(__dirname, "packages/contracts/src/herdr-terminals.ts"),
+      "@matrix-os/contracts/agents-orchestration": path.resolve(__dirname, "packages/contracts/src/agents-orchestration/index.ts"),
       "@matrix-os/contracts/runtime-lifecycle": path.resolve(__dirname, "packages/contracts/src/runtime-lifecycle.ts"),
       "@matrix-os/contracts/free-plan-copy": path.resolve(__dirname, "packages/contracts/src/free-plan-copy.ts"),
       "@matrix-os/contracts/onboarding-guardian": path.resolve(__dirname, "packages/contracts/src/onboarding-guardian.ts"),
