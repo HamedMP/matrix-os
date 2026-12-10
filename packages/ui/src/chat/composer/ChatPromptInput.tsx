@@ -1,4 +1,4 @@
-import { ArrowUp, CircleStop } from "@hugeicons/core-free-icons";
+import { ArrowUp, StopIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
@@ -154,11 +154,18 @@ export function ChatPromptInput({
   );
 }
 
-/** Shared Stop presentation, including identity-recovery states without a composer. */
+/**
+ * Shared Stop presentation, including identity-recovery states without a composer. Figma 5.12 `3067:22178`: a solid
+ * round button in the primary action colour (dark in Light, its Dark-theme counterpart in Dark) holding a 12 px square
+ * stop glyph in the matching foreground; hosts without Studio tokens fall back to their Send colours.
+ */
 export function ChatPromptStopButton({ onAbort }: { onAbort():void }) {
-  return <button type="button" aria-label="Stop" onClick={onAbort}
+  return <button type="button" aria-label="Stop" onClick={onAbort} data-slot="prompt-input-stop" data-stop-glyph="square"
     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-    style={{ background: "var(--composer-stop-bg, var(--danger-muted))", color: "var(--danger-text, var(--destructive-text, var(--danger)))" }}>
-    <HugeiconsIcon icon={CircleStop} size={16} strokeWidth={1.5} aria-hidden />
+    style={{
+      background: "var(--studio-action-primary, var(--composer-send-bg, var(--accent)))",
+      color: "var(--studio-action-primary-fg, var(--composer-send-fg, var(--text-on-accent)))",
+    }}>
+    <HugeiconsIcon icon={StopIcon} size={12} strokeWidth={1.75} aria-hidden />
   </button>;
 }

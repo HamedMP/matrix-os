@@ -1,4 +1,4 @@
-// This Mac's tailnet peers from the local `tailscale status --json` (spec
+// This computer's tailnet peers from the local `tailscale status --json` (spec
 // 2706 layer 7), for one-click Add machine. Only names, OS and online state
 // are read; the CLI runs with a timeout and a capped output.
 import { execFile } from "node:child_process";
@@ -33,7 +33,7 @@ const PeerSchema = z.object({
 
 export type TailscalePeersResult = { status: "ready"; peers: TailscalePeer[] } | { status: "missing" | "stopped" | "logged-out" | "unavailable" };
 
-/** The tailscale CLI on this Mac, or null. */
+/** The tailscale CLI on this computer, or null. */
 export function findTailscale(exists: (path: string) => boolean = existsSync): string | null {
   return CANDIDATES.find((candidate) => exists(candidate)) ?? null;
 }

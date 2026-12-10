@@ -7,7 +7,7 @@ import { Icon, type IconData } from "./Icon";
 import { DISABLED_OPACITY } from "./pressable-state";
 import { PressableScale } from "./PressableScale";
 
-export type ButtonVariant = "filled" | "outline" | "secondary" | "text";
+export type ButtonVariant = "filled" | "outline" | "secondary" | "text" | "destructive";
 export type ButtonSize = "default" | "large";
 
 export interface ButtonProps {
@@ -29,6 +29,7 @@ const CONTENT_COLOR = {
   outline: "onControl",
   secondary: "onControlSecondary",
   text: "onControl",
+  destructive: "danger",
 } as const satisfies Record<ButtonVariant, keyof SemanticColors>;
 
 export function Button({
@@ -109,6 +110,9 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.v2.colors.controlSecondary,
   },
   text: {},
+  destructive: {
+    backgroundColor: theme.v2.colors.dangerSurface,
+  },
   content: {
     flexDirection: "row",
     alignItems: "center",
@@ -134,6 +138,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   textLabel: {
     color: theme.v2.colors.onControl,
+  },
+  destructiveLabel: {
+    color: theme.v2.colors.danger,
   },
   disabled: {
     opacity: DISABLED_OPACITY,

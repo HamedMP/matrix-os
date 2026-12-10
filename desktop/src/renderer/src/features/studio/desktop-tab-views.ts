@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import { tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
+import { surfaceProjectFor, tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
@@ -11,7 +11,7 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
 
 export type StudioComputerChip = TabView["computer"];
 
-/** A This Mac or SSH terminal's computer (`local`, `ssh:<name>`), from its herdr session name; else null. */
+/** A This computer or SSH terminal's computer (`local`, `ssh:<name>`), from its herdr session name; else null. */
 function localTerminalComputerId(tab: Tab): string | null {
   if (tab.kind !== "terminal" || !tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return null;
   const localId = tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
@@ -26,7 +26,11 @@ function localTerminalComputerId(tab: Tab): string | null {
 export function desktopTabScope(tab: Tab | undefined, connectedComputerId: string): ActiveTabScope {
   if (!tab) return { computerId: connectedComputerId, projectId: null, activeTab: null };
   const ref = tab.studioRef ?? null;
-  if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? null, activeTab: ref };
+  // ENG-767: a shared tab is on another owner's runtime. Its panel computer is a synthetic id that matches none of
+  // this owner's computers, so nothing (Files, Tests & CI…) falls back to the connected one; no project.
+  if (ref?.kind === "shared") return { computerId: `shared:${ref.scopeId}`, projectId: null, activeTab: ref };
+  // A tab without its own project takes the one its surface declares (a file's diff tab, fid-files-office 3h.1).
+  if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? surfaceProjectFor(ref), activeTab: ref };
   return { computerId: localTerminalComputerId(tab) ?? connectedComputerId, projectId: tab.projectSlug ?? null, activeTab: null };
 }
 

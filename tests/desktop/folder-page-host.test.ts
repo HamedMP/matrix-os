@@ -1,0 +1,96 @@
+// Outcome: Electron Studio's folder page (Figma 99.1) reads WS-4's folder metadata through the current Matrix computer's
+// client, lists its terminals and agents live in the folder, and its actions open a live row's terminal tab, show the
+// folder in Files and start an inline New row there.
+// Faults detected: metadata read through the wrong computer or route, This computer read with no local gateway yet, a
+// malformed reply accepted, live rows from another computer, actions sent to the wrong place.
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
+const files = vi.hoisted(() => ({ requestFilesLocation: vi.fn() }));
+const terminalHost = vi.hoisted(() => ({ createStudioTerminalInFolder: vi.fn(async () => "tws_1:t9" as string | null) }));
+const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: terminalHost.createStudioTerminalInFolder }));
+vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
+
+import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
+import { AppError } from "@desktop/shared/app-error";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
+
+afterEach(() => {
+  useConnection.setState({ api: null, runtimeSlot: null } as never);
+  vi.clearAllMocks();
+});
+
+describe("readDesktopFolderInfo", () => {
+  it("reads folder-metadata through the current computer's client and derives git", async () => {
+    const get = vi.fn(async () => ({ path: "code", hasMetadata: true, projectId: "p1", projectSlug: "code", tabs: ["files", "chats", "source-control"] }));
+    const forRuntime = vi.fn(() => ({ get }));
+    useConnection.setState({ api: { forRuntime } as never, runtimeSlot: "primary" } as never);
+    expect(await readDesktopFolderInfo("computer:primary", "code/kiki tools", new AbortController().signal)).toEqual({ hasMetadata: true, git: true });
+    expect(forRuntime).toHaveBeenCalledWith("primary");
+    expect(get).toHaveBeenCalledWith("/api/projects/folder-metadata?path=code%2Fkiki%20tools", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  it("refuses This computer (no local gateway until spec 2800), another computer, and a malformed reply", async () => {
+    const get = vi.fn(async () => ({ tabs: "x" }));
+    useConnection.setState({ api: { forRuntime: () => ({ get }) } as never, runtimeSlot: "primary" } as never);
+    await expect(readDesktopFolderInfo("local", "code", new AbortController().signal)).rejects.toThrow();
+    await expect(readDesktopFolderInfo("computer:owned-1a2b3c4d", "code", new AbortController().signal)).rejects.toThrow();
+    await expect(readDesktopFolderInfo("computer:primary", "code", new AbortController().signal)).rejects.toThrow();
+  });
+});
+
+describe("desktopFolderLive", () => {
+  it("lists the current computer's sessions in the folder, and nothing for another computer", () => {
+    const sessions = [
+      { name: "s1", subtitle: "kiki-tools", cwd: "code/kiki-tools", status: "active" as const },
+      { name: "s2", subtitle: "elsewhere", cwd: "notes", status: "active" as const },
+    ];
+    expect(desktopFolderLive(sessions as never, "computer:primary", "computer:primary", "code/kiki-tools").map((item) => [item.id, item.title])).toEqual([["s1", "kiki-tools"]]);
+    expect(desktopFolderLive(sessions as never, "computer:primary", "local", "code/kiki-tools")).toEqual([]);
+  });
+});
+
+describe("createDesktopFolderPageHost", () => {
+  it("opens a live row's terminal tab, shows the folder in Files and starts an inline New row", () => {
+    const openNew = vi.fn();
+    const openFiles = vi.fn();
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew, openFiles });
+    host.openLive("s1");
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "s1")).toBe(true);
+    host.showInFiles?.("computer:primary", "code/kiki-tools");
+    expect(files.requestFilesLocation).toHaveBeenCalledWith({ computerId: "computer:primary", path: "code/kiki-tools" });
+    expect(openFiles).toHaveBeenCalledOnce();
+    host.openNew?.("computer:primary", "code");
+    expect(openNew).toHaveBeenCalledWith("computer:primary", "code");
+  });
+
+  // fid-shell 1b457bd221: Electron can now start a terminal in a folder on the window's Matrix computer.
+  it("Open terminal here starts a terminal in the folder and opens its tab; a refusal says so", async () => {
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    await host.openTerminal?.("computer:primary", "code/kiki-tools");
+    expect(terminalHost.createStudioTerminalInFolder).toHaveBeenCalledWith("computer:primary", "code/kiki-tools");
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "tws_1:t9")).toBe(true);
+    terminalHost.createStudioTerminalInFolder.mockResolvedValueOnce(null);
+    await host.openTerminal?.("local", "code");
+    expect(toast.error).toHaveBeenCalledWith("Couldn't start a terminal in this folder. Try again.");
+  });
+});
+
+// ENG-767 TS-02. Fault: Share registering on another computer than the folder's (the current Matrix computer), with a
+// different path, or a refusal's code lost.
+describe("registerDesktopShareFolder", () => {
+  it("posts the exact folder to the current computer's folder-target; other computers are refused", async () => {
+    const post = vi.fn(async () => ({ path: "code/web", projectId: "proj_web", projectSlug: "folder-ab" }));
+    const forRuntime = vi.fn(() => ({ post }));
+    useConnection.setState({ api: { forRuntime } as never, runtimeSlot: "primary" } as never);
+    expect(await registerDesktopShareFolder("computer:primary", "code/web", new AbortController().signal)).toEqual({ ok: true, path: "code/web", projectId: "proj_web" });
+    expect(forRuntime).toHaveBeenCalledWith("primary");
+    expect(post).toHaveBeenCalledWith("/api/projects/folder-target", { path: "code/web" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    post.mockRejectedValueOnce(new AppError("server", { detail: "folder_project_limit", httpStatus: 409 }));
+    expect(await registerDesktopShareFolder("computer:primary", "code", new AbortController().signal)).toEqual({ ok: false, code: "folder_project_limit" });
+    expect(await registerDesktopShareFolder("local", "code", new AbortController().signal)).toEqual({ ok: false, code: "unavailable" });
+  });
+});

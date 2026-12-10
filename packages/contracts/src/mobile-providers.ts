@@ -10,41 +10,45 @@ export interface ProviderHarnessRow {
   name: string;
   account: string | null;
   status: string;
+  /** The harness can run now; Settings counts these as "N ready". */
+  ready: boolean;
   /** The access source that pays for a run, by its display name. */
   paidThrough: string | null;
   /** Signed out, installed, and this computer can start a login. */
   canSignIn: boolean;
 }
 
-const AUTH_STATUS: Record<ProviderSettingsSnapshot["harnesses"][number]["authState"], string> = {
-  authenticated: "Ready",
-  authenticating: "Signing in",
-  unauthenticated: "Not signed in",
-  expired: "Sign-in expired",
-  failed: "Sign-in failed",
-  unknown: "Status unknown",
-};
+/** What the desktop's harness status rule (`@matrix-os/ui/provider-harness-status`) says about one harness. */
+export interface HarnessStatusOfRow {
+  status: string;
+  ready: boolean;
+  paidThrough?: string | null;
+  signIn?: boolean;
+}
 
-/** One row per harness, read only from the V3 snapshot: no auth is inferred here. */
-export function harnessRowsFromSnapshot(snapshot: ProviderSettingsSnapshot): ProviderHarnessRow[] {
+type SnapshotHarness = ProviderSettingsSnapshot["harnesses"][number];
+
+/**
+ * One row per harness. Status, readiness and what pays come from `statusOf`, the same rule the desktop Agents &
+ * providers page uses, so a phone never counts readiness differently (CLAUDE.md: one runnable-route predicate).
+ * Contracts sits below `@matrix-os/ui`, so each surface passes the rule in.
+ */
+export function harnessRowsFromSnapshot(snapshot: ProviderSettingsSnapshot, statusOf: (harness: SnapshotHarness) => HarnessStatusOfRow): ProviderHarnessRow[] {
   const accounts = new Map(snapshot.accounts.map((account) => [account.id, account]));
-  const sources = new Map(snapshot.accessSources.map((source) => [source.id, source]));
   const canStartLogin = snapshot.access.mode === "writable" && snapshot.supportedActions.includes("start_login");
   return snapshot.harnesses.map((harness) => {
     const installed = harness.installState === "installed";
-    const ready = harness.authState === "authenticated";
-    const status = !installed ? "Not installed" : ready && !harness.enabled ? "Off" : AUTH_STATUS[harness.authState];
-    const source = harness.accessSourceId ? sources.get(harness.accessSourceId) : undefined;
-    const signedOut = ["unauthenticated", "expired", "failed"].includes(harness.authState);
+    const rule = statusOf(harness);
     return {
       id: harness.id,
       kind: harness.harness,
       name: harness.displayName,
       account: harness.selectedAccountId ? accounts.get(harness.selectedAccountId)?.displayName ?? null : null,
-      status,
-      // Only an installed, signed-in harness has something paying for its runs.
-      paidThrough: installed && ready && source ? source.displayName : null,
-      canSignIn: installed && signedOut && canStartLogin && harness.loginMethods.length > 0,
+      status: rule.status,
+      ready: rule.ready,
+      // Only a harness that can run has something paying for its runs.
+      paidThrough: rule.ready ? rule.paidThrough ?? null : null,
+      canSignIn: installed && Boolean(rule.signIn) && canStartLogin && harness.loginMethods.length > 0,
     };
   });
 }

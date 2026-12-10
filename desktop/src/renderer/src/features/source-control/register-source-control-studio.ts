@@ -40,7 +40,7 @@ const selectedComputer = () => `computer:${useConnection.getState().runtimeSlot}
 /**
  * Studio Source control on Electron Desktop (program D22): the right-panel Changes tab (Figma 83.7), the Source
  * control tab (3h.1) and ⌘K, behind studio_v2_chat, over the selected computer's real git routes (P1: never the
- * fixture). This Mac (`local`) has no gateway git yet, so it and any other computer get no port. Idempotent.
+ * fixture). This computer (`local`) has no gateway git yet, so it and any other computer get no port. Idempotent.
  */
 export function registerDesktopSourceControlStudio(host: StudioHost): void {
   registerSourceControlStudio(
@@ -55,6 +55,8 @@ export function registerDesktopSourceControlStudio(host: StudioHost): void {
         const parsed = ProjectsSchema.parse(await api.get("/api/workspace/projects", { timeoutMs: READ_TIMEOUT_MS }));
         return parsed.projects.flatMap((project) => (project.localPath && !project.archivedAt ? [{ name: project.name, path: project.localPath }] : []));
       },
+      // The Review shelf's PR fact from the selected computer's gateway; This computer and others have none yet.
+      loadPrFacts: (computerId, folders) => (computerId === selectedComputer() ? gateway.prFacts(folders) : null),
     },
   );
   // Figma 17.3 Ports on the selected computer. The globe opens the Browser at the port, routed through that

@@ -61,7 +61,7 @@ Startup/hourly sync copies changed fixed-root history with rsync, preserving rep
 
 Manual Refresh forces this pipeline, then reads its freshly published owner-bound export. Ordinary opening/hourly reads coalesce with an existing job and reuse a successful sync younger than an hour; they never substitute an unrelated live index for the paired collector. Failed transfers leave the last good graph visible and retry; complete success is reported only after copy, checksum read-back, index and publication finish. Large recoveries may take several minutes. The native timer stops with the app, and does not install a system daemon.
 
-The browser cannot read this Mac directly. It displays the report refreshed by a running paired desktop. The current operator preview uses the isolated Matrix recovery database; this does not deploy an unreviewed production gateway or release desktop binaries.
+The browser cannot read this computer directly. It displays the report refreshed by a running paired desktop. The current operator preview uses the isolated Matrix recovery database; this does not deploy an unreviewed production gateway or release desktop binaries.
 
 ## Calendar and coverage semantics
 

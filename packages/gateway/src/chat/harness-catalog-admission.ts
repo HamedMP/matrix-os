@@ -1,5 +1,5 @@
 import type { CodexCatalogObservation } from "../ai-providers/codex-native-observation.js";
-import { isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute,
+import { isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isLocallyObservedPiOwnerKeyRoute, isSupportedGenericHarnessCredentialRoute,
   type AiProviderSnapshotV3, type CanonicalProviderDriverKind, type CanonicalProviderInstanceDescriptor, type CanonicalProviderSetupAction,
   type ProviderAccessSource, type ProviderHarnessInstance, type ProviderHarnessKind, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { hermesNativeModelId } from "../ai-providers/hermes-native-catalog.js";
@@ -254,13 +254,14 @@ export function applyHarnessSettings(input: {
     if (enabledHarnesses.length > 1) {
       return unavailableInstance(instance, "multiple_profiles_unsupported");
     }
-    const locallyObservedNative = enabledHarness && isLocallyObservedNativeHarnessRoute(enabledHarness,
-      input.settings?.accessSources.find((source) => source.id === enabledHarness.accessSourceId), input.now);
-    if (enabledHarness && systemHarness === null && !locallyObservedNative
+    const enabledSource = enabledHarness && input.settings?.accessSources.find(source => source.id === enabledHarness.accessSourceId);
+    const localAttempt = enabledHarness && (isLocallyObservedNativeHarnessRoute(enabledHarness, enabledSource, input.now)
+      || isLocallyObservedPiOwnerKeyRoute(enabledHarness, enabledSource, input.now));
+    if (enabledHarness && systemHarness === null && !localAttempt
       && (enabledHarness.authState !== "authenticated" || enabledHarness.accessSourceId === null)) {
       return unavailableInstance(configuredInstance, "authentication_required");
     }
-    if (enabledHarness && systemHarness === null && !locallyObservedNative && enabledHarness.connectivity !== "online") {
+    if (enabledHarness && systemHarness === null && !localAttempt && enabledHarness.connectivity !== "online") {
       return unavailableInstance(configuredInstance, "runtime_unavailable");
     }
     if (!executable) {

@@ -3,7 +3,7 @@ import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
-import { randomRequestId } from "./request-id.js";
+import { decideDisplayedApproval } from "./approval-actions.js";
 import { muted, border } from "./agent-styles.js";
 
 /** Hitstop: a short settle before the transition on approve (quality bar §8), skipped under reduced motion. */
@@ -76,10 +76,7 @@ export function ApprovalCard({ client, approvalId, device, onSettled, autoFocus 
     const approval = phase.approval;
     setPhase({ kind: "deciding", approval, decision });
     try {
-      const result = await client.approvals.decide(approval.id, {
-        decision, actionDigest: approval.actionDigest, sessionGeneration: approval.sessionGeneration,
-        revision: approval.revision, clientRequestId: randomRequestId(), device,
-      });
+      const result = await decideDisplayedApproval(client, approval, decision, device);
       if (decision !== "deny" && !reducedMotion()) await new Promise((resolve) => setTimeout(resolve, APPROVE_SETTLE_MS));
       setPhase({ kind: "done", approval: result.approval });
       onSettled?.(result.approval);

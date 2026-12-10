@@ -32,7 +32,10 @@ const MESSAGES: Record<FileJobError["code"], { status: 400 | 404 | 409 | 413 | 4
  * `file-routes` already holds the owner file-mutation lock for POSTs under `/api/files`.
  */
 export function registerFileJobRoutes(app: Hono, deps: {
+  /** The Files root (D9). */
   homePath: string;
+  /** Where Files keeps its state (MATRIX_HOME): the batch-rename journal. Defaults to the Files root. */
+  stateHome?: string;
   enabled: () => boolean | Promise<boolean>;
   ownerOf: (c: Context) => string;
   /** The project write fence the write routes use: jobs inside a shared or recovering project are refused the same way. */
@@ -98,7 +101,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
   app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, (body) => body.paths.map(parentOf), async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
   app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, (body) => [parentOf(body.path)], async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
   app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body) => {
-    const renamed = await batchRename(deps.homePath, body.folder, body.renames);
+    const renamed = await batchRename(deps.homePath, body.folder, body.renames, undefined, deps.stateHome);
     await reportMoved(c, body.folder, body.renames);
     return { renamed };
   }));

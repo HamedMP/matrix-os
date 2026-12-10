@@ -7,7 +7,7 @@ import { CapacityCards } from "../../components/fleet/CapacityCards";
 
 const GB = 1024 ** 3;
 const CAPACITY = MobileCapacitySchema.parse({
-  reclaim: [{ id: "rp_1", computerId: "a:mac", computerName: "This Mac", pressure: "critical", signal: "", items: [
+  reclaim: [{ id: "rp_1", computerId: "a:mac", computerName: "This computer", pressure: "critical", signal: "", items: [
     { id: "ri_1", kind: "orphaned_dev_server", label: "vite dev server", bytes: 2 * GB, undo: "restart" },
     { id: "ri_2", kind: "stale_build_cache", label: ".next cache", bytes: GB, undo: "rebuilds" },
   ], neverTouched: [], state: "proposed", revision: 7 }],

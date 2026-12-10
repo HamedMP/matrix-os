@@ -206,6 +206,38 @@ class FakeZellij implements ZellijRuntimeAdapter {
 }
 
 describe("project-scoped terminal runtime", () => {
+  it("restarts one physically ended terminal in its folder without replaying its old command or deleting the predecessor", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-restart-"));
+    homes.push(homePath);
+    const zellij = new class extends FakeZellij {
+      findTabByInternalNameReadOnly = this.findTabByInternalName.bind(this);
+    }();
+    const store = new TerminalWorkspaceStore({ homePath });
+    const runtime = new TerminalRuntime({ store, zellij });
+    try {
+      const workspace = await runtime.ensureWorkspace();
+      const original = await runtime.createTab(workspace.id, { name: "Build", cwd: "projects/build", command: ["false"] });
+      const source = { workspaceId: workspace.id, tabId: original.id };
+      const request = { expectedIncarnation: original.incarnation!, requestId: "472c310c-ff1e-4e16-a4cc-bca4d4a3ca4b" };
+      await store.markTabExited(source, 23);
+      await expect(runtime.restartEndedTab(source, request)).rejects.toMatchObject({ code: "unavailable" });
+      const [session, panes] = [...zellij.sessions][0]!;
+      await zellij.closeTab(session, [...panes.keys()][0]!);
+      const fresh = await runtime.restartEndedTab(source, request);
+      expect(fresh).toMatchObject({ name: "Build", cwd: "projects/build", status: "running" });
+      expect(fresh.id).not.toBe(original.id);
+      expect(fresh.incarnation).not.toBe(original.incarnation);
+      expect(zellij.createdTabCommands).toEqual([["false"], undefined]);
+      expect(await store.getTab(source)).toMatchObject({ incarnation: original.incarnation, status: "exited" });
+      await expect(runtime.restartEndedTab(source, request)).resolves.toMatchObject({ id: fresh.id, incarnation: fresh.incarnation });
+      expect(zellij.createdTabCommands).toHaveLength(2);
+      await store.removeTab(source);
+      const reused = await runtime.createTab(workspace.id, { tabId: original.id, name: "Reused", cwd: "projects/other" });
+      await expect(runtime.restartEndedTab(source, request)).rejects.toMatchObject({ code: "conflict" });
+      expect(await store.getTab(source)).toMatchObject({ incarnation: reused.incarnation, status: "running" });
+    } finally { await runtime.shutdown(); }
+  });
+
   // Fault detected (#3297 review): a hook that reports `blocked` while the adapter is
   // still naming the new pane lost that status, so sends bypassed the approval prompt.
   it("keeps a status the new tab's program reported before its pane was activated", async () => {

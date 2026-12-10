@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { readlink } from "node:fs/promises";
 import { createHostedTerminalPty } from "./hosted-pty.js";
 import { createTerminalHostChannel, type TerminalHostIpc } from "./host-channel.js";
 import { createTerminalWriterBroker } from "./writer-broker.js";
@@ -30,9 +31,18 @@ export async function startOwnedTerminalHost(options: {
         if (!sameProcess(host, actualHost) || !sameProcess(supervisor, actualSupervisor) || !sameProcess(root, actualRoot)
           || actualHost.ppid !== supervisor.pid || actualRoot.ppid !== host.pid) throw new Error("Host lineage unavailable");
         return { host, supervisor, root, invocationId: process.env.INVOCATION_ID ?? "" };
+      },
+      async verifyNativeSessionWriter(writer, claudeExecutable) {
+        if (writer.ppid !== root.pid || writer.pid === root.pid) return false;
+        const [harness, helper] = await Promise.all([readlink(`/proc/${root.pid}/exe`), readlink(`/proc/${writer.pid}/exe`)]);
+        if (harness !== claudeExecutable || helper !== process.execPath) return false;
+        const [actualRoot, actualWriter] = await Promise.all([read(root.pid), read(writer.pid)]);
+        return sameProcess(actualRoot, root) && actualRoot.ppid === host.pid &&
+          sameProcess(actualWriter, writer) && actualWriter.ppid === root.pid;
       } });
     channel.signal.addEventListener("abort", closeProof, { once: true });
-    broker = await createTerminalWriterBroker({ directory: descriptor.directory, root, signal: channel.signal, execute: channel.execute });
+    broker = await createTerminalWriterBroker({ directory: descriptor.directory, root, signal: channel.signal, execute: channel.execute,
+      observeNativeSession: channel.nativeSessionStarted });
     if (channel.signal.aborted) closeProof();
   } catch (error) {
     console.warn("[terminal-host] Routine proof unavailable", error instanceof Error ? error.name : "UnknownError");

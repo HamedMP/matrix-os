@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   ComputeNodeRemoveRequestSchema, ComputeNodeSchema, ComputeNodeUpdateRequestSchema, InstallCommandRequestSchema, PairingCodeSchema, PendingEnrollmentSchema, ReadinessSchema,
@@ -22,6 +25,26 @@ const nodeFixture = {
 };
 
 describe("compute-nodes contracts", () => {
+  it("loads the public operations in plain Node and keeps enrollment human-only", async () => {
+    const cwd = fileURLToPath(new URL("../../../packages/contracts/", import.meta.url));
+    await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { BINDINGS, OPERATIONS, SCOPES } from "#public-api/domains/compute-nodes";
+      import { EnrollmentDecisionRequestSchema, EnrollmentLookupRequestSchema } from "@matrix-os/contracts/compute-nodes";
+
+      const approval = "computeNodes.approve";
+      const lookup = "computeNodes.enrollments.lookup";
+      const decide = "computeNodes.enrollments.decide";
+      assert.equal(OPERATIONS[lookup].input, EnrollmentLookupRequestSchema);
+      assert.equal(OPERATIONS[decide].input, EnrollmentDecisionRequestSchema);
+      assert.equal(SCOPES[approval].humanOnly, true);
+      for (const name of [lookup, decide]) {
+        assert.equal(OPERATIONS[name].scope, approval);
+        assert.deepEqual(BINDINGS[name].grantableTo, []);
+      }
+    `], { cwd, env: { PATH: process.env.PATH ?? "" }, timeout: 10_000 });
+  });
+
   it("accepts only unambiguous 8-character pairing codes", () => {
     expect(PairingCodeSchema.safeParse("K7M4-P9Q2").success).toBe(true);
     // Fault: O/0 and I/1 lookalikes accepted, so a typed code approves the wrong machine.

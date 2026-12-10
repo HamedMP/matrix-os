@@ -88,7 +88,7 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   app.get("/onboarding/suggestions", async (c) => {
     const session = await service().get(owner(c));
     if (!session) throw new BrainError("not_found");
-    return c.json(await runtime().suggestions.ensure(owner(c), session.id, session.noted));
+    return c.json(await runtime().suggestions.ensure(owner(c), session));
   });
   app.post("/onboarding/suggestions/:id/decision", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const id = z.string().uuid().parse(c.req.param("id"));

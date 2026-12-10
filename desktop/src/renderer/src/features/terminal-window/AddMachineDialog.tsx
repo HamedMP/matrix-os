@@ -24,9 +24,9 @@ export const ADD_MACHINE_FAILURE: Record<LocalMachineAddFailure, string> = {
 };
 
 const TAILSCALE_NOTE: Record<Exclude<TailscalePeersState["status"], "ready" | "loading">, string> = {
-  missing: "Tailscale isn't installed on this Mac.",
-  stopped: "Tailscale isn't running on this Mac.",
-  "logged-out": "Tailscale is logged out on this Mac.",
+  missing: "Tailscale isn't installed on this computer.",
+  stopped: "Tailscale isn't running on this computer.",
+  "logged-out": "Tailscale is logged out on this computer.",
   unavailable: "Couldn't read your Tailscale machines.",
 };
 
@@ -35,7 +35,7 @@ export interface AddMachineDialogProps {
   onAdd(target: string, name?: string, ssh?: SshOptions): Promise<AddMachineOutcome>;
   /** Opens a terminal running ssh to the target, with the same options. */
   onOpenSsh(target: string, ssh?: SshOptions): Promise<boolean>;
-  /** This Mac's tailnet peers. */
+  /** This computer's tailnet peers. */
   loadPeers(): Promise<TailscalePeersState>;
   /** Adds the machine and installs the app's core there (spec 2706 layer 8). */
   onInstall(target: string, name: string, ssh?: SshOptions): Promise<boolean>;

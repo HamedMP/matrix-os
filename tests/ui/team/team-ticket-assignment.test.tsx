@@ -24,3 +24,21 @@ it("filters assignees and updates only the selected ticket when moving from a ra
   expect(screen.queryByRole("button", { name: "View ENG-745 run" })).toBeNull();
   expect(within(screen.getByRole("button", { name: /^ENG-733:/ })).getByRole("img", { name: "Yuhan" })).toBeTruthy();
 });
+
+it("keeps ticket actions separate from assignment and marks each card with its assignee color", () => {
+  render(<TeamRosterGallery />);
+  fireEvent.click(screen.getByRole("tab", { name: "Tickets" }));
+  const yuhan = screen.getByRole("button", { name: /^ENG-733:/ });
+  const rabbit = screen.getByRole("button", { name: /^ENG-745:/ });
+  const yuhanCard = yuhan.closest(".team-ticket-slot")! as HTMLElement;
+  const rabbitCard = rabbit.closest(".team-ticket-slot")! as HTMLElement;
+
+  expect(yuhanCard.dataset.assigneeColor).toBe("purple");
+  expect(rabbitCard.dataset.assigneeColor).toBe("rabbit");
+  fireEvent.click(within(yuhanCard).getByRole("button", { name: "Workspace for ENG-733" }));
+  expect(screen.getByRole("heading", { name: "ENG-733 · Workspace" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to board" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start agent for ENG-733" }));
+  expect(screen.getByRole("heading", { name: "ENG-733 · Claude" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: /^Assign/ })).toBeNull();
+});

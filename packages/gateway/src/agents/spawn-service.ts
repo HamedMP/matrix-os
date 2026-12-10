@@ -170,7 +170,7 @@ export function createSpawnService(options: {
         target: { kind: "terminal", workspaceId: updated.workspace_id, tabId: updated.tab_id },
         actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
       });
-      await appendAgentEvent(trx, { ownerId, type: "node.status", subjectKind: "node", subjectId: nodeId, revision: updated.revision, payload: { node: nodeFromRow(updated) }, at });
+      await appendAgentEvent(trx, { ownerId, type: "node.status", subjectKind: "node", subjectId: nodeId, revision: updated.revision, payload: { node: nodeFromRow(updated) }, nodeLastReplyAt: updated.last_reply_at, at });
       return updated;
     });
     if (row) changed(ownerId);

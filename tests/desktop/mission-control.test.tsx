@@ -92,8 +92,8 @@ describe("MissionControl", () => {
     }
   });
 
-  // Figma L5.1: in Studio, New project is the Studio dialog (same submit path); Desktop keeps its own dialog.
-  it("in Studio, New project opens the Studio dialog instead of the Desktop one", () => {
+  // Hamed 14:4x (projects are folders, no modal): Studio shows no New project dialog, and never the Desktop one either.
+  it("in Studio, a New project request opens no dialog", () => {
     HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     HTMLDialogElement.prototype.close = function () { this.open = false; };
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -102,8 +102,7 @@ describe("MissionControl", () => {
     useUi.setState({ createProjectOpen: true });
     try {
       render(<MissionControl />);
-      expect(screen.getByRole("dialog", { name: "New project" })).toBeTruthy();
-      expect(screen.getByRole("tab", { name: "From a repo" })).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
       expect(screen.queryByText("Create a project")).toBeNull();
     } finally {
       useUi.setState({ createProjectOpen: false });

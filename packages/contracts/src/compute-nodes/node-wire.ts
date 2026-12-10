@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { OwnedMachineRuntimeSlotSchema } from "../owned-machine.js";
+import { OwnedMachineRuntimeSlotSchema } from "#owned-machine";
 
 /**
  * Wire contract between `matrix-node` (the Rust compute node in

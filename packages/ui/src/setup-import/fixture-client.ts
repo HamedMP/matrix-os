@@ -34,7 +34,7 @@ const PREVIEW: PreviewItem[] = [
 
 const HISTORY_BYTES = 284e6;
 const TARGETS: ScanTarget[] = [
-  { computerId: "local", computerName: "This Mac", toolsFound: 6 },
+  { computerId: "local", computerName: "This computer", toolsFound: 6 },
   { computerId: "node-thinkpad", computerName: "old-thinkpad", toolsFound: 3 },
   { computerId: "node-build", computerName: "build-server", toolsFound: 2 },
 ];

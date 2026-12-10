@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { shellCommand } from "../../packages/sync-client/src/cli/commands/shell.js";
+import { saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { saveProfiles } from "../../packages/sync-client/src/lib/profiles.js";
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
@@ -82,6 +84,53 @@ describe("shell CLI command", () => {
       "  t3  claude  blocked  Allow edit?",
       "  t4  build",
     ]);
+  });
+
+  it.each([
+    { savedLaptopName: "Travel Laptop", name: "Travel Laptop" },
+    { savedLaptopName: null, name: "Eclipse" },
+  ])("shows the selected computer as $name using the full owner inventory", async ({ savedLaptopName, name }) => {
+    const platform = "https://app.example.test";
+    const gateway = platform + "/vm/alice/~runtime/owned-laptop";
+    await saveProfiles({ active: "cloud", profiles: { cloud: { platformUrl: platform, gatewayUrl: gateway } } });
+    await saveProfileAuth("cloud", { handle: "alice", userId: "user_alice", accessToken: "owner-session", expiresAt: Date.now() + 60_000 });
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer owner-session");
+      if (url === gateway + "/api/coding-agents/summary") return json({ projects: { items: [] } });
+      if (url === gateway + "/api/terminal/workspaces") return json({ workspaces: [{
+        id: WORKSPACE_ID, scope: "main", tabs: [{ id: TAB_ID, name: "Shell", status: "running" }],
+      }] });
+      if (url === gateway + "/api/terminal/herdr") return json({ available: false, status: "not-installed", sessions: [] });
+      if (url === platform + "/api/v1/computers.list") {
+        const after = JSON.parse(String(init?.body)).after;
+        return json({ ok: true, result: after === "primary"
+          ? { nextCursor: null, items: [
+              { handle: "alice", runtimeSlot: "owned-laptop", label: "Eclipse", availability: "available", kind: "owned", gatewayPath: "/vm/alice?runtime=owned-laptop", capabilities: [] },
+            ] }
+          : { nextCursor: "primary", items: [
+              { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
+            ] },
+        });
+      }
+      if (url === platform + "/api/v1/computers.identity.named.list") return json({ ok: true, result: { items: [
+        { computerId: "device:another-install", name: "Main Computer", identity: null, revision: 1 },
+        { computerId: "computer:owned-laptop", name: savedLaptopName, identity: null, revision: 1 },
+      ] } });
+      if (url === platform + "/api/v1/computers.identity.theme.get") return json({ ok: true, result: { theme: "sky", revision: 1 } });
+      throw new Error(`unexpected request ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    await shellCommand.subCommands!.list.run!({ args: {} } as never);
+    expect(log).toHaveBeenNthCalledWith(1, `Computer: ${name}`);
+    expect(log).toHaveBeenNthCalledWith(2, "main:");
+
+    await shellCommand.subCommands!.ls.run!({ args: { json: true } } as never);
+    expect(JSON.parse(String(log.mock.lastCall?.[0])).data).toMatchObject({
+      computer: { runtimeSlot: "owned-laptop", name },
+      workspaces: [{ id: WORKSPACE_ID }],
+    });
   });
 
   it("shows no herdr section when the gateway has no Herdr sessions", async () => {

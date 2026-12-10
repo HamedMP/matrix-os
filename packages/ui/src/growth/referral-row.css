@@ -1,0 +1,56 @@
+.growth-referral {
+  display: grid;
+  gap: var(--studio-space-2);
+  color: var(--studio-text-primary);
+}
+.growth-referral h3 { margin: 0; font: var(--studio-text-heading); }
+.growth-referral p {
+  margin: 0;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+.growth-referral-card,
+.growth-referral-counts > div {
+  padding: var(--studio-space-4);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl);
+  background: var(--studio-surface-base);
+}
+.growth-referral-card { display: grid; gap: var(--studio-space-2); }
+.growth-referral-link { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2); }
+.growth-referral-link > div { flex: 1 1 160px; min-width: 0; }
+.growth-referral-link input { width: 100%; font: var(--studio-text-body); }
+.growth-referral-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--studio-space-3);
+  margin: 0;
+}
+.growth-referral-counts > div { padding: var(--studio-space-3); overflow-wrap: anywhere; }
+.growth-referral-counts dt { color: var(--studio-text-muted); font: var(--studio-text-small); }
+.growth-referral-counts dd { margin: 0; font: 600 18px/24px var(--studio-font-sans); }
+.growth-referral-placeholder {
+  display: inline-block;
+  width: 24px;
+  height: 14px;
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-hover);
+}
+.growth-referral-error { color: var(--studio-tint-text-failed); font: var(--studio-text-small); }
+.growth-referral-example {
+  width: min(720px, 100%);
+  margin-inline: auto;
+  display: grid;
+  gap: var(--studio-space-8);
+}
+.growth-referral-example-plan { gap: 0; padding: 0; }
+.growth-referral-example-plan > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--studio-space-2);
+  padding: var(--studio-space-3) var(--studio-space-4);
+  font: var(--studio-text-body);
+}
+.growth-referral-example-plan > div + div { border-top: 1px solid var(--studio-border-default); }

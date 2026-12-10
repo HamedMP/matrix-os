@@ -3,14 +3,20 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createGatewayChatAdapters } from "../../packages/gateway/src/server/canonical-chat-adapters.js";
 import { executableChatDrivers } from "../../packages/gateway/src/server/provider-discovery-composition.js";
+import { canonicalChatStartupSource, gatewayCompositionSource } from "./helpers/gateway-composition-source.js";
 
 describe("OpenClaw canonical Chat production wiring", () => {
   it("keeps catalog executability and adapter registration connected", () => {
-    const source = readFileSync(join(process.cwd(), "packages/gateway/src/server.ts"), "utf8");
+    // server.ts with startup/canonical-chat.ts spliced in where it is awaited, in run order.
+    const source = gatewayCompositionSource();
     const gatewayComposition = readFileSync(join(process.cwd(), "packages/gateway/src/server/canonical-chat-adapters.ts"), "utf8");
     const adapterComposition = readFileSync(join(process.cwd(), "packages/gateway/src/server/initial-chat-adapters.ts"), "utf8");
-    const importAdapterComposition = source.search(
-      /^import\s*\{[^}]*\bcreateGatewayChatAdapters\b[^}]*\}\s*from "\.\/server\/canonical-chat-adapters\.js";/m,
+    // server.ts imports the canonical-Chat startup, which imports the gateway adapter composition.
+    const importStartup = source.search(
+      /^import\s*\{[^}]*\bstartCanonicalChat\b[^}]*\}\s*from "\.\/startup\/canonical-chat\.js";/m,
+    );
+    const importAdapterComposition = canonicalChatStartupSource().search(
+      /^import\s*\{[^}]*\bcreateGatewayChatAdapters\b[^}]*\}\s*from "\.\.\/server\/canonical-chat-adapters\.js";/m,
     );
     const executableKinds = source.indexOf("const canonicalExecutableDriverKinds = executableChatDrivers(codingAgentProviders, Boolean(codingAgentThreadStore))");
     const adapterList = source.indexOf("const chatAdapters = createGatewayChatAdapters({", executableKinds);
@@ -21,7 +27,8 @@ describe("OpenClaw canonical Chat production wiring", () => {
     const registeredAdapter = adapterComposition.indexOf("createOpenClawChatProviderAdapter({", importAdapter);
 
     expect(importAdapterComposition).toBeGreaterThan(-1);
-    expect(executableKinds).toBeGreaterThan(importAdapterComposition);
+    expect(importStartup).toBeGreaterThan(-1);
+    expect(executableKinds).toBeGreaterThan(importStartup);
     expect(executableChatDrivers([], false)).toContain("openclaw");
     expect(executableChatDrivers([{ providerId: "codex" }], true)).toContain("openclaw");
     expect(adapterList).toBeGreaterThan(executableKinds);

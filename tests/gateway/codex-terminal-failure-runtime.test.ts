@@ -32,7 +32,7 @@ describe("native terminal failures reach canonical Chat", () => {
         const sessionId = `sess_${thread.id.slice(7)}`;
         transcriptPath = codexProviderEventPath(homePath, sessionId);
         await bridge.watch({ threadId: thread.id, principal, sessionId });
-        const config = Buffer.from(JSON.stringify({ prompt: "Read only", approvalPolicy: "never", sandbox: "read-only", writableRoots: [homePath] })).toString("base64");
+        const config = Buffer.from(JSON.stringify({ prompt: "Read only", controlPath: transcriptPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "read-only", writableRoots: [homePath] })).toString("base64");
         child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"),
           transcriptPath, process.version.slice(1), process.execPath, join(process.cwd(), "tests/fixtures/codex-terminal-failure.mjs"), config], {
           cwd: homePath, stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, MATRIX_TEST_TERMINAL_FAILURE: mode, ...(mode === "watchdog" ? { MATRIX_CODEX_TOOL_DEADLINE_MS: "120" } : {}) },

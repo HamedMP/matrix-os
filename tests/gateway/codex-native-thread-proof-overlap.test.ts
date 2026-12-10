@@ -47,7 +47,7 @@ for await (const line of createInterface({input:process.stdin})) {
  else if(m.method==='turn/start') { send(m.id,{turn:{id:'turn'}}); console.log(JSON.stringify({method:'turn/completed',params:{turn:{id:'turn',status:'completed',items:[]}}})); }
 }
 `);
-    const config = { prompt: 'Synthetic overlap', approvalPolicy: 'never', sandbox: 'workspace-write', writableRoots: [home], nativeSubscription: true, expectedNativePrincipal: fingerprint, expectedNativeConsent: { revision: 1, harnessInstanceId: row.id, accountId: row.selectedAccountId, configurationFingerprint: nativeCodexConfigurationFingerprint(row) } };
+    const config = { prompt: 'Synthetic overlap', controlPath: join(home, 'events.sock'), approvalPolicy: 'never', sandbox: 'workspace-write', writableRoots: [home], nativeSubscription: true, expectedNativePrincipal: fingerprint, expectedNativeConsent: { revision: 1, harnessInstanceId: row.id, accountId: row.selectedAccountId, configurationFingerprint: nativeCodexConfigurationFingerprint(row) } };
     const child = spawn(process.execPath, [join(process.cwd(), 'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'), events, process.version.slice(1), process.execPath, fake, Buffer.from(JSON.stringify(config)).toString('base64')], { cwd: home, env: { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex'), MATRIX_BACKGROUND_AGENT: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; }); child.stdout.resume();
     const closed = new Promise<number | null>(resolve => child.once('close', resolve));

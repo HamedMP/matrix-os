@@ -25,6 +25,8 @@ export interface SharedChatComposerSubmission {
   interactionMode?: string;
   /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
   replyToMessageId?: string;
+  /** Figma 5.12 Steer now: queue behind the active run, then move the queued turn into it (same-run steering only). */
+  steerActiveRun?: boolean;
 }
 
 export function composerReferenceTokenKey(token: ComposerReferenceToken): string {

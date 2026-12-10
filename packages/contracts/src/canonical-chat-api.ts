@@ -112,6 +112,15 @@ export const CanonicalCreateChatRequestSchema = z.object({
   currentSelection: CanonicalChatModelSelectionSchema.optional(),
 }).strict();
 
+export const ProjectFolderTargetPathSchema = z.string().min(1).max(4096).refine(path =>
+  !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").includes("..")
+);
+
+/** The folder is resolved on the selected computer before canonical Chat creation. */
+export const CanonicalCreateChatTargetRequestSchema = CanonicalCreateChatRequestSchema.extend({
+  folderPath: ProjectFolderTargetPathSchema.optional(),
+}).refine(input => input.folderPath === undefined || input.projectId === undefined);
+
 export const CanonicalUpdateChatProjectRequestSchema = z.object({
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   projectId: canonicalReferenceId(160).nullable(),
@@ -495,6 +504,7 @@ export const CanonicalChatRunAdmissionResponseSchema = z.object({
   }
 });
 
+export type CanonicalCreateChatTargetRequest = z.infer<typeof CanonicalCreateChatTargetRequestSchema>;
 export type CanonicalCreateChatRequest = z.infer<typeof CanonicalCreateChatRequestSchema>;
 export type CanonicalChatEventCursor = z.infer<typeof CanonicalChatEventCursorSchema>;
 export type CanonicalChatOutboxEventType = z.infer<typeof CanonicalChatOutboxEventTypeSchema>;

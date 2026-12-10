@@ -102,7 +102,7 @@ async function runCodex(input: {
   const eventPath = codexProviderEventPath(input.homePath, input.sessionId);
   const launch = buildAgentLaunch({
     agent: "codex", codexExecutable: input.binary, cwd: input.root.primaryWorkspaceRoot,
-    providerEventPath: eventPath, providerThreadId: input.providerThreadId,
+    providerEventPath: eventPath, providerControlPath: eventPath.replace(/\.jsonl$/, ".sock"), providerThreadId: input.providerThreadId,
     model: "gpt-5.6-sol", prompt: input.prompt, approvalPolicy: "never",
     sandbox: { enabled: true, mode: "read-only" },
   }, CODEX_VERIFIED_VERSION);

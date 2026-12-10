@@ -11,7 +11,7 @@ export function SpacesFilterBar({ query, onQuery, hidden, onToggle, groups, this
   onToggle(group: SpaceGroup): void;
   /** The kinds present now; a toggle shows only for those. */
   groups: ReadonlySet<SpaceGroup>;
-  /** This device's own name ("This Mac"), for its toggle. */
+  /** This device's own name ("This computer"), for its toggle. */
   thisName?: string;
 }) {
   const off = new Set(hidden);

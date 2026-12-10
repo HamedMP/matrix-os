@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { ACCENT_SWATCHES, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+import { ACCENT_SWATCHES, THEME_DEFAULT_ACCENT_SWATCH, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 import { ACCENT_NAMES, checkCustomAccent, themeGallerySections } from "./model.js";
 import { ModePreview } from "./ModePreview.js";
 
@@ -57,7 +57,7 @@ function ThemeTile({ theme, selected, disabled, onPick }: { theme: ThemeSummary;
 /** Appearance blocks WS-2 owns (3g.13, spec 2773 T5): Mode, Themes, Custom themes, Accent. */
 export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }: ThemeGalleryProps) {
   const sections = themeGallerySections(themes);
-  const [showMore, setShowMore] = useState(false);
+  const activeOlderTheme = sections.more.find((theme) => theme.id === active?.themeId);
   const [custom, setCustom] = useState("");
   const [customOpen, setCustomOpen] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
@@ -99,16 +99,9 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
         <Heading title="Themes" detail="Palette generated from base, canvas, accent." />
         <div className={TILE_GRID}>
           {sections.primary.map(tile)}
+          {activeOlderTheme ? tile(activeOlderTheme) : null}
           {sections.files.map(tile)}
         </div>
-        {sections.more.length > 0 ? (
-          <div className="mt-2">
-            <button type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} className="text-[12px] underline" style={{ color: SECONDARY }}>
-              {showMore ? "Fewer themes" : `More themes (${sections.more.length})`}
-            </button>
-            {showMore ? <div className={`mt-2 ${TILE_GRID}`}>{sections.more.map(tile)}</div> : null}
-          </div>
-        ) : null}
         {sections.rejected.length > 0 ? (
           <ul aria-label="Rejected themes" className="mt-3 flex flex-col gap-1">
             {sections.rejected.map((theme) => (
@@ -141,15 +134,17 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
         <Heading title="Accent" detail="Overrides theme accent for buttons and focus." />
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5" style={{ borderColor: LINE }}>
           {ACCENT_SWATCHES.map((hex) => {
-            const selected = active?.accent === hex;
+            const accent = hex === THEME_DEFAULT_ACCENT_SWATCH ? null : hex;
+            const selected = active?.accent === accent;
             return (
               <button
                 key={hex}
                 type="button"
                 aria-pressed={selected}
                 aria-label={`Accent: ${ACCENT_NAMES[hex]}${selected ? ", applied" : ""}`}
+                title={accent === null ? "Use theme accent" : undefined}
                 disabled={disabled}
-                onClick={() => onApply({ accent: selected ? null : hex })}
+                onClick={() => onApply({ accent: selected ? null : accent })}
                 className="h-6 w-6 rounded-full disabled:opacity-60"
                 style={{ background: hex, outline: selected ? `2px solid ${PRIMARY}` : undefined, outlineOffset: 2 }}
               />

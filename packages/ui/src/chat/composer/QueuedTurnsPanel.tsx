@@ -1,8 +1,7 @@
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
-import { Cancel01Icon, GripVerticalIcon, MoreHorizontal, PencilIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, GripVerticalIcon, PencilIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { hasChatMentionParts } from "../../chat-agents/mentions.js";
 import { SubmittedBotAnswers, isBotAnswerContinuation } from "../../chat-agents/bots/SubmittedBotAnswers.js";
@@ -20,38 +19,11 @@ function queuedTurnLabel(turn: CanonicalChatQueuedTurn): string {
 
 export type QueuedTurnAction = "move" | "cancel" | "steer";
 
-function QueueMenuItem({
-  icon,
-  label,
-  accessibleLabel,
-  disabled,
-  onSelect,
-}: {
-  icon: ReactNode;
-  label: string;
-  accessibleLabel: string;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <DropdownMenu.Item
-      aria-label={accessibleLabel}
-      disabled={disabled}
-      onSelect={onSelect}
-      className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none data-[disabled]:opacity-35 data-[highlighted]:bg-[var(--bg-hover)]"
-      style={{ color: "var(--text-primary)" }}
-    >
-      <span className="flex size-4 items-center justify-center" style={{ color: "var(--text-secondary)" }}>
-        {icon}
-      </span>
-      {label}
-    </DropdownMenu.Item>
-  );
-}
-
 /**
  * Queued turns attached above the Chat composer, shared by Web and Electron
  * Desktop. Edit and drag reorder render only for hosts that pass their handler.
+ * Figma 5.12 `3067:22142`: no ⋯ menu; Edit is a direct pencil button before
+ * Steer now, revealed on row hover or keyboard focus within the row.
  */
 export function QueuedTurnsPanel({
   turns,
@@ -60,7 +32,6 @@ export function QueuedTurnsPanel({
   canEdit = true,
   pendingAction = null,
   editingQueuedTurnId = null,
-  menuZIndex,
   onSteer,
   onEdit,
   onReorder,
@@ -72,7 +43,6 @@ export function QueuedTurnsPanel({
   canEdit?: boolean;
   pendingAction?: { queuedTurnId: string; action: QueuedTurnAction } | null;
   editingQueuedTurnId?: string | null;
-  menuZIndex?: number;
   onSteer: (queuedTurnId: string) => void;
   onEdit?: (queuedTurnId: string) => void;
   onReorder?: (queuedTurnIds: string[], movedQueuedTurnId: string) => void;
@@ -138,7 +108,7 @@ export function QueuedTurnsPanel({
             <li
               key={turn.id}
               data-drag-target={dragTargetId === turn.id ? "true" : undefined}
-              className="st-queue-row flex min-h-10 min-w-0 items-center gap-2 px-3 py-1.5 transition-colors data-[drag-target=true]:bg-[var(--bg-hover)]"
+              className="st-queue-row group/queue-row flex min-h-10 min-w-0 items-center gap-2 px-3 py-1.5 transition-colors data-[drag-target=true]:bg-[var(--bg-hover)]"
               onDragOver={(event: DragEvent<HTMLLIElement>) => {
                 if (!onReorder || !draggedTurnId.current || draggedTurnId.current === turn.id || rowDisabled) return;
                 event.preventDefault();
@@ -175,7 +145,20 @@ export function QueuedTurnsPanel({
               <span className="st-queue-label min-w-0 flex-1 truncate text-[14px] font-medium leading-5" style={{ color: "var(--text-primary)" }}>
                 {label}
               </span>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="relative flex shrink-0 items-center gap-1">
+                {/* Figma 5.12: at rest the row is handle · label · Steer now · ×; Edit shows on hover or keyboard focus.
+                    It sits just left of Steer now, over the row's spacer, so revealing it never moves the row. */}
+                {onEdit ? <button
+                  type="button"
+                  aria-label="Edit queued message"
+                  data-reveal="hover-or-focus"
+                  disabled={rowDisabled || !canEdit}
+                  className="st-queue-icon st-queue-edit absolute right-full mr-1 flex size-7 items-center justify-center rounded-lg opacity-0 outline-none transition-opacity hover:bg-[var(--bg-hover)] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/queue-row:opacity-100 group-focus-within/queue-row:opacity-100 disabled:!opacity-0 motion-reduce:transition-none"
+                  style={{ color: "var(--text-tertiary)", background: "var(--chat-prompt-surface, var(--bg-surface))" }}
+                  onClick={() => onEdit(turn.id)}
+                >
+                  <HugeiconsIcon icon={PencilIcon} size={14} strokeWidth={1.5} aria-hidden />
+                </button> : null}
                 <button
                   type="button"
                   aria-label={`${steering ? "Steering" : "Steer"} ${label}`}
@@ -196,43 +179,6 @@ export function QueuedTurnsPanel({
                 >
                   <HugeiconsIcon icon={Cancel01Icon} size={15} strokeWidth={1.5} aria-hidden />
                 </button>
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`More actions for ${label}`}
-                      disabled={rowDisabled}
-                      className="st-queue-icon flex size-7 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-35"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      <HugeiconsIcon icon={MoreHorizontal} size={16} strokeWidth={1.5} aria-hidden />
-                    </button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.Content
-                      aria-label={`Actions for ${label}`}
-                      align="end"
-                      side="top"
-                      sideOffset={6}
-                      collisionPadding={12}
-                      className="matrix-chat-composer-menu fade-in min-w-[156px] rounded-xl border p-1.5"
-                      style={{
-                        ...(menuZIndex === undefined ? {} : { zIndex: menuZIndex }),
-                        background: "var(--bg-overlay)",
-                        borderColor: "var(--border-default)",
-                        boxShadow: "var(--shadow-2)",
-                      }}
-                    >
-                      <QueueMenuItem
-                        icon={<HugeiconsIcon icon={PencilIcon} size={14} strokeWidth={1.5} aria-hidden />}
-                        label="Edit"
-                        disabled={!canEdit || !onEdit}
-                        accessibleLabel={`Edit ${label}`}
-                        onSelect={() => onEdit?.(turn.id)}
-                      />
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Portal>
-                </DropdownMenu.Root>
               </div>
             </li>
           );

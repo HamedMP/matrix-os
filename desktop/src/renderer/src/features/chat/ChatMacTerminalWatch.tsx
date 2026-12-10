@@ -78,7 +78,7 @@ export function useChatMacTerminalWatch(scope: WatchScope | null) {
     const watch: WatchOperation = { request: { ...target, requestId: crypto.randomUUID() } };
     operation.current = watch;
     const isCurrent = () => !watch.released && operation.current === watch && activeScope.current === key;
-    setView({ key, status: "Choose a terminal and approve watching on this Mac…", busy: true });
+    setView({ key, status: "Choose a terminal and approve watching on this computer…", busy: true });
 
     try {
       const reply = await invoke("chat:mac-terminal-watch-start", watch.request);
@@ -172,7 +172,7 @@ export function useChatMacTerminalWatch(scope: WatchScope | null) {
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="min-w-0">
           <p className="truncate font-medium">{viewing.title}</p>
-          <p className="text-xs text-[var(--text-secondary)]">Live output on this Mac</p>
+          <p className="text-xs text-[var(--text-secondary)]">Live output on this computer</p>
         </div>
         <Button type="button" size="sm" variant="ghost"
           onClick={() => { void stop({ chatId: scope.chatId, worktreeId: scope.worktreeId, watchId: viewing.watchId }); }}>

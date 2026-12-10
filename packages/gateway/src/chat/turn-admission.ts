@@ -180,6 +180,9 @@ async function admitTimedTurn(
         503,
       );
     }
+    // Starts now so a slow (bounded) native identity read overlaps the workspace, resume and
+    // context preparation below; awaited only where the run's account is needed. Never rejects.
+    const accountProof = proveRunAccount(deps.runAccounts, validated.instance);
     // Bot workspaces are assigned by bot admission on the server; a client never supplies one,
     // so no ordinary Chat can mount a bot's private files.
     if (input.executionRoot?.kind === "bot_workspace") {
@@ -242,9 +245,8 @@ async function admitTimedTurn(
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const accountRef = await proveRunAccount(deps.runAccounts, validated.instance);
     const continuation = provenance?.[ACCOUNT_SWITCH_CONTINUATION];
-    if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, accountRef });
+    if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, accountRef: await accountProof });
     const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
@@ -273,6 +275,7 @@ async function admitTimedTurn(
       state: adapter.serializeState(resume.state),
       sourceRunId: resume.sourceRunId,
     };
+    const accountRef = await accountProof;
 
     const timestamp = (deps.now ?? (() => new Date()))().toISOString();
     const turnId = id("cturn_");

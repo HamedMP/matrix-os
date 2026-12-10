@@ -39,6 +39,28 @@ it("labels an installed harness whose path discovery didn't verify", () => {
   expect(within(row).getByText("Installed 1.19.6 · path unverified")).toBeInTheDocument();
 });
 
+// WS-15 safety opt-in: an installed executable the trust check rejected reads 'Blocked · unsafe folder', and offers
+// Set path like a missing one (only where the computer allows it).
+it("labels a blocked harness and offers Set path for it", () => {
+  const onSetPath = vi.fn();
+  render(<HarnessCatalogTable onSetPath={onSetPath} rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  const row = screen.getByRole("row", { name: /OpenCode/ });
+  // ui-review t22n: say what happened and what to do; no path or file mode.
+  expect(within(row).getByText("Found, but not used: the file or its folder can be changed by other users.")).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "How to fix OpenCode's location" })).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "Set path for OpenCode" })).toBeInTheDocument();
+});
+
+// ui-review t22n: where Set path isn't offered, the fix tip doesn't mention it.
+it("leaves Set path out of the fix tip where it isn't offered", async () => {
+  render(<HarnessCatalogTable rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  fireEvent.focus(screen.getByRole("button", { name: "How to fix OpenCode's location" }));
+  const tip = await screen.findByRole("tooltip");
+  expect(tip.textContent).toBe("Install it in a folder only you can change, then Refresh.");
+});
+
 it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   const onSetPath = vi.fn();
   render(<HarnessCatalogTable rows={rows} onSetPath={onSetPath} />);

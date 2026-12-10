@@ -7,6 +7,7 @@ import type { TeamClient } from "./team-client.js";
 import { teamSidebarGroups, type TeamSidebarGroupProps } from "./team-sidebar-groups.js";
 import { deriveTeamSidebar, type TeamSidebarSection } from "./team-sidebar-model.js";
 import { useTeamRoster, type OrgMembershipEventSource } from "./useTeamRoster.js";
+import { TeamSharedWithMe, type TeamShareDirectory, type TeamSharedLocator } from "./TeamSharedWithMe.js";
 
 /**
  * Team sidebar pane (Studio/Sidebar `Variant=team`, 3189:150918; spec 2789 R-05): Search,
@@ -52,11 +53,12 @@ function Section({ section }: { section: TeamSidebarSection }) {
 
 const FLAG_UNAVAILABLE = () => false;
 
-export function TeamSidebar({ client, organizationId, organizationName, events, onOpenOverview, isFlagOn = FLAG_UNAVAILABLE }: {
+export function TeamSidebar({ client, organizationId, organizationName, events, onOpenOverview, isFlagOn = FLAG_UNAVAILABLE, shared }: {
   client: TeamClient;
   events?: OrgMembershipEventSource;
   onOpenOverview?: () => void;
   isFlagOn?: (flag: string) => boolean;
+  shared?: { directory: TeamShareDirectory; onOpen(locator: TeamSharedLocator): void };
 } & TeamSidebarGroupProps) {
   const roster = useTeamRoster({ client, organizationId, ...(events ? { events } : {}) });
   const groups = useGroups(client, organizationId);
@@ -86,6 +88,8 @@ export function TeamSidebar({ client, organizationId, organizationName, events, 
         </button>
       ))}
       {query.trim() ? null : slots.map((slot) => <slot.component key={slot.id} organizationId={organizationId} organizationName={organizationName} />)}
+      {shared && !query.trim() ? <TeamSharedWithMe directory={shared.directory} organizationId={organizationId}
+        members={roster.state.status === "ready" ? roster.state.members : []} onOpen={shared.onOpen} /> : null}
       {view?.noMatches ? <p style={{ ...detail, margin: "8px" }}>No one matches “{query.trim()}”</p> : null}
       {view?.sections.map((section) => <Section key={section.id} section={section} />)}
       {roster.view.kind === "error" ? <p role="alert" style={{ ...detail, margin: 8 }}>Couldn't load your team</p> : null}

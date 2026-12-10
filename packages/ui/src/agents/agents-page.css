@@ -49,11 +49,13 @@
 [data-studio-theme="dark"] .agents-page {
   --agents-stall-border: transparent;
   --agents-stall-fill: var(--studio-surface-raised, var(--muted));
+  --agents-stall-waiting: var(--studio-tint-text-needs-you);
 }
 @media (prefers-color-scheme: dark) {
   [data-studio-v2]:not([data-studio-theme]) .agents-page {
     --agents-stall-border: transparent;
     --agents-stall-fill: var(--studio-surface-raised, var(--muted));
+    --agents-stall-waiting: var(--studio-tint-text-needs-you);
   }
 }
 

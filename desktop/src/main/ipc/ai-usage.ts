@@ -18,7 +18,7 @@ export function registerAiUsageIpc(
   },
   options: {
     home: string;
-    /** Agent folders configured for this Mac's main process; never renderer input. */
+    /** Agent folders configured for this computer's main process; never renderer input. */
     roots?: { codexRoot?: string; claudeRoot?: string };
     auth: Auth;
     isTrusted(event: unknown): boolean;

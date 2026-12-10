@@ -235,7 +235,7 @@ export async function enableOpenCodeConnectedRoute(store: ProviderSettingsStoreW
   return enableNativeSettingsConnectedRoute(store, harnessInstanceId, "opencode", "openai", idempotencyKey);
 }
 export async function enableNativeSettingsConnectedRoute(store: ProviderSettingsStoreWriter, harnessInstanceId: string, kind: "opencode" | "pi" | "openclaw" | "hermes", provider: "openai" | "openai-codex" | "openai-api" | "anthropic" | "openrouter", idempotencyKey: string, expectedRevision?: number) {
-  const snapshot = await store.getSnapshot({ refresh: true });
+  const snapshot = await store.getSnapshot({ refresh: true, ...(kind === "opencode" ? { includeDisabledOpenCodeDiscovery: true } : {}) });
   if (expectedRevision !== undefined && snapshot.revision !== expectedRevision) throw new ProviderWorkflowError("unavailable");
   const harness = snapshot.harnesses.find(row => row.id === harnessInstanceId && row.harness === kind);
   const source = snapshot.accessSources.find(row => row.kind === "harness_profile" && row.harness === kind && row.providerId === provider && row.localObservation?.state === "present_unverified");

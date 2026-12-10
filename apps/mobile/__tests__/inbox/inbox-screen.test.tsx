@@ -16,13 +16,15 @@ let mockPermission: "granted" | "denied" = "granted";
 jest.mock("@/lib/push-permission-timing", () => ({ readPushPermission: async () => mockPermission }));
 let mockInbox: unknown = null;
 jest.mock("@/lib/inbox/inbox-context", () => ({ useInboxContext: () => ({ inbox: mockInbox, computerCount: 2, viewOf: () => undefined }) }));
+// The Invitations section has its own suite (team-sharing-eng767); this one tests the Inbox tab around it.
+jest.mock("@/components/team-sharing/InboxInvitations", () => ({ InboxInvitations: () => null }));
 jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }), useHomeMissionActivity: () => ({ home: null, needsYou: [], approvals: [] }), useHomeCapacity: () => ({ capacity: null, reclaim: jest.fn(), approveJob: jest.fn() }) }));
 
 const NOW = Date.now();
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
   id, source: "agents", kind: "approval", state: "needs_you", title: id, actor: { name: "ux-pass", harness: "codex" }, createdAt: NOW - 120_000, revision: 1, ...over,
 });
-const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This Mac" }];
+const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This computer" }];
 
 function inbox(states: Record<string, ComputerInboxState>): InboxState {
   return { merged: mergeInbox(computers, states, NOW), states, loading: false, inventoryFailed: false, refresh: jest.fn(async () => undefined) };

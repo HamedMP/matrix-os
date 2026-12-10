@@ -55,7 +55,8 @@ describe("SettingsView", () => {
     expect(screen.getByRole("heading", { name: "Agents & providers" })).not.toBeNull();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Agents & providers", "AI usage", "Messaging", "Connect Apps", "MCPs", "Skills", "Import chats", "CLI",
+      // Skills stays hidden on both hosts for the paid beta (HIDDEN_SECTION_IDS; lead, parity with Web).
+      "Agents & providers", "AI usage", "Messaging", "Connect Apps", "MCPs", "Import chats", "CLI",
       "Notifications", "Appearance", "Shortcuts", "Account", "Billing", "Organization", "Identity & personality",
       "Computers", "Schedules", "System",
     ]);
@@ -135,7 +136,7 @@ describe("SettingsView", () => {
     expect(document.querySelector('[data-settings-adapter="agents-providers-legacy"]')).toBeNull();
   });
 
-  it("groups services, MCPs, skills, and CLI under Integrations", () => {
+  it("groups services, MCPs and CLI under Integrations, with Skills hidden as on Web", () => {
     render(<SettingsView />);
     const sidebar = screen.getByRole("navigation", { name: "Settings sections" });
     const integrationGroup = screen.getByText("Integrations");
@@ -145,7 +146,7 @@ describe("SettingsView", () => {
     expect(integrationGroup.compareDocumentPosition(machineGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect Apps" })).not.toBeNull();
     expect(screen.getByRole("button", { name: "MCPs" })).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Skills" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Skills" })).toBeNull();
     expect(screen.getByRole("button", { name: "CLI" })).not.toBeNull();
     expect(sidebar.textContent).not.toContain("Integration categories");
   });

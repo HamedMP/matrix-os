@@ -152,7 +152,7 @@ importers:
         version: ajv@6.15.0
       drizzle-orm:
         specifier: ^0.45.2
-        version: 0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0)
+        version: 0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0)
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
@@ -910,8 +910,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@electric-sql/pglite':
-        specifier: ^0.4.0
-        version: 0.4.1
+        specifier: ^0.6.1
+        version: 0.6.1
       '@types/node':
         specifier: ^25.2.3
         version: 25.5.0
@@ -929,7 +929,7 @@ importers:
         version: 8.18.1
       kysely-pglite:
         specifier: ^0.6.1
-        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
+        version: 0.6.1(@electric-sql/pglite@0.6.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
@@ -980,8 +980,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@electric-sql/pglite':
-        specifier: ^0.4.0
-        version: 0.4.1
+        specifier: ^0.6.1
+        version: 0.6.1
       '@types/node':
         specifier: ^25.2.3
         version: 25.5.0
@@ -990,7 +990,7 @@ importers:
         version: 8.20.0
       kysely-pglite:
         specifier: ^0.6.1
-        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
+        version: 0.6.1(@electric-sql/pglite@0.6.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
@@ -1086,7 +1086,7 @@ importers:
         version: 5.0.0
       drizzle-orm:
         specifier: ^0.45.2
-        version: 0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0)
+        version: 0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0)
       linkedom:
         specifier: ^0.18.12
         version: 0.18.12
@@ -1276,8 +1276,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@electric-sql/pglite':
-        specifier: ^0.4.0
-        version: 0.4.1
+        specifier: ^0.6.1
+        version: 0.6.1
       '@types/dockerode':
         specifier: ^3.3.38
         version: 3.3.47
@@ -1292,7 +1292,7 @@ importers:
         version: 8.18.1
       kysely-pglite:
         specifier: ^0.6.1
-        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
+        version: 0.6.1(@electric-sql/pglite@0.6.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -3206,8 +3206,8 @@ packages:
     peerDependencies:
       '@noble/ciphers': ^1.0.0
 
-  '@electric-sql/pglite@0.4.1':
-    resolution: {integrity: sha512-mZ9NzzUSYPOCnxHH1oAHPRzoMFJHY472raDKwXl/+6oPbpdJ7g8LsCN4FSaIIfkiCKHhb3iF/Zqo3NYxaIhU7Q==}
+  '@electric-sql/pglite@0.6.1':
+    resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
 
   '@electron-internal/extract-zip@1.0.5':
     resolution: {integrity: sha512-+bqFCP98pLI0Tt0XQo1TmlXtwjWchISndDOxCkEcIuUgXWpBnLyRI+2DU+mesvnMMX6L1XDqYNA0lXNDHd/yiA==}
@@ -18945,7 +18945,7 @@ snapshots:
     dependencies:
       '@noble/ciphers': 1.3.0
 
-  '@electric-sql/pglite@0.4.1': {}
+  '@electric-sql/pglite@0.6.1': {}
 
   '@electron-internal/extract-zip@1.0.5': {}
 
@@ -27058,10 +27058,10 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.21.0
 
-  drizzle-orm@0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.4.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0):
+  drizzle-orm@0.45.2(@cloudflare/workers-types@4.20260530.1)(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.20.0)(better-sqlite3@12.10.0)(pg@8.21.0):
     optionalDependencies:
       '@cloudflare/workers-types': 4.20260530.1
-      '@electric-sql/pglite': 0.4.1
+      '@electric-sql/pglite': 0.6.1
       '@opentelemetry/api': 1.9.0
       '@types/better-sqlite3': 7.6.13
       '@types/pg': 8.20.0
@@ -30406,9 +30406,9 @@ snapshots:
       better-sqlite3: 12.10.0
       pg: 8.21.0
 
-  kysely-pglite@0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0):
+  kysely-pglite@0.6.1(@electric-sql/pglite@0.6.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0):
     dependencies:
-      '@electric-sql/pglite': 0.4.1
+      '@electric-sql/pglite': 0.6.1
       '@oclif/core': 4.10.2
       '@repeaterjs/repeater': 3.0.6
       '@sindresorhus/is': 7.2.0

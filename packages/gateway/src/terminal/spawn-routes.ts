@@ -77,7 +77,7 @@ export interface TerminalSpawnDeps {
   registry: { list(): Promise<TerminalAgentRecord[]>; children(parent: TerminalRef): Promise<TerminalAgentRecord[]> };
   /** Read-only facts a children wait compares: which terminals run, and each agent's status. */
   workspaces: { list(): Promise<TerminalWorkspace[]> };
-  status: Pick<TerminalAgentStatusSource, "list" | "sentAt">;
+  status: Pick<TerminalAgentStatusSource, "list" | "sentAt" | "sentTurn">;
   cursors?: ChildWaitCursors;
   /** The same project fences as the agent routes: launches by project, sends by workspace. */
   projectAdmission: TerminalWorkspaceProjectAdmission;

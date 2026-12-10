@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod/v4";
-import { TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { TerminalTabIdSchema, TerminalWorkspaceIdSchema, type TeamTerminalOwnerEntry } from "@matrix-os/contracts";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import { readPreviewTerminalOwner } from "../auth.js";
 import type { RequestPrincipal } from "../request-principal.js";
@@ -32,12 +32,16 @@ export function registerTerminalEventWebSocket(options: {
   /** Signed preview delegation; defaults to the auth middleware's. */
   getPreviewTerminalOwner?(context: Context): string | undefined;
   terminalOwnerIds: readonly string[];
+  /** Spec 2710: team terminal presence for the owner; its service drops the listener on shutdown. */
+  teamTerminals?(): { onOwnerEntries(listener: (entries: TeamTerminalOwnerEntry[]) => void): () => void } | undefined;
 }): void {
+  options.teamTerminals?.()?.onOwnerEntries((entries) => options.hub.publishTeam(entries));
   const previewOwnerOf = options.getPreviewTerminalOwner ?? readPreviewTerminalOwner;
   options.app.get(TERMINAL_EVENTS_WS_PATH, options.upgradeWebSocket((c) => {
     let handle: TerminalEventSubscription | null = null;
     // Adopted Herdr spaces are opt-in (spec 2772 herdr-import): `scopes=herdr`.
     const wantsHerdr = (c.req?.query?.("scopes") ?? "").split(",").includes("herdr");
+    const wantsCwd = c.req?.query?.("cwd") === "live";
     return {
       onOpen(_event, ws) {
         let access: ReturnType<typeof terminalRuntimeOwnerAccess>;
@@ -59,6 +63,8 @@ export function registerTerminalEventWebSocket(options: {
         }
         try {
           handle = options.hub.subscribe({
+            ...(ownerItself && wantsCwd ? { includeCwd: true } : {}),
+            ...(ownerItself && options.teamTerminals ? { includeTeam: true } : {}),
             send: (frame) => ws.send(JSON.stringify(frame)),
             close: () => ws.close(1001, "Terminal events closed"),
             backlog: () => {

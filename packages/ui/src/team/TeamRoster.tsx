@@ -19,6 +19,7 @@ interface EmployeeCard {
   computer: MachineChipProps;
   services: readonly Service[];
   activity: string;
+  onOpenProfile?: () => void;
 }
 
 /** Supplementary roster data and actions supplied by the owning view. */
@@ -42,7 +43,7 @@ interface RosterProps {
   aside?: ReactNode;
 }
 
-function ServiceMark({ name }: { name: Service }) {
+export function ServiceMark({ name }: { name: Service }) {
   return <span className="team-service-mark" data-service={name} role="img" aria-label={name} title={name} />;
 }
 
@@ -83,7 +84,12 @@ function Employees({ employees, onTeleport, studio }: Pick<TeamRosterDetails, "o
       <li className="team-roster-card" key={employee.id}>
         <span className="team-avatar team-employee-avatar" aria-hidden>{memberInitials(employee.name).slice(0, 1)}</span>
         <div className="team-card-body">
-          <div className="team-card-title"><strong>{employee.name}</strong><small>{employee.title}</small><Status status={employee.status} /><Pill>Employee</Pill></div>
+          <div className="team-card-title">
+            {employee.onOpenProfile
+              ? <Button {...tone} variant="ghost" size="sm" className="team-employee-profile-link" onClick={employee.onOpenProfile}>{employee.name}</Button>
+              : <strong>{employee.name}</strong>}
+            <small>{employee.title}</small><Status status={employee.status} /><Pill>Employee</Pill>
+          </div>
           <div className="team-chip-row"><MachineChip {...employee.computer} />{employee.services.map(name => <ServiceMark key={name} name={name} />)}</div>
           <p>{employee.activity}</p>
         </div>

@@ -2,7 +2,7 @@
 // facts) and the current computer (sessions). Faults detected: a plain shell shown as an agent, local and remote
 // sources crossed, a finished agent still spinning.
 import { describe, expect, it } from "vitest";
-import { presenceActivity, presenceBadge, presenceStale, terminalPresence } from "@desktop/renderer/src/features/studio/terminal-presence";
+import { presenceActivity, presenceBadge, presenceStale, terminalPresence, withLocalPresence } from "@desktop/renderer/src/features/studio/terminal-presence";
 import { runningProgram } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 
 const facts = [{ id: "t3", title: "fix-ci", status: "working", statusMessage: "Running tests", statusAt: 1, turn: 2, seenTurn: 1, finished: false, agent: "claude", program: "claude" }] as never[];
@@ -10,6 +10,22 @@ const facts = [{ id: "t3", title: "fix-ci", status: "working", statusMessage: "R
 describe("terminalPresence", () => {
   it("reads This Mac terminals from herdr-core facts", () => {
     expect(terminalPresence("local:t3", [], facts)).toMatchObject({ agent: "claude", status: "working", activity: "Running tests", program: { name: "claude" } });
+  });
+
+  it("a This Mac agent that finished its turn reports its reply time (lastReplyAt); a working one has none", () => {
+    const replied = [{ ...(facts[0] as object), id: "t5", status: "done", statusAt: 1_700_000_000_000 }] as never[];
+    expect(terminalPresence("local:t5", [], replied)?.lastReplyAt).toBe(new Date(1_700_000_000_000).toISOString());
+    expect(terminalPresence("local:t3", [], facts)?.lastReplyAt).toBeNull();
+  });
+
+  it("a This computer / SSH sidebar row reads its presence by the local session name, with agent, process and reply time", () => {
+    const replied = [{ ...(facts[0] as object), id: "vps/t5", status: "done", statusAt: 1_700_000_000_000 }] as never[];
+    const presenceOf = (name: string) => terminalPresence(name, [], replied);
+    expect(withLocalPresence({ id: "vps/t5", title: "deploy", status: "done" }, presenceOf)).toMatchObject({
+      agent: "claude", lastReplyAt: new Date(1_700_000_000_000).toISOString(),
+    });
+    const plain = { id: "t8", title: "zsh", status: "idle" as const };
+    expect(withLocalPresence(plain, presenceOf)).toBe(plain);
   });
 
   it("lists the terminals its agents started (Herdr children) with their status", () => {

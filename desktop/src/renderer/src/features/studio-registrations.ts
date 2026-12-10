@@ -17,6 +17,7 @@ import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-1
 import DesktopDiscoveryVoiceSurface from "./voice/DesktopDiscoveryVoiceSurface"; // WS-14
 import { registerNativeTabPathAdapter } from "./desktop-shell/native-os-view-persistence"; // WS-9 b6a9a3c3c0
 import { studioNativeTabPathAdapter } from "./studio/studio-native-path-adapter"; // WS-3 36d43458de
+import { studioSharedNativeTabPathAdapter } from "./studio/studio-shared-path-adapter"; // ENG-767
 import { registerSettingsPage } from "@matrix-os/ui/settings";
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
 import { desktopAppearanceRequest } from "./terminal/desktop-account-appearance";
@@ -100,6 +101,7 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
   mode: resolvedAppearanceMode,
 });
 registerNativeTabPathAdapter(studioNativeTabPathAdapter); // WS-9 registry + WS-3 adapter (#4137)
+registerNativeTabPathAdapter(studioSharedNativeTabPathAdapter); // ENG-767: shared tabs restore with their exact ref
 registerDiscoveryVoiceSurface(DesktopDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
 registerApiStudioCommands(registerStudioCommand, createDesktopApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)
 registerSettingsPage(desktopVoiceSettingsPage); // WS-14 Settings · Voice via WS-15 registry

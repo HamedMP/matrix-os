@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Live Figma 3b.13 `3038:3943` (empty) and 3a.9 `3096:51410` (with checklist): one shared Studio home for
 // Electron and Web. The checklist card sits above the empty state; each row carries its action on the right;
-// the empty state reads "Nothing open in <place>", "Start a chat or terminal.", with Add project on its own row
-// and the shortcut hints under it (not inside the card).
+// the empty state reads "Nothing open in <place>", "Start a chat or terminal.", with the shortcut hints under it (not
+// inside the card). Add project is retired (Hamed 14:4x: projects are folders; the sidebar's inline row creates them).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -16,14 +16,13 @@ describe("StudioHome", () => {
   it("renders the redesigned empty state with actions", async () => {
     const onNewChat = vi.fn();
     const onNewTerminal = vi.fn();
-    const onAddProject = vi.fn();
-    render(<StudioHome place="matrix-os" onNewChat={onNewChat} onNewTerminal={onNewTerminal} onAddProject={onAddProject} />);
+    render(<StudioHome place="matrix-os" onNewChat={onNewChat} onNewTerminal={onNewTerminal} />);
     const empty = screen.getByRole("region", { name: "Nothing open in matrix-os" });
     expect(empty).toHaveTextContent("Start a chat or terminal.");
     await userEvent.click(within(empty).getByRole("button", { name: "New chat" }));
     await userEvent.click(within(empty).getByRole("button", { name: "New terminal" }));
-    await userEvent.click(within(empty).getByRole("button", { name: "Add project" }));
-    expect([onNewChat, onNewTerminal, onAddProject].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(within(empty).queryByRole("button", { name: "Add project" })).toBeNull();
+    expect([onNewChat, onNewTerminal].map((fn) => fn.mock.calls.length)).toEqual([1, 1]);
     expect(screen.getByText("everything else")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Set up Matrix" })).toBeNull();
   });

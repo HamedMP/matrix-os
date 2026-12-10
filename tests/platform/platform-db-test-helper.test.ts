@@ -4,10 +4,10 @@ import type { TestPlatformDb } from './platform-db-test-helper.js';
 
 const databases: TestPlatformDb[] = [];
 const expectedScopes = [
-  'api-token-revocations', 'billing-google-purchases', 'computer-identities', 'core', 'discovery-public',
+  'academy', 'api-token-revocations', 'billing-google-purchases', 'computer-identities', 'core', 'discovery-public',
   'funded-conservative-fence', 'funded-pricing-review', 'funded-probe-cache',
   'messaging-v2', 'owned-machines', 'platform-external-actions', 'preview-pairs',
-  'sites', 'sites-social', 'studio-rail', 'whatsapp',
+  'sites', 'sites-social', 'studio-attention', 'studio-rail', 'studio-ui', 'whatsapp',
 ];
 
 beforeEach(() => { vi.resetModules(); vi.restoreAllMocks(); });

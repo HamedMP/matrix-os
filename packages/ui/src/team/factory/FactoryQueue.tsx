@@ -13,7 +13,7 @@ const sources: TicketSource[] = ["Linear", "GitHub", "Jira", "Slack"];
 const workers = [
   { name: "cloud worker 1–8", icon: Cloud, status: "5 busy · 3 free", state: "working" },
   { name: "build-server", icon: Server, status: "idle · 2 slots", state: "done" },
-  { name: "This Mac", icon: Laptop, status: "idle · sleeps at 23:00", state: "done" },
+  { name: "This computer", icon: Laptop, status: "idle · sleeps at 23:00", state: "done" },
   { name: "kiki-staging", icon: Server, status: "reconnecting", state: "needs-you" },
 ] as const;
 
@@ -48,7 +48,7 @@ export function FactoryQueue({ onOpenRun }: { onOpenRun?: (id: string) => void }
             <td><span className="fx-source-id"><i className="fx-mark" data-source={ticket.source} role="img" aria-label={ticket.source} />{ticket.id}</span></td>
             <td className="fx-ticket-title">{onOpenRun && (running || ticket.lane !== "Queue") ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenRun(ticket.id)}>{ticket.title}</Button> : ticket.title}</td>
             <td><Pill>{ticket.kind}</Pill></td><td className="fx-dispatch">Dispatch to</td>
-            <td><MachineChip name={ticket.worker === "This Mac" && !running ? "This Mac (idle)" : ticket.worker} kind={workerKind[ticket.worker]} connection="connected" /></td>
+            <td><MachineChip name={ticket.worker === "This computer" && !running ? "This computer (idle)" : ticket.worker} kind={workerKind[ticket.worker]} connection="connected" /></td>
             <td>{running ? <Pill tone="working">Running</Pill> : ticket.lane === "Queue" ? <Button tone="studio" variant="outline" size="sm" onClick={() => dispatch([ticket.id])}>Dispatch</Button> : <Pill>{ticket.lane}</Pill>}</td>
           </tr>;
         })}</tbody></table>

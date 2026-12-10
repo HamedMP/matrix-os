@@ -8,10 +8,10 @@ const HERDR_REFRESH_MS = 30_000;
 const NO_HERDR: SidebarHerdrInventory = { herdr: null, terminals: [] };
 
 /**
- * Sidebar option A slice 2, Electron: WS-4 agent nodes from the shared Agents inbox (loaded only with the Agents flag),
- * every runtime slot keyed as the sidebar's `computer:<slot>`.
+ * Electron's shared Agents inbox, loaded only with the Agents flag; null while off or loading. The sidebar's agent rows
+ * and the Inbox's Approve read it.
  */
-export function useDesktopSidebarAgents(enabled: boolean) {
+export function useDesktopAgentsInbox(enabled: boolean): SharedAgentsInbox | null {
   const [shared, setShared] = useState<SharedAgentsInbox | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -21,8 +21,16 @@ export function useDesktopSidebarAgents(enabled: boolean) {
     });
     return () => { live = false; };
   }, [enabled]);
+  return enabled ? shared : null;
+}
+
+/**
+ * Sidebar option A slice 2, Electron: WS-4 agent nodes from the shared Agents inbox (`useDesktopAgentsInbox`), every
+ * runtime slot keyed as the sidebar's `computer:<slot>`.
+ */
+export function useDesktopSidebarAgents(shared: SharedAgentsInbox | null) {
   const computerIdFor = useCallback((runtimeSlot: string) => `computer:${runtimeSlot}`, []);
-  return useSidebarAgents(enabled ? shared : null, computerIdFor);
+  return useSidebarAgents(shared, computerIdFor);
 }
 
 /** The Studio tabs the user split (studio-pane-trees; in memory, no network). */

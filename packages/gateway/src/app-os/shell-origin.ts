@@ -1,7 +1,8 @@
-import type { Context } from "hono";
 import type { RequestPrincipal } from "../request-principal.js";
 import { createGatewayAllowedOriginController } from "../server/browser-setup-origin.js";
 import { resolveWebSocketOriginPolicy } from "../server/websocket-origin-gate.js";
+
+export type ShellOriginContext = { req: { header(name: string): string | undefined } };
 
 /**
  * Whether no page but Matrix's own shell can have started the request. The
@@ -17,7 +18,7 @@ import { resolveWebSocketOriginPolicy } from "../server/websocket-origin-gate.js
  * Native clients send no Origin, or the gateway's own. Plain HTTP has no
  * Sec-Fetch headers, so there Origin alone decides. A sandboxed document's is "null".
  */
-export function createShellOriginCheck(env: NodeJS.ProcessEnv): (context: Pick<Context, "req">, principal: RequestPrincipal) => boolean {
+export function createShellOriginCheck(env: NodeJS.ProcessEnv): (context: ShellOriginContext, principal: RequestPrincipal) => boolean {
   const policy = resolveWebSocketOriginPolicy(env, createGatewayAllowedOriginController(env));
   return (context, principal) => {
     const origin = context.req.header("origin");

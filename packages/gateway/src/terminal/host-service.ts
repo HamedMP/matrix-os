@@ -112,7 +112,7 @@ export function createTerminalHostService(options: {
   const sweep = () => serial(sweepBatch);
   const timer = setInterval(() => { void sweep().catch(error => console.warn("[terminal-host] Retention deferred", error instanceof Error ? error.name : "UnknownError")); }, 60000); timer.unref();
   return {
-    async start(input: { launch: TerminalHostDescriptor["launch"]; cols: number; rows: number; onPrepared?: (reference: TerminalIoReference) => Promise<void>; onDispatchSettled?: () => void; onBound?: Parameters<typeof createRetainedTerminalBinding>[0]["onBound"] }) {
+    async start(input: { launch: TerminalHostDescriptor["launch"]; cols: number; rows: number; claudeExecutable?: string; onPrepared?: (reference: TerminalIoReference) => Promise<void>; onDispatchSettled?: () => void; onBound?: Parameters<typeof createRetainedTerminalBinding>[0]["onBound"] }) {
       let dispatchAttempted = false, verifiedDispatch = false;
       try {
       const launchId = randomUUID().replaceAll("-", ""), directory = join(namespaceRoot, "matrix-terminal-" + launchId);
@@ -144,7 +144,7 @@ export function createTerminalHostService(options: {
           const channel = await openTerminalLaunchChannel({ args, digest, env, spawn: options.spawnPrivate });
           if (closed || bindings.size >= 32) channel.close();
           else {
-            const binding = createRetainedTerminalBinding({ channel, onBound: input.onBound,
+            const binding = createRetainedTerminalBinding({ channel, onBound: input.onBound, claudeExecutable: input.claudeExecutable,
               verify: async bound => { const valid = await verifyTerminalHostBinding({ unit, generation: options.generation, bound, uid, run, read: options.readProcess });
                 if (valid) verifiedDispatch = true; return valid; } });
             bindings.set(launchId, binding);

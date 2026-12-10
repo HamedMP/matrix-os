@@ -407,6 +407,7 @@ describe("agent-launcher", () => {
       prompt: "fix tests",
       sandbox: { enabled: true, mode: "workspace-write" },
       providerEventPath: "/home/matrix/home/system/coding-agents/provider-events/sess_bound.jsonl",
+      providerControlPath: "/home/matrix/home/system/coding-agents/provider-events/sess_bound.sock",
     });
 
     expect(runCommand).toHaveBeenCalledWith(codexExecutable, ["--version"], expect.any(Object));
@@ -747,12 +748,25 @@ describe("agent-launcher", () => {
       prompt: "continue the task",
       providerThreadId: "native_thread_persisted_1",
       providerEventPath: "/tmp/codex-events.jsonl",
+      providerControlPath: "/run/user/1000/matrix-codex/codex-0123456789ab-0123456789abcdef.sock",
       sandbox: { enabled: true, mode: "workspace-write", writableRoots: [] },
     }, CODEX_VERIFIED_VERSION);
 
     expect(codexAppServerSettings(launch.args)).toMatchObject({
       providerThreadId: "native_thread_persisted_1",
+      controlPath: "/run/user/1000/matrix-codex/codex-0123456789ab-0123456789abcdef.sock",
     });
+  });
+
+  it("refuses a runner launch without a bindable gateway-resolved control socket", () => {
+    const input = {
+      agent: "codex" as const, cwd: "/home/matrixos/home/projects/repo", prompt: "continue the task",
+      providerEventPath: "/tmp/codex-events.jsonl", sandbox: { enabled: true, mode: "workspace-write" as const, writableRoots: [] },
+    };
+    expect(() => buildAgentLaunch(input, CODEX_VERIFIED_VERSION)).toThrow();
+    for (const providerControlPath of ["relative.sock", "/tmp/codex-events.jsonl", `/tmp/${"x".repeat(120)}.sock`]) {
+      expect(() => buildAgentLaunch({ ...input, providerControlPath }, CODEX_VERIFIED_VERSION)).toThrow();
+    }
   });
 
   it("maps Codex review and plan modes into launch controls", () => {

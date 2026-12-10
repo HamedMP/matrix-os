@@ -10,7 +10,7 @@ import { BrowserApp, type BrowserAppProps, type BrowserComputer } from "../../pa
  * so in place of the page and offers the next step.
  */
 const build: BrowserComputer = { id: "build", name: "build-server", kind: "ssh", status: "online", streamed: false };
-const mac: BrowserComputer = { id: "mac", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+const mac: BrowserComputer = { id: "mac", name: "This computer", kind: "this_mac", status: "online", streamed: false };
 
 function renderTab(props: Partial<BrowserAppProps> = {}, computers: BrowserComputer[] = [build, mac]) {
   return render(
@@ -28,7 +28,7 @@ function renderTab(props: Partial<BrowserAppProps> = {}, computers: BrowserCompu
 afterEach(cleanup);
 
 describe("Browser route, offline and sign-in states (Figma 20.6)", () => {
-  it("says the route was lost, offers Retry and This Mac, and never shows the page", () => {
+  it("says the route was lost, offers Retry and This computer, and never shows the page", () => {
     const onRetryRoute = vi.fn();
     renderTab({ routeStatus: () => ({ state: "lost", since: new Date(2026, 11, 9, 17, 42).getTime() }), onRetryRoute });
 
@@ -40,9 +40,9 @@ describe("Browser route, offline and sign-in states (Figma 20.6)", () => {
     fireEvent.click(retry);
     expect(onRetryRoute).toHaveBeenCalledWith(build);
 
-    fireEvent.click(within(state).getByRole("button", { name: "Open via This Mac" }));
+    fireEvent.click(within(state).getByRole("button", { name: "Open via This computer" }));
     const tabs = screen.getByRole("tablist", { name: "Browser tabs" });
-    expect(within(tabs).getByRole("tab", { selected: true }).textContent).toContain("via This Mac");
+    expect(within(tabs).getByRole("tab", { selected: true }).textContent).toContain("via This computer");
     expect(screen.getByTestId("page").textContent).toBe("http://localhost:5173/");
   });
 

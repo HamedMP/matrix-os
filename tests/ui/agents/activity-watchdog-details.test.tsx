@@ -92,14 +92,16 @@ it("shows both parties and directions for the selected cycle and cancels the nam
 });
 
 it("shows the stalled pane’s measured signals and a frozen read of its output", async () => {
+  clock -= 14 * 60_000;
   const node = await spawn("soak", "claude");
   await service.nodes.track(OWNER, { ref: {workspaceId: node.workspaceId, tabId: node.tabId}, state: "live", agentStatus: "working" });
   await service.watchdog.tick();
-  clock += 11 * 60_000;
+  clock += 14 * 60_000;
   expect((await service.watchdog.tick()).stalled).toBe(1);
   show();
   const card = within(await screen.findByRole("article", {name:"soak"}));
   expect(await card.findByText("Screen hash")).toBeVisible();
+  expect(screen.getByText(/re-ping in 16m/)).toBeVisible();
   expect(await card.findByText("Unchanged")).toBeVisible();
   expect(card.getByRole("button", {name: "Move…"})).toBeDisabled();
   expect(card.getByRole("button", {name: "Move…"})).toHaveAccessibleDescription(/harness/i);

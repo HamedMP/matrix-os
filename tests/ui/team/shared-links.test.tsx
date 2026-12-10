@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShareLink } from "../../../packages/contracts/src/team-org.js";
 import { registerShareLinkSource, shareLinkSources } from "../../../packages/ui/src/share/share-link-sources.js";
@@ -61,6 +61,80 @@ describe("Settings › Shared links page", () => {
     fireEvent.click(await screen.findByText("Revoke"));
     expect(await screen.findByText(/Couldn't revoke that link/)).toBeTruthy();
     expect(screen.getByText("Link p1")).toBeTruthy();
+  });
+
+  it("hides completed rows while a replacement with the same source ID loads", async () => {
+    const newPage = Promise.withResolvers<{ links: ShareLink[] }>();
+    const oldRevoke = vi.fn(async () => undefined);
+    const newRevoke = vi.fn(async () => undefined);
+    const removeOld = registerShareLinkSource({
+      id: "growth-run-pages", kind: "run_page", label: "Run pages",
+      list: async () => ({ links: [link("private-old", null, "run_page")] }), revoke: oldRevoke,
+    });
+    render(<SharedLinksSettings client={defaultsClient} />);
+    expect(await screen.findByText("Link private-old")).toBeTruthy();
+
+    act(() => {
+      removeOld();
+      registerShareLinkSource({ id: "growth-run-pages", kind: "run_page", label: "Run pages", list: () => newPage.promise, revoke: newRevoke });
+    });
+    expect(screen.queryByText("Link private-old")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(newRevoke).not.toHaveBeenCalled();
+
+    await act(async () => { newPage.resolve({ links: [link("private-new", null, "run_page")] }); });
+    expect(screen.getByText("Link private-new")).toBeTruthy();
+    expect(screen.queryByText("Link private-old")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(newRevoke).toHaveBeenCalledWith("private-new");
+    expect(oldRevoke).not.toHaveBeenCalled();
+  });
+
+  it("clears removed rows and ignores an earlier revoke failure on a reused link ID", async () => {
+    const oldRevoke = Promise.withResolvers<void>();
+    const removeOld = registerShareLinkSource({
+      id: "growth-run-pages", kind: "run_page", label: "Run pages", flag: "studio_v2_growth",
+      list: async () => ({ links: [link("reused", null, "run_page"), link("old-only", null, "run_page")] }),
+      revoke: () => oldRevoke.promise,
+    });
+    const view = render(<SharedLinksSettings client={defaultsClient} isFlagOn={() => true} />);
+    const oldRow = (await screen.findByText("Link reused")).closest("tr")!;
+    fireEvent.click(oldRow.querySelector("button")!);
+    expect(screen.getByText("Link old-only")).toBeTruthy();
+
+    view.rerender(<SharedLinksSettings client={defaultsClient} isFlagOn={() => false} />);
+    expect(screen.queryByText("Link old-only")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(await screen.findByText("No shared links yet")).toBeTruthy();
+
+    act(() => {
+      removeOld();
+      registerShareLinkSource({
+        id: "growth-run-pages", kind: "run_page", label: "Run pages",
+        list: async () => ({ links: [{ ...link("reused", null, "run_page"), title: "Replacement link" }] }),
+        revoke: vi.fn(),
+      });
+    });
+    expect(await screen.findByText("Replacement link")).toBeTruthy();
+    await act(async () => { oldRevoke.reject(new Error("old scope closed")); });
+    expect(screen.queryByText(/Couldn't revoke that link/)).toBeNull();
+    expect(screen.getByText("Replacement link")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+  });
+
+  it("ignores a failed list after its source is removed", async () => {
+    const oldPage = Promise.withResolvers<{ links: ShareLink[] }>();
+    const oldList = vi.fn((_options: { signal: AbortSignal }) => oldPage.promise);
+    const removeOld = registerShareLinkSource({ id: "growth-run-pages", kind: "run_page", label: "Old runs", list: oldList, revoke: vi.fn() });
+    render(<SharedLinksSettings client={defaultsClient} />);
+    await waitFor(() => expect(oldList).toHaveBeenCalledOnce());
+    act(() => { removeOld(); });
+    expect(oldList.mock.calls[0]?.[0].signal.aborted).toBe(true);
+    expect(await screen.findByText("No shared links yet")).toBeTruthy();
+    await act(async () => { oldPage.reject(new Error("old scope closed")); });
+    expect(screen.queryByText(/Old runs: Unavailable/)).toBeNull();
+    expect(screen.getByText("No shared links yet")).toBeTruthy();
   });
 });
 

@@ -75,6 +75,63 @@ it("fills the message from the agent suggestion", async () => {
     .toBe("fix(terminal): wait for close before reconnecting"));
 });
 
+// 3h.1 "Ask claude to write the message" (launch scope): a second click stops a running draft without an error,
+// leaving the box as it was; leaving the view stops it too.
+it("stops a running draft on a second click or when the view closes", async () => {
+  const signals: AbortSignal[] = [];
+  const port = { ...createFixtureSourceControlPort(), suggestCommitMessage: vi.fn((options?: { signal?: AbortSignal }) => new Promise<string>((_done, fail) => {
+    signals.push(options!.signal!);
+    options!.signal!.addEventListener("abort", () => fail(new DOMException("Aborted", "AbortError")));
+  })) };
+  const { unmount } = render(<SourceControlView port={port} />);
+  const ask = await screen.findByRole("button", { name: "Ask claude to write the message" });
+  fireEvent.click(ask);
+  const stop = await screen.findByRole("button", { name: "Stop writing the message" });
+  fireEvent.click(stop);
+  await screen.findByRole("button", { name: "Ask claude to write the message" });
+  expect(signals[0]!.aborted).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect((screen.getByRole("textbox", { name: "Commit message" }) as HTMLTextAreaElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Ask claude to write the message" }));
+  await screen.findByRole("button", { name: "Stop writing the message" });
+  unmount();
+  expect(signals[1]!.aborted).toBe(true);
+});
+
+// t1jb: the button names the owner's actual default, is disabled with the reason when nothing can draft, and is
+// gone when this computer cannot draft at all.
+it("names the drafting agent, or disables the button with a reason, or hides it", async () => {
+  const base = createFixtureSourceControlPort();
+  const { unmount } = render(<SourceControlView port={{ ...base, getDraftAgent: async () => ({ ready: true, label: "codex" }) }} />);
+  expect(await screen.findByRole("button", { name: "Ask codex to write the message" })).toBeTruthy();
+  unmount();
+  const second = render(<SourceControlView port={{ ...base, getDraftAgent: async () => ({ ready: false, label: null }) }} />);
+  const disabled = await screen.findByRole("button", { name: "Ask Matrix to write the message" });
+  expect((disabled as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("Set a Matrix AI default in Settings to draft messages.")).toBeTruthy();
+  second.unmount();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  render(<SourceControlView port={{ ...base, getDraftAgent: async () => { throw new Error("unavailable"); } }} />);
+  await screen.findByRole("button", { name: /Commit 3 files/ });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByRole("button", { name: /to write the message$/ })).toBeNull();
+});
+
+// t1jb: the disabled hint names what is missing, from the lookup's reason (WS-5 phase B), never a stale guess.
+it.each([
+  [{ reason: "sign_in", harness: "claude" }, "Sign in to Claude to draft messages."],
+  [{ reason: "sign_in", harness: null }, "Sign in to your AI account to draft messages."],
+  [{ reason: "not_funded", harness: "matrix" }, "Add Matrix AI credit to draft messages."],
+  [{ reason: "no_default", harness: null }, "Choose a default AI in Settings to draft messages."],
+  [{ reason: "unsupported", harness: "pi" }, "Pi can't draft messages yet. Choose another default in Settings."],
+  [{ reason: "unsupported", harness: "openclaw" }, "OpenClaw can't draft messages yet. Choose another default in Settings."],
+  [{ reason: "sign_in", harness: "hermes" }, "Sign in to Hermes to draft messages."],
+  [{ reason: "unavailable", harness: null }, "Drafting messages is unavailable right now."],
+] as const)("says why drafting is off: %o", async (why, copy) => {
+  render(<SourceControlView port={{ ...createFixtureSourceControlPort(), getDraftAgent: async () => ({ ready: false, label: null, ...why }) }} />);
+  expect(await screen.findByText(copy)).toBeTruthy();
+});
+
 // Fault (vacuous truth): a clean branch shows an empty diff area with Commit still offered.
 it("shows the empty state when there are no changes", async () => {
   render(<SourceControlView port={createFixtureSourceControlPort({ status: { ...SOURCE_CONTROL_FIXTURE_STATUS, files: [] } })} />);

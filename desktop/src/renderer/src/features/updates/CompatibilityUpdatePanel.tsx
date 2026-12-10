@@ -3,13 +3,6 @@ import { Button } from "../../design/primitives";
 import type { ComponentVersion } from "../../lib/compatibility-repair";
 import type { useCompatibilityRepair } from "../../lib/use-compatibility-repair";
 
-function deviceDescription(platform: string): string {
-  if (/^Mac/i.test(platform)) return "Runs on this Mac";
-  if (/^Win/i.test(platform)) return "Runs on this Windows PC";
-  if (/^Linux/i.test(platform)) return "Runs on this Linux computer";
-  return "Runs on this computer";
-}
-
 function VersionRow({ name, description, version, loading }: {
   name: string; description: string; version?: ComponentVersion; loading: boolean;
 }) {
@@ -57,7 +50,7 @@ export default function CompatibilityUpdatePanel({ repair, close }: {
           <table className="w-full table-fixed text-left">
             <thead className="text-xs" style={{ color: "var(--text-secondary)" }}><tr><th className="px-4 py-2 font-normal">Component</th><th className="px-3 py-2 font-normal">Installed</th><th className="px-3 py-2 font-normal">Available</th></tr></thead>
             <tbody>
-              <VersionRow name="Desktop app" description={deviceDescription(navigator.platform)} version={plan?.local} loading={loading} />
+              <VersionRow name="Desktop app" description="Runs on this computer" version={plan?.local} loading={loading} />
               <VersionRow name="Cloud computer" description="Hosts your apps, files and AI" version={plan?.cloud} loading={loading} />
             </tbody>
           </table>

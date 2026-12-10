@@ -45,3 +45,20 @@ it("rejects a cwd outside the owner home even through a symlink", async () => {
   await expect(launcher.build({ harness: "claude" }, "escape")).rejects.toThrow("Terminal launch unavailable");
   await expect(launcher.build({ harness: "claude" }, "..")).rejects.toThrow("Terminal launch unavailable");
 });
+
+it("adds the verified generation hook to the managed Claude program only", async () => {
+  const home = await mkdtemp("/tmp/terminal-builder-");
+  homes.push(home);
+  const bin = join(home, ".local", "bin");
+  await mkdir(bin, { recursive: true });
+  const executable = join(bin, "claude");
+  await writeFile(executable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const generation = { node: "/fixed/runtime/node", hook: "/fixed/runtime/terminal-claude-session-hook.mjs" };
+  const launcher = createTerminalNativeLauncher({ homePath: home, claudeSessionHook: generation });
+  const plan = await launcher.buildObservedClaude("");
+  expect(plan?.claudeExecutable).toBe(executable);
+  expect(plan?.launch.args[2]).toContain("exec claude --settings");
+  expect(plan?.launch.args[2]).toContain(generation.hook);
+  expect((await launcher.build({ harness: "claude" }, "")).args[2]).not.toContain("--settings");
+  await expect(createTerminalNativeLauncher({ homePath: home }).buildObservedClaude("")).resolves.toBeUndefined();
+});

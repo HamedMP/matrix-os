@@ -31,7 +31,7 @@ async function packagingFixture() {
   const nodeAddonApiRoot = join(root, "node-addon-api");
   await file("node-addon-api/package.json", JSON.stringify({ name: "node-addon-api", version: "7.1.1" }));
   const assetsDirectory = join(root, "assets");
-  for (const name of ["terminal-host", "terminal-service", "terminal-io-attach", "terminal-protocol", "generation-closure"]) {
+  for (const name of ["terminal-host", "terminal-service", "terminal-io-attach", "terminal-protocol", "generation-closure", "terminal-claude-session-hook"]) {
     await file(`assets/${name}.mjs`, "export {};\n");
   }
   return { outputRoot: join(root, "output"), nodePath, zellijPath, writerPath, nodePtyRoot, nodeAddonApiRoot, ptyNativePath, assetsDirectory };

@@ -161,11 +161,11 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='README.md']")).toBeTruthy());
   });
 
-  it("uses the folder as given on a computer whose files are addressed by absolute path (This Mac)", async () => {
+  it("uses the folder as given on a computer whose files are addressed by absolute path (this computer)", async () => {
     const listed: string[] = [];
     const { projectRoot: _unused, ...local } = createGatewayFilesProvider("http://gateway.test", (async () => Response.json({ entries: [], nextCursor: null })) as typeof fetch);
     const provider = { ...local, list: async (path: string) => { listed.push(path); return { entries: [], nextCursor: null }; } };
-    const mac: FilesComputer = { id: "local", name: "This Mac", kind: "local", status: "online", provider } as FilesComputer;
+    const mac: FilesComputer = { id: "local", name: "This computer", kind: "local", status: "online", provider } as FilesComputer;
     const Tab = createWs9RightPanelTabs({ computerFor: () => mac }).find((entry) => entry.id === "files")!.component;
     render(<Tab context={{ ...context(), computerId: "local", projectPath: "/Users/me/site" }} />);
     await waitFor(() => expect(listed).toContain("/Users/me/site"));

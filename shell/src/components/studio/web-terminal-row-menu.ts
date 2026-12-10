@@ -2,6 +2,9 @@
 
 import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
 import { toast } from "sonner";
+import { StudioComputerIdSchema } from "@matrix-os/contracts/studio";
+import { registerSidebarResumeMenu } from "@matrix-os/ui/agents";
+import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import {
   registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename,
   openAccountPool, presenceLimitAction, type StudioTerminalPresence,
@@ -54,6 +57,14 @@ export function registerWebTerminalRowMenu(): void {
   // Launch item: an agent at a usage limit offers its harness's Account pool (Settings › Agents & providers).
   registerSidebarRowMenu({ id: "web.session.account-pool", rowKinds: ["session"], group: "open", order: 40, label: "Choose another account", icon: UserRoundCog, when: (ctx) => Boolean(limitOf(ctx)),
     run: (ctx) => { const limit = limitOf(ctx); if (limit) openAccountPool(limit.harness); } });
+  registerSidebarResumeMenu("web.session.resume", async (computerId, request, signal) => {
+    if (!computerId.startsWith("computer:") || !StudioComputerIdSchema.safeParse(computerId).success) return null;
+    const source = window.location.href;
+    // The Studio display id for this document can differ from its served runtime slot.
+    const slot = computerId === currentComputerId ? SHELL_DOCUMENT_SLOT : computerId.slice("computer:".length);
+    const result = await getShellMatrixClient().computer(slot).agents.sessions.resumeCommand(request, { signal });
+    return window.location.href === source ? result : null;
+  });
   registerSidebarRowMenu({ id: "web.session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { void copyTerminalId(ctx.id).then((ok) => { if (ok) toast.success("ID copied"); else toast.error("Couldn't copy the ID."); }); } });
   registerTerminalPinMenu("web.session", sessionOf, (ctx, pinned, baseRevision) => {

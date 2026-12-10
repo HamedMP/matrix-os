@@ -8,9 +8,9 @@ import type { ApiClient } from "@renderer/lib/api";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it.each([
-  ["local", "MacIntel", "Runs on this Mac"],
-  ["cloud", "Win32", "Runs on this Windows PC"],
-  ["both", "Linux x86_64", "Runs on this Linux computer"],
+  ["local", "MacIntel", "Runs on this computer"],
+  ["cloud", "Win32", "Runs on this computer"],
+  ["both", "Linux x86_64", "Runs on this computer"],
   ["local", "", "Runs on this computer"],
 ])("shows real versions and one update action for %s on %s", async (target, platform, deviceDescription) => {
   vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);

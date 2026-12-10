@@ -1,5 +1,5 @@
 import { terminalFactsKey, type TerminalRefLike } from "./attention.js";
-import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents, type TerminalEventsState } from "./events-state.js";
+import { clearTerminalCurrentFolders, EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents, type TerminalEventsState } from "./events-state.js";
 
 const PING_MS = 20_000;
 // The gateway answers every ping with a pong, so a socket silent this long has
@@ -97,7 +97,7 @@ export function createTerminalEventsClient(options: {
       ping = null;
       socket = null;
       if (stopped) return;
-      publish({ ...state, connected: false });
+      publish(clearTerminalCurrentFolders({ ...state, connected: false }));
       scheduleReconnect();
     };
     opened.onopen = () => {

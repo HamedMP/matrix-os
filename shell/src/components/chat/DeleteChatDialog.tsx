@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback } from "react";
+import { useChatDeleteConfirmation } from "@matrix-os/ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -9,8 +10,6 @@ export interface DeleteChatTarget {
   id: string;
   title: string;
 }
-
-const DELETE_FAILED = "The Chat could not be deleted. Try again.";
 
 /** Same copy and failure behavior as Electron's DeleteConversationDialog. */
 export function DeleteChatDialog({ target, deleting, error, onCancel, onConfirm }: {
@@ -39,29 +38,12 @@ export function DeleteChatDialog({ target, deleting, error, onCancel, onConfirm 
   );
 }
 
-/** Dialog state for one pending deletion; failures keep the dialog open with fixed copy. */
-export function useDeleteChatDialog(onDelete?: (id: string) => Promise<boolean>) {
-  const [target, setTarget] = useState<DeleteChatTarget | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const close = () => {
-    setTarget(null);
-    setError(null);
-  };
-  const confirm = () => {
-    if (!onDelete || !target || deleting) return;
-    setDeleting(true);
-    setError(null);
-    void onDelete(target.id).then((deleted) => {
-      if (deleted) close();
-      else setError(DELETE_FAILED);
-    }).catch((failure: unknown) => {
-      console.warn("[chat] Delete failed:", failure instanceof Error ? failure.name : "UnknownError");
-      setError(DELETE_FAILED);
-    }).finally(() => setDeleting(false));
-  };
-  return {
-    open: onDelete ? (next: DeleteChatTarget) => { setError(null); setTarget(next); } : undefined,
-    dialog: { target, deleting, error, onCancel: close, onConfirm: confirm },
-  };
+/**
+ * Dialog state for one pending deletion; failures keep the dialog open with fixed copy. A confirmation belongs to the
+ * `authority` (computer and chat connection) that opened it: after a switch it is dropped, and a late answer from
+ * the old authority never closes the new one's dialog.
+ */
+export function useDeleteChatDialog(onDelete?: (id: string) => Promise<boolean>, authority?: unknown) {
+  const remove = useCallback((target: DeleteChatTarget) => onDelete!(target.id), [onDelete]);
+  return useChatDeleteConfirmation({ authority, remove: onDelete ? remove : undefined });
 }

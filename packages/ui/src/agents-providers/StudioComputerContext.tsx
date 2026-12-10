@@ -6,7 +6,7 @@ import { Switch } from "../studio/primitives/Switch.js";
 export interface SettingsComputerChoice {
   id: string;
   label: string;
-  /** Mark only: a Matrix computer, This Mac (local) or an SSH/owned server. */
+  /** Mark only: a Matrix computer, This computer (local) or an SSH/owned server. */
   kind: "matrix" | "local" | "server";
 }
 

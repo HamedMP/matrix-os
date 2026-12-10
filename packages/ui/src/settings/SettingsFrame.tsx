@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import {
   settingsPages,
@@ -10,6 +10,7 @@ import {
 import { resolveSettingsDeepLink, resolveSettingsSectionId } from "./section-redirects.js";
 import { SettingsNav } from "./SettingsNav.js";
 import { SettingsPageView } from "./SettingsPageView.js";
+import { SettingsSubpageContext, type SettingsSubpage } from "./subpage.js";
 
 interface RegistryProps {
   flagOn?: (flag: string) => boolean;
@@ -56,6 +57,12 @@ export function SettingsPageArea({ activeId, context, onClose, onNavigate, ...re
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
+  // A page's open sub-view (Figma 93.7 'Settings / Harnesses'): it names the breadcrumb, and 'Settings' leads back.
+  const [subpage, setSubpage] = useState<{ pageId: string; value: SettingsSubpage } | null>(null);
+  const pageId = active?.id ?? null;
+  const setPageSubpage = useCallback((value: SettingsSubpage | null) => {
+    setSubpage(value && pageId ? { pageId, value } : null);
+  }, [pageId]);
   if (!active) {
     return (
       <div className="mx-settings-frame mx-settings-frame--empty">
@@ -64,12 +71,15 @@ export function SettingsPageArea({ activeId, context, onClose, onNavigate, ...re
       </div>
     );
   }
+  const sub = subpage?.pageId === active.id ? subpage.value : null;
   return (
     <div className="mx-settings-main">
       <header className="mx-settings-breadcrumb">
-        <span>Settings</span>
+        {sub ? (
+          <button type="button" className="mx-settings-breadcrumb__back" aria-label={`Back to ${active.label}`} onClick={sub.onBack}>Settings</button>
+        ) : <span>Settings</span>}
         <span aria-hidden="true"> / </span>
-        <span className="mx-settings-breadcrumb__current">{active.label}</span>
+        <span className="mx-settings-breadcrumb__current">{sub ? sub.label : active.label}</span>
         {onClose ? (
           <button type="button" className="mx-settings-breadcrumb__close" aria-label="Close Settings" onClick={onClose}>
             <X aria-hidden="true" strokeWidth={1.75} />
@@ -78,7 +88,9 @@ export function SettingsPageArea({ activeId, context, onClose, onNavigate, ...re
       </header>
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">
-          <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} onNavigate={onNavigate} />
+          <SettingsSubpageContext.Provider value={setPageSubpage}>
+            <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} onNavigate={onNavigate} />
+          </SettingsSubpageContext.Provider>
         </div>
       </div>
     </div>

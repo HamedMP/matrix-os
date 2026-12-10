@@ -307,7 +307,7 @@ function InspectorContent({
             id="work-inspector-panel-side-chat"
             className={selected.kind === "side-chat" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
           >
-            <SideChatPanel chatId={chatId} chatTitle={chatTitle} client={sideChatClient} onSendToMain={onSendToMain} />
+            <SideChatPanel chatId={chatId} client={sideChatClient} onSendToMain={onSendToMain} />
           </div>
         ) : null}
         {layout.tabs

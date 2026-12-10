@@ -43,7 +43,7 @@ export function ComputerFullDialog(props: ComputerFullDialogProps) {
           {props.onRunHere ? (
             <div className="mx-settings-row">
               <div className="mx-settings-row__text">
-                <span className="mx-settings-row__label">Run it on This Mac</span>
+                <span className="mx-settings-row__label">Run it on this computer</span>
                 <span className="mx-settings-row__description">Free · uses your laptop while it is awake</span>
               </div>
               <button type="button" className="mx-button" onClick={props.onRunHere}>Run here</button>

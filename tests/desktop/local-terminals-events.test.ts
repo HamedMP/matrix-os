@@ -26,7 +26,7 @@ const terminal = (address: string, overrides: Record<string, unknown> = {}) => (
   ...overrides,
 });
 
-function harness() {
+function harness(homePath?: string) {
   const cores: PlainCore[] = [];
   const changes: LocalTerminalFact[][] = [];
   const events = createLocalTerminalEvents({
@@ -34,6 +34,7 @@ function harness() {
     expectedVersion: "0.1.19",
     onChange: (facts) => changes.push(facts),
     now: () => 50_000,
+    ...(homePath ? { homePath } : {}),
   });
   return { events, cores, changes, latest: () => changes.at(-1) ?? [] };
 }
@@ -83,6 +84,30 @@ describe("local terminal events", () => {
     h.cores[0]!.event("foreground", "t1", { name: "node\u001b", cwd: "/Users/me/projects/app" });
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]).toMatchObject({ program: "node", folder: "…/projects/app" });
+  });
+
+  it("reports the exact current local folder without applying this computer's home to SSH terminals", async () => {
+    const h = harness("/Users/me");
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("t1", { foreground: { cwd: "/Users/me/projects/two  spaces" } }),
+      terminal("vps/t1", { foreground: { cwd: "/Users/me/projects/ssh" } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().find((fact) => fact.id === "t1")).toHaveProperty("currentFolder", {
+      cwd: "projects/two  spaces", updatedAt: new Date(50_000).toISOString(),
+    });
+    expect(h.latest().find((fact) => fact.id === "vps/t1")).not.toHaveProperty("currentFolder");
+
+    core.event("foreground", "t1", { cwd: "/Users/me" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().find((fact) => fact.id === "t1")).toHaveProperty("currentFolder.cwd", "");
+
+    core.event("foreground", "t1", { cwd: "/tmp" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().find((fact) => fact.id === "t1")).not.toHaveProperty("currentFolder");
   });
 
   // Hamed, 2026-11-22: a terminal's name follows its agent's title (OSC title) unless the person renamed it.

@@ -13,6 +13,7 @@ import {
   ProviderSettingsSnapshotSchema,
   isEffectiveBedrockModel,
   isLocallyObservedNativeHarnessRoute,
+  isLocallyObservedPiOwnerKeyRoute,
   type AiProviderReadiness,
   type AiProviderSnapshotV3,
   type FundedAiEffectivePolicy,
@@ -138,6 +139,8 @@ function projectAccessSources(
 ) {
   const { sourceByAccount, sourceIds } = selectedCanonicalSources(canonical, config);
   const accountBySource = new Map([...sourceByAccount].map(([accountId, sourceId]) => [sourceId, accountId]));
+  const observedUntil = new Date(Date.parse(canonical.refreshedAt) + 30_000).toISOString();
+  const piInstalled = canonical.drivers.some(driver => driver.id === "pi" && driver.installState === "installed");
   const sources = canonical.accessSources.filter((source) => sourceIds.has(source.id)).map((source) => {
     const matrix = source.fundingKind === "matrix_included" || source.fundingKind === "matrix_addon";
     // Platform policy replaces the bundled Matrix allowlist. The canonical
@@ -163,6 +166,11 @@ function projectAccessSources(
           : [];
       })
       : null;
+    const savedPiKey = piInstalled && source.id === "owner_anthropic_key" && source.fundingKind === "owner_api_key"
+      && source.state === "unknown" && source.credentialGeneration && accountBySource.get(source.id) === "owner_anthropic";
+    const localObservation = savedPiKey
+      ? { state: "present_unverified" as const, checkedAt: canonical.refreshedAt, staleAfter: observedUntil }
+      : source.localObservation;
     return {
       id: source.id,
       kind: matrix ? "matrix_gateway" as const : "provider_account" as const,
@@ -170,7 +178,7 @@ function projectAccessSources(
       providerId: source.vendor,
       accountId: accountBySource.get(source.id) ?? null,
       displayName: source.displayName,
-      ...(source.localObservation ? { localObservation: source.localObservation } : {}),
+      ...(localObservation ? { localObservation } : {}),
       readiness: {
         state: source.state,
         checkedAt: source.checkedAt,
@@ -270,7 +278,8 @@ function projectHarness(input: {
     && (source.kind === "matrix_gateway"
       ? isFreshReady(source.readiness, input.now)
       : !nativeCredentialRoute || isAuthenticatedProviderReady(source.readiness, input.now)
-        || isLocallyObservedNativeHarnessRoute(input.stored, source, input.now));
+        || isLocallyObservedNativeHarnessRoute(input.stored, source, input.now)
+        || isLocallyObservedPiOwnerKeyRoute(input.stored, source, input.now));
   const executionRouteAvailable = source?.kind === "matrix_gateway" || nativeCredentialRoute
     ? routeSourceEligible
     : !routeCatalogUnavailable;

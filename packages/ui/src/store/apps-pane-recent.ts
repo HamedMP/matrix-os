@@ -9,11 +9,11 @@ const RECENT_MAX = 3;
 export function recentAppsPaneList(list: AppsPaneList, openKeys: readonly string[], by: "id" | "path"): AppsPaneList {
   if (list.status !== "ready") return list.status === "loading" ? list : { status: "ready", items: [] };
   const byKey = new Map(list.items.map(app => [app[by], app]));
-  const items: AppsPaneApp[] = [];
+  const picked = new Set<AppsPaneApp>();
   for (const key of openKeys) {
     const app = byKey.get(key);
-    if (app && !items.includes(app)) items.push(app);
-    if (items.length === RECENT_MAX) break;
+    if (app) picked.add(app);
+    if (picked.size === RECENT_MAX) break;
   }
-  return { status: "ready", items };
+  return { status: "ready", items: [...picked] };
 }

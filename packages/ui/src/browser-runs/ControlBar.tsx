@@ -26,9 +26,10 @@ export function ControlBar({ run, wide, busy, text, canTakeControl = true, omit,
   const copy = controlBarCopy(run, wide, canTakeControl, accessState);
   const hidden = omit && omit.length > 0 ? new Set(omit) : null;
   const actions = hidden ? copy.actions.filter((action) => !hidden.has(action)) : copy.actions;
+  const label = canTakeControl ? text ?? copy.text : copy.text;
   return (
     <div className="bu-bar ph-no-capture" data-mode={copy.mode} data-testid="browser-control-bar" role="toolbar" aria-label="Browser control">
-      <span className="bu-bar-text">{canTakeControl ? text ?? copy.text : copy.text}</span>
+      <span className="bu-bar-text" title={label}>{label}</span>
       <RunActionButtons run={run} actions={actions} busy={busy} onAction={onAction}
         primary={copy.primary} pressed={copy.mode === "agent" ? "watch" : undefined} labels={{ watch: "Observe" }} />
     </div>

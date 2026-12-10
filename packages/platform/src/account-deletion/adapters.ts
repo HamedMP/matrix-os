@@ -16,6 +16,8 @@ import { eraseOwnerStorage, type AccountDeletionObjectStore } from './storage.js
 import { AccountDeletionOwnershipError, type AccountDeletionAdapters, type AccountDeletionContext } from './types.js';
 import { eraseMessagingV2Owner } from '../messaging-rabbit/account-deletion.js';
 import { eraseStudioRailOwner } from '../studio-rail/account-data.js';
+import { eraseStudioUiOwner } from '../studio-ui/account-data.js';
+import { eraseStudioAttentionOwner } from '../studio-attention/account-data.js';
 import { eraseComputerIdentitiesOwner } from '../computer-identities/account-data.js';
 
 export interface AccountDeletionAdapterOptions {
@@ -294,6 +296,8 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       await revokeWhatsApp(db, owner);
       await eraseMessagingV2Owner(db, owner);
       await eraseStudioRailOwner(db.executor as never, owner);
+      await eraseStudioUiOwner(db.executor as never, owner);
+      await eraseStudioAttentionOwner(db.executor as never, owner);
       await eraseComputerIdentitiesOwner(db.executor as never, owner);
       await revokeVoiceNumbers(options, owner, request);
     },

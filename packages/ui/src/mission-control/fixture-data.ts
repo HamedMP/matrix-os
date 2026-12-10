@@ -221,7 +221,7 @@ export function fixtureActivity(now: Clock, rules: readonly PermissionRule[]): M
 export function fixtureCapacity(story: MissionStory): CapacityOverview {
   return {
     reclaim: story === "pressure" ? [{
-      id: "rc-1", computerId: "computer:this-mac", computerName: "This Mac", pressure: "critical", signal: "PSI 14% · swap +2.1 GB · 1.2/16 GB free", state: "proposed", revision: 0,
+      id: "rc-1", computerId: "computer:this-mac", computerName: "This computer", pressure: "critical", signal: "PSI 14% · swap +2.1 GB · 1.2/16 GB free", state: "proposed", revision: 0,
       items: [
         { id: "rc-1a", kind: "agent_process_tree", label: "ws9-docs · opencode (finished 40m ago)", bytes: 1_400_000_000, undo: "undo: restart" },
         { id: "rc-1b", kind: "orphaned_dev_server", label: "Orphaned server :5174", bytes: 2_700_000_000, undo: "undo: restart" },
@@ -238,7 +238,7 @@ export function fixtureCapacity(story: MissionStory): CapacityOverview {
         { id: "pl-1", label: "ws9-d2a-runs", detail: "claude · est ~3.1 GB", computerName: "Main computer", loadPct: 56, note: "9.8 GB free after", state: "placed", queuePosition: null, eta: null },
         { id: "pl-2", label: "ws9-d2b-ui", detail: "antigravity · est ~2.4 GB", computerName: "Main computer", loadPct: 66, note: "7.4 GB free after", state: "placed", queuePosition: null, eta: null },
         { id: "pl-3", label: "ws9-e2e (Playwright)", detail: "shell · heavy · est ~6.0 GB", computerName: "build-server", loadPct: 98, note: "saturated · waits for room", state: "queued", queuePosition: 1, eta: "~12 min" },
-        { id: "pl-4", label: "ws9-docs", detail: "opencode · est ~0.8 GB", computerName: "This Mac", loadPct: 80, note: "3.1 GB free after", state: "placed", queuePosition: null, eta: null },
+        { id: "pl-4", label: "ws9-docs", detail: "opencode · est ~0.8 GB", computerName: "This computer", loadPct: 80, note: "3.1 GB free after", state: "placed", queuePosition: null, eta: null },
         { id: "pl-5", label: "ws9-race (3 entries)", detail: "codex ×3 · est ~7.5 GB", computerName: null, loadPct: null, note: "no computer has 7.5 GB free", state: "needs_capacity", queuePosition: null, eta: null },
       ],
       suggestion: {

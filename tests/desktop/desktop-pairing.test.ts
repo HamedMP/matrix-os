@@ -174,7 +174,7 @@ it("persists pair identity across a client restart and disconnects only after ex
   expect(state.deviceId).toMatch(/^[a-f0-9]{64}$/);
   const lastId = state.deviceId;
   expect(prompt.mock.calls[0]?.[1]).toMatchObject({
-    buttons: ["Cancel", "Pair This Mac", "Pair and Allow Chat Full Access"], defaultId: 0, cancelId: 0,
+    buttons: ["Cancel", "Pair This computer", "Pair and Allow Chat Full Access"], defaultId: 0, cancelId: 0,
   });
   expect(safeStorage.encryptString).toHaveBeenCalledTimes(1);
   const dir = join(userData, "desktop-pairing");
@@ -188,7 +188,7 @@ it("persists pair identity across a client restart and disconnects only after ex
   prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
   await create().open();
   expect(prompt.mock.calls[0]?.[1]).toMatchObject({
-    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access"], defaultId: 0, cancelId: 0,
+    buttons: ["Done", "Disconnect This computer", "Allow Chat Full Access"], defaultId: 0, cancelId: 0,
   });
   expect(state).toEqual({ machineId, revision: 2, deviceId: null });
   expect(fetchFn.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
@@ -267,7 +267,7 @@ it("reconciles a lost pair reply without sending another mutation", async () => 
   expect(state.revision).toBe(1);
   expect(fetchFn.mock.calls.filter(([url]) => url.toString().endsWith("/pair"))).toHaveLength(1);
   expect(fetchFn.mock.calls.filter(([url]) => url.toString().endsWith("/desktop-pairing"))).toHaveLength(2);
-  expect(prompt.mock.calls.at(-1)?.[1].message).toBe("This Mac is paired.");
+  expect(prompt.mock.calls.at(-1)?.[1].message).toBe("This computer is paired.");
 });
 
 it("reads an ambiguous disconnect after reconnection without repeating the write", async () => {
@@ -288,7 +288,7 @@ it("reads an ambiguous disconnect after reconnection without repeating the write
   await create().open();
   expect(state.revision).toBe(2);
   expect(fetchFn.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "DELETE", "GET"]);
-  expect(prompt.mock.calls.at(-1)?.[1].message).toBe("This Mac is disconnected.");
+  expect(prompt.mock.calls.at(-1)?.[1].message).toBe("This computer is disconnected.");
 });
 
 it("cannot send the Matrix credential outside the selected primary HTTPS origin", async () => {
@@ -568,7 +568,7 @@ it("keeps existing pairings supervised until the owner expressly allows Chat Ful
   await pairing.open();
   expect(prompt.mock.calls[0]?.[1]).toMatchObject({
     detail: expect.stringContaining("Mac Verification"),
-    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access"],
+    buttons: ["Done", "Disconnect This computer", "Allow Chat Full Access"],
   });
   expect(state.revision).toBe(1);
   expect(fetchFn.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
@@ -613,7 +613,7 @@ it("revokes permission and stops an active Full Access lease without disconnecti
   fetchFn.mockClear();
   prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
   await pairing.open();
-  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Revoke Chat Full Access"]);
+  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This computer", "Revoke Chat Full Access"]);
   expect(operation.signal.reason).toBe("revoked");
   expect(await lease?.check()).toBe(false);
   expect(state.revision).toBe(1);
@@ -718,7 +718,7 @@ it("keeps Full Access blocked after a disk error and offers a durable revocation
   prompt.mockClear();
   prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
   await pairing.open();
-  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Retry Chat Full Access Revocation"]);
+  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This computer", "Retry Chat Full Access Revocation"]);
   expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Chat Full Access is revoked.");
   expect(await create().acquireFullAccessPairing(new AbortController())).toBeNull();
 });

@@ -36,10 +36,10 @@ const RUN_STATUS: Record<RunStatus, string> = {
   unavailable: "The Mac terminal approval is unavailable or expired.",
   busy: "The Mac is already handling a terminal check.",
   failed: "The Mac terminal check could not be completed.",
-  "already-handled": "This Mac terminal check was already handled.",
+  "already-handled": "This computer terminal check was already handled.",
 };
 const SNAPSHOT_STATUS: Record<SnapshotPhase, string> = {
-  waiting: "Choose a terminal and review its output on this Mac…",
+  waiting: "Choose a terminal and review its output on this computer…",
   ready: "Terminal output added to your draft. Review it before sending.",
   declined: "Terminal snapshot was declined.",
   unavailable: "The Mac terminal snapshot is unavailable.",
@@ -91,7 +91,7 @@ type PreparationState = Preparation | { status: "preparing"; mode: PreparationMo
 function preparationLabel(preparation: PreparationState | null, activeRun: boolean): string | undefined {
   if (!preparation) return;
   if (preparation.status === "preparing") return preparation.mode === "background"
-    ? "Waiting for background approval on this Mac…" : "Waiting for one-time approval on this Mac…";
+    ? "Waiting for background approval on this computer…" : "Waiting for one-time approval on this computer…";
   if (preparation.status === "stopping") return "Stopping background Mac checks…";
   if (preparation.status === "snapshot") return SNAPSHOT_STATUS[preparation.phase];
   if (preparation.status === "ready") {

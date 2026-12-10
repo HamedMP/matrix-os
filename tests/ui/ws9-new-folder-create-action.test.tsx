@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerFilesNewFolderAction } from "../../packages/ui/src/files/studio-new-folder";
-import { useFilesNewFolderRequest } from "../../packages/ui/src/files/new-folder-slot";
+import { useFilesRequest } from "../../packages/ui/src/files/files-request-slot";
 import { useNewMenuSections } from "../../packages/ui/src/studio/shell/NewMenu";
 import { setActiveContext } from "../../packages/ui/src/studio/registry/top-bar-slots";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
@@ -20,7 +20,7 @@ const menu = () => renderHook(() => useNewMenuSections({ isFlagOn: (flag) => fla
 const lastSection = () => menu().at(-1)!;
 const firstSeen = () => {
   const seen: unknown[] = [];
-  renderHook(() => { const request = useFilesNewFolderRequest(); seen.push(request); return request; });
+  renderHook(() => { const request = useFilesRequest(); seen.push(request); return request; });
   return seen[0];
 };
 
@@ -60,6 +60,17 @@ describe("New… › New folder (L7.1)", () => {
     act(() => command!.run());
     expect(openFiles).toHaveBeenCalledWith("computer:primary");
     expect(studioCommandForEvent({ key: "n", code: "KeyN", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, studioCommands.list(), () => false, false)).toBeNull();
+  });
+
+  it("says so when no computer is active, and opens nothing", () => {
+    const openFiles = vi.fn();
+    const notify = vi.fn();
+    undo = registerFilesNewFolderAction({ openFiles, notify });
+    act(() => setActiveContext({ computerId: null, projectId: null, tabId: null, project: null }));
+    const newFolder = lastSection().items.find((item) => item.label === "New folder")!;
+    act(() => newFolder.onSelect!());
+    expect(notify).toHaveBeenCalledWith("Open a computer to add a folder.");
+    expect(openFiles).not.toHaveBeenCalled();
   });
 
   it("opens the Files builtin through the Studio host by default (Web)", () => {

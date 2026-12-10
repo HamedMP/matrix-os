@@ -7,6 +7,7 @@ const COMMANDS = [
   "mac",
   "join",
   "node",
+  "open",
   "routines",
   "login",
   "logout",

@@ -11,7 +11,7 @@ describe("Agents gallery fixture", () => {
     try {
       await vi.waitFor(() => expect(store.getSnapshot().every((computer) => computer.status === "ready")).toBe(true), { timeout: 3000 });
       const computers = store.getSnapshot();
-      expect(computers.map((computer) => computer.name)).toEqual(["Main computer", "This Mac", "build-server"]);
+      expect(computers.map((computer) => computer.name)).toEqual(["Main computer", "This computer", "build-server"]);
       expect(computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0)).toBe(10);
       const main = computers[0]!;
       const review = Object.values(main.items).find((item) => item.title === "review-3753")!;

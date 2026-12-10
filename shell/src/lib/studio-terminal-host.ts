@@ -6,6 +6,10 @@
 // projects tabs to ref/name/status and drops what the sidebar needs (revision for rename, incarnation, accessScope
 // to hide Chat tabs, pinned, agent, cwd, updatedAt).
 import { getGatewayUrl } from "@/lib/gateway";
+import type { TerminalTabUiStatePatch } from "@matrix-os/contracts";
+
+/** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
+export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
 
 const API_TIMEOUT_MS = 10_000;
 
@@ -19,9 +23,12 @@ function tabUrl(workspaceId: string, tabId: string, suffix = ""): string {
   return `${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`;
 }
 
-/** `GET /api/terminal/workspaces`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed request. */
+/**
+ * `GET /api/terminal/workspaces?cwd=live`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed
+ * request. `cwd=live` (WS-1) adds each owner tab's incarnation-bound `currentFolder`; a gateway without it ignores it.
+ */
 export function readStudioTerminalWorkspaces(): Promise<unknown> {
-  return readGatewayJson("/api/terminal/workspaces");
+  return readGatewayJson("/api/terminal/workspaces?cwd=live");
 }
 
 /** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */
@@ -73,19 +80,54 @@ export async function deleteStudioTerminalTab(workspaceId: string, tabId: string
 }
 
 /**
+ * WS-1 Open logs: `GET …/tabs/:tab/logs?incarnation=…&lines=200` for an ended tab's exact incarnation; the raw JSON
+ * (the Inbox validates it). Throws on a failed request.
+ */
+export async function readStudioTerminalLogs(workspaceId: string, tabId: string, incarnation: string, signal: AbortSignal): Promise<unknown> {
+  const query = new URLSearchParams({ incarnation, lines: "200" });
+  const response = await fetch(tabUrl(workspaceId, tabId, `/logs?${query}`), {
+    headers: { Accept: "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
+  });
+  if (!response.ok) throw new Error(`Logs failed (${response.status})`);
+  return response.json();
+}
+
+/**
+ * WS-1 Restart: `POST …/tabs/:tab/restart {expectedIncarnation, requestId}`; the raw 201 body (`{ tab }`). The caller
+ * keeps `requestId` for retries of the same restart. Throws on a failed request.
+ */
+export async function restartStudioTerminalTab(workspaceId: string, tabId: string, expectedIncarnation: string, requestId: string): Promise<unknown> {
+  const response = await fetch(tabUrl(workspaceId, tabId, "/restart"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedIncarnation, requestId }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Restart failed (${response.status})`);
+  return response.json();
+}
+
+/**
  * A tab action (`/interrupt`, `/ui-state`, or the tab itself) on `workspaceId:tabId`; true when the gateway accepts it.
  * Never throws: a malformed ref is false and a failed request is logged and false.
  */
 export async function studioTerminalTabRequest(terminalRef: string, suffix: "" | "/interrupt" | "/ui-state", method: "POST" | "DELETE" | "PATCH", body?: object): Promise<boolean> {
+  return (await studioTerminalTabResponse(terminalRef, suffix, method, body))?.ok ?? false;
+}
+
+export async function writeStudioPaneTheme(terminalRef: string, patch: TerminalTabUiStatePatch): Promise<"saved" | "conflict" | "unavailable"> {
+  const response = await studioTerminalTabResponse(terminalRef, "/ui-state", "PATCH", patch);
+  if (response?.ok) return "saved";
+  return response?.status === 409 ? "conflict" : "unavailable";
+}
+
+async function studioTerminalTabResponse(terminalRef: string, suffix: "" | "/interrupt" | "/ui-state", method: "POST" | "DELETE" | "PATCH", body?: object): Promise<Response | undefined> {
   const [workspaceId, tabId] = terminalRef.split(":");
-  if (!workspaceId || !tabId) return false;
+  if (!workspaceId || !tabId) return undefined;
   try {
-    const response = await fetch(tabUrl(workspaceId, tabId, suffix), {
+    return await fetch(tabUrl(workspaceId, tabId, suffix), {
       method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
-    return response.ok;
   } catch (error: unknown) {
     console.warn("[studio] terminal request failed:", error instanceof Error ? error.name : "UnknownError");
-    return false;
+    return undefined;
   }
 }

@@ -31,21 +31,19 @@ describe("shared Chat composer parts", () => {
     expect(onAbort).toHaveBeenCalledTimes(1);
   });
 
-  it("omits drag reorder and disables Edit when the host has no handlers", async () => {
+  it("omits drag reorder and Edit when the host has no handlers", () => {
     const onSteer = vi.fn();
     const onCancel = vi.fn();
-    render(<QueuedTurnsPanel turns={[turn]} canSteer onSteer={onSteer} onCancel={onCancel} menuZIndex={11000} />);
+    render(<QueuedTurnsPanel turns={[turn]} canSteer onSteer={onSteer} onCancel={onCancel} />);
 
     expect(screen.queryByRole("button", { name: "Reorder Check the logs" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Steer Check the logs" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel Check the logs" }));
     expect(onSteer).toHaveBeenCalledWith("cqturn_parts");
     expect(onCancel).toHaveBeenCalledWith("cqturn_parts");
-
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Check the logs" }), { button: 0, ctrlKey: false });
-    const edit = await screen.findByRole("menuitem", { name: "Edit Check the logs" });
-    expect(edit).toHaveAttribute("data-disabled");
-    expect(edit.closest<HTMLElement>('[role="menu"]')?.style.zIndex).toBe("11000");
+    // Figma 5.12: no ⋯ menu; Edit is a direct button only for hosts with an edit flow.
+    expect(screen.queryByRole("button", { name: /More actions/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit queued message" })).toBeNull();
   });
 
   it("keeps the reorder handle for hosts that can reorder", () => {

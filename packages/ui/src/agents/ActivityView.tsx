@@ -12,12 +12,12 @@ import { IconButton } from "../studio/primitives/IconButton.js";
 import { isAgentMarkKind, type MachineConnection } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 import "./agents-page.css";
-import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type ComputerInboxState, type InboxRowModel } from "./inbox-model.js";
+import { countsAsNeedsYou, inboxRowKey, inboxRows, isPreventedWait, isWatchdogAlert, MAYBE_INPUT_KIND, summarizeInbox, type ComputerInboxState, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { ActivityFilters, emptyFilterLabel, type ActivityFilter } from "./ActivityFilters.js";
-import { ActivityWatchdogRow, isPreventedWait, PreventedWaitRow } from "./ActivityWatchdogRow.js";
+import { ActivityWatchdogRow, PreventedWaitRow } from "./ActivityWatchdogRow.js";
 import { InboxRow } from "./InboxRow.js";
 import { BlockedRow, isBlockedRow, type BlockedActions } from "./BlockedRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
@@ -54,11 +54,11 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     return needsYouOnly ? all.filter(row => countsAsNeedsYou(row.item.kind)) : all;
   }, [computers, needsYouOnly]);
   const summary = summarizeInbox(computers);
-  const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row) || isBlockedRow(row)) || summary.kind === "partial";
+  const expanded = rows.some(row => isWatchdogAlert(row.item) || isPreventedWait(row.item) || isBlockedRow(row)) || summary.kind === "partial";
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const activeFilter = expanded && !needsYouOnly ? filter : "all";
   const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row =>
-    row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row))), [activeFilter, rows]);
+    row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row.item))), [activeFilter, rows]);
   const grouped = useMemo(() => groups(visible), [visible]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
   // Undefined selects the first available item; null means the person closed the preview.
@@ -108,13 +108,13 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       if (pinned === row) setSplit(null);
       setSelectedKey(key);
     };
-    if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
+    if (isPreventedWait(row.item)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
     if (expanded && isBlockedRow(row)) {
       const callbacks = row.item.actions.some(action => action.type === "not_blocked")
         ? { not_blocked: () => void actions.run(row, "not_blocked"), ...blockedActions } : blockedActions;
       return <BlockedRow key={key} row={row} actions={callbacks} onOpen={() => void actions.run(row, "open")} />;
     }
-    if (expanded && isWatchdogRow(row)) {
+    if (expanded && isWatchdogAlert(row.item)) {
       const computer = computers.find(entry => entry.computerId === row.computerId);
       const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;
       const progressAt = node?.state === "live" && node.agentStatus === "working" ? node.lastProgressAt : undefined;
@@ -166,10 +166,6 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     </div>}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </div>;
-}
-
-function isWatchdogRow(row: InboxRowModel): boolean {
-  return row.item.source === "watchdog" && (row.item.kind === "stalled" || row.item.kind === "deadlock");
 }
 
 interface PreviewControls {

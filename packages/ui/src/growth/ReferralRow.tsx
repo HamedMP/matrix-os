@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
-import type { ReferralSummary } from "@matrix-os/contracts/growth";
+import { Copy, Mail } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  REFERRAL_FRIEND_MICROUSD, REFERRAL_MONTHLY_CAP_MICROUSD, REFERRAL_REFERRER_MICROUSD, type ReferralSummary,
+} from "@matrix-os/contracts/growth";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { formatUsd } from "./credit.js";
+import "./referral-row.css";
 
 /**
  * 81.13 "Referral · give a friend $5 of credit" (Figma `3210:187000`, spec 2793
@@ -13,29 +18,18 @@ import { formatUsd } from "./credit.js";
  */
 export interface ReferralRowProps {
   client: { getReferral(): Promise<ReferralSummary> };
+  onComposeEmail?: (draft: { subject: string; body: string }) => void;
 }
 
-const styles = {
-  row: { display: "flex", flexDirection: "column", gap: 10, padding: "14px 0", fontFamily: "var(--matrix-font-sans)" },
-  title: { margin: 0, fontSize: "0.9375rem", fontWeight: 600 },
-  sub: { margin: 0, fontSize: "0.8125rem", opacity: 0.7 },
-  linkRow: { display: "flex", gap: 8, alignItems: "center" },
-  link: {
-    flex: 1, minWidth: 0, padding: "7px 10px", border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)",
-    fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-  },
-  counts: { display: "flex", gap: 24, fontSize: "0.8125rem" },
-  count: { display: "flex", flexDirection: "column", gap: 2 },
-  number: { fontSize: "1rem", fontWeight: 600 },
-  skeleton: { display: "inline-block", width: 24, height: 14, borderRadius: 3, background: "var(--matrix-muted)" },
-  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
-} satisfies Record<string, CSSProperties>;
+const shortCredit = (amount: number) => formatUsd(amount).replace(/\.00$/, "");
 
-export function ReferralRow({ client }: ReferralRowProps) {
+export function ReferralRow({ client, onComposeEmail }: ReferralRowProps) {
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
   const [failed, setFailed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "unavailable">("idle");
   const [slow, setSlow] = useState(false);
+  const titleId = useId();
+  const linkField = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,43 +37,66 @@ export function ReferralRow({ client }: ReferralRowProps) {
     client.getReferral()
       .then((next) => { if (!cancelled) setSummary(next); })
       .catch((error: unknown) => {
-        void error;
+        console.warn("[growth] referral summary unavailable", error instanceof Error ? error.name : "unknown");
         if (!cancelled) setFailed(true);
       })
       .finally(() => clearTimeout(timer));
     return () => { cancelled = true; clearTimeout(timer); };
   }, [client]);
 
-  if (failed) return <p role="alert" style={styles.error}>Referrals are unavailable right now.</p>;
-  const friend = summary ? formatUsd(summary.friendMicrousd).replace(/\.00$/, "") : "$5";
-  const referrer = summary ? formatUsd(summary.referrerMicrousd).replace(/\.00$/, "") : "$5";
-  const cap = summary ? formatUsd(summary.monthlyCapMicrousd).replace(/\.00$/, "") : "$50";
-  const mailto = summary
-    ? `mailto:?subject=${encodeURIComponent(`${friend} of AI credit on Matrix`)}&body=${encodeURIComponent(`Get your own agent computer: ${summary.link}`)}`
-    : undefined;
-  const value = (n: number | undefined, money = false) => (n === undefined
-    ? (slow ? <span style={styles.skeleton} aria-hidden /> : null)
-    : <span style={styles.number}>{money ? formatUsd(n) : n}</span>);
+  useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = setTimeout(() => setCopyState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+
+  if (failed) return <p role="alert" className="growth-referral-error">Referrals are unavailable right now.</p>;
+  const friend = shortCredit(summary?.friendMicrousd ?? REFERRAL_FRIEND_MICROUSD);
+  const referrer = shortCredit(summary?.referrerMicrousd ?? REFERRAL_REFERRER_MICROUSD);
+  const cap = shortCredit(summary?.monthlyCapMicrousd ?? REFERRAL_MONTHLY_CAP_MICROUSD);
+  const pendingValue = slow ? <span className="growth-referral-placeholder" aria-hidden="true" /> : null;
+
+  function offerManualCopy() {
+    linkField.current?.focus();
+    linkField.current?.select();
+    setCopyState("unavailable");
+  }
 
   return (
-    <section style={styles.row} aria-labelledby="growth-referral-title" data-testid="growth-referral-row">
-      <h3 id="growth-referral-title" style={styles.title}>Give a friend {friend} of credit</h3>
-      <p style={styles.sub}>They get {friend} when their computer is ready. You get {referrer} when they finish their first task, up to {cap} a month.</p>
-      <div style={styles.linkRow}>
-        <span style={styles.link}>{summary?.link ?? " "}</span>
-        <Button size="sm" variant="secondary" disabled={!summary} onClick={() => {
-          if (!summary) return;
-          void navigator.clipboard?.writeText(summary.link).then(() => setCopied(true)).catch((error: unknown) => {
-            void error;
-            setCopied(false);
-          });
-        }}>{copied ? "Copied" : "Copy"}</Button>
-        <Button size="sm" variant="secondary" disabled={!mailto} onClick={() => { if (mailto) window.location.href = mailto; }}>Email</Button>
-      </div>
-      <div style={styles.counts}>
-        <span style={styles.count}>{value(summary?.invited)}<span>Invited</span></span>
-        <span style={styles.count}>{value(summary?.joined)}<span>Joined</span></span>
-        <span style={styles.count}>{value(summary?.earnedMicrousd, true)}<span>Earned</span></span>
+    <section className="growth-referral ph-no-capture" aria-labelledby={titleId} data-testid="growth-referral-row">
+      <header>
+        <h3 id={titleId}>Give {friend}, get {referrer}</h3>
+        <p>Up to {cap} a month.</p>
+      </header>
+      <div className="growth-referral-card">
+        <p>They get {friend} when their computer is ready. You get {referrer} after their first task.</p>
+        <div className="growth-referral-link">
+          <Input ref={linkField} tone="studio" aria-label="Referral link" readOnly value={summary?.link ?? ""} />
+          <Button tone="studio" size="sm" variant="outline" disabled={!summary} onClick={() => {
+            if (!summary || !navigator.clipboard) {
+              offerManualCopy();
+              return;
+            }
+            void navigator.clipboard.writeText(summary.link).then(
+              () => setCopyState("copied"),
+              offerManualCopy,
+            );
+          }}><Copy size={14} aria-hidden="true" />{copyState === "copied" ? "Copied" : "Copy"}</Button>
+          <Button tone="studio" size="sm" variant="ghost" disabled={!summary || !onComposeEmail} onClick={() => {
+            if (summary) onComposeEmail?.({
+              subject: `${friend} of AI credit on Matrix`,
+              body: `Get your own agent computer: ${summary.link}`,
+            });
+          }}>
+            <Mail size={14} aria-hidden="true" />Email
+          </Button>
+        </div>
+        {copyState === "unavailable" && <p role="status">Copy the link from the field.</p>}
+        <dl className="growth-referral-counts" aria-label="Referral activity">
+          <div><dt>Invited</dt><dd>{summary?.invited ?? pendingValue}</dd></div>
+          <div><dt>Joined</dt><dd>{summary?.joined ?? pendingValue}</dd></div>
+          <div><dt>Earned</dt><dd>{summary ? formatUsd(summary.earnedMicrousd) : pendingValue}</dd></div>
+        </dl>
       </div>
     </section>
   );

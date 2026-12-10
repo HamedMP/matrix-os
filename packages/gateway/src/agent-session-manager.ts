@@ -34,6 +34,7 @@ import { createProjectRegistry } from "./project-registry.js";
 import type { createWorktreeManager, WorktreeRecord } from "./worktree-manager.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { codexProviderEventPath } from "./coding-agents/codex-event-bridge.js";
+import { codexProviderControlPath } from "./coding-agents/codex-control-client.js";
 import { agentTerminalCwd } from "./agent-terminal-cwd.js";
 import { logSessionStartupFailure } from "./session-startup-diagnostics.js";
 
@@ -491,6 +492,7 @@ export function createAgentSessionManager(options: {
             approvalPolicy: toAgentApprovalPolicy(request.approvalPolicy),
             ...(request.agent === "codex"
               ? { providerEventPath: codexProviderEventPath(homePath, sessionId),
+                providerControlPath: await codexProviderControlPath(homePath, sessionId, { create: true }),
                 ...(browser ? { codexBrowserAttemptId: browser.attemptId } : {}),
                 ...(routineSource ? { codexRoutinePrivate: true } : {}) }
               : {}),

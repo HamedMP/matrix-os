@@ -61,7 +61,7 @@ export function createSessionsService(options: {
         const exists = await trx.selectFrom("agent_nodes").select(["revision", "deleted_at"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).executeTakeFirst();
         throw new AgentsError(!exists ? "not_found" : "stale_revision");
       }
-      await appendAgentEvent(trx, { ownerId, type: "node.status", subjectKind: "node", subjectId: nodeId, revision: updated.revision, payload: { node: nodeFromRow(updated) }, at: now() });
+      await appendAgentEvent(trx, { ownerId, type: "node.status", subjectKind: "node", subjectId: nodeId, revision: updated.revision, payload: { node: nodeFromRow(updated) }, nodeLastReplyAt: updated.last_reply_at, at: now() });
       return updated;
     });
     changed(ownerId);

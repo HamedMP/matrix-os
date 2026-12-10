@@ -73,6 +73,7 @@ describe("Codex structured event runtime", () => {
         writableRoots: ["/home/matrix/home/projects/repo"],
       },
       providerEventPath: "/home/matrix/home/system/coding-agents/provider-events/sess_test.jsonl",
+      providerControlPath: "/home/matrix/home/system/coding-agents/provider-events/sess_test.sock",
     }, CODEX_VERIFIED_VERSION);
 
     expect(launch.command).toBe(process.execPath);
@@ -84,6 +85,7 @@ describe("Codex structured event runtime", () => {
     ]);
     const config = JSON.parse(Buffer.from(launch.args[4]!, "base64").toString("utf8"));
     expect(config).toEqual({
+      controlPath: "/home/matrix/home/system/coding-agents/provider-events/sess_test.sock",
       prompt: "Fix the failing route.",
       model: "openai/gpt-5.6-sol",
       approvalPolicy: "never",

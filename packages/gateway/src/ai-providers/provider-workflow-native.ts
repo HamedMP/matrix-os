@@ -53,6 +53,7 @@ export async function createNativeProviderWorkflowAdapters(options: {
   piConnection?: ReturnType<typeof createPiSettingsConnection>;
   openclawConnection?: ReturnType<typeof createOpenClawSettingsConnection>;
   opencodeConnection?: ReturnType<typeof createOpenCodeSettingsConnection>;
+  openCodeDisabled?: () => Promise<boolean>;
   profileGuard?: NativeProviderProfileGuard;
   genericWriter?: ReturnType<typeof createGenericNativeWriter>;
   inventory?: () => Promise<AiProviderSnapshotV3['drivers']>;
@@ -111,7 +112,8 @@ export async function createNativeProviderWorkflowAdapters(options: {
   }
   return Promise.all(rows.map(async harness => {
     let opencodeCapability = { login: false, apiKey: false };
-    if (harness.harness === "opencode" && harness.installState === "installed" && options.opencodeConnection) {
+    if (harness.harness === "opencode" && harness.installState === "installed" && options.opencodeConnection
+      && await options.openCodeDisabled?.() !== true) {
       try { opencodeCapability = await options.opencodeConnection.capabilities(); }
       catch (error) { console.warn("[provider-workflow] OpenCode auth capabilities unavailable:", error instanceof Error ? error.name : "UnknownError"); }
     }

@@ -48,7 +48,7 @@ export const OPERATIONS = {
     output: InboxActResponseSchema,
   },
   "agents.spawn": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.write", input: SpawnRequestSchema, output: SpawnResponseSchema },
-  "agents.nodes.list": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: z.strictObject({}), output: NodesListResponseSchema },
+  "agents.nodes.list": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: z.strictObject({ includeLastReplyAt: z.literal(true).optional() }), output: NodesListResponseSchema },
   "agents.nodes.children": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read",
     input: z.strictObject({ nodeId: NodeIdSchema, tree: z.boolean().default(false) }),

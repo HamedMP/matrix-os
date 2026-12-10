@@ -1,3 +1,4 @@
+import { MatrixClientError } from "@matrix-os/client";
 import { readShellChatNavigation } from "../../../shell/src/lib/canonical-chat-client";
 import { expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
@@ -27,6 +28,20 @@ it("uses the supplied slot operations for node reads, workspace projects and lau
   expect(request).not.toHaveBeenCalled();
 });
 
+
+it("requests node reply facts from the same slot and retries the legacy shape once", async () => {
+  const request = vi.fn();
+  const signal = new AbortController().signal;
+  const list = vi.fn()
+    .mockRejectedValueOnce(new MatrixClientError("invalid_request"))
+    .mockResolvedValueOnce({ nodes: [] });
+  const client = createAgentsClient({ request, socketUrl: () => "ws://localhost" }, {
+    agents: { nodes: { list }, spawn: vi.fn() }, terminal: { tabs: { list: vi.fn() } },
+  });
+  await expect(client.nodes.list(signal, true)).resolves.toEqual([]);
+  expect(list.mock.calls).toEqual([[{ includeLastReplyAt: true }, { signal }], [{}, { signal }]]);
+  expect(request).not.toHaveBeenCalled();
+});
 
 it("includes active runs from the selected computer's Chat navigation snapshot and reports partial inventory", async () => {
   const at = "2026-12-09T12:00:00Z";

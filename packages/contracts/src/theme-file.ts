@@ -129,8 +129,12 @@ export const ThemeActiveSchema = z.object({
 });
 export type ThemeActive = z.infer<typeof ThemeActiveSchema>;
 
-/** Accent swatches of 3g.13, then "Custom…". */
-export const ACCENT_SWATCHES = ["#2563eb", "#7c3aed", "#db2777", "#dc2626", "#d97706", "#16a34a", "#0d9488"] as const;
+/** The green 3g.13 swatch displays the theme default. Selecting it clears the override. */
+export const THEME_DEFAULT_ACCENT_SWATCH = "#2f7a4f";
+/** Accent swatches of 3g.13 (3050:12976), then "Custom…". */
+export const ACCENT_SWATCHES = [
+  THEME_DEFAULT_ACCENT_SWATCH, "#3b6fe0", "#8a4fd8", "#d9573b", "#d99a1e", "#1f9aa8", "#5b5b5b",
+] as const;
 
 /**
  * The base Matrix palette a data theme starts from: the colours the contrast

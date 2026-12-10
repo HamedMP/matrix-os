@@ -137,3 +137,13 @@ describe("herdrImportFromEnv", () => {
     expect(herdrImportFromEnv({ MATRIX_HERDR_IMPORT: "1", XDG_RUNTIME_DIR: "relative/dir" }, HOME)).toBeUndefined();
   });
 });
+
+describe("MATRIX_HERDR_IMPORT_SESSIONS", () => {
+  it("limits discovery to the listed sessions, so a shared machine never offers the developer's own", async () => {
+    const { herdrImportAllowList } = await import("../../packages/terminal-runtime/src/herdr-import.js");
+    const allow = herdrImportAllowList({ MATRIX_HERDR_IMPORT_SESSIONS: "qa-import, ../x" });
+    expect([...(allow ?? [])]).toEqual(["qa-import"]);
+    expect(discoverHerdrSessions(["default.sock", "qa-import.sock", "work.sock"], allow)).toEqual(["qa-import"]);
+    expect(herdrImportAllowList({})).toBeNull();
+  });
+});

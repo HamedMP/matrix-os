@@ -24,9 +24,12 @@ export function terminalNativeOrdinaryCommand(raw: TerminalManagedLaunch): strin
   return ["sh", "-lc", [selected.command, ...selected.args].join(" ")];
 }
 type Runner = (command: string, args: string[], options: { cwd: string; timeout: number; env: Record<string, string> }) => Promise<{ stdout: string; stderr: string }>;
-/** Interactive native CLI commands, not Chat wrappers. Inherits each native permission
- * configuration and installs no tool/hook/extension, Bash permission or grant. */
-export function createTerminalNativeLauncher(options: { homePath: string; nodePrefix?: string; searchDirectories?: string[]; runCommand?: Runner }) {
+const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+/** Interactive native CLI commands inherit the owner's permission configuration. */
+export function createTerminalNativeLauncher(options: {
+  homePath: string; nodePrefix?: string; searchDirectories?: string[]; runCommand?: Runner;
+  claudeSessionHook?: { node: string; hook: string };
+}) {
   const home = resolve(options.homePath), prefix = resolve(options.nodePrefix ?? process.env.MATRIX_NODE_PREFIX ?? "/opt/matrix/runtime/node");
   const directories = options.searchDirectories ?? [join(home, ".local", "bin"), join(prefix, "bin"), "/opt/matrix/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   if (directories.length > 32 || directories.some(path => !isAbsolute(path) || /[\0\r\n:]/.test(path))) throw new Error("Terminal launch unavailable");
@@ -46,6 +49,25 @@ export function createTerminalNativeLauncher(options: { homePath: string; nodePr
     try { const version = await run(path, ["--version"], { cwd: home, timeout: 5000, env }); return { installState: "installed" as const, path, version: (version.stdout || version.stderr).trim().split("\n")[0]?.slice(0, 256) }; }
     catch (error) { console.warn("[terminal-launch] Native readiness unavailable", error instanceof Error ? error.name : "UnknownError"); return { installState: "unknown" as const }; }
   }
+  async function build(raw: TerminalManagedLaunch, cwd: string, observedCommand?: string) {
+    const { harness } = TerminalManagedLaunchSchema.parse(raw);
+    if (cwd.includes("\0") || cwd !== "" && (isAbsolute(cwd) || cwd.split(sep).some(part => !part || part === "." || part === ".."))) {
+      throw new Error("Terminal launch unavailable");
+    }
+    const [actualHome, actualCwd] = await Promise.all([realpath(home), realpath(join(home, cwd))]), rel = relative(actualHome, actualCwd);
+    if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) || !(await stat(actualCwd)).isDirectory()) throw new Error("Terminal launch unavailable");
+    const [, loginFlag, command] = terminalNativeOrdinaryCommand({ harness });
+    // Resolve the CLI after the same login profile as the ordinary Zellij command.
+    return TerminalHostLaunchSchema.parse({
+      command: "/usr/bin/env",
+      args: ["sh", loginFlag, 'export PATH="$PATH:' + NATIVE_LOGIN_PATH + '"; ' + (observedCommand ?? command)],
+      cwd: actualCwd,
+      env: { HOME: home, MATRIX_HOME: home, PATH: [join(home, ".local", "bin"), "/opt/matrix/bin", join(prefix, "bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
+        TERM: "xterm-256color", COLORTERM: "truecolor" },
+      inheritEnv: false,
+      profile: "login-shell",
+    });
+  }
   return {
     async status(harness: TerminalHarness) {
       const selected = TerminalHarnessSchema.parse(harness), state = await ready(selected);
@@ -55,25 +77,19 @@ export function createTerminalNativeLauncher(options: { homePath: string; nodePr
         ...(state.installState === "installed" && state.version ? { version: state.version } : {}),
         errorCode: state.installState === "installed" ? null : state.installState === "missing" ? "agent_missing" : "agent_check_failed" };
     },
-    async build(raw: TerminalManagedLaunch, cwd: string) {
-      const { harness } = TerminalManagedLaunchSchema.parse(raw);
-      if (cwd.includes("\0") || cwd !== "" && (isAbsolute(cwd) || cwd.split(sep).some(part => !part || part === "." || part === ".."))) {
-        throw new Error("Terminal launch unavailable");
-      }
-      const [actualHome, actualCwd] = await Promise.all([realpath(home), realpath(join(home, cwd))]), rel = relative(actualHome, actualCwd);
-      if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) || !(await stat(actualCwd)).isDirectory()) throw new Error("Terminal launch unavailable");
-      const [, loginFlag, command] = terminalNativeOrdinaryCommand({ harness });
-      // Resolve the tool after the same owner login profile as the Zellij command.
-      // Append the packaged CLI after login, since profiles can replace PATH.
-      return TerminalHostLaunchSchema.parse({
-        command: "/usr/bin/env",
-        args: ["sh", loginFlag, 'export PATH="$PATH:' + NATIVE_LOGIN_PATH + '"; ' + command],
-        cwd: actualCwd,
-        env: { HOME: home, MATRIX_HOME: home, PATH: [join(home, ".local", "bin"), "/opt/matrix/bin", join(prefix, "bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
-          TERM: "xterm-256color", COLORTERM: "truecolor" },
-        inheritEnv: false,
-        profile: "login-shell",
-      });
+    build(raw: TerminalManagedLaunch, cwd: string) { return build(raw, cwd); },
+    async buildObservedClaude(cwd: string) {
+      const hook = options.claudeSessionHook;
+      if (!hook) return undefined;
+      const claudeExecutable = await executable("claude");
+      if (!claudeExecutable) return undefined;
+      const command = "exec /usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH " +
+        quoteShell(hook.node) + " " + quoteShell(hook.hook);
+      const settings = { hooks: { SessionStart: [{ hooks: [{ type: "command", command, async: true, timeout: 4 }] }] } };
+      const observedCommand = 'if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ "$HOME" = ' + quoteShell(home) +
+        ' ] && [ "$(command -v claude)" -ef ' + quoteShell(claudeExecutable) + ' ]; then ' +
+        "exec claude --settings " + quoteShell(JSON.stringify(settings)) + "; fi; claude";
+      return { launch: await build({ harness: "claude" }, cwd, observedCommand), claudeExecutable };
     },
   };
 }

@@ -16,8 +16,9 @@ const CAPTION = "Steer: next tool step · Queue: after turn.";
 
 /**
  * Figma 5.12 `3067:22234` (Mid-run controls): under the composer while a run is active, choose whether a follow-up
- * steers the run at its next tool step (⌘↵) or waits until the turn ends (↵). Presentational: the host owns the mode,
- * the keys and whether steering is possible (WS-5).
+ * steers the run at its next tool step (⌘↵) or waits until the turn ends (↵). The row reads, as one line,
+ * "Steer now ⌘↵ | Queue ↵ · Steer: next tool step · Queue: after turn." (keys from formatShortcut, so Ctrl forms off
+ * macOS). Presentational: the host owns the mode, the keys and whether steering is possible (WS-5).
  */
 export function ChatSteerQueueSwitch({ mode, onModeChange, steerAvailable, steerUnavailableReason }: ChatSteerQueueSwitchProps) {
   const refs = useRef<Record<ChatFollowUpMode, HTMLButtonElement | null>>({ steer: null, queue: null });
@@ -38,15 +39,17 @@ export function ChatSteerQueueSwitch({ mode, onModeChange, steerAvailable, steer
       tabIndex={current === value ? 0 : -1} disabled={value === "steer" && !steerAvailable}
       title={value === "steer" ? reason : undefined} className="st-steer-option" data-mode={value}
       onClick={() => pick(value)} onKeyDown={onKeyDown}>
-      {label}<span className="st-steer-keys" aria-hidden="true">{keys}</span>
+      {label}<span className="st-steer-keys" aria-hidden="true">{" "}{keys}</span>
     </button>
   );
   return (
     <div className="st-steer-switch">
       <div role="radiogroup" aria-label="When to send a follow-up" className="st-steer-segmented">
         {option("steer", "Steer now", formatShortcut("Mod+Enter"))}
-        {option("queue", "Queue", "↵")}
+        <span className="st-steer-divider" aria-hidden="true">{" | "}</span>
+        {option("queue", "Queue", formatShortcut("Enter"))}
       </div>
+      <span className="st-steer-divider" aria-hidden="true">{" · "}</span>
       <p className="st-steer-caption">{reason ? `${reason} Queue: after turn.` : CAPTION}</p>
     </div>
   );

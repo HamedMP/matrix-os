@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OrganizationGroup, TeamMember } from "../../../packages/contracts/src/team-org.js";
 import { createTeamClient } from "../../../packages/ui/src/team/team-client.js";
 import { registerTeamSidebarGroup, teamSidebarGroups } from "../../../packages/ui/src/team/team-sidebar-groups.js";
 import { deriveTeamSidebar, SECTION_ROW_CAP } from "../../../packages/ui/src/team/team-sidebar-model.js";
 import { TeamSidebar } from "../../../packages/ui/src/team/TeamSidebar.js";
+import { TeamSharedWithMe } from "../../../packages/ui/src/team/TeamSharedWithMe.js";
 import { registerTeamStudioWith } from "../../../packages/ui/src/team/studio-registration.js";
 import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 
@@ -105,5 +106,58 @@ describe("Team sidebar pane with the group slot", () => {
     await screen.findByText("ENGINEERING · 2");
     fireEvent.change(screen.getByLabelText("Search team"), { target: { value: "amin" } });
     await waitFor(() => expect(screen.getAllByTestId("team-sidebar-row").map((entry) => entry.textContent)).toEqual(["AminMember"]));
+  });
+
+  it("opens the exact accepted share from the flagged Team pane and clears it on organization change", async () => {
+    const locator = { scopeId: "10000000-0000-4000-8000-000000000101", runtimeId: "vps-owner-1", ownerId: yuhan.actorId,
+      kind: "chat", authorityGeneration: 3 } as const;
+    const page = { items: [{ ...locator, organizationId: org, state: "available", role: "viewer", title: "Design review" } as const] };
+    const getOrganizationShared = vi.fn(async (organizationId: string) => organizationId === org ? page : { items: [] });
+    const directory = { getOrganizationShared };
+    const openShared = vi.fn();
+    let activeOrg = { organizationId: org, name: "Acme" };
+    let enabled = false;
+    const active = () => activeOrg;
+    const dispose = registerTeamStudioWith({ openTab() {}, openSettings() {} }, {
+      client, useActiveOrganization: active, getActiveOrganization: active, useInviteLinksEnabled: () => false,
+      useSidebarFlagLookup: () => (flag) => flag === "studio_v2_team_sharing" && enabled,
+      useSharedDirectory: () => directory, openShared,
+    });
+    try {
+      const Pane = sidebarPanes.get("team")!.component;
+      const pane = render(<Pane />);
+      await screen.findByText("ENGINEERING · 2");
+      expect(getOrganizationShared).not.toHaveBeenCalled();
+      enabled = true;
+      pane.rerender(<Pane />);
+      fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+      expect(openShared).toHaveBeenCalledWith(locator);
+      expect(screen.getByRole("region", { name: "Shared with me" }).classList.contains("ph-no-capture")).toBe(true);
+      activeOrg = { organizationId: "org_second00000000000000001", name: "Northwind" };
+      pane.rerender(<Pane />);
+      expect(screen.queryByRole("button", { name: /Design review/ })).toBeNull();
+      await waitFor(() => expect(getOrganizationShared).toHaveBeenLastCalledWith(activeOrg.organizationId, undefined));
+    } finally { dispose(); }
+  });
+
+  it("groups one owner’s different computers separately and retries an offline row without opening it", async () => {
+    const locator = { ownerId: yuhan.actorId, organizationId: org, authorityGeneration: 3 };
+    const getOrganizationShared = vi.fn(async () => ({ items: [
+      { ...locator, scopeId: "10000000-0000-4000-8000-000000000101", runtimeId: "vps-owner-1", kind: "chat", state: "available",
+        role: "viewer", title: "Design review" } as const,
+      { ...locator, scopeId: "10000000-0000-4000-8000-000000000102", runtimeId: "vps-owner-1", kind: "folder", state: "available",
+        role: "editor", title: "Web" } as const,
+      { ...locator, scopeId: "10000000-0000-4000-8000-000000000103", runtimeId: "vps-owner-2", kind: "terminal", state: "offline" } as const,
+    ] }));
+    const onOpen = vi.fn();
+    render(<TeamSharedWithMe directory={{ getOrganizationShared }} organizationId={org} members={[yuhan]} onOpen={onOpen} />);
+
+    const chatGroup = (await screen.findByRole("button", { name: /Design review/ })).closest("ul");
+    expect(screen.getByRole("button", { name: "Web, Editor" }).closest("ul")).toBe(chatGroup);
+    const retry = screen.getByRole("button", { name: "Retry Shared terminal" });
+    expect(retry.closest("ul")).not.toBe(chatGroup);
+    fireEvent.click(retry);
+    await waitFor(() => expect(getOrganizationShared).toHaveBeenCalledTimes(2));
+    expect(onOpen).not.toHaveBeenCalled();
   });
 });

@@ -63,7 +63,7 @@ export function computerKindLabel(row: Pick<BrowserAgentAccess, "computerKind">)
   if (!raw) return null;
   const lower = raw.toLowerCase();
   if (lower === "cloud") return "Cloud";
-  if (lower === "this_mac") return "This Mac";
+  if (lower === "this_mac") return "This computer";
   return raw;
 }
 

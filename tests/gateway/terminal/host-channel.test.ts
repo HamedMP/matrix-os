@@ -7,15 +7,17 @@ const digest = "a".repeat(64), generation = "gen_" + "b".repeat(64), admissionId
 const supervisor = { pid: 10, ppid: 1, uid: 1000, gid: 1000, start: "10" }, host = { ...supervisor, pid: 20, ppid: 10, start: "20" }, root = { ...host, pid: 30, ppid: 20, start: "30" };
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); vi.useRealTimers(); });
-function fixture(identity = async () => ({ supervisor, host, root, invocationId: "c".repeat(32) })) {
+function fixture(identity = async () => ({ supervisor, host, root, invocationId: "c".repeat(32) }),
+  verifyNativeSessionWriter?: Parameters<typeof createTerminalHostChannel>[0]["verifyNativeSessionWriter"]) {
   const frames: unknown[] = [], transport = Object.assign(new EventEmitter(), { connected: true,
     send(frame: unknown, callback: (error?: Error | null) => void) { frames.push(TerminalShimFrameSchema.parse(frame)); callback(); return true; } });
   transport.on("disconnect", () => { transport.connected = false; });
-  const controller = new AbortController(), channel = createTerminalHostChannel({ transport, digest, generation, identity, signal: controller.signal });
+  const controller = new AbortController(), channel = createTerminalHostChannel({ transport, digest, generation, identity, signal: controller.signal, verifyNativeSessionWriter });
   cleanup.push(channel.close);
   const shim = (frames[0] as { shim: string }).shim;
   const ready = () => transport.emit("message", { type: "host.ready", wrapper: randomUUID(), shim, digest });
-  const admit = () => transport.emit("message", { type: "host.terminal.admit", admissionId });
+  const admit = (claudeExecutable?: string) => transport.emit("message", { type: "host.terminal.admit", admissionId,
+    ...(claudeExecutable ? { claudeExecutable } : {}) });
   return { channel, transport, frames, controller, ready, admit };
 }
 describe("host-held Terminal private channel (named IPC fixture, no Matrix authority)", () => {
@@ -57,5 +59,37 @@ describe("host-held Terminal private channel (named IPC fixture, no Matrix autho
     await expect(pending[1]).resolves.toEqual(result);
     f.transport.emit("message", { type: "host.terminal.result", admissionId, actionId: active.actionId, result });
     expect(f.channel.signal.aborted).toBe(true); await Promise.all(pending);
+  });
+  it("reports only a verified native hook, in order of its process start", async () => {
+    const verify = vi.fn(async () => true), f = fixture(undefined, verify);
+    const observation = { nativeSessionId: "e167c027-eaeb-414c-ae73-e66e10625983", cwd: "/tmp/project" };
+    const child = { ...root, ppid: root.pid, pid: 40, start: "50" };
+    f.ready(); f.admit("/installed/claude");
+    await vi.waitFor(() => expect(f.frames).toHaveLength(2));
+    await expect(f.channel.nativeSessionStarted(observation, child, AbortSignal.timeout(1000))).resolves.toBe(true);
+    expect(verify).toHaveBeenCalledExactlyOnceWith(child, "/installed/claude");
+    await expect(f.channel.nativeSessionStarted({ ...observation, nativeSessionId: randomUUID() },
+      { ...child, start: "49" }, AbortSignal.timeout(1000))).resolves.toBe(true);
+    expect(f.frames.slice(2)).toEqual([{ type: "terminal.native-session-started", admissionId, sequence: 1, observation }]);
+  });
+
+  it("keeps the first native session and only invalidates it when the verified conversation changes", async () => {
+    const f = fixture(undefined, vi.fn(async () => true));
+    const first = { nativeSessionId: randomUUID(), cwd: "/tmp/project" };
+    const later = { ...first, nativeSessionId: randomUUID() };
+    const child = { ...root, ppid: root.pid, pid: 40, start: "50" };
+    f.ready();
+    f.admit("/installed/claude");
+    await vi.waitFor(() => expect(f.frames).toHaveLength(2));
+    const observe = (observation: typeof first, pid: number, start: string) =>
+      f.channel.nativeSessionStarted(observation, { ...child, pid, start }, AbortSignal.timeout(1000));
+    await expect(observe(first, 40, "50")).resolves.toBe(true);
+    await expect(observe({ ...first, cwd: "/tmp/other" }, 41, "51")).resolves.toBe(true);
+    await expect(observe(later, 42, "52")).resolves.toBe(true);
+    await expect(observe(first, 43, "53")).resolves.toBe(true);
+    expect(f.frames.slice(2)).toEqual([
+      { type: "terminal.native-session-started", admissionId, sequence: 1, observation: first },
+      { type: "terminal.native-session-started", admissionId, sequence: 2, observation: null },
+    ]);
   });
 });

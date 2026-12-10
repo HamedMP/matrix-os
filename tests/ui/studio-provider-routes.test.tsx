@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { SettingsSubpageContext } from "../../packages/ui/src/settings/subpage";
 import { StudioAddAccount } from "../../packages/ui/src/agents-providers/StudioAddAccount";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
@@ -379,6 +380,24 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
 });
 
+// Lead qa19 (Figma 93.7 'Settings / Harnesses'): inside the Settings frame, All harnesses names itself in the
+// breadcrumb (the way back) and the body has no back pill. Fault: the pill and 'Settings / Agents & providers'.
+it("names All harnesses in the Settings breadcrumb instead of a back pill", async () => {
+  const setSubpage = vi.fn();
+  render(<SettingsSubpageContext.Provider value={setSubpage}>
+    <AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+      onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />
+  </SettingsSubpageContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  await screen.findByRole("columnheader", { name: "Found" });
+  expect(screen.queryByRole("button", { name: "Back to agents and providers" })).toBeNull();
+  const sub = setSubpage.mock.calls.at(-1)?.[0] as { label: string; onBack(): void };
+  expect(sub.label).toBe("Harnesses");
+  act(() => sub.onBack());
+  await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+  expect(setSubpage).toHaveBeenLastCalledWith(null);
+});
+
 // WS-15 93.7 discovery (a95ddeddd1, t14m): Found = version · path, every discovered harness has a row, Set path
 // saves through the host and says so when it didn't. Faults: Found without the path; extra harnesses dropped; a
 // failed save that looks saved.
@@ -401,6 +420,53 @@ it("shows discovered harnesses with version · path and sets a path", async () =
   fireEvent.submit(screen.getByRole("textbox", { name: "Path to Cursor" }).closest("form")!);
   await waitFor(() => expect(onSetHarnessPath).toHaveBeenCalledWith("cursor", "/opt/cursor/bin/cursor"));
   expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
+});
+
+// Lead #24e: the host turns harness discovery on only while All harnesses is open. Fault: discovery probing CLIs on
+// every Agents & providers load.
+it("tells the host when All harnesses opens and closes", () => {
+  const onHarnessesOpen = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onHarnessesOpen={onHarnessesOpen} />);
+  expect(onHarnessesOpen).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  expect(onHarnessesOpen).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  expect(onHarnessesOpen).toHaveBeenLastCalledWith(false);
+});
+
+// Lead qa14: once discovery has answered, a harness the snapshot still has as 'Checking installation' settles (not
+// found → Not installed, found → Installed) on 93.6 and 93.7. Fault: a spinner next to 'Not found on PATH'.
+it("settles Checking installation from discovery on both tables", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  data.harnesses[0] = { ...harness, installState: "unknown", enabled: false, version: null };
+  data.harnessDiscovery = { state: "ready", revision: 1, canSetPath: false, harnesses: [
+    { id: harness.harness, displayName: "x", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  expect(within(routes).queryByText("Checking installation")).toBeNull();
+  expect(within(routes).getAllByText("Not installed").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).queryByText("Checking installation")).toBeNull();
+});
+
+// Lead (after dc44611355): 93.6 settles without discovery too. On a loaded snapshot an install state nobody could
+// determine reads 'Not installed', never a spinner that waits for All harnesses.
+it("settles Checking installation on 93.6 without discovery", () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  data.harnesses[0] = { ...harness, installState: "unknown", enabled: false, version: null };
+  delete (data as { harnessDiscovery?: unknown }).harnessDiscovery;
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  expect(within(routes).queryByText("Checking installation")).toBeNull();
+  expect(within(routes).getAllByText("Not installed").length).toBeGreaterThan(0);
 });
 
 // t14m 93.6: the This Mac card sits below the harness table and above Defaults, and leaves with the table.

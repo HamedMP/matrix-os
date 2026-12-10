@@ -19,12 +19,22 @@ const MAX_TEXT = 120;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 5_000;
 
+/**
+ * `MATRIX_HERDR_IMPORT_SESSIONS` (comma list), when set, limits import to those sessions: a QA
+ * or shared machine never offers the developer's own Herdr sessions. Unset: every owner session.
+ */
+export function herdrImportAllowList(env: NodeJS.ProcessEnv): ReadonlySet<string> | null {
+  const raw = env.MATRIX_HERDR_IMPORT_SESSIONS?.trim();
+  if (!raw) return null;
+  return new Set(raw.split(",").map((name) => name.trim()).filter((name) => /^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)));
+}
+
 /** The owner's session names among `herdr-core/*.sock`: no holders, no Matrix sessions. */
-export function discoverHerdrSessions(entries: readonly string[]): string[] {
+export function discoverHerdrSessions(entries: readonly string[], allow: ReadonlySet<string> | null = null): string[] {
   const sessions: string[] = [];
   for (const entry of [...entries].sort()) {
     const name = SESSION_SOCKET.exec(entry)?.[1];
-    if (!name || MATRIX_SESSION.test(name)) continue;
+    if (!name || MATRIX_SESSION.test(name) || (allow && !allow.has(name))) continue;
     sessions.push(name);
     if (sessions.length >= MAX_SESSIONS) break;
   }
@@ -120,7 +130,7 @@ export async function listHerdrImport(options: {
  * The live reader: the owner's sessions in `$XDG_RUNTIME_DIR/herdr-core`, each read with
  * one unmanaged connection (it never starts or restarts the owner's core).
  */
-export function createHerdrImportReader(options: { runtimeDir: string; homePath: string; timeoutMs?: number }) {
+export function createHerdrImportReader(options: { runtimeDir: string; homePath: string; timeoutMs?: number; allow?: ReadonlySet<string> | null }) {
   const directory = join(options.runtimeDir, "herdr-core");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return async (): Promise<HerdrImportSession[]> => {
@@ -132,7 +142,7 @@ export function createHerdrImportReader(options: { runtimeDir: string; homePath:
       throw error;
     }
     return listHerdrImport({
-      sessions: discoverHerdrSessions(entries),
+      sessions: discoverHerdrSessions(entries, options.allow ?? null),
       homePath: options.homePath,
       timeoutMs,
       list: async (session) => {
@@ -152,5 +162,5 @@ export function herdrImportFromEnv(env: NodeJS.ProcessEnv, homeDir: string): { l
   if (env.MATRIX_HERDR_IMPORT !== "1") return undefined;
   const runtimeDir = env.XDG_RUNTIME_DIR?.trim() || `/run/user/${process.getuid?.() ?? 0}`;
   if (!isAbsolute(runtimeDir)) return undefined;
-  return { list: createHerdrImportReader({ runtimeDir, homePath: homeDir }) };
+  return { list: createHerdrImportReader({ runtimeDir, homePath: homeDir, allow: herdrImportAllowList(env) }) };
 }

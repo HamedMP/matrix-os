@@ -27,6 +27,16 @@ import { VIEW_KILL_LIST } from '../views/kill-list.js';
 
 export const PLATFORM_PUBLIC_API_BODY_LIMIT = 16 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/**
+ * Owner-only writes that a cookie alone must not authorize from another site: computer management and the owner's
+ * Studio state (layout, attention shelves; WS-15 on a19f8df91a). A cookie needs the app origin and a same-origin
+ * fetch; the owner's Desktop session bearer is unaffected; API tokens are refused.
+ */
+const OWNER_COOKIE_ORIGIN_GATED_OPERATIONS: ReadonlySet<string> = new Set([
+  'computers.update', 'computers.remove', 'computers.identity.set', 'computers.identity.named.set', 'computers.identity.theme.set',
+  'studio.ui.patch', 'studio.ui.undo', 'studio.ui.reset',
+  'studio.attention.set', 'studio.attention.undo',
+]);
 
 const STATUS: Record<AppOsErrorCode, 400 | 403 | 404 | 409 | 413 | 429 | 503> = {
   invalid_request: 400, undeclared: 403, approval_required: 403, denied: 403, not_found: 404,
@@ -180,11 +190,15 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   // Gateway operations on the app domain fall through to session routing.
   routes.post('/api/v1/:operation', async (c, next) => {
     const name = c.req.param('operation');
-    if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
+    if (!isPublicApiOperationName(name)) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ ok: false, error: { code: 'operation_unknown', message: 'This operation is not supported by this platform' } }, 404);
+    }
+    if ((APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
     c.header('Cache-Control', 'no-store');
     const bearer = apiAccessBearer(c.req.header('authorization'));
     // Owner-only writes that a cookie alone must not authorize from another site: the app origin and fetch site gate them.
-    const managesSlot = name === 'computers.update' || name === 'computers.remove' || name === 'computers.identity.set';
+    const managesSlot = OWNER_COOKIE_ORIGIN_GATED_OPERATIONS.has(name);
     let allowCookie = true;
     if (managesSlot) {
       allowCookie = Boolean(deps.appOrigin) && c.req.header('origin') === deps.appOrigin

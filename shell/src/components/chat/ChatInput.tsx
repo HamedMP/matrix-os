@@ -14,6 +14,10 @@ import {
   ChatFollowUpEditor,
   useChatFollowUpDraft,
   ChatPromptInput,
+  ChatSteerQueueSwitch,
+  CHAT_QUEUE_PLACEHOLDER,
+  useChatFollowUpMode,
+  useChatComposerFocusRequest,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -128,7 +132,15 @@ export function ChatInput({
   const permissionResources = botConsentResources.length ? botConsentResources : resources;
   const permission = useChatMentionPermission(scope, permissionResources, permissionMode, composer.permissionIdentity);
   const referenceCount = resources.length + projectSkillDraft.paths.length;
-  const mayQueue = !setupAnswer && referenceCount > 0;
+  // Studio queues any follow-up behind an active run (Figma 5.12, as on Electron Desktop); the shipped composer
+  // queues only @-referenced drafts.
+  const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
+  const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
+  const steerAvailable = Boolean(studio?.steerAvailable);
+  // What ↵ does while a run is active (Queue by default; Steer now when picked); ⌘↵ always steers. The round action
+  // stays Stop during the run (Figma 5.12), so there is no Send button to retarget.
+  const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
+  const enterSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -175,7 +187,7 @@ export function ChatInput({
   const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing" || Boolean(dictation?.active);
   const contextEnabled = driveContextEnabled && !botContext;
   const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
-  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length });
+  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length, queueWhileBusy: queueWhileRunning });
   const canRetry = !setupAnswer && failedSend && !speechBusy && !matrixAttachment.pending
     && permissionMode === failedSend.permissionMode
     && (attachmentsEnabled || !failedSend.files.length)
@@ -184,7 +196,7 @@ export function ChatInput({
       projectSlash?.projectId === failedSend.options.projectSkillProjectId && projectSlash.read
       && projectSlash.scope === failedSend.projectScope && slashInstance?.id === failedSend.harnessId
     ))
-    && canSendChatInput({ connected, sending, busy, references: failedSend.options.resources.length + Number(Boolean(failedSend.options.projectSkillProjectId)), text: failedSend.prompt, attachments: failedSend.files.length });
+    && canSendChatInput({ connected, sending, busy, references: failedSend.options.resources.length + Number(Boolean(failedSend.options.projectSkillProjectId)), text: failedSend.prompt, attachments: failedSend.files.length, queueWhileBusy: queueWhileRunning });
 
   const retryFailedSend = async () => {
     if (!failedSend || !canRetry || !(isCurrentAuthority?.() ?? true)) return;
@@ -235,6 +247,14 @@ export function ChatInput({
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
 
+  // Inbox Reply (openTab(chat, { composerFocus: true })): the host passes `focusChatId` only once this chat is the
+  // visible tab with its transcript mounted; each request taken focuses the composer once.
+  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId));
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-event-handler -- the request comes from another surface (the Inbox), so focusing after commit is the only place it can happen
+    if (replyFocus > 0) textareaRef.current?.focus();
+  }, [replyFocus]);
+
   useEffect(() => {
     if (!draftRequest || consumedDraftRequest.current === draftRequest.id) return;
     consumedDraftRequest.current = draftRequest.id;
@@ -250,9 +270,9 @@ export function ChatInput({
     onDraftConsumed?.(draftRequest.id);
   }, [draftRequest, onDraftConsumed, resources, setDraft]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!canSend) return;
+  /** `steer`: Figma 5.12 Steer now, only while a run is active and that run takes same-run steering. */
+  const handleSubmit = async (steer = false) => {
+    if (!canSend || (steer && !(queueWhileRunning && steerAvailable))) return;
     const attachmentError = !setupAnswer && attachmentPolicy?.(attachments.map(item => item.file));
     if (attachmentError) { setError(attachmentError); return; }
     const text = input.trim();
@@ -271,6 +291,7 @@ export function ChatInput({
     const submissionOptions = {
       resources, clientRequestId: composer.requestId || randomUUID(), permissionMode: permission.permissionMode,
       ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
+      ...(steer ? { steerActiveRun: true } : {}),
     };
     let retry: FailedChatSend | undefined;
     const settleSubmission = () => {
@@ -336,7 +357,8 @@ export function ChatInput({
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
+  const editorPlaceholder = queueWhileRunning && connected ? CHAT_QUEUE_PLACEHOLDER
+    : studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
     : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
   const startMention = () => {
     const next = !input || /\s$/.test(input) ? `${input}@` : `${input} @`;
@@ -466,9 +488,9 @@ export function ChatInput({
           onSubmit={() => void handleSubmit()}
           onAbort={canAbort ? onAbortCurrent : undefined}
           busy={busy}
-          submitWhileBusy={mayQueue}
+          submitWhileBusy={mayQueue && !queueWhileRunning}
           canSubmit={canSend}
-          sendLabel={busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={busy && mayQueue && !queueWhileRunning ? "Queue next" : "Send"}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -497,7 +519,8 @@ export function ChatInput({
                         return;
                       }
                     }
-                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit() });
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(enterSteers),
+                      ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
                   }}
                   placeholder={suggestion ? "" : editorPlaceholder}
                   rows={setupAnswer ? 1 : 2}
@@ -539,6 +562,7 @@ export function ChatInput({
         />
       </div>
       {studio?.contextRow}
+      {queueWhileRunning ? <ChatSteerQueueSwitch mode={followUpMode.mode} onModeChange={followUpMode.setMode} steerAvailable={steerAvailable} /> : null}
     </div>
   );
 }

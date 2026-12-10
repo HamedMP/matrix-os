@@ -11,7 +11,7 @@ import { useRuntimeComputers } from "../../../stores/runtime-computers";
 
 /**
  * Electron Desktop · AI usage (spec 2792 LC-16, Figma 3g.2) on the shared
- * page. Reads the selected computer, after syncing this Mac's usage into it
+ * page. Reads the selected computer, after syncing this computer's usage into it
  * (the same flow as today's page), so runs made on the Mac are counted once.
  * Other computers join once a per-computer credential path exists.
  */

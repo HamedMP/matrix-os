@@ -81,6 +81,9 @@
   width: 320px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 12px 6px; overflow: auto;
   border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-base);
 }
+/* 3h.1 with a diff tab active: the same sidebar fills the right panel. */
+.st-sc-panel-sidebar { height: 100%; min-height: 0; display: flex; }
+.st-sc-panel-sidebar .st-sc-sidebar { width: auto; flex: 1; min-width: 0; border-left: 0; }
 .st-sc-branch { display: flex; align-items: center; gap: 6px; height: var(--studio-size-control, 28px); padding: 0 2px 0 8px; }
 .st-sc-branch-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 .st-sc-branch-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }

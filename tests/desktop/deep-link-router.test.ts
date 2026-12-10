@@ -37,6 +37,24 @@ describe("desktop deep-link router", () => {
     expect(calls.send).toHaveBeenCalledWith({ scopeId: SCOPE });
   });
 
+  // ENG-758 `matrix open`: a folder link focuses Matrix and reaches the renderer as an open-folder link, held on cold
+  // start until it takes, never as a shared-app link. Fault: the link dropped, or sent down the wrong channel.
+  it("routes matrixos://open to the open-folder channel, held on cold start until the renderer takes", () => {
+    const sendOpenFolder = vi.fn(() => true);
+    const router = createDesktopDeepLinkRouter({
+      identity: resolveDesktopChannelIdentity("stable"),
+      hasMainWindow: () => true, focusMainWindow: vi.fn(), reopenMainWindow: vi.fn(),
+      sendSharedAppLink: vi.fn(() => true), sendOpenFolderLink: sendOpenFolder,
+    });
+    const url = `matrixos://open?${new URLSearchParams({ computer: "local", path: "/home/me/site" })}`;
+    router.coldStart(["/opt/Matrix", url]);
+    expect(sendOpenFolder).not.toHaveBeenCalled();
+    expect(router.openFolders.take()).toEqual({ kind: "open", computerId: "local", path: "/home/me/site" });
+    router.route(url);
+    expect(sendOpenFolder).toHaveBeenCalledWith({ kind: "open", computerId: "local", path: "/home/me/site" });
+    expect(router.sharedApps.take()).toBeNull();
+  });
+
   it("reopens a closed main window for a non-app link", () => {
     const { router, calls } = setup(false);
     router.route("matrixos://auth?status=approved");

@@ -206,6 +206,34 @@ describe("desktop shared agents and providers adapter", () => {
     expect(mocks.controller).toHaveBeenCalledTimes(calls);
   });
 
+  // #14d (QA Laptop, fid-harness trace): a workflow reply that lands while the Studio selection still names the
+  // pre-switch computer fails the identity check and is dropped; when the selection catches up nothing rebuilt the
+  // client, so capabilities were never read again and gated actions (Turn on) stayed hidden. The selection is a real
+  // dependency now: a change gives the view a new workflow client, which re-reads capabilities.
+  it("gives the view a new workflow client when the Studio selection changes, so it re-reads capabilities", () => {
+    useStudioTarget.getState().setSelection("all");
+    render(<AgentsProvidersAdapter studioRoutes />);
+    const first = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
+    expect(first).toBeTruthy();
+    act(() => useStudioTarget.getState().setSelection("computer:vm-2"));
+    const second = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+  });
+
+  // #14d (QA Laptop): a good capabilities reply was still dropped by the identity check. The check now names the
+  // first false term (names only, no values) so the next Laptop run tells which. Fault: a silent, unexplained drop.
+  it("names the false identity term when a scoped workflow request is refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<AgentsProvidersAdapter />);
+    const client = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient as { capabilities(signal: AbortSignal): Promise<unknown> };
+    act(() => useConnection.setState({ authGeneration: 8 }));
+    await expect(client.capabilities(new AbortController().signal)).rejects.toThrow();
+    // A new credential remounts the scope here, so the old client's first false term is its ended lifetime.
+    expect(warn).toHaveBeenCalledWith("[provider-settings] identity check failed:",
+      expect.stringMatching(/^(lifetime|binding-aborted|identity-key|selection)$/), "vm-2");
+  });
+
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {
     render(<AgentsProvidersAdapter />);
 

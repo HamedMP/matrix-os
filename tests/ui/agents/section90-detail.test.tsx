@@ -24,7 +24,7 @@ it("uses the last progress time and preserves the actual waiting line in the fro
   render(<StallInspector client={client} itemId="stall" title="Release soak" subtitle="claude · Main computer" />);
   const waiting = await screen.findByText("Waiting for the local test worker…", { exact: true });
   expect(waiting.closest("pre")).toBeInTheDocument();
-  expect(waiting).toHaveStyle({ color: "var(--studio-tint-text-needs-you, var(--foreground))" });
+  expect(waiting).toHaveStyle({ color: "var(--agents-stall-waiting, var(--studio-term-yellow, var(--warning, currentColor)))" });
   expect(screen.getByText(/^No screen change for 14m \(watchdog: 10m\)$/i)).toBeVisible();
   expect(screen.getByText(/^\d{2}:\d{2} \(14m ago\)$/)).toBeVisible();
   expect(screen.getByText(/^\d{2}:\d{2}$/, { selector: "time" })).toHaveAttribute("datetime", lastProgressAt);
@@ -57,4 +57,13 @@ it("puts the unreachable computer last and shows its last confirmed contact age"
   const tiles = within(screen.getByRole("list", { name: "Computers" })).getAllByRole("listitem");
   expect(tiles[0]).toHaveTextContent("Main computer");
   expect(tiles[1]).toHaveTextContent("Unreachable · 2m ago");
+});
+
+it("shows a recent outage age for a computer that has never answered", () => {
+  const build = { ...emptyComputerInbox("build", "Build server"), status: "error" as const,
+    connection: "offline" as const, unavailableSince: Date.now() - 12_000 };
+  const main = { ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const };
+  render(<InboxCoverage computers={[build, main]} answered={1} onRetry={vi.fn()} />);
+  const buildTile = within(screen.getByRole("list", { name: "Computers" })).getAllByRole("listitem")[1];
+  expect(buildTile).toHaveTextContent("Unreachable · just now");
 });

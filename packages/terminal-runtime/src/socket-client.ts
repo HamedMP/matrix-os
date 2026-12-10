@@ -7,8 +7,10 @@ import {
   TerminalTabServerFrameSchema,
   TerminalTabSchema,
   TerminalWorkspaceSchema,
+  type TerminalEndedTabRestart,
   type TerminalPaneAction,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -136,8 +138,16 @@ export class TerminalRuntimeSocketClient {
   }
 
   /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */
-  async listAgentFacts(): Promise<TerminalAgentFactsEntry[]> {
-    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(await this.call("ListAgentFacts", {}));
+  async listAgentFacts({ includeCwd = false }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+    let raw: unknown;
+    try {
+      raw = await this.call("ListAgentFacts", includeCwd ? { includeCwd: true } : {});
+    } catch (error: unknown) {
+      // The previous runtime validates an empty input. Its observations have no folder sample.
+      if (!includeCwd || !(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+      raw = await this.call("ListAgentFacts", {});
+    }
+    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(raw);
     return parsed.map((entry) => ({ ...entry, ref: TerminalRefSchema.parse(entry.ref) }));
   }
 
@@ -170,8 +180,17 @@ export class TerminalRuntimeSocketClient {
     return TerminalTabSchema.parse(await this.call("CompleteNativeTab", { ...ref, ...input }));
   }
 
-  async getSnapshot(ref: { workspaceId: string; tabId: string }): Promise<unknown> {
-    return this.call("GetSnapshot", ref);
+  async getSnapshot(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<unknown> {
+    return this.call("GetSnapshot", { ...ref, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
+  }
+
+  async restartEndedTab(ref: { workspaceId: string; tabId: string }, input: TerminalEndedTabRestart): Promise<TerminalTab> {
+    try {
+      return TerminalTabSchema.parse(await this.call("RestartEndedTab", { ...ref, ...input }));
+    } catch (error: unknown) {
+      if (error instanceof TerminalRuntimeError && error.code === "invalid_request") throw new TerminalRuntimeError("unavailable");
+      throw error;
+    }
   }
 
   /** The tab's screen read from zellij now, or null when the runtime cannot capture it. */
@@ -218,12 +237,7 @@ export class TerminalRuntimeSocketClient {
     await this.call("WriteInput", { ...ref, data, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
   }
 
-  async updateTabUiState(ref: { workspaceId: string; tabId: string }, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab> {
+  async updateTabUiState(ref: { workspaceId: string; tabId: string }, input: TerminalTabUiStatePatch): Promise<TerminalTab> {
     return TerminalTabSchema.parse(await this.call("UpdateTabUiState", { ...ref, ...input }));
   }
 

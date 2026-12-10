@@ -72,6 +72,24 @@ it("never calls trusted source factory when supervisor verification fails", asyn
   const onBound = vi.fn(), f = fixture(async () => false, onBound); f.receive(f.bound);
   expect(await f.binding.ready).toBe(false); expect(onBound).not.toHaveBeenCalled(); expect(f.binding.signal.aborted).toBe(true);
 });
+
+it("delivers a native session announcement through the verified held launch", async () => {
+  const observation = { nativeSessionId: "e167c027-eaeb-414c-ae73-e66e10625983", cwd: "/tmp/managed-project" };
+  const port = { invoke: vi.fn(async () => unavailable), end: vi.fn(), close: vi.fn(async () => {}),
+    nativeSessionStarted: vi.fn(async () => {}) };
+  const creating = Promise.withResolvers<TerminalSourcePort>();
+  const f = fixture(async () => true, () => creating.promise);
+  f.receive(f.bound);
+  f.receive({ type: "terminal.native-session-started", admissionId: f.admissionId, sequence: 1, observation });
+  expect(port.nativeSessionStarted).not.toHaveBeenCalled();
+  creating.resolve(port);
+  expect(await f.binding.ready).toBe(true);
+  await vi.waitFor(() => expect(port.nativeSessionStarted).toHaveBeenCalledExactlyOnceWith(observation, expect.any(AbortSignal)));
+  f.receive({ type: "terminal.native-session-started", admissionId: f.admissionId, sequence: 1, observation });
+  await Promise.resolve();
+  expect(port.nativeSessionStarted).toHaveBeenCalledOnce();
+  expect(port.invoke).not.toHaveBeenCalled();
+});
 it("fences synchronously on control loss and closes a late source without resurrecting admission", async () => {
   let resolve!: (port: TerminalSourcePort) => void;
   const onBound = vi.fn(() => new Promise<TerminalSourcePort>(done => { resolve = done; }));

@@ -49,9 +49,11 @@ export function approvalFromRow(row: Row): AgentApproval {
   });
 }
 
+export type StageApprovalWrite = (transaction: Transaction<AgentsDatabase>) => Promise<void>;
+
 export interface ApprovalsService {
   /** The single writer; surfaces reach it through `ApprovalDecisionPort` (approvals/decision-port.ts). */
-  decide(ownerId: string, approvalId: string, request: DecideApprovalRequest, actor: ApprovalActor): Promise<DecideApprovalResponse>;
+  decide(ownerId: string, approvalId: string, request: DecideApprovalRequest, actor: ApprovalActor, stage?: StageApprovalWrite): Promise<DecideApprovalResponse>;
   register(ownerId: string, tab: TerminalTabRef & { title: string }, input: RegisterApprovalRequest): Promise<AgentApproval>;
   get(ownerId: string, approvalId: string): Promise<AgentApproval>;
   /** Undo a decision the bridge has not consumed: back to pending (or expired past the hold). */
@@ -303,7 +305,7 @@ export function createApprovalsService(options: {
       }
     },
 
-    async decide(ownerId, approvalId, request, actor) {
+    async decide(ownerId, approvalId, request, actor, stage) {
       const result = await db.transaction().execute(async (trx) => {
         // APR-3: exactly one decision wins, checked in the write itself.
         // PostgreSQL can evaluate a WHERE predicate before waiting for a row lock.
@@ -329,6 +331,8 @@ export function createApprovalsService(options: {
           if (lapsed) return { row: lapsed, replayed: false, lapsed: true };
           throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
         }
+        // A companion write is part of the winning decision and precedes inbox and event locks.
+        await stage?.(trx);
         await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
         await event(trx, ownerId, row, "approval.decided");
         return { row, replayed: false };

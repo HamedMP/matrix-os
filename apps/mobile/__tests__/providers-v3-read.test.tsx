@@ -5,8 +5,8 @@ import { renderSettings, settingsRoute } from "./fixtures/studio-settings";
 
 const mockSnapshot = jest.fn(async () => ({
   harnesses: [
-    { id: "codex", name: "Codex", account: "personal@example.com", status: "Ready", paidThrough: "ChatGPT Pro", canSignIn: false },
-    { id: "pi", name: "Pi", account: null, status: "Not signed in", paidThrough: null, canSignIn: true },
+    { id: "codex", name: "Codex", account: "personal@example.com", status: "Ready", ready: true, paidThrough: "ChatGPT Pro", canSignIn: false },
+    { id: "pi", name: "Pi", account: null, status: "Not signed in", ready: false, paidThrough: null, canSignIn: true },
   ],
 }));
 
@@ -42,7 +42,8 @@ it("reads the V3 projection from the selected computer without an auth side requ
   );
   try {
     const result = await client.providers?.snapshot();
-    expect(result?.harnesses.map(({ status }: { status: string }) => status)).toEqual(["Not signed in", "Not signed in"]);
+    // The desktop's harness status rule (@matrix-os/ui/provider-harness-status), not a phone-only wording.
+    expect(result?.harnesses.map(({ status, ready }: { status: string; ready: boolean }) => [status, ready])).toEqual([["Not connected", false], ["Not connected", false]]);
     expect(fetchSnapshot).toHaveBeenCalledTimes(1);
     expect(new URL(String(fetchSnapshot.mock.calls[0]?.[0])).pathname).toBe("/api/ai/provider-settings");
   } finally {

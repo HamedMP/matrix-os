@@ -198,7 +198,8 @@ export async function listDarwinListeningPorts({ uid, selfPid }: { uid: number; 
     execFile("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-u", String(uid), "-F", "pcn"],
       { timeout: LSOF_TIMEOUT_MS, maxBuffer: 512 * 1024 }, (error, stdout) => {
         // lsof exits 1 when nothing matches; that is an empty list, not a failure.
-        if (error && (error as NodeJS.ErrnoException & { code?: unknown }).code !== 1) reject(error);
+        // execFile's error.code is the exit code (a number) for a non-zero exit.
+        if (error && (error as { code?: unknown }).code !== 1) reject(error);
         else resolve(String(stdout ?? ""));
       });
   });

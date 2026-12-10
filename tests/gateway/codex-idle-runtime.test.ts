@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createCodexControlClient } from "../../packages/gateway/src/coding-agents/codex-control-client.js";
+import { codexProviderControlPath, createCodexControlClient } from "../../packages/gateway/src/coding-agents/codex-control-client.js";
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 async function waitFor(path: string, text: string) {
@@ -33,7 +33,7 @@ describe("Codex idle runtime handshake", () => {
   it.each([{ active: false, background: false }, { active: true, background: false }, { active: false, background: true }, { active: true, background: true }])("hibernates only after work has completed ($active, background=$background)", async ({ active, background }) => {
     const home = await mkdtemp("/tmp/codex-idle-");
     const eventPath = codexProviderEventPath(home, "sess_idle");
-    const config = Buffer.from(JSON.stringify({ prompt: "Small task", approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
+    const config = Buffer.from(JSON.stringify({ prompt: "Small task", controlPath: await codexProviderControlPath(home, "sess_idle"), approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
     let args = [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), eventPath, process.version.slice(1), process.execPath, join(process.cwd(), "tests/fixtures/codex-idle-provider.mjs"), config];
     if (background) {
       const launchPath = join(home, "launch.json");

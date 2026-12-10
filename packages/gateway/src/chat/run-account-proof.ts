@@ -1,6 +1,7 @@
 import type { CanonicalProviderDriverKind, ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import type { PoolAccountKind, PoolHarness } from "@matrix-os/contracts/ai-accounts";
 import { MANAGED_PI_INSTANCE_ID } from "../bots/route-resolver.js";
+import { boundedOperation } from "../bounded-operation.js";
 import type { HarnessSettingsSnapshotReader } from "./provider-catalog.js";
 
 /**
@@ -9,11 +10,18 @@ import type { HarnessSettingsSnapshotReader } from "./provider-catalog.js";
  * The account is proven from the saved harness route, never from a label, a model
  * name or the pool's own expectation: the one enabled harness must route through a
  * provider-account access source whose account is the harness's selected account.
- * Matrix-funded routes prove the pool's Matrix AI credit member. Everything else
- * (native harness profiles, kernel, Hermes, OpenClaw, Matrix bot instances, the
+ * Matrix-funded routes prove the pool's Matrix AI credit member. The owner's native
+ * Codex login proves its canonical account (`owner_codex`) only while the projector,
+ * given a fresh verified native identity, reports it authenticated with current
+ * consent: the same readiness Codex execution admission requires. Everything else
+ * (other native harness profiles, kernel, Hermes, OpenClaw, Matrix bot instances, the
  * Matrix-held Anthropic/OpenAI/ChatGPT plan routes) is unverified and proves nothing.
  */
 export const MATRIX_CREDIT_ACCOUNT_REF = "matrix-ai-credit";
+
+/** The native Codex identity read on the send path is bounded; a slow read records the run unverified. */
+export const NATIVE_ACCOUNT_PROOF_TIMEOUT_MS = 3_000;
+const NATIVE_CODEX_SOURCE_ID = "owner_openai_profile";
 
 const DRIVER_HARNESS: Partial<Record<CanonicalProviderDriverKind, PoolHarness>> = {
   claude_code: "claude", codex: "codex", opencode: "opencode", pi: "pi", matrix_pi: "pi",
@@ -43,7 +51,8 @@ export interface RunAccountView {
 }
 
 export interface ChatRunAccountProof {
-  read(): Promise<RunAccountView>;
+  /** `nativeAccountHarness` also observes that harness's native login (identity only, bounded). */
+  read(options?: { nativeAccountHarness?: "codex" }): Promise<RunAccountView>;
 }
 
 /** Pure projection of one Settings snapshot (a V3 projection: its account ids are V3 account ids). */
@@ -64,6 +73,9 @@ export function runAccountView(snapshot: ProviderSettingsSnapshot | null): RunAc
         return (kind === "pi" || kind === "opencode") && MATRIX_FUNDED.has(source.fundingKind) ? MATRIX_CREDIT_ACCOUNT_REF : null;
       }
       if (source.kind !== "provider_account" || source.accountId === null || harness.selectedAccountId !== source.accountId) return null;
+      // The native ChatGPT login proves its account only while signed in with current consent.
+      if (kind === "codex" && source.id === NATIVE_CODEX_SOURCE_ID && source.fundingKind === "owner_account"
+        && (harness.authState !== "authenticated" || source.readiness.state !== "ready")) return null;
       return snapshot.accounts.some((account) => account.id === source.accountId) ? source.accountId : null;
     },
     kindOf(accountRef) {
@@ -76,22 +88,30 @@ export function runAccountView(snapshot: ProviderSettingsSnapshot | null): RunAc
   };
 }
 
-export function createChatRunAccountProof(settings: HarnessSettingsSnapshotReader): ChatRunAccountProof {
+export function createChatRunAccountProof(settings: HarnessSettingsSnapshotReader,
+  options: { nativeIdentityTimeoutMs?: number } = {}): ChatRunAccountProof {
+  const timeoutMs = options.nativeIdentityTimeoutMs ?? NATIVE_ACCOUNT_PROOF_TIMEOUT_MS;
   return {
-    async read() {
+    async read(scope = {}) {
       // Funded probes add nothing here: the proof reads saved routes and account identities only.
-      return runAccountView(await settings.getSnapshot({ suppressFundedProbes: true }));
+      if (scope.nativeAccountHarness !== "codex") return runAccountView(await settings.getSnapshot({ suppressFundedProbes: true }));
+      // Without the native identity the projector keeps the native Codex harness closed, so the
+      // read observes that identity (never its allowance), as execution admission does.
+      return runAccountView(await boundedOperation((signal) => settings.getSnapshot({
+        suppressFundedProbes: true, includeNativeAccountMetadata: true, includeNativeAccountUsage: false,
+        nativeAccountHarnesses: ["codex"], signal, nativeObservationDeadline: Date.now() + timeoutMs,
+      }), timeoutMs));
     },
   };
 }
 
-/** Admission-time proof. A failed read leaves the run unverified (no automatic switch), never blocks the turn. */
+/** Admission-time proof. A failed or slow read leaves the run unverified (no automatic switch), never blocks the turn. */
 export async function proveRunAccount(proof: ChatRunAccountProof | undefined,
   instance: { driverKind: string; id: string }): Promise<string | null> {
   if (!proof || !poolHarnessForDriver(instance.driverKind)) return null;
   if (instance.driverKind === "matrix_pi") return runAccountView(null).accountFor(instance);
   try {
-    return (await proof.read()).accountFor(instance);
+    return (await proof.read(instance.driverKind === "codex" ? { nativeAccountHarness: "codex" } : undefined)).accountFor(instance);
   } catch (error: unknown) {
     console.warn("[chat/run-account] Account proof unavailable; recording the run as unverified:",
       error instanceof Error ? error.name : "UnknownError");

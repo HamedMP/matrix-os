@@ -4,6 +4,7 @@ import {
 } from "@matrix-os/contracts/notifications";
 import { DesktopPreviewSummarySchema } from "./preview-pair";
 import { DesktopDevRunSummarySchema } from "./dev-run-label";
+import { DetectedGhosttyThemesSchema } from "./terminal-first-run-look";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
 // (specs/094-electron-macos-shell/contracts/ipc-contract.md). Both main and
 // preload import this module; every channel is validated on both sides
@@ -20,6 +21,7 @@ import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
 import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
+import { OPEN_FOLDER_DEEP_LINK_EVENTS, OPEN_FOLDER_DEEP_LINK_INVOKE } from "./open-folder-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
   AppGenerateEventSchema,
@@ -151,6 +153,8 @@ const STATE_KEYS = [
   "appearance",
   "desktopShell",
   "terminalAppearance",
+  "terminalFirstRunLook",
+  "terminalFirstRunThemes",
   "recents",
   "projectViews",
   "providerPreferences",
@@ -177,6 +181,7 @@ const BoundedJsonValue = z.unknown().refine(
 export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
+  ...OPEN_FOLDER_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
@@ -240,6 +245,8 @@ export const INVOKE_CHANNELS = {
   },
   "auth:sign-out": { request: Empty, response: Ok },
   "auth:session-expired": { request: Empty, response: Ok },
+  /** The user's 'Sign in again' after auth:session-rejected: drop the credential, keep the profile. */
+  "auth:reauthenticate": { request: Empty, response: Ok },
   "support:get-identity": { request: Empty, response: SupportIdentityResponseSchema },
   "runtime:list-computers": {
     request: Empty,
@@ -412,6 +419,9 @@ export const INVOKE_CHANNELS = {
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
   "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
+  /** This computer's host name (allowed characters, ≤ 64), "" when unavailable: its default Studio name (Hamed 16:2x). */
+  "app:get-device-name": { request: Empty, response: z.strictObject({ deviceName: z.string().max(64) }) },
+  "terminal-look:detect-ghostty": { request: Empty, response: z.strictObject({ themes: DetectedGhosttyThemesSchema }) },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
     request: ZoomFactorResultSchema,
@@ -596,6 +606,7 @@ export const EVENT_CHANNELS = {
   ...LOCAL_TERMINAL_EVENTS,
   ...TERMINAL_WINDOW_EVENTS,
   ...SHARED_APP_DEEP_LINK_EVENTS,
+  ...OPEN_FOLDER_DEEP_LINK_EVENTS,
   ...LOCAL_CHAT_IMPORT_EVENTS,
   ...SHORTCUT_EVENTS,
   ...INSTALLED_APPS_EVENTS,
@@ -612,6 +623,8 @@ export const EVENT_CHANNELS = {
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
   "analytics:capture": DesktopAnalyticsDetailSchema,
   "analytics:flush-requested": Empty,
+  /** The computer keeps refusing a sign-in the platform still accepts (t22n P2): offer 'Sign in again'. */
+  "auth:session-rejected": z.strictObject({}),
   "auth:changed": z
     .object({
       signedIn: z.boolean(),

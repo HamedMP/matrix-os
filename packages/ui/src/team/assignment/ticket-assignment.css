@@ -4,7 +4,31 @@
 .team-ticket-board h2, .team-ticket-lane h3 { margin: 0; font: var(--studio-text-body-strong); }
 .team-ticket-lanes { display: flex; align-items: stretch; gap: 10px; min-height: 400px; padding: 12px 0; overflow-x: auto; }
 .team-ticket-lane { flex: 0 0 256px; padding: 10px; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-xl); }
-.team-ticket-slot { margin-top: 10px; --border: var(--studio-border-default); --border-subtle: var(--studio-border-default); --bg-surface: var(--studio-surface-base); --text-primary: var(--studio-text-primary); --text-secondary: var(--studio-text-muted); }
+.team-ticket-slot {
+  margin-top: 10px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-base);
+  --border: var(--studio-border-default);
+  --border-subtle: var(--studio-border-default);
+  --bg-surface: var(--studio-surface-base);
+  --text-primary: var(--studio-text-primary);
+  --text-secondary: var(--studio-text-muted);
+}
+.team-ticket-slot[data-featured="true"], .team-ticket-slot:focus-within { border-color: var(--studio-border-strong); }
+.team-ticket-slot[data-assignee-color="purple"] { --team-ticket-avatar: var(--studio-avatar-purple); }
+.team-ticket-slot[data-assignee-color="teal"] { --team-ticket-avatar: var(--studio-avatar-teal); }
+.team-ticket-slot[data-assignee-color="rabbit"] { --team-ticket-avatar: var(--studio-brand-accent); }
+.team-ticket-slot[data-assignee-color] [role="img"].rounded-full {
+  --bg-sunken: var(--team-ticket-avatar);
+  --text-secondary: var(--studio-brand-on-accent);
+  min-width: 20px;
+  min-height: 20px;
+}
+.team-ticket-slot[data-assignee-color="rabbit"] [role="img"].rounded-full { border-radius: var(--studio-radius-sm); }
+.team-ticket-actions { display: none; flex-wrap: wrap; gap: 6px; padding: 0 10px 10px; }
+.team-ticket-slot:is([data-featured="true"], :hover, :focus-within) .team-ticket-actions { display: flex; }
+@media (hover: none) { .team-ticket-actions { display: flex; } }
 .team-assignment-picker { width: min(320px, calc(100vw - 20px)); padding: 6px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-float); z-index: 1; }
 .team-assignment-picker input { width: 100%; }
 .team-assignment-picker h3, .team-assignment-picker footer { margin: 0; padding: 8px; color: var(--studio-text-muted); font: var(--studio-text-caption); }

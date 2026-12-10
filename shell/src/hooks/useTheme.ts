@@ -325,6 +325,20 @@ export async function saveTheme(
   }
 }
 
+/**
+ * Re-reads system/theme.json now and publishes it like a save, so a Settings › Appearance gallery apply repaints at
+ * once instead of after the file-watcher round trip. A failed read changes nothing.
+ */
+export async function repaintThemeFromAccount(): Promise<void> {
+  const gatewayUrl = getGatewayUrl();
+  let ok = false;
+  const theme = await fetchTheme(DEFAULT_THEME, undefined, (read) => { ok = read; });
+  if (!ok || typeof document === "undefined") return;
+  rememberTheme(gatewayUrl, theme);
+  applyTheme(theme);
+  window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme } }));
+}
+
 /** Test hook: clear the module-local current-runtime theme snapshot. */
 export function resetThemeRuntimeCacheForTests(): void {
   themeRuntimeCache = null;

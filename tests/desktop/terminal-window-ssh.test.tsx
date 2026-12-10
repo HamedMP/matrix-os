@@ -257,7 +257,7 @@ describe("Terminal window ssh machines", () => {
     installOperator({ peers: { status: "logged-out" } });
     render(<TerminalWindowApp />);
     fireEvent.click(await screen.findByRole("button", { name: "Add machine…" }));
-    expect(await within(await screen.findByRole("dialog", { name: "Add machine" })).findByText("Tailscale is logged out on this Mac.")).toBeTruthy();
+    expect(await within(await screen.findByRole("dialog", { name: "Add machine" })).findByText("Tailscale is logged out on this computer.")).toBeTruthy();
   });
 
   // Spec 2706 layer 8: install and keep current the app's core on added machines.

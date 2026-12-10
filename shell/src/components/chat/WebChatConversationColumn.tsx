@@ -5,7 +5,7 @@ import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft 
 import {
   BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
   PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
-  BotModelFailureNotice, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
+  BotModelFailureNotice, MasterChatSeesRow, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent } from "@/components/ai-elements/message";
@@ -277,18 +277,23 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const { sessionId, messages, grouped, busy, composerProps, projectSetup, setupView, botTranscript, routineOrigin, routineApprovals, onOpenChat } = props;
   const { composer } = composerProps;
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
+  // Figma 5.12: the side chat docks full height on the right, beside (never over) the transcript and composer.
+  const [sideDock, setSideDock] = useState<HTMLDivElement | null>(null);
   return (
     // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
     <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}>
-    <div className="relative flex flex-1 flex-col min-h-0">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
           The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
-      <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
+      <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)} sideDock={sideDock}>
       <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
       <Conversation className={setupView ? "min-h-0" : undefined}>
         <ConversationContent data-chat-thread={setupView ? undefined : ""} className={setupView
           ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
           : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
+          {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
+          <MasterChatSeesRow chatId={sessionId} />
           <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onOpenChat} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
           <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
             const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
@@ -307,7 +312,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
                   submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
                 {!setupControls && msg.role === "assistant" ? <WebReplyMeta meta={props.replyMeta?.(msg.id)} text={msg.content} /> : null}
-                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onOpenChat} /> : null}
+                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} role={msg.role} onOpenChat={onOpenChat} /> : null}
                 <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                 <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                 {review}
@@ -332,6 +337,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
       </WebChatBranchingScope>
 
       <WebChatComposerArea {...props} />
+    </div>
+    <div ref={setSideDock} data-slot="side-chat-dock" className="flex min-h-0 shrink-0" />
     </div>
     </ChatApprovalDockProvider>
   );

@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, ChatTurnMenu, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker, rewoundMessagesLabel, useBtwSideChat, useChatBranching, useChatMemoryLearning, type TurnActionSource, type Ws5ChatRequest } from "@matrix-os/ui";
+import { toast } from "sonner";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
 
 /** Adapts the desktop API client to the WS-5 SDK transport. */
 export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
@@ -35,11 +37,11 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   /** A3: the message the next send replies to (cleared when sent or cancelled). */
   const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
   const activeReply = reply && reply.chatId === chatId ? reply : null;
-  /** A5: the composer's /btw handler and the side sheet shown above the composer. */
+  /** A5: the composer's /btw handler and the side chat, docked by the workspace as its right panel (Figma 5.12). */
   const side = client && chatId ? {
     reply: activeReply ? { messageId: activeReply.messageId, label: activeReply.label, clear: () => setReply(null) } : null,
     onBtw: (question: string) => { void btw.ask(question); },
-    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
+    panel: (onSendToMain: (text: string) => void) => <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
   } : null;
   const callbacks = (openChat: (chatId: string, title?: string) => void, copyText?: (text: string) => Promise<void>): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
@@ -55,21 +57,37 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
             ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={`${transcript.messageCount}:${transcript.lastMessageId ?? ""}:${transcript.remembered ?? 0}`} dismissed={dismissedIds} onDismiss={onDismiss} /> : null}
         </>
       ),
-      renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
-        <MessageActionBar
-          onRewind={() => { void branching.rewindTo(message.id); }}
-          onAskSide={() => { void btw.ask("", message.id); }}
-          onReply={() => { if (chatId) setReply({ chatId, messageId: message.id, label: message.copyText || "this message" }); }}
-          copy={copyText && message.copyText ? <MessageCopyAction onCopy={() => copyText(message.copyText)} /> : undefined}
-          busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
-          error={branching.errorFor(message.id)}
-          onFork={() => {
-            void branching.fork(message.id).then((result) => {
-              if (result) openChat(result.record.chat.id, result.record.chat.title);
-            });
-          }}
-        />
-      ) : null,
+      renderMessageActions: (message: ConversationMessagePresentation) => {
+        if (!message.id.startsWith("msg_")) return null;
+        const rewind = () => { void branching.rewindTo(message.id); };
+        const copy = copyText && message.copyText ? () => copyText(message.copyText) : undefined;
+        const bar = (
+          <MessageActionBar
+            onRewind={rewind}
+            onReply={() => { if (chatId) setReply({ chatId, messageId: message.id, label: message.copyText || "this message" }); }}
+            copy={copy ? <MessageCopyAction onCopy={copy} /> : undefined}
+            busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
+            error={branching.errorFor(message.id)}
+            onFork={() => {
+              void branching.fork(message.id).then((result) => {
+                if (result) openChat(result.record.chat.id, result.record.chat.title);
+              });
+            }}
+          />
+        );
+        // A keyboard ⌘⌫ from the turn menu also confirms with an Undo toast (Sonner, Electron's toast host); a menu
+        // pick keeps the inline "Rewound N messages · Undo" marker only. Undo targets this exact rewind.
+        const revert = (source: TurnActionSource) => {
+          void branching.rewindTo(message.id).then((applied) => {
+            if (!applied || source !== "keyboard") return;
+            toast(rewoundMessagesLabel(applied.hiddenMessages), { action: { label: "Undo", onClick: () => { void branching.undoRewind(applied); } } });
+          });
+        };
+        // 5.12 turn menu on user turns: Revert to this turn · Fork side chat · Copy, keys local to the turn.
+        return message.role === "user"
+          ? <ChatTurnMenu onRevert={revert} onForkSide={() => { void btw.ask("", message.id); }} onCopy={copy} menuZIndex={DESKTOP_Z_INDEX.popover}>{bar}</ChatTurnMenu>
+          : bar;
+      },
     };
   };
   return Object.assign(callbacks, { side });

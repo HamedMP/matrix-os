@@ -4,9 +4,42 @@ import { ChatAgentIdSchema } from "#chat-agent-context";
 import { canonicalReferenceId } from "#canonical-chat-primitives";
 import { CanonicalChatActiveRunProjectionSchema, CanonicalChatProviderBindingSchema } from "#canonical-chat-surface";
 import { CanonicalChatLatestSuccessfulCompletionSchema, CanonicalChatReadStateSchema, CanonicalChatImportSourceSchema } from "#canonical-chat-api";
+import { IsoTimestampSchema } from "#contract-primitives";
+import { CanonicalChatSafeErrorSchema } from "#canonical-chat";
+import { canonicalChatSafeFailureReason } from "#canonical-chat-content";
 
 export const CHAT_NAVIGATION_MAX_ITEMS = 1000;
 export const CHAT_NAVIGATION_MAX_BYTES = 2 * 1024 * 1024;
+
+/** A failure line fits one list subline (Inbox, Figma 97.9). */
+export const CHAT_NAVIGATION_FAILURE_SUMMARY_MAX = 80;
+const GENERIC_FAILURE_SUMMARY = canonicalChatSafeFailureReason("run_failed")!;
+
+/**
+ * The failure line for a run error: the Chat failure notice's reviewed copy for its bounded code (and a reviewed detail
+ * such as a usage-limit reset), never the error's own text. Copy longer than a subline becomes the generic line.
+ */
+export function chatNavigationFailureSummary(code: unknown, reviewedDetail?: unknown): string {
+  const reason = canonicalChatSafeFailureReason(code, reviewedDetail);
+  return reason !== undefined && reason.length <= CHAT_NAVIGATION_FAILURE_SUMMARY_MAX ? reason : GENERIC_FAILURE_SUMMARY;
+}
+
+/**
+ * The latest run's failure. Unknown codes (a newer gateway) and odd summaries decode to the generic failure instead of
+ * rejecting the whole snapshot; renderers still show only `chatNavigationFailureReason`.
+ */
+export const CanonicalChatNavigationFailureSchema = z.object({
+  code: CanonicalChatSafeErrorSchema.shape.code.catch("run_failed"),
+  summary: z.string().min(1).max(CHAT_NAVIGATION_FAILURE_SUMMARY_MAX).catch(GENERIC_FAILURE_SUMMARY),
+}).strict();
+export type CanonicalChatNavigationFailure = z.infer<typeof CanonicalChatNavigationFailureSchema>;
+
+/** What a renderer shows: the summary only when it is reviewed copy for its code, the generic line otherwise. */
+export function chatNavigationFailureReason(failure: { code: string; summary: string } | null | undefined): string | undefined {
+  if (!failure) return undefined;
+  const reviewed = chatNavigationFailureSummary(failure.code, failure.summary);
+  return reviewed === failure.summary ? reviewed : GENERIC_FAILURE_SUMMARY;
+}
 /** This is a display projection, never a full Chat or an authorization token. */
 export const CanonicalChatNavigationItemSchema = z.object({
   chat: CanonicalChatSchema.pick({ id: true, title: true, titleVersion: true, activityAt: true,
@@ -17,6 +50,18 @@ export const CanonicalChatNavigationItemSchema = z.object({
   providerBinding: CanonicalChatProviderBindingSchema.pick({ driverKind: true }).optional(),
   activeRun: CanonicalChatActiveRunProjectionSchema.optional(),
   latestSuccessfulCompletion: CanonicalChatLatestSuccessfulCompletionSchema.optional(),
+  /**
+   * When the agent last replied (attention "until the agent replies"): the time of its last turn outcome, a turn end,
+   * a question or approval request, a limit stop or an error. Null before any reply; never a read, a user message or
+   * a heartbeat. Additive and opt-in on the wire (`X-Matrix-Chat-Last-Reply: 1`): released clients parse strictly.
+   */
+  lastReplyAt: IsoTimestampSchema.nullable().optional(),
+  /**
+   * The latest run's failure (Inbox failure subline): set only while the chat's newest run failed, so a later completed,
+   * stopped or working run clears it to null. Fixed app copy, never provider text. Additive and opt-in on the wire
+   * (`X-Matrix-Chat-Failure: 1`): released clients parse strictly.
+   */
+  lastFailure: CanonicalChatNavigationFailureSchema.nullable().optional(),
   readState: CanonicalChatReadStateSchema,
   classification: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ordinary") }).strict(),

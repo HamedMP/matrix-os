@@ -45,6 +45,8 @@ export function projectWriteAdmission(admission: LegacyProjectPathAdmission | un
 /** `files.versions.list|read|restore` (spec 2787 B2, F-6). Gated by `studio_v2_ws9` (503 when off). */
 export function registerFileVersionRoutes(app: Hono, deps: {
   homePath: string;
+  /** Where text search looks (D9: the Files root, which is the account home when MATRIX_FILES_ROOT is set). */
+  textSearchRoot?: string;
   enabled: () => boolean | Promise<boolean>;
   /**
    * The project write fence the normal write route uses: a restore inside a
@@ -68,7 +70,7 @@ export function registerFileVersionRoutes(app: Hono, deps: {
     }
   });
 
-  const textSearch = createTextSearch(deps.homePath);
+  const textSearch = createTextSearch(deps.textSearchRoot ?? deps.homePath);
   /** F-16 project text search (`files.search` mode text), bounded by time and matches. */
   app.get("/api/files/text-search", async (c) => {
     const off = await gate(c);

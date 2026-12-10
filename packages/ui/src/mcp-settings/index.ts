@@ -1,8 +1,14 @@
 export { McpServerStatus, type McpServerStatusProps } from "./McpServerStatus";
 export { BuiltinMcpRows, type McpBuiltin, type McpBuiltinsControl } from "./BuiltinMcpRows";
 export {
-  createMcpControlsClient, fetchMcpControlsTransport, McpServerConflictError, type McpControlsClient, type McpControlsTransport,
+  createMcpControlsClient, fetchMcpControlsTransport, McpServerConflictError,
+  type McpControlsClient, type McpControlsReadOptions, type McpControlsTransport,
 } from "./mcp-controls-client";
+export {
+  createStudioConnectorsSource, type StudioConnector, type StudioConnectorScope,
+  type StudioConnectorsResult, type StudioConnectorsSource,
+} from "./studio-connectors.js";
+export { useStudioConnectors, type StudioConnectorsState } from "./use-studio-connectors.js";
 export { useMcpControls } from "./use-mcp-controls";
 export { McpEditRequestProvider, useMcpEditRequest, type McpEditRequest } from "./edit-request";
 export { McpApprovalsCard, type McpApprovals } from "./McpApprovalsCard";

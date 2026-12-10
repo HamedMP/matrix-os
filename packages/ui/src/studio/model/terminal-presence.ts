@@ -1,4 +1,4 @@
-import type { TerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
+import { terminalAgentReplyAt, type TerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import type { TerminalTabFacts } from "../../terminal-agents/attention.js";
 import { tabAgentStatus } from "../../terminal-agents/agent-status.js";
 import type { StudioStatusKind } from "../icon-map.js";
@@ -15,6 +15,8 @@ export interface StudioTerminalPresence {
   /** Set with kind `limit`: when the agent says its account limit resets. */
   limit?: { window: "5h" | "week" | "unknown"; resetsAt: string | null } | null;
   observedAt?: number | null;
+  /** When the agent last replied (ISO), for attention's until-reply snooze; see `terminalAgentReplyAt`. */
+  lastReplyAt?: string | null;
   stale?: boolean;
   explain?: readonly string[];
 }
@@ -25,7 +27,12 @@ export function presenceFromAgentStatus(resolved: TerminalAgentStatus): StudioTe
     agent: resolved.agent, status: resolved.status, activity: resolved.activity, program: resolved.program, cwd: resolved.cwd,
     kind: resolved.kind ?? null, observedAt: resolved.observedAt, stale: resolved.stale, explain: resolved.explain,
     ...(resolved.limit ? { limit: resolved.limit } : {}),
+    lastReplyAt: replyIso(terminalAgentReplyAt(resolved)),
   };
+}
+
+function replyIso(ms: number | null): string | null {
+  return ms !== null && Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
 /** The account pool's harnesses, by the agent ids the status model reports. */

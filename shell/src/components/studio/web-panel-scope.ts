@@ -1,5 +1,5 @@
 import { STUDIO_SLOT_PATTERN } from "@matrix-os/contracts/studio";
-import type { ActiveTabScope } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, type ActiveTabScope } from "@matrix-os/ui/studio";
 
 export interface WebPanelScopeInput {
   /** This page's computer (`webRuntimeComputerId`). */
@@ -8,19 +8,26 @@ export interface WebPanelScopeInput {
   /** The terminal the Studio sidebar opened (`workspaceId:tabId`), shown in the `__terminal__` window. */
   openedTerminal: string | null;
   sessions: ReadonlyArray<{ name: string; projectId?: string }>;
+  /** A built-in window's project, from its surface's projectFor (fid-files-office 3h.1: a file's diff tab). */
+  builtinProject?: (path: string) => string | null;
 }
 
 /**
  * Web's right panel scope (D22): this page's computer, and the active terminal's project. Web serves one
- * computer, so every tab is on it; an app window names itself, a built-in other than Terminal has no project.
+ * computer, so every tab is on it; an app window names itself, a built-in other than Terminal has the project its
+ * surface declares, if any.
  */
-export function webPanelScope({ computerId, activeWindow, openedTerminal, sessions }: WebPanelScopeInput): ActiveTabScope {
+export function webPanelScope({ computerId, activeWindow, openedTerminal, sessions, builtinProject }: WebPanelScopeInput): ActiveTabScope {
   if (!activeWindow) return { computerId, projectId: null, activeTab: null };
   if (activeWindow.path === "__terminal__") {
     const session = openedTerminal ? sessions.find((entry) => entry.name === openedTerminal) : undefined;
     return { computerId, projectId: session?.projectId ?? null, activeTab: null };
   }
-  if (activeWindow.path.startsWith("__")) return { computerId, projectId: null, activeTab: null };
+  // ENG-767: a shared item is on another owner's runtime. As on Electron, its panel computer is a synthetic id that
+  // matches none of this owner's computers, so nothing (Files, Tests & CI…) falls back to this one; no project.
+  const shared = parseStudioSharedPath(activeWindow.path);
+  if (shared) return { computerId: `shared:${shared.scopeId}`, projectId: null, activeTab: shared };
+  if (activeWindow.path.startsWith("__")) return { computerId, projectId: builtinProject?.(activeWindow.path) ?? null, activeTab: null };
   return { computerId, projectId: null, activeTab: { kind: "app", computerId, path: activeWindow.path } };
 }
 

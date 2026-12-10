@@ -1,5 +1,5 @@
-import { ProjectIdSchema, SafeDisplayStringSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
-import { TerminalAgentWireFactsSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { ProjectIdSchema, SafeDisplayStringSchema, TeamTerminalOwnerEntrySchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema, type TeamTerminalOwnerEntry } from "@matrix-os/contracts";
+import { TerminalAgentWireFactsSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
 import { z } from "zod/v4";
 import { terminalFactsKey, type TerminalTabFacts } from "./attention.js";
 
@@ -18,6 +18,7 @@ const TabFactsSchema = z.strictObject({
   ref: RefSchema,
   name: SafeDisplayStringSchema,
   cwd: z.string().max(4096),
+  currentFolder: TerminalCurrentFolderSchema.nullable().optional().catch(undefined),
   projectId: ProjectIdSchema.optional(),
   state: z.enum(["live", "finished"]),
   exitCode: z.number().int().nullable().optional(),
@@ -34,6 +35,7 @@ const EventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("finished"), ref: RefSchema, exitCode: z.number().int().nullable() }),
   z.strictObject({ kind: z.literal("status"), ref: RefSchema, status: WordSchema.nullable(), message: z.string().max(200).optional() }),
   z.strictObject({ kind: z.literal("title"), ref: RefSchema, name: SafeDisplayStringSchema }),
+  z.strictObject({ kind: z.literal("cwd"), ref: RefSchema, currentFolder: TerminalCurrentFolderSchema.nullable() }),
 ]);
 
 // A done tab's attention as the gateway sends it (spec 2706): ref key, when it
@@ -42,6 +44,7 @@ const AttentionKeySchema = z.string().regex(/^tws_[0-9a-f]{32}:tt_[0-9a-f]{32}$/
 const AttentionSchema = z.strictObject({ doneAt: z.string().max(64), seen: z.boolean() });
 // The gateway sends attention only for tabs its snapshot carries.
 const MAX_ATTENTION = MAX_SNAPSHOT_ENTRIES;
+const MAX_TEAM_TABS = 64;
 
 /** Every `/ws/terminal/events` server frame, checked before anything is stored. */
 export const TerminalEventsFrameSchema = z.discriminatedUnion("type", [
@@ -52,6 +55,11 @@ export const TerminalEventsFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("attention"), seq: SeqSchema,
     tabs: z.record(AttentionKeySchema, AttentionSchema).refine((tabs) => Object.keys(tabs).length <= MAX_ATTENTION),
+  }),
+  // Spec 2710: who watches and types in each shared tab; at most the 64 a computer shares.
+  z.strictObject({
+    type: z.literal("team"), seq: SeqSchema,
+    tabs: z.record(AttentionKeySchema, TeamTerminalOwnerEntrySchema).refine((tabs) => Object.keys(tabs).length <= MAX_TEAM_TABS),
   }),
   z.strictObject({ type: z.literal("heartbeat"), seq: SeqSchema }),
   z.strictObject({ type: z.literal("missed"), seq: SeqSchema }),
@@ -69,6 +77,8 @@ export interface TerminalEventsState {
    * `tabs`. Absent until the gateway sends one: an older gateway does not.
    */
   attention?: Record<string, TerminalTabAttention>;
+  /** Spec 2710: shared tabs someone is watching, keyed like `tabs`. Absent from older gateways. */
+  team?: Record<string, TeamTerminalOwnerEntry>;
 }
 
 export interface TerminalTabAttention {
@@ -78,6 +88,17 @@ export interface TerminalTabAttention {
 }
 
 export const EMPTY_TERMINAL_EVENTS_STATE: TerminalEventsState = { connected: false, seq: 0, tabs: {} };
+
+/** Connection loss makes an actionable folder stale while status can remain visible. */
+export function clearTerminalCurrentFolders(state: TerminalEventsState): TerminalEventsState {
+  let tabs: TerminalEventsState["tabs"] | undefined;
+  for (const [key, tab] of Object.entries(state.tabs)) {
+    if (!tab.currentFolder) continue;
+    tabs ??= { ...state.tabs };
+    tabs[key] = { ...tab, currentFolder: null };
+  }
+  return tabs ? { ...state, tabs } : state;
+}
 
 function withoutStatus(facts: TerminalTabFacts): TerminalTabFacts {
   const { agentStatus: _status, statusMessage: _message, ...rest } = facts;
@@ -104,11 +125,13 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     for (const facts of parsed.slice(0, MAX_TABS)) tabs[terminalFactsKey(facts.ref)] = facts;
     // A new connection's attention comes in its own frame right after; the old one must not
     // outlive it (a gateway that sends none would otherwise keep stale seen marks).
-    const { attention: _previous, ...rest } = state;
-    void _previous;
+    const { attention: _previous, team: _team, ...rest } = state;
+    void _previous; void _team;
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
+  if (frame.type === "missed" || frame.type === "shutdown") return clearTerminalCurrentFolders(state);
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
+  if (frame.type === "team") return { ...state, seq: frame.seq, team: frame.tabs };
   if (frame.type !== "event") return state;
   const { event, seq } = frame;
   const key = terminalFactsKey(event.ref);
@@ -146,6 +169,9 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
           },
         },
       };
+    case "cwd":
+      if (current?.state !== "live") return state;
+      return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, currentFolder: event.currentFolder } } };
     case "title":
       if (!current) return state;
       return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, name: event.name } } };

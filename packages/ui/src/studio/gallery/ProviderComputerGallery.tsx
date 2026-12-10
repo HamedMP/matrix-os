@@ -3,10 +3,10 @@ import { ComputerLoginCard, ComputerSwitcher, type SettingsComputerChoice } from
 import { StudioRoutesTable } from "../../agents-providers/StudioRoutesTable.js";
 
 const COMPUTERS: SettingsComputerChoice[] = [
-  { id: "mac", label: "This Mac", kind: "local" }, { id: "main", label: "Main computer", kind: "matrix" }, { id: "build", label: "build-server", kind: "server" },
+  { id: "mac", label: "This computer", kind: "local" }, { id: "main", label: "Main computer", kind: "matrix" }, { id: "build", label: "build-server", kind: "server" },
 ];
 
-/** Figma 93.6 `3511:248548` fixture: the switcher, the per-computer table and This Mac's own settings. */
+/** Figma 93.6 `3511:248548` fixture: the switcher, the per-computer table and This computer's own settings. */
 export function ProviderComputerGallery() {
   const [selected, setSelected] = useState("mac");
   const [home, setHome] = useState(true);

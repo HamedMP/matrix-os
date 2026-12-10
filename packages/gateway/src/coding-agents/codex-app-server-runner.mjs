@@ -31,6 +31,7 @@ import { ProviderStartupCleanupUnconfirmed, signalCodexProviderChild } from "./c
 import { MATRIX_INTEGRATIONS_INSTRUCTIONS } from "./codex-matrix-integration-instructions.mjs";
 import { createCodexSendTiming } from "./codex-send-timing.mjs";
 import { discardUnrecordedNativeThread } from "./codex-unrecorded-thread.mjs";
+import { assertCodexRunnerControlPath } from "./codex-control-path.mjs";
 
 process.on("uncaughtException", () => {
   process.stderr.write("Codex app-server runner stopped unexpectedly.\n");
@@ -142,8 +143,15 @@ const sendTiming = createCodexSendTiming(artifactSessionId, undefined, process.e
 sendTiming.runnerBoot();
 const artifactRoots = await createCodexArtifactRoots({ runRoots: [process.cwd(), ...config.writableRoots], environment: process.env });
 
-const controlPath = eventPath.replace(/\.jsonl$/, ".sock");
 await mkdir(dirname(eventPath), { recursive: true });
+// The gateway resolves the control socket (codexProviderControlPath); never derive it here.
+let controlPath;
+try {
+  controlPath = await assertCodexRunnerControlPath(config.controlPath, eventPath);
+} catch (error) {
+  console.warn("[coding-agents] Codex control socket path refused:", error instanceof Error ? error.name : "UnknownError");
+  fail("Codex app-server runner configuration is invalid.");
+}
 for (const path of [eventPath, controlPath]) {
   try {
     const existing = await lstat(path);

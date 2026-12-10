@@ -71,6 +71,13 @@ export function createSdkUiConfigSource(client: UiConfigSdkClient, options: {
   };
 }
 
+/**
+ * A patch, or a function computing one from the latest config. A function is recomputed on the
+ * fresh config when a write loses a race, so list edits (add or remove a pin) never drop another
+ * device's change. Returning null writes nothing.
+ */
+export type UiConfigPatch<S extends UiConfigSurface> = Record<string, unknown> | ((current: UiConfig<S>) => Record<string, unknown> | null);
+
 export interface UiConfigSnapshot<S extends UiConfigSurface> {
   config: UiConfig<S>;
   ready: boolean;
@@ -92,8 +99,10 @@ export function createUiConfigStore<S extends UiConfigSurface>(source: UiConfigS
       console.warn("[studio] ui config read failed", errorCode(err) ?? "unknown");
     }
   };
-  const write = async (action: "patch" | "undo" | "reset", patch?: Record<string, unknown>): Promise<UiConfigWriteResult> => {
+  const write = async (action: "patch" | "undo" | "reset", input?: UiConfigPatch<S>): Promise<UiConfigWriteResult> => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      const patch = typeof input === "function" ? input(snapshot.config) : input;
+      if (action === "patch" && patch === null) return { ok: true };
       const result = await source.write(surface, action, { baseRevision: snapshot.config.revision, ...(patch ? { patch } : {}) });
       if (result.ok) {
         emit({ config: result.config, ready: true });
@@ -111,7 +120,7 @@ export function createUiConfigStore<S extends UiConfigSurface>(source: UiConfigS
       return () => { listeners.delete(listener); };
     },
     start: () => source.subscribe(() => { void refresh(); }),
-    patch: (patch: Record<string, unknown>) => write("patch", patch),
+    patch: (patch: UiConfigPatch<S>) => write("patch", patch),
     undo: () => write("undo"),
     reset: () => write("reset"),
   };
@@ -131,6 +140,63 @@ export function useUiConfig<S extends UiConfigSurface>(source: UiConfigSource | 
   }), [store, snapshot]);
 }
 
+class UiConfigClientUnavailable extends Error {
+  readonly code = "unavailable";
+  constructor() { super("UI config client unavailable"); this.name = "UiConfigClientUnavailable"; }
+}
+
+/**
+ * A config kept in memory for one session, seeded with the defaults: never read from or written to the account.
+ * Revision-checked like the platform writer, so the store behaves the same.
+ */
+export function createSessionUiConfigSource(): UiConfigSource {
+  const rows = new Map<UiConfigSurface, UiConfig>();
+  const current = <S extends UiConfigSurface>(surface: S) => (rows.get(surface) ?? defaultUiConfig(surface)) as UiConfig<S>;
+  return {
+    async get(surface) { return current(surface); },
+    async write(surface, action, input) {
+      const config = current(surface);
+      if (input.baseRevision !== config.revision) return { ok: false, reason: "conflict" };
+      const base = action === "patch" ? { ...config, ...input.patch } : action === "reset" ? defaultUiConfig(surface) : config;
+      const parsed = UiConfigSchemas[surface].safeParse({ ...base, version: 1, revision: config.revision + 1 });
+      if (!parsed.success) return { ok: false, reason: "invalid" };
+      rows.set(surface, parsed.data as UiConfig);
+      return { ok: true, config: parsed.data as never };
+    },
+    subscribe(onInvalidate) {
+      let active = true;
+      queueMicrotask(() => { if (active) onInvalidate(); });
+      return () => { active = false; };
+    },
+  };
+}
+
+/**
+ * Both hosts' ui-config source, built once per signed-in account (the rail source's pattern): a computer switch keeps
+ * it, an account switch builds a new one. `getClient` is read on every call. With no account (signed-out Electron, dev
+ * doors) the defaults render and changes last for this session only, so the switcher still works and nothing is saved.
+ */
+export function useAccountUiConfigSource(
+  accountId: string | null,
+  getClient: () => UiConfigSdkClient | null,
+  options: { events?: (onEvent: () => void) => () => void } = {},
+): UiConfigSource {
+  const { events } = options;
+  return useMemo(() => {
+    if (!accountId) return createSessionUiConfigSource();
+    const ui = () => {
+      const client = getClient();
+      if (!client) throw new UiConfigClientUnavailable();
+      return client.studio.ui;
+    };
+    return createSdkUiConfigSource({
+      studio: { ui: { get: (input) => ui().get(input), patch: (input) => ui().patch(input), undo: (input) => ui().undo(input), reset: (input) => ui().reset(input) } },
+    }, { events });
+    // getClient is read lazily on purpose; only the account (and its event stream) defines the source.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, events]);
+}
+
 const noopSubscribe = () => () => undefined;
-const notWired = async (_patch: Record<string, unknown>): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
+const notWired = async (_patch: UiConfigPatch<UiConfigSurface>): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
 const notWiredAction = async (): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });

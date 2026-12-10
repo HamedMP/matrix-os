@@ -2,7 +2,6 @@
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { QueuedTurnsPanel, type QueuedTurnAction } from "@matrix-os/ui";
 import { useState } from "react";
-import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 
 const FAILURE: Record<Exclude<QueuedTurnAction, "move">, string> = {
   cancel: "Queued request could not be cancelled. Try again.",
@@ -36,7 +35,6 @@ export function WebChatQueuedTurns({ turns, canSteer = false, onCancel, onSteer 
       canSteer={canSteer && Boolean(onSteer)}
       canEdit={false}
       pendingAction={pendingAction}
-      menuZIndex={SHELL_Z_INDEX.popover}
       onSteer={(id) => void run(id, "steer", onSteer)}
       onCancel={(id) => void run(id, "cancel", onCancel)}
     />

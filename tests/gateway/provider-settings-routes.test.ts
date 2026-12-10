@@ -289,6 +289,19 @@ describe("provider settings routes", () => {
     expect(getSnapshot).not.toHaveBeenCalled();
   });
 
+  it("only opts into disabled OpenCode model discovery from the owner's explicit harness inventory request", async () => {
+    const getSnapshot = vi.fn(async () => structuredClone(snapshot));
+    const routes = (owner: boolean) => createProviderSettingsRoutes({ store: { getSnapshot, mutate: vi.fn() },
+      getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner, harnessDiscoveryEnabled: async () => true });
+    const owner = routes(true);
+    expect((await owner.request("/provider-settings?refresh=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: true, includeNativeAccountMetadata: true, recoverNativeConnection: true });
+    expect((await owner.request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ includeDisabledOpenCodeDiscovery: true }));
+    expect((await routes(false).request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: false });
+  });
+
   it("validates each revisioned action before mutation", async () => {
     const { app, mutate } = createApp();
     const invalid = await app.request("/api/ai/provider-settings/actions", {

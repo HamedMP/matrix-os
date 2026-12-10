@@ -10,7 +10,7 @@ export const WEB_COMPUTER_ID = "computer:primary";
 
 /**
  * The registered `__computers__` surface on Web Studio (R23). Web reaches the Matrix computer it is served
- * from; This Mac, SSH and WSL need Electron's local engine, so those add choices stay hidden here.
+ * from; This computer, SSH and WSL need Electron's local engine, so those add choices stay hidden here.
  */
 export function WebComputersPage(_props: TabSurfaceProps) {
   const state = useConnectionHealth((s) => s.state);

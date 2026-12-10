@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import type { TeamTerminalOwnerEntry } from "@matrix-os/contracts";
 import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
@@ -41,7 +42,7 @@ function memorySeen(): TerminalSeenStore & { marked: string[] } {
   };
 }
 
-async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore } = {}) {
+async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; team?: TeamTerminalOwnerEntry[] } = {}) {
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => [
@@ -61,6 +62,7 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore }
     getPrincipal: (c) => ({ userId: query(c, "user") ?? "", source: "test" as never }),
     getPreviewTerminalOwner: (c) => query(c, "previewOwner"),
     terminalOwnerIds: [OWNER],
+    teamTerminals: options.team ? () => ({ onOwnerEntries(listener) { listener(options.team!); return () => undefined; } }) : undefined,
   });
   const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   ws.injectWebSocket(server);
@@ -97,6 +99,23 @@ describe("WS /ws/terminal/events", () => {
     expect(owner.tabs.map((tab) => tab.ref.workspaceId)).toEqual([matrixWorkspace, HERDR_TERMINAL_WORKSPACE_ID]);
     const collaborator = await snapshot(`user=user_collaborator&previewOwner=${OWNER}`);
     expect(collaborator.tabs.map((tab) => tab.ref.workspaceId)).toEqual([matrixWorkspace]);
+  });
+
+  it("keeps shared terminal presence off a delegated preview subscriber", async () => {
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    const scopeId = "10000000-0000-4000-8000-000000000101";
+    const { connect } = await gateway({ team: [{ ref, scopeId, inputMode: "shared", marks: [],
+      participants: [{ actorId: "user_editor", displayName: "Editor", role: "editor", connections: 1 }] }] });
+    const owner = await connect(`user=${OWNER}`, "team");
+    expect(owner.frame.tabs).toMatchObject({ [`${matrixWorkspace}:${matrixTab}`]: { scopeId } });
+    const preview = await connect(`user=user_collaborator&previewOwner=${OWNER}`, "snapshot");
+    preview.socket.send(JSON.stringify({ type: "ping" }));
+    const start = Date.now();
+    while (!preview.frames.some((frame) => frame.type === "pong")) {
+      if (Date.now() - start > 2_000) throw new Error("terminal events did not answer ping");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(preview.frames.some((frame) => frame.type === "team")).toBe(false);
   });
 
   // Fault detected: attention (done/seen) names the owner's Herdr tabs to a

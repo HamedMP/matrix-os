@@ -45,6 +45,27 @@ function harness() {
   };
 }
 
+describe("observed terminal folder time", () => {
+  it("keeps the first observed time until that exact tab changes folders", async () => {
+    const ref = { workspaceId, tabId };
+    const incarnation = `ti_${"1".repeat(32)}`;
+    let cwd = "projects/first";
+    let now = Date.parse("2026-12-10T12:00:00.000Z");
+    const status = createTerminalAgentStatusSource({
+      runtime: { listAgentFacts: async () => [{ ref, facts: working, folder: { cwd, incarnation } }] },
+      now: () => now,
+    });
+    const read = async () => (await status.agentFacts()).folders?.get(`${workspaceId}:${tabId}`);
+    const first = await read();
+    expect(first).toEqual({ cwd, incarnation, updatedAt: new Date(now).toISOString() });
+    now += 1_000;
+    expect(await read()).toBe(first);
+    cwd = "";
+    now += 1_000;
+    expect(await read()).toEqual({ cwd, incarnation, updatedAt: new Date(now).toISOString() });
+  });
+});
+
 describe("terminal event hub children from the agent registry", () => {
   it("fills parentKey from the registry when herdr-core has no parent (agents/run children)", async () => {
     const childTab = "tt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

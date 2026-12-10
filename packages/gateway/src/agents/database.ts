@@ -11,6 +11,8 @@ type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type OptionalTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 
 export interface AgentEventsTable {
+  inbox_next_reping_at: OptionalTimestamp;
+  node_last_reply_at: OptionalTimestamp;
   owner_id: string;
   seq: ColumnType<string, never, never>;
   type: string;
@@ -22,6 +24,7 @@ export interface AgentEventsTable {
 }
 
 export interface AgentInboxItemsTable {
+  next_reping_at: OptionalTimestamp;
   id: string;
   owner_id: string;
   source: string;
@@ -104,6 +107,7 @@ export interface AgentNodesTable {
   deleted_at: Timestamp | null;
   revision: number;
   last_progress_at: Timestamp;
+  last_reply_at: OptionalTimestamp;
   created_at: Timestamp;
   finished_at: Timestamp | null;
 }
@@ -783,6 +787,14 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
       ADD COLUMN board_spec_computer_id text,
       ADD CHECK ((board_spec_path IS NULL) = (board_spec_computer_id IS NULL))`.execute(trx);
     await sql`CREATE UNIQUE INDEX agent_spaces_board_request ON agent_spaces(owner_id, board_request_id)`.execute(trx);
+  } },
+  { version: 25, name: "stall_reping_deadlines", up: async (trx) => {
+    await sql`ALTER TABLE agent_inbox_items ADD COLUMN next_reping_at timestamptz`.execute(trx);
+    await sql`ALTER TABLE agent_events ADD COLUMN inbox_next_reping_at timestamptz`.execute(trx);
+  } },
+  { version: 26, name: "agent_node_reply_time", up: async (trx) => {
+    await sql`ALTER TABLE agent_nodes ADD COLUMN last_reply_at timestamptz`.execute(trx);
+    await sql`ALTER TABLE agent_events ADD COLUMN node_last_reply_at timestamptz`.execute(trx);
   } },
 ];
 

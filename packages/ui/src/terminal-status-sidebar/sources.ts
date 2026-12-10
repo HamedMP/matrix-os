@@ -1,3 +1,4 @@
+import type { TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 import { terminalFactsKey, type TerminalAgentWord } from "../terminal-agents/attention.js";
 import type { TerminalEventsState } from "../terminal-agents/events-state.js";
 import type { TerminalSidebarMachine, TerminalSidebarRow } from "./model.js";
@@ -33,6 +34,7 @@ export interface LocalTerminalFact {
   program?: string;
   /** Its folder, shortened for display. */
   folder?: string;
+  currentFolder?: Pick<TerminalCurrentFolder, "cwd" | "updatedAt">;
 }
 
 /** Local terminals as sidebar rows: a finished one reads as done until opened. */

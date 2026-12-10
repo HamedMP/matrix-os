@@ -6,6 +6,20 @@ import { createBrainHarness, OWNER, type BrainHarness } from "./brain-test-suppo
 
 const json = (body: unknown) => JSON.stringify(body);
 
+it.each([
+  ["primary", "Main computer"],
+  ["studio-preview", "This computer"],
+])("shows a display label for an unnamed %s runtime in status and privacy", async (slot, expected) => {
+  const h = await createBrainHarness({ env: { MATRIX_COMPUTER_NAME: undefined, MATRIX_HANDLE: "studio-dev", MATRIX_RUNTIME_SLOT: slot } });
+  try {
+    for (const route of ["/status", "/privacy"]) {
+      expect(await (await h.request(route)).json()).toMatchObject({ computerName: expected });
+    }
+  } finally {
+    await h.close();
+  }
+});
+
 describe("Brain vault routes", () => {
   let h: BrainHarness;
   beforeEach(async () => { h = await createBrainHarness(); });

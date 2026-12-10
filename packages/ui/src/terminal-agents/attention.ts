@@ -1,4 +1,4 @@
-import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import type { TerminalAgentWireFacts, TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 
 /** Herdr's status words, as the gateway reports them per terminal tab. */
 export type TerminalAgentWord = "idle" | "working" | "done" | "blocked" | "error";
@@ -9,6 +9,7 @@ export interface TerminalTabFacts {
   ref: TerminalRefLike;
   name: string;
   cwd: string;
+  currentFolder?: TerminalCurrentFolder | null;
   projectId?: string;
   state: "live" | "finished";
   exitCode?: number | null;

@@ -85,7 +85,7 @@ describe("appearance store", () => {
     expect(document.documentElement.getAttribute("data-theme-id")).toBe("nord");
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "nord", zoom: 1 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "nord", zoom: 1, translucentSidebar: true },
     });
   });
 
@@ -103,7 +103,7 @@ describe("appearance store", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 1 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 1, translucentSidebar: true },
     });
   });
 
@@ -156,7 +156,7 @@ describe("appearance store", () => {
     expect(window.operator.invoke).toHaveBeenCalledWith("app:set-zoom", { factor: 2 });
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: DEFAULT_THEME_ID, zoom: 2 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: DEFAULT_THEME_ID, zoom: 2, translucentSidebar: true },
     });
   });
 
@@ -177,7 +177,7 @@ describe("appearance store", () => {
     expect(useAppearance.getState().zoom).toBe(0.8);
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 0.8 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 0.8, translucentSidebar: true },
     });
     // Main already applied the factor for a menu step; the renderer must not
     // echo it back through app:set-zoom.

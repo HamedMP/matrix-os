@@ -198,7 +198,7 @@ it("opens a New tab picker, then preserves Files while adding Side chat", async 
   fireEvent.click(screen.getByRole("button", {name:/Side chat/}));
   expect(screen.getByRole("tab", {name:"Files"})).toBeTruthy();
   expect(screen.getByRole("tab", {name:"Side chat"}).getAttribute("aria-selected")).toBe("true");
-  await screen.findByRole("note");
+  await screen.findByText("Reads the main run; never interrupts it.");
 });
 
 
@@ -225,7 +225,7 @@ it('reopens the current file and saved Side chat from the New tab Recent list', 
  expect(screen.queryByRole('tab',{name:'New tab'})).toBeNull();
  fireEvent.keyDown(screen.getByRole('button',{name:'Add inspector tab'}),{key:'Enter'});
  fireEvent.click(await screen.findByRole('menuitem',{name:/^Side chat/}));
- await screen.findByRole('note');
+ await screen.findByText('Reads the main run; never interrupts it.');
  fireEvent.keyDown(screen.getByRole('button',{name:'Add inspector tab'}),{key:'Enter'});
  fireEvent.click(await screen.findByRole('menuitem',{name:'New tab'}));
  fireEvent.click(screen.getByRole('button',{name:'Side chatSaved conversation'}));
@@ -455,7 +455,7 @@ it('retains an unsent side question through inspector tab switches',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({entries:[]})));
  render(<WebChatInspector {...inspectorProps()}/>);
  fireEvent.click(screen.getByRole('button',{name:'Add inspector tab'}));fireEvent.click(screen.getByRole('button',{name:/Side chat/}));
- await screen.findByText(/Ask about this chat/);
+ await waitFor(() => expect(screen.queryByText('Loading side chat…')).toBeNull());
  fireEvent.change(screen.getByRole('textbox',{name:'Ask side chat'}),{target:{value:'Unsent question'}});
  fireEvent.click(screen.getByRole('tab',{name:'Files'}));fireEvent.click(screen.getByRole('tab',{name:'Side chat'}));
  expect((screen.getByRole('textbox',{name:'Ask side chat'}) as HTMLTextAreaElement).value).toBe('Unsent question');

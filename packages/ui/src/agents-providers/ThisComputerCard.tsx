@@ -9,6 +9,7 @@ import {
   HarnessHomeSchema, STUDIO_HARNESS_HOME_PATH, UpdateHarnessHomeSchema, type HarnessHome, type UpdateHarnessHome,
 } from "@matrix-os/contracts/lifecycle";
 import type { ComputerBinding } from "../computers/computer-binding.js";
+import { useComputerIdentityDetails } from "../studio/computers/computer-identity-store.js";
 
 export class HarnessHomeConflictError extends Error {
   constructor() { super("revision_conflict"); this.name = "HarnessHomeConflictError"; }
@@ -35,8 +36,11 @@ export function createHarnessHomeClient(binding: Pick<ComputerBinding, "request"
   };
 }
 
-/** Use my home folder: disabled 'Not available yet' until the computer reports support (t14m), then a live switch. */
-function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
+/**
+ * Use my home folder: disabled until the computer reports support (t14m), then a live switch. A hosted Main computer
+ * doesn't support it by design (WS-15), so it reads 'Not available on this computer'; elsewhere support is pending.
+ */
+function HomeFolderRow({ client, hosted }: { client: HarnessHomeClient | null; hosted: boolean }) {
   const [home, setHome] = useState<HarnessHome | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,17 +88,37 @@ function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
         <small>Keeps ~/.claude and ~/.codex logins working</small>
         {notice ? <small role="status">{notice}</small> : null}
       </div>
-      {supported ? null : <span className="mx-this-computer__tag">Not available yet</span>}
+      {supported ? null : <span className="mx-this-computer__tag">{hosted ? "Not available on this computer" : "Not available yet"}</span>}
       <Switch label="Use my home folder" checked={home?.useMyHomeFolder === true} disabled={!supported || busy}
         onCheckedChange={(on) => { void change(on); }} />
     </div>
   );
 }
 
-/** The card's title (t14m: the computer's name): a local node is 'This Mac', the primary hosted one 'Main computer'. */
-export function computerCardName({ local, runtimeSlot, platform }: { local: boolean; runtimeSlot: string; platform: string }): string {
-  if (local) return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
-  return runtimeSlot === "primary" ? "Main computer" : "This computer";
+/**
+ * The card's default title (t14m: the computer's name): 'This computer' only for the machine the app runs on, on every
+ * OS (Hamed 15:2x); the hosted primary is 'Main computer'; any other computer its inventory label (lead #14d: a remote
+ * owned computer is never 'This computer'). The card shows the identity-store name over it (computerCardId).
+ */
+export function computerCardName({ local, runtimeSlot, label }: { local: boolean; runtimeSlot: string; label?: string | null; platform?: string }): string {
+  if (local) return "This computer";
+  if (runtimeSlot === "primary") return "Main computer";
+  return label?.trim() || "Own Computer";
+}
+
+/** The Studio id whose identity-store name titles the card; null for the local machine, always 'This computer'. */
+export function computerCardId({ local, runtimeSlot }: { local: boolean; runtimeSlot: string }): string | null {
+  return local ? null : `computer:${runtimeSlot}`;
+}
+
+/** The identity-store name (t14m (a): the one display name), defaulting to the card's name. */
+function IdentityTitle({ computerId, name }: { computerId: string; name: string }) {
+  return <>{useComputerIdentityDetails(computerId, name).name}</>;
+}
+
+/** The hosted primary computer: the home folder is unsupported there by design (WS-15 93.6). */
+export function isHostedMainComputer({ local, runtimeSlot }: { local: boolean; runtimeSlot: string }): boolean {
+  return !local && runtimeSlot === "primary";
 }
 
 /** Why the private network can't be switched here, or null when it can. */
@@ -106,12 +130,16 @@ function unavailableReason(status: PrivateNetworkStatus): string | null {
 }
 
 /**
- * Figma 93.6 'This Mac' (t14m): the selected computer's own settings above Defaults. 'Reach from my devices' is the
+ * Figma 93.6 'This computer' card (t14m; Figma's 'This Mac', renamed by Hamed 15:2x): the selected computer's own settings above Defaults. 'Reach from my devices' is the
  * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
  * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
  */
-export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
+export function ThisComputerCard({ name, computerId = null, privateNetwork, harnessHome = null, hosted = false }: {
   name: string; privateNetwork: PrivateNetworkClient | null; harnessHome?: HarnessHomeClient | null;
+  /** computerCardId: titles the card with this computer's identity-store name. */
+  computerId?: string | null;
+  /** The hosted Main computer (see isHostedMainComputer). */
+  hosted?: boolean;
 }) {
   const titleId = useId();
   const [status, setStatus] = useState<PrivateNetworkStatus | null>(null);
@@ -158,9 +186,9 @@ export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
   const loginUrl = status?.state === "needs-login" && isSafeLinkUrl(status.loginUrl) ? status.loginUrl : null;
   return (
     <section aria-labelledby={titleId} className="mx-this-computer">
-      <h3 id={titleId} className="mx-pool__section-title">{name}</h3>
+      <h3 id={titleId} className="mx-pool__section-title">{computerId ? <IdentityTitle computerId={computerId} name={name} /> : name}</h3>
       <div className="mx-settings-card mx-pool__behavior-card">
-        <HomeFolderRow client={harnessHome} />
+        <HomeFolderRow client={harnessHome} hosted={hosted} />
         <div className="mx-pool__toggle">
           <div>
             <span>Reach from my devices</span>

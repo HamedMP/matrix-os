@@ -20,10 +20,18 @@ describe("/ws/agents/stream route", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
   let services: AgentOrchestrationServices;
   let enabled = true;
+  let now: number;
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     enabled = true;
-    services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", watchdogAutostart: false });
+    now = Date.parse("2026-12-10T12:00:00Z");
+    services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", watchdogAutostart: false, now: () => new Date(now),
+      runner: { async run(input) {
+        const ref = { workspaceId: "backend", tabId: input.name };
+        input.onStarted?.({ ref, tab: { name: input.name, incarnation: "test" } });
+        return { ref };
+      } },
+    });
   });
   afterEach(async () => {
     await services.close();
@@ -77,4 +85,42 @@ describe("/ws/agents/stream route", () => {
     await services.stream.settled(OWNER);
     expect(ws.frames.length).toBe(after);
   });
+
+  it("replays the deadline only to opted-in sockets, and streams the acknowledgement", async () => {
+    const { node } = await services.spawn.spawn(OWNER, {
+      name: "soak", harness: "claude", clientRequestId: "reping", target: "tab", background: true,
+      lifetime: "outlive", keep: true, pinSide: false,
+    }, { kind: "user" });
+    await services.nodes.track(OWNER, {
+      ref: { workspaceId: node.workspaceId, tabId: node.tabId }, state: "live", agentStatus: "working",
+    });
+    now += 14 * 60_000;
+    await services.watchdog.tick();
+    const stored = await fixture.db.selectFrom("agent_events").select("payload")
+      .where("type", "=", "inbox.item.upserted").executeTakeFirstOrThrow();
+    expect(stored.payload).not.toHaveProperty("item.nextRepingAt");
+    const current = open({ after: "0", includeNextRepingAt: "1" });
+    const legacy = open({ after: "0" });
+    try {
+      await Promise.all([current.settle(), legacy.settle()]);
+      await services.stream.settled(OWNER);
+      const stallEvent = (ws: FakeSocket) => ws.frames.find(frame =>
+        (frame.event as { type?: string } | undefined)?.type === "inbox.item.upserted");
+      expect(stallEvent(current.ws)).toMatchObject({
+        event: { payload: { item: { kind: "stalled", nextRepingAt: "2026-12-10T12:30:00.000Z" } } },
+      });
+      expect(stallEvent(legacy.ws)).toHaveProperty("event.payload.item.kind", "stalled");
+      expect(stallEvent(legacy.ws)).not.toHaveProperty("event.payload.item.nextRepingAt");
+      const [stall] = (await services.inbox.list(OWNER, { filter: "all", limit: 1 })).items;
+      await services.inbox.markRead(OWNER, { itemIds: [stall!.id], device: "test" });
+      await services.stream.settled(OWNER);
+      expect(current.ws.frames).toContainEqual(expect.objectContaining({
+        event: expect.objectContaining({ type: "inbox.read", payload: expect.objectContaining({ itemIds: [stall!.id] }) }),
+      }));
+    } finally {
+      current.events.onClose();
+      legacy.events.onClose();
+    }
+  });
+
 });

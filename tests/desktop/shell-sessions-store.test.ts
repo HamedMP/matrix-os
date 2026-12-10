@@ -211,6 +211,16 @@ describe("useShellSessions workspace/tab contract", () => {
     expect(useShellSessions.getState().sessions[0]?.status).toBe(desktopStatus);
   });
 
+  it("carries each tab's exit code (WS-1), an integer or null; a malformed one is dropped", async () => {
+    const get = vi.fn().mockResolvedValue(workspaces([
+      { ...tab(TAB_ONE, "build"), status: "exited", exitCode: 2 },
+      { ...tab(TAB_TWO, "lint"), status: "failed", exitCode: null },
+      { ...tab(`tt_${"3".repeat(32)}`, "odd"), status: "exited", exitCode: "1" },
+    ]));
+    await useShellSessions.getState().load(makeApi({ get }));
+    expect(useShellSessions.getState().sessions.map((session) => session.exitCode)).toEqual([2, null, undefined]);
+  });
+
   it("terminates only the selected tab and restores it on failure", async () => {
     useShellSessions.setState({ sessions: [{
       name: REF_ONE, workspaceId: WORKSPACE_ID, tabId: TAB_ONE, revision: 3, workspaceRevision: 7, cwd: "projects", subtitle: "build",
@@ -323,6 +333,38 @@ describe("useShellSessions workspace/tab contract", () => {
       baseRevision: 3,
     });
     expect(useShellSessions.getState().sessions[0]?.placement).toBe("active");
+  });
+
+  it("loads an override on one pane and clears it optimistically with the pane revision", async () => {
+    const right = { ...tab(TAB_ONE, "docs"), uiState: { ...tab(TAB_ONE, "docs").uiState, themeOverrideId: "paper" } };
+    const left = tab(TAB_TWO, "build");
+    const pending = deferred<{ tab: unknown }>();
+    const patch = vi.fn().mockReturnValue(pending.promise);
+    const api = makeApi({ get: vi.fn().mockResolvedValue(workspaces([left, right])), patch });
+    await useShellSessions.getState().load(api);
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId)).toEqual([undefined, "paper"]);
+    const reset = useShellSessions.getState().patchUiState(api, REF_ONE, { themeOverrideId: null });
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId ?? null)).toEqual([null, null]);
+    expect(patch).toHaveBeenCalledWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${TAB_ONE}/ui-state`, {
+      baseRevision: 3, themeOverrideId: null,
+    });
+    pending.resolve({ tab: tab(TAB_ONE, "docs", 4) });
+    expect(await reset).toBe(true);
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId)).toEqual([undefined, undefined]);
+  });
+
+  it("keeps a replacement pane's current look when an earlier write finishes", async () => {
+    const pending = deferred<{ tab: unknown }>();
+    const get = vi.fn().mockResolvedValue(workspaces());
+    const api = makeApi({ get, patch: vi.fn().mockReturnValue(pending.promise) });
+    await useShellSessions.getState().load(api);
+    const update = useShellSessions.getState().patchUiState(api, REF_ONE, { themeOverrideId: "paper" });
+    get.mockResolvedValue(workspaces([{ ...tab(TAB_ONE, "replacement"), incarnation: `ti_${"d".repeat(32)}` }], 8));
+    await useShellSessions.getState().load(api);
+    pending.resolve({ tab: { ...tab(TAB_ONE, "build", 4), uiState: { ...tab(TAB_ONE, "build").uiState, themeOverrideId: "paper" } } });
+    expect(await update).toBe(true);
+    expect(useShellSessions.getState().sessions[0]).toMatchObject({ subtitle: "replacement", incarnation: `ti_${"d".repeat(32)}` });
+    expect(useShellSessions.getState().sessions[0]?.themeOverrideId).toBeUndefined();
   });
 });
 

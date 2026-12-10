@@ -4,6 +4,7 @@
 import type { DesktopReleaseChannel } from "../../shared/channel-identity";
 import { INVOKE_CHANNELS, type InvokeChannel, type InvokeRequest, type InvokeResponse } from "../../shared/ipc-contract";
 import type { AuthService } from "../auth/auth-service";
+import { desktopClientMetadata } from "../auth/device-auth";
 import type { EmbedService } from "../embeds/embed-service";
 import type { LocalStore, LocalStoreKey } from "../persistence/local-store";
 import type { RecordingTarget, ShortcutService } from "../shortcuts/shortcut-service";
@@ -15,6 +16,8 @@ import { AgentThreadSnapshotSchema } from "@matrix-os/contracts";
 import { clampZoomFactor, DEFAULT_ZOOM_FACTOR } from "../platform/zoom";
 import { AppError, categoryMessage, type AppErrorCategory } from "../../shared/app-error";
 import { BuildSourceSchema, type BuildSource } from "@matrix-os/contracts";
+import { homedir } from "node:os";
+import { detectGhosttyThemes } from "../local-terminals/ghostty-themes";
 
 interface IpcMainLike {
   handle(
@@ -47,7 +50,8 @@ export interface HandlerContext {
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
   /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
-  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => void;
+  /** Returns whether the translucent sidebar material is on (false off macOS). */
+  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => boolean;
   getWhatsNew: () => Promise<{
     release: DesktopReleaseNotes | null;
     shouldOpen: boolean;
@@ -56,6 +60,8 @@ export interface HandlerContext {
   getPreviewContext?: () => InvokeResponse<"app:get-preview">;
   getDevRunSummary?: () => Promise<InvokeResponse<"app:get-dev-run">>;
   getAppVersion: () => string;
+  /** This computer's host name for its default Studio name (Hamed 16:2x); `os.hostname()` when absent. Read once. */
+  deviceName?: string;
   /** Build channel; only stable builds raise advisory release-alignment notices. */
   desktopChannel?: DesktopReleaseChannel;
   buildSource: BuildSource | null;
@@ -205,6 +211,8 @@ function toWebContentsViewBounds(
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): void {
   const buildSource = BuildSourceSchema.nullable().parse(ctx.buildSource);
+  // The host name, once, with only the characters the device sign-in allows (it names this computer there too).
+  const deviceName = desktopClientMetadata(ctx.deviceName).hostLabel ?? "";
   const { downloadFile, cancelFileDownload, uploadOrganizationDrive, downloadOrganizationDrive,
     cancelOrganizationDriveTransfer } = ctx;
   if (typeof downloadFile !== "function" || typeof cancelFileDownload !== "function"
@@ -266,7 +274,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.signOut();
     return { ok: true };
   });
+  // A renderer 401 is a report: main confirms with the platform before dropping the session (Visual QA 15:59).
   handle("auth:session-expired", async () => {
+    await ctx.auth.confirmSessionExpired();
+    return { ok: true };
+  });
+  // t22n P2: the user's 'Sign in again' after auth:session-rejected; the profile stays for a one-click sign-in.
+  handle("auth:reauthenticate", async () => {
     await ctx.auth.expireSession();
     return { ok: true };
   });
@@ -275,6 +289,12 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("app:get-preview", () => ctx.getPreviewContext?.() ?? null);
   handle("app:get-dev-run", async () => (await ctx.getDevRunSummary?.()) ?? null);
   handle("app:get-version", () => ({ version: ctx.getAppVersion(), source: buildSource, channel: ctx.desktopChannel ?? "stable" }));
+  handle("app:get-device-name", () => ({ deviceName }));
+  let detectingThemes: ReturnType<typeof detectGhosttyThemes> | undefined;
+  handle("terminal-look:detect-ghostty", async () => {
+    detectingThemes ??= detectGhosttyThemes(homedir(), process.env.XDG_CONFIG_HOME).finally(() => { detectingThemes = undefined; });
+    return { themes: await detectingThemes };
+  });
 
   handle("runtime:list-computers", () => ctx.auth.listRuntimeComputers());
   handle("runtime:select", async ({ slot }) => {
@@ -359,9 +379,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     return { ok: true };
   });
   handle("window:set-appearance", (appearance) => {
-    if (!ctx.setWindowAppearance) return { ok: false };
-    ctx.setWindowAppearance(appearance);
-    return { ok: true };
+    if (!ctx.setWindowAppearance) return { ok: false, vibrancy: false };
+    return { ok: true, vibrancy: ctx.setWindowAppearance(appearance) };
   });
   handle("state:get", async ({ key }) => ({
     value: await ctx.store.get(key as LocalStoreKey),

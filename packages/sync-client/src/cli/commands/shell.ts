@@ -4,7 +4,8 @@ import { shouldShowHerdrSessions } from "@matrix-os/contracts/herdr-terminals";
 import { resolveCliProfile } from "../profiles.js";
 import { formatCliError, formatCliErrorMessage, formatCliSuccess } from "../output.js";
 import { createShellClient, type ShellClient, type TerminalRef } from "../shell-client.js";
-import { requireCliAuthToken } from "../auth-state.js";
+import { requireCliAuth, requireCliAuthToken } from "../auth-state.js";
+import { readShellComputer } from "../computer-names.js";
 
 const TERMINAL_WORKSPACE_ID = /^tws_[0-9a-f]{32}$/;
 const TERMINAL_TAB_ID = /^tt_[0-9a-f]{32}$/;
@@ -135,8 +136,10 @@ const listCommand = defineCommand({
   run: async ({ args }) => {
     const json = args.json === true;
     try {
-      const client = await clientFromArgs(args);
-      const [projects, workspaces, herdrList] = await Promise.all([
+      const profile = await resolveCliProfile(args);
+      const session = await requireCliAuth(profile);
+      const client = createShellClient({ gatewayUrl: profile.gatewayUrl, token: session.token });
+      const [projects, workspaces, herdrList, computer] = await Promise.all([
         client.listProjects(),
         client.listWorkspaces(),
         // Herdr is optional: an older gateway or an unreachable core only hides the section.
@@ -145,14 +148,20 @@ const listCommand = defineCommand({
           console.warn(`Herdr sessions unavailable (${herdrErrorKind(error)})`);
           return null;
         }),
+        readShellComputer(profile, session.auth),
       ]);
       const projectLabels = new Map(parseProjects(projects).map((project) => [project.id, project.label]));
       const parsed = parseWorkspaces(workspaces);
       const herdr = shouldShowHerdrSessions(herdrList) ? herdrList!.sessions : [];
       if (json) {
-        console.log(formatCliSuccess({ workspaces: parsed, ...(herdr.length > 0 ? { herdr } : {}) }));
+        console.log(formatCliSuccess({
+          ...(computer ? { computer } : {}),
+          workspaces: parsed,
+          ...(herdr.length > 0 ? { herdr } : {}),
+        }));
         return;
       }
+      if (computer) console.log(`Computer: ${computer.name}`);
       if (parsed.every((workspace) => workspace.tabs.length === 0) && herdr.length === 0) {
         console.log("No terminal tabs.");
         return;

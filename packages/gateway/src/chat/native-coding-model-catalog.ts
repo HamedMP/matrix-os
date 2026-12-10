@@ -7,6 +7,7 @@ import {
   resolvePiCommand,
 } from "../coding-agents/pi-process-environment.js";
 import type { CodingModelCatalogProjection } from "./provider-catalog.js";
+import { openCodeOwnerDisabled } from "../ai-providers/opencode-discovery-policy.js";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_MODELS = 64;
@@ -135,6 +136,7 @@ export function createNativeCodingModelCatalogSource(options: {
         ? "opencode" as const
         : null;
     if (kind === null || provider.availability !== "available") return null;
+    if (kind === "opencode" && await openCodeOwnerDisabled(options.homePath)) return null;
     const now = Date.now();
     const hit = cached.get(kind);
     if (hit && hit.expiresAt > now) return hit.value;

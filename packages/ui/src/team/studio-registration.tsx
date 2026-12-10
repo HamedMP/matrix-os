@@ -9,7 +9,7 @@
  */
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { Link2, Server, UserPlus, Users } from "lucide-react";
+import { ChartNoAxesColumnIncreasing, LayoutGrid, Link2, Server, UserPlus, Users } from "lucide-react";
 import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
@@ -18,19 +18,26 @@ import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { OrganizationEmptyState } from "../settings/organization/OrganizationEmptyState.js";
+import { OrgAnalyticsGallery } from "./OrgAnalyticsGallery.js";
 import type { TeamClient } from "./team-client.js";
 import { registerFactoryPreviews } from "./factory/register-previews.js";
+import { TeamBoardGallery } from "./assignment/TeamBoardGallery.js";
 import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
+import { registerTeamSharingPreviews } from "./register-sharing-previews.js";
 import { TeamSidebar } from "./TeamSidebar.js";
+import type { TeamShareDirectory, TeamSharedLocator } from "./TeamSharedWithMe.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
 
 export const TEAM_STUDIO_FLAG = "studio_v2_team_org";
+export const TEAM_SHARING_FLAG = "studio_v2_team_sharing";
 export const TEAM_TAB_PATH = "__team__";
 export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
 export const FLEET_TAB_PATH = "__fleet__";
 export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
+const TEAM_BOARD_PREVIEW_PATH = "__team-board-preview__";
+const TEAM_ANALYTICS_PREVIEW_PATH = "__team-analytics-preview__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -65,6 +72,8 @@ export interface TeamStudioEnvironment {
   useInviteLinksEnabled(): boolean;
   useEmployeeRecordComputer?(organizationId: string | null): TeamEmployeeRecordComputer | null;
   useSidebarFlagLookup?(): (flag: string) => boolean;
+  useSharedDirectory?(organizationId: string | null): TeamShareDirectory | null;
+  openShared?(locator: TeamSharedLocator): void;
   events?(organizationId: string): OrgMembershipEventSource;
   copyText?(text: string): void;
 }
@@ -83,6 +92,7 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
   const useSidebarFlagLookup = environment.useSidebarFlagLookup ?? (() => undefined);
   const useEmployeeRecordComputer = environment.useEmployeeRecordComputer ?? (() => null);
+  const useSharedDirectory = environment.useSharedDirectory ?? (() => null);
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
@@ -97,6 +107,9 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const SidebarPane: ComponentType = () => {
     const organization = environment.useActiveOrganization();
     const isFlagOn = useSidebarFlagLookup();
+    const { openShared } = environment;
+    const sharingOrganizationId = openShared && isFlagOn?.(TEAM_SHARING_FLAG) ? organization?.organizationId ?? null : null;
+    const directory = useSharedDirectory(sharingOrganizationId);
     if (!organization) {
       return <Button type="button" className="team-personal-overview" tone="studio" variant="ghost" size="sm" onClick={openTeam}>Overview</Button>;
     }
@@ -109,6 +122,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
         organizationName={organization.name}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
+        {...(sharingOrganizationId && directory && openShared ? { shared: { directory, onOpen: openShared } } : {})}
       />
     );
   };
@@ -161,6 +175,19 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   };
   const disposers = [
     ...(environment.developmentPreviews ? registerFactoryPreviews(host, TEAM_STUDIO_FLAG) : []),
+    ...(environment.developmentPreviews ? registerTeamSharingPreviews(host, TEAM_SHARING_FLAG) : []),
+    ...(environment.developmentPreviews ? [
+      registerTabSurface({ id: `builtin:${TEAM_BOARD_PREVIEW_PATH}`, kind: "builtin", path: TEAM_BOARD_PREVIEW_PATH,
+        title: "Board · matrix-os", icon: LayoutGrid, railId: "team", component: TeamBoardGallery, flag: TEAM_STUDIO_FLAG }),
+      registerStudioCommand({ id: "team.board.preview", group: "Team", title: "Preview Team board", keywords: ["tickets", "assignment"],
+        icon: LayoutGrid, flag: TEAM_STUDIO_FLAG,
+        run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_BOARD_PREVIEW_PATH }, { title: "Board · matrix-os" }) }),
+      registerTabSurface({ id: `builtin:${TEAM_ANALYTICS_PREVIEW_PATH}`, kind: "builtin", path: TEAM_ANALYTICS_PREVIEW_PATH,
+        title: "Org analytics", icon: ChartNoAxesColumnIncreasing, railId: "team", component: OrgAnalyticsGallery, flag: TEAM_STUDIO_FLAG }),
+      registerStudioCommand({ id: "team.analytics.preview", group: "Team", title: "Preview organization analytics", keywords: ["usage", "ROI", "adoption"],
+        icon: ChartNoAxesColumnIncreasing, flag: TEAM_STUDIO_FLAG,
+        run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_ANALYTICS_PREVIEW_PATH }, { title: "Org analytics" }) }),
+    ] : []),
     registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
       run: () => openForActiveOrg(FLEET_PAYER_TAB_PATH) }),

@@ -2,10 +2,10 @@ import {
   ACTIVE_BROWSER_RUN_STATES, type BrowserAgentAccess, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
 } from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
-import { formatMoney } from "./format.js";
+import { formatMoney, normalizeBrowserComputerId } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
-export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
+export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "open_window" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
 
 /** Figma `Browser/Run card` button weights: one dark primary, one outlined, the rest quiet. */
 export type RunActionWeight = "primary" | "outline" | "ghost";
@@ -24,7 +24,7 @@ export interface RunCardCopy {
 }
 
 export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
-  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", stop: "Stop", review: "Review", hand_back: "Hand back",
+  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", open_window: "Open window", stop: "Stop", review: "Review", hand_back: "Hand back",
   open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake", skip: "Skip this site",
 };
 
@@ -50,6 +50,22 @@ export function formatRunDuration(ms: number): string {
 function runDuration(run: BrowserRun): string | null {
   if (!run.endedAt) return null;
   return formatRunDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt));
+}
+
+/**
+ * Collapsible work summary above a Chat browser run (Figma 84.1 / 84.6):
+ * "Working for 41s · 6 steps" while browsing, "Worked for 2m 10s · 14 steps" once done.
+ */
+export function runWorkDisclosure(run: BrowserRun, nowMs: number): string | null {
+  if (run.state !== "browsing" && run.state !== "done") return null;
+  const startMs = Date.parse(run.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const endMs = run.state === "done" && run.endedAt ? Date.parse(run.endedAt) : nowMs;
+  if (!Number.isFinite(endMs)) return null;
+  const duration = formatRunDuration(Math.max(0, endMs - startMs));
+  const verb = run.state === "done" ? "Worked for" : "Working for";
+  const steps = run.stepCount > 0 ? ` · ${run.stepCount === 1 ? "1 step" : `${run.stepCount} steps`}` : "";
+  return `${verb} ${duration}${steps}`;
 }
 
 /** "codex · Main computer · Agents profile". */
@@ -119,7 +135,14 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       return { pill, tone: "needs-you", line: run.lastStep ?? `${noun} required · hidden from agent`, actions: ["take_control", "stop"], attention: true, live: true };
     }
     case "owner_control":
-      return { pill: "You have control", tone: "info", line: `${run.actorLabel} waits until you hand back`, actions: ["hand_back", "stop"], attention: false, live: true };
+      return {
+        pill: "You have control",
+        tone: "info",
+        line: `${run.actorLabel} waits until you hand back`,
+        actions: control ? ["hand_back", "open_window", "stop"] : ["hand_back", "stop"],
+        attention: false,
+        live: true,
+      };
     case "done": {
       const time = runDuration(run);
       return {
@@ -235,15 +258,23 @@ export function followedRun(
 
 export interface ComputerRunGroup { computerId: string; computerName: string; live: BrowserRun[]; queued: BrowserRun[] }
 
-/** Runs grouped by computer, in first-seen order; queued runs come after the live ones (84.15). */
-export function groupRunsByComputer(runs: readonly BrowserRun[]): ComputerRunGroup[] {
+/** Within each computer, queued runs come after the live ones (84.15). */
+export function groupRunsByComputer(runs: readonly BrowserRun[], computerOrder?: readonly string[]): ComputerRunGroup[] {
   const groups = new Map<string, ComputerRunGroup>();
   for (const run of runs) {
-    const group = groups.get(run.computerId) ?? { computerId: run.computerId, computerName: run.computerName, live: [], queued: [] };
+    const computerId = normalizeBrowserComputerId(run.computerId) ?? run.computerId;
+    const group = groups.get(computerId) ?? { computerId, computerName: run.computerName, live: [], queued: [] };
     (run.state === "queued" ? group.queued : group.live).push(run);
-    groups.set(run.computerId, group);
+    groups.set(computerId, group);
   }
-  return [...groups.values()];
+  const ordered = [...groups.values()];
+  if (!computerOrder) return ordered;
+  const ranks = new Map(computerOrder.map((id, rank) => [id, rank]));
+  return ordered.sort((a, b) => {
+    const rankA = ranks.get(a.computerId) ?? computerOrder.length;
+    const rankB = ranks.get(b.computerId) ?? computerOrder.length;
+    return rankA - rankB || a.computerId.localeCompare(b.computerId);
+  });
 }
 
 /** Whether the live view should show input affordances (only while the owner has control). */

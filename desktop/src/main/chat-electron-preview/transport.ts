@@ -62,7 +62,7 @@ const PREPARATION_FAILURES = {
   "support-unavailable": "The matching offline Mac Verification support kit is missing or invalid. Install a matching Matrix client before retrying.",
   "unsupported-version": `This worktree version is not supported by the installed Mac client. ${MATCHING_MAC_BUILD}`,
   "insufficient-disk": "Mac Verification needs more free disk space for its temporary source and dependency cache.",
-  "preparation-busy": "This Mac profile is already preparing verification source. Wait for it to finish or Stop before retrying.",
+  "preparation-busy": "This computer profile is already preparing verification source. Wait for it to finish or Stop before retrying.",
 };
 const Result = z.union([
   z.strictObject({

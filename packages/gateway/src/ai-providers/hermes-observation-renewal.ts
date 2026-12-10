@@ -3,7 +3,7 @@ import type { AgentRuntimeSettingsSnapshot, AgentRuntimeSource } from "../agent-
 import { projectHermesNativeCatalog } from "./hermes-native-catalog.js";
 
 type Catalog = NonNullable<AiProviderSnapshotV3["nativeHarnessCatalog"]>;
-export interface NativeObservationReadScope { signal?: AbortSignal; deadline: number; deferRenewal?: boolean }
+export interface NativeObservationReadScope { signal?: AbortSignal; deadline: number; deferRenewal?: boolean; includeDisabledOpenCodeDiscovery?: boolean }
 
 /** Internal historical evidence for the renewal decision, never live admission. */
 export function projectHermesObservationForRenewal(snapshot: AgentRuntimeSettingsSnapshot, now: Date): Catalog {

@@ -13,10 +13,12 @@ import { createDetectionCache, credentialFileFingerprint, executableFingerprint 
 import { homedir } from "node:os";
 import { nativeCodexLaunchPolicy, type NativeCodexSubscriptionLaunch } from "./coding-agents/native-codex-launch-policy.js";
 import { CODEX_APP_SERVER_CONTRACT, verifiedCodexWorkspaceVersion } from "./coding-agents/codex-app-server-version.js";
+import { CODEX_CONTROL_SOCKET_MAX_BYTES } from "./coding-agents/codex-control-path.mjs";
 import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_MEMORY_REMEMBER_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
 import { MATRIX_INTEGRATION_DISCOVERY_TOOLS, MATRIX_INTEGRATION_ACTION_TOOLS } from "./chat/integration-tool-authority.js";
 import { INTEGRATION_READ_GUIDANCE } from "./chat/integration-read-guidance.js";
 import { buildClaudeChatOrientation, buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
+import { openCodeExecutablePresent, openCodeOwnerDisabled } from "./ai-providers/opencode-discovery-policy.js";
 
 export const SupportedAgentSchema = z.enum(["claude", "codex", "opencode", "pi"]);
 export type SupportedAgent = z.infer<typeof SupportedAgentSchema>;
@@ -65,6 +67,8 @@ export interface AgentLaunchInput {
   approvalPolicy?: "untrusted" | "on-request" | "on-failure" | "never";
   runtimeHome?: string;
   providerEventPath?: string;
+  /** Required with providerEventPath: resolved once by codexProviderControlPath. */
+  providerControlPath?: string;
   providerThreadId?: string;
   /** Credential-free bootstrap nonce, supplied only by internal Chat admission. */
   codexBrowserAttemptId?: string;
@@ -122,6 +126,8 @@ const CodexAppServerConfigSchema = z.object({
     configurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   }).strict().optional(),
   prompt: z.string().trim().min(1).max(64 * 1024),
+  controlPath: z.string().max(4096).refine(isAbsolute).regex(/^[^\u0000\r\n]+\.sock$/)
+    .refine((value) => Buffer.byteLength(value, "utf8") <= CODEX_CONTROL_SOCKET_MAX_BYTES),
   providerThreadId: z.string().trim().min(1).max(512).optional(),
   browserAttemptId: z.uuid().optional(),
   approvalPolicy: z.enum(["untrusted", "on-request", "never"]),
@@ -467,6 +473,7 @@ function codexAppServerConfig(input: AgentLaunchInput): z.infer<typeof CodexAppS
         harnessInstanceId: input.nativeCodexSubscription.expectedHarnessInstanceId, accountId: input.nativeCodexSubscription.expectedAccountId,
         configurationFingerprint: input.nativeCodexSubscription.expectedConfigurationFingerprint } } : {}),
     prompt: codexPrompt(input.prompt, input.mode),
+    controlPath: input.providerControlPath,
     ...(input.providerThreadId ? { providerThreadId: input.providerThreadId } : {}),
     ...(input.codexBrowserAttemptId ? { browserAttemptId: input.codexBrowserAttemptId } : {}),
     approvalPolicy: input.approvalPolicy === "on-failure"
@@ -565,10 +572,13 @@ export function createAgentLauncher(options: {
   runtimeHome?: string;
   codexExecutable?: string;
   now?: () => number;
+  openCodeDisabled?: () => Promise<boolean>;
 } = {}) {
   const runCommand = options.runCommand ?? defaultRunCommand;
   const cwd = options.cwd ?? process.cwd();
   const detectEnv = buildAgentRuntimeEnvironment(options.runtimeHome);
+  const runtimeHome = options.runtimeHome;
+  const openCodeDisabled = options.openCodeDisabled ?? (runtimeHome ? () => openCodeOwnerDisabled(runtimeHome) : undefined);
   const codexHome = process.env.CODEX_HOME;
   const now = options.now ?? Date.now;
   type DetectionResult = { agents: AgentStatus[] };
@@ -591,7 +601,12 @@ export function createAgentLauncher(options: {
   async function probeInstallation(id: SupportedAgent): Promise<AgentStatus> {
     const config = AGENTS[id];
     try {
-      const version = await readVersion(commandFor(id), cwd, detectEnv);
+      const command = commandFor(id);
+      const skipVersion = id === "opencode" && openCodeDisabled !== undefined && await openCodeDisabled();
+      if (skipVersion && !await openCodeExecutablePresent(command, detectEnv.PATH ?? process.env.PATH ?? "")) {
+        return unavailableAgentStatus(id, "missing");
+      }
+      const version = skipVersion ? undefined : await readVersion(command, cwd, detectEnv);
       const compatibility = workspaceCompatibility(id, version);
       return {
         id,

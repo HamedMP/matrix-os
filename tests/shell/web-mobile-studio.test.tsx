@@ -102,6 +102,15 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(screen.getByRole("tab", { name: "Inbox, 1 need you" })).toBeInTheDocument();
   });
 
+  it("keeps the computer strip and filter chips full height above a long session list (QA phone receipt c12cf3d727)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    // jsdom has no layout: in a browser, a horizontally scrolling row inside the scrolling flex column shrinks to a sliver unless it opts out.
+    expect(screen.getByTestId("web-computer-strip")).toHaveClass("shrink-0");
+    expect(screen.getByTestId("web-filter-chips")).toHaveClass("shrink-0");
+  });
+
   it("shows a checking status until the first computer summary finishes", async () => {
     const fetchDefault = routes();
     let finishSummary!: (response: Response) => void;
@@ -138,7 +147,10 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     // ephemeral terminals delete their tabs on close, which would end the session (Codex run 2 P0).
     expect(screen.getByTestId("terminal-app").getAttribute("data-layout-id")).toMatch(/^term-layout_[0-9a-f]{32}$/);
     expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "durable");
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // M3.1: "‹ Studio" back, the session's name and agent, and the computer it runs on.
+    expect(screen.getByRole("heading", { name: "fix-ci · claude" })).toBeInTheDocument();
+    expect(screen.getByTestId("web-session-subtitle").textContent).not.toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });
 

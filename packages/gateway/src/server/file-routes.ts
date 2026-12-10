@@ -30,8 +30,10 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
+  hasFilesRootExclusions,
   isDeniedFileApiPath,
   isDeniedFileApiMutationPath,
+  isExcludedFilesPath,
   resolveExistingFileApiPath,
   resolveWithinHome,
   resolveWritableFileApiPath,
@@ -87,7 +89,13 @@ const TrashRestoreSchema = z.object({
 });
 
 export interface FileRouteDeps {
+  /** The Files root (D9: This computer's home when MATRIX_FILES_ROOT is set, else MATRIX_HOME). */
   homePath: string;
+  /**
+   * Where Files keeps its own state (MATRIX_HOME). When it isn't the Files root, Trash, versions, tags, recents,
+   * jobs and search refuse (503) until they keep their state there, so nothing is written into the user's home.
+   */
+  stateHome?: string;
   getOwnerId?: (c: Context) => string;
   getPrincipal?: (c: Context) => RequestPrincipal;
   filePreviewService?: FilePreviewService;
@@ -103,6 +111,52 @@ export interface FileRouteDeps {
   transfersEnabled?: () => Promise<boolean>;
 }
 
+const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "target"] as const;
+
+/**
+ * Routes that keep Files' own state next to the files, or read past the exclusions (Part B moves the state to
+ * MATRIX_HOME). Tags and recents live in Postgres, and name search skips excluded paths, so they stay on.
+ * Versions are the Matrix home's git history and stay off for an account home.
+ */
+const STATE_ROUTES = ["/api/files/versions"] as const;
+const isStateRoute = (route: string) => STATE_ROUTES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
+const MAX_PATH_FIELD_ITEMS = 1_000;
+
+/** The path-like strings in a small JSON body (top level and `paths`/`items` arrays), for the D9 excluded answer. */
+async function jsonPathFields(request: Request, maxBytes: number): Promise<string[]> {
+  // Only a body that declares its size within the limit is read here (review P2): a chunked body is never buffered
+  // for this check. The route's own bodyLimit answers it, and its path checks still deny excluded paths.
+  const declared = Number(request.headers.get("content-length"));
+  if (!Number.isFinite(declared) || declared <= 0 || declared > maxBytes) return [];
+  let text: string;
+  try { text = await request.text(); } catch (error: unknown) {
+    console.warn("[file-routes] body unreadable for the excluded check:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  }
+  if (text.length > maxBytes) return [];
+  let body: unknown;
+  try { body = JSON.parse(text); } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return [];
+  }
+  if (!body || typeof body !== "object") return [];
+  const record = body as Record<string, unknown>;
+  const found: string[] = [];
+  for (const key of PATH_FIELDS) if (typeof record[key] === "string") found.push(record[key] as string);
+  for (const key of ["paths", "items"]) {
+    const list = record[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list.slice(0, MAX_PATH_FIELD_ITEMS)) {
+      if (typeof item === "string") found.push(item);
+      else if (item && typeof item === "object") for (const field of PATH_FIELDS) {
+        const value = (item as Record<string, unknown>)[field];
+        if (typeof value === "string") found.push(value);
+      }
+    }
+  }
+  return found;
+}
+
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   /** One sorted listing per paging client, by the snapshot id its cursors carry. Capped, and dropped 15 s after its last page. */
   const listingSnapshots = new Map<string, { at: number; path: string; ordered: NonNullable<Awaited<ReturnType<typeof listDirectory>>> }>();
@@ -113,6 +167,46 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge });
   const jsonMutationLimit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: tooLarge });
   const touchBodyLimit = bodyLimit({ maxSize: FILES_TOUCH_BODY_LIMIT + 8 * 1024, onError: tooLarge });
+
+  // D9 Part A fails closed: with the Files root apart from MATRIX_HOME, state features refuse instead of writing
+  // Trash, versions or indexes into the user's home (or searching past the exclusions).
+  const separateState = deps.stateHome !== undefined && resolve(deps.stateHome) !== resolve(homePath);
+  // D9 B3: an account-home root keeps its Trash in MATRIX_HOME, never ~/.trash.
+  const trashHome = separateState ? join(deps.stateHome!, "system", "files-trash", "account-home") : homePath;
+  if (separateState) {
+    app.use("*", async (c, next) => {
+      if (!isStateRoute(c.req.path)) return next();
+      return c.json({ error: "Not available for this computer's files yet", code: "state_unavailable" }, 503);
+    });
+  }
+
+  // D9: a path This computer's Files root leaves out answers as excluded, never as missing (t1jb). Only roots with
+  // exclusions inspect the request; the JSON copy is read up to the mutation body limit (larger bodies are refused
+  // by each route's own limit, and the path checks inside every route still deny excluded paths).
+  app.use("*", async (c, next) => {
+    const route = c.req.path;
+    const raw = route.startsWith("/files/") ? route.slice("/files/".length) : null;
+    if ((!route.startsWith("/api/files/") && raw === null) || !hasFilesRootExclusions(homePath)) return next();
+    const candidates: string[] = [];
+    if (raw !== null) {
+      try { candidates.push(decodeURIComponent(raw)); } catch (error: unknown) {
+        if (!(error instanceof URIError)) throw error;
+        return next();
+      }
+    }
+    for (const key of ["path", "dir", "folder", "from", "to"]) {
+      const value = c.req.query(key);
+      if (value) candidates.push(value);
+    }
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && (c.req.header("content-type") ?? "").includes("application/json")) {
+      candidates.push(...await jsonPathFields(c.req.raw.clone(), FILES_JSON_MUTATION_BODY_LIMIT));
+    }
+    if (candidates.some((candidate) => isExcludedFilesPath(homePath, candidate))) {
+      c.header("X-Files-Excluded", "1");
+      return c.json({ error: "Files doesn't show this folder", code: "excluded" }, 403);
+    }
+    return next();
+  });
 
   // Hold the owner/home boundary before path resolution, admission, blob preflight or writes.
   // Project admission remains inside this lock. Reads and unrelated routes never acquire it.
@@ -358,7 +452,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
 
   const readTrash = async (c: Context, fn: (result: Awaited<ReturnType<typeof trashList>>) => Promise<Response> | Response) => {
     try {
-      return await fn(await trashList(homePath));
+      return await fn(await trashList(homePath, trashHome));
     } catch (error) {
       console.warn("[file-routes] Trash is unavailable:", error instanceof Error ? error.name : "UnknownError");
       return c.json({ error: "Trash is unavailable" }, 503);
@@ -370,7 +464,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (!body.success) return c.json({ error: "Invalid path" }, 400);
     const { path, withUndo } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
-      const result = await removal(resolve(homePath, path), () => fileDelete(homePath, path, { withUndo: withUndo === true }), trashed => trashed.ok);
+      const result = await removal(resolve(homePath, path), () => fileDelete(homePath, path, { withUndo: withUndo === true, trashHome }), trashed => trashed.ok);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
@@ -385,7 +479,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (deps.transfersEnabled && !(await deps.transfersEnabled())) return c.json({ error: "File transfers are switched off" }, 503);
     const { path, expect } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
-      const result = await fileDelete(homePath, path, { withUndo: true, expect });
+      const result = await fileDelete(homePath, path, { withUndo: true, expect, trashHome });
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
@@ -407,7 +501,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       const entry = result.entries.find((candidate) => candidate.trashPath === trashPath);
       if (!entry) return c.json({ error: "Not found in trash" }, 404);
       return withProjectFileAdmission(c, [entry.originalPath], async () => {
-        const restored = await trashRestore(homePath, trashPath, body.data.entryId);
+        const restored = await trashRestore(homePath, trashPath, body.data.entryId, trashHome);
         return c.json(restored, { status: toStatusCode(restored.ok ? 200 : (restored.status ?? 400)) });
       }, true);
     });
@@ -415,7 +509,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
 
   app.post("/api/files/trash/empty", jsonMutationLimit, (c) => readTrash(c, (result) =>
     withProjectFileAdmission(c, result.entries.map((entry) => entry.originalPath), async () => {
-      const emptied = await trashEmpty(homePath);
+      const emptied = await trashEmpty(homePath, trashHome);
       return c.json(emptied, { status: emptied.ok ? 200 : 503 });
     }, true)));
 

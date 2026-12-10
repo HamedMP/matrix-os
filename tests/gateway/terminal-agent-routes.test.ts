@@ -5,6 +5,7 @@ import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { createTerminalAgentRoutes } from "../../packages/gateway/src/terminal-agent/routes.js";
 import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
 import { createTerminalAgentVerbs, TerminalAgentVerbError, type TerminalAgentVerbs } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { withHerdrTerminals } from "../../packages/gateway/src/herdr/verb-runtime.js";
 
 const workspaceId = "tws_0123456789abcdef0123456789abcdef";
 const tabId = "tt_0123456789abcdef0123456789abcdef";
@@ -79,6 +80,36 @@ function inputRuntime() {
 }
 
 describe("terminal agent routes", () => {
+  it("reads only the ended pane incarnation from the owner Inbox and returns its exit code", async () => {
+    const ref = { workspaceId, tabId };
+    const incarnation = `ti_${"b".repeat(32)}`;
+    const getSnapshot = vi.fn(async () => ({
+      terminalRef: ref, viewport: ["failed"], scrollback: ["setup", "ran"],
+      updatedAt: "2026-12-10T12:00:00Z",
+    }));
+    const captureScreen = vi.fn();
+    const runtime = {
+      listWorkspaces: async () => [{ id: workspaceId, tabs: [{ id: tabId, workspaceId, incarnation, status: "exited", exitCode: 23, accessScope: "owner" }] }],
+      getSnapshot, captureScreen, writeInput: vi.fn(),
+    };
+    const augmented = withHerdrTerminals(runtime as never, {
+      workspace: async () => null, statuses: async () => [], resolve: vi.fn(),
+      captureScreen: vi.fn(), writeInput: vi.fn(),
+    });
+    const verbs = createTerminalAgentVerbs({ runtime: augmented, inputActivity: createTerminalInputActivity() });
+    const { hono } = app({ verbs });
+    const response = await hono.request(`${base}/logs?incarnation=${incarnation}&lines=1`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ screen: "failed", history: "ran", lines: 1, exitCode: 23 });
+    expect(getSnapshot).toHaveBeenCalledExactlyOnceWith(ref, incarnation);
+    expect(captureScreen).not.toHaveBeenCalled();
+
+    expect((await hono.request(`${base}/logs?incarnation=ti_${"c".repeat(32)}&lines=1`)).status).toBe(404);
+    const preview = app({ verbs, userId: "preview", previewOwner: "user_owner" });
+    expect((await preview.hono.request(`${base}/logs?incarnation=${incarnation}&lines=1`)).status).toBe(404);
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps all shared-token input out of blocked panes and preserves owner input", async () => {
     const { runtime, writeInput } = inputRuntime();
     let status: "blocked" | "idle" = "blocked";

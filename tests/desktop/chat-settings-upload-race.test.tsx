@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CanonicalChatWorkspace } from "@desktop/renderer/src/features/chat/CanonicalChatWorkspace";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
@@ -30,8 +30,7 @@ it.each(["send", "queue", "edit"] as const)("preserves the draft and attachment 
   render(<CanonicalChatWorkspace api={api} client={client} projectId="matrix-os" active initialChatId={fixture.chat.id} catalog={providerCatalog} />);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
   if (mode === "edit") {
-    fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions for Existing queued draft" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Existing queued draft" }));
+    fireEvent.click(within((await screen.findByText("Existing queued draft")).closest("li")!).getByRole("button", { name: "Edit queued message" }));
   }
   await setSharedComposerText(editor, "Synthetic upload draft");
   const file = new File(["synthetic"], "notes.txt", { type: "text/plain" });

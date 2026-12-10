@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { BtwSheet } from "../../../packages/ui/src/chat/BtwSheet.js";
@@ -72,15 +73,42 @@ it("brings the /btw conversation back after asking on the side at a turn", async
   expect(snapshot.messages.map((m) => m.content)).toEqual(["is the retry safe?", "On the side: yes", "and the backoff?", "On the side: yes"]);
 });
 
-it("renders the sheet header and the side thread", async () => {
+// Figma 5.12 `3067:22235`: a docked right panel headed "Side chat · forked from turn N" with a close ×, one read-only
+// line, the side conversation and "Ask on the side…" at the bottom. The fork turn is said once: no floating "/btw side
+// chat" card, no dark "Forked from turn N." box, no helper paragraph.
+it("renders the docked side chat panel with one fork line", async () => {
   const client = createWs5ChatClient(sideRequest());
   await client.sideChat.create("chat_btw", { forkedFromMessageId: ids[3] });
   const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
-  render(<BtwSheet open asking={false} error={null} revision={0} chatId="chat_btw" chatTitle="Reconnect plan" client={result.current.panelClient} onClose={vi.fn()} onSendToMain={vi.fn()} />);
-  expect(screen.getByText("/btw side chat")).toBeTruthy();
-  expect(screen.getByText("Doesn't interrupt the main plan")).toBeTruthy();
-  expect(await screen.findByText(/Forked from turn 2\./)).toBeTruthy();
+  const onClose = vi.fn();
+  render(<BtwSheet open asking={false} error={null} revision={0} chatId="chat_btw" chatTitle="Reconnect plan" client={result.current.panelClient} onClose={onClose} onSendToMain={vi.fn()} />);
+  const panel = screen.getByRole("complementary", { name: "Side chat" });
+  expect(panel).toHaveAttribute("data-placement", "docked-right");
+  const header = await screen.findByTestId("side-chat-head");
+  expect(await within(header).findByText("forked from turn 2")).toBeTruthy();
+  expect(within(header).getByText("Side chat")).toBeTruthy();
+  expect(screen.getByText("Reads the main run; never interrupts it.")).toBeTruthy();
   expect(screen.getByPlaceholderText("Ask on the side…")).toBeTruthy();
+  expect(screen.queryByText("/btw side chat")).toBeNull();
+  expect(screen.queryByText("Doesn't interrupt the main plan")).toBeNull();
+  expect(screen.queryByText(/Forked from turn 2\./)).toBeNull();
+  expect(screen.queryByText(/Ask about this chat/)).toBeNull();
+  expect(screen.getAllByText(/forked from turn/i)).toHaveLength(1);
+
+  fireEvent.click(within(header).getByRole("button", { name: "Close side chat" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Ask side chat" }), { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+it("heads the whole-chat /btw thread just Side chat", async () => {
+  const client = createWs5ChatClient(sideRequest());
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  render(<BtwSheet open asking={false} error={null} revision={0} chatId="chat_btw" client={result.current.panelClient} onClose={vi.fn()} onSendToMain={vi.fn()} />);
+  const header = await screen.findByTestId("side-chat-head");
+  expect(within(header).getByText("Side chat")).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText(/forked from turn/i)).toBeNull();
 });
 
 // Fault: a failed side question disappears with only an error, so the owner must retype it.

@@ -32,11 +32,14 @@ export function nativeCodexLaunchPolicy(input: AgentLaunchInput, environment: Re
   }
   return {
     env,
-    args: [
-      "-c", 'forced_login_method="chatgpt"',
-      "-c", 'model_provider="openai"',
-      "-c", 'openai_base_url=""',
-      "-c", 'chatgpt_base_url="https://chatgpt.com/backend-api/"',
-    ],
+    args: [...NATIVE_CODEX_SUBSCRIPTION_ARGS],
   };
 }
+
+/** Pins a native launch to the owner's ChatGPT login on the built-in openai provider. */
+export const NATIVE_CODEX_SUBSCRIPTION_ARGS: readonly string[] = [
+  "-c", 'forced_login_method="chatgpt"',
+  "-c", 'model_provider="openai"',
+  "-c", 'openai_base_url=""',
+  "-c", 'chatgpt_base_url="https://chatgpt.com/backend-api/"',
+];

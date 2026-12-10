@@ -28,7 +28,7 @@ export function OfflineCard({ computer, retry, stopped, lastSeen, onReconnect, o
         </div>
         <div className="st-empty-actions">
           <Button tone="studio" variant="primary" size="sm" onClick={onReconnect}>Reconnect</Button>
-          {onOpenLocal ? <Button tone="studio" variant="outline" size="sm" onClick={onOpenLocal}>Open on This Mac</Button> : null}
+          {onOpenLocal ? <Button tone="studio" variant="outline" size="sm" onClick={onOpenLocal}>Open on This computer</Button> : null}
         </div>
       </div>
     </div>

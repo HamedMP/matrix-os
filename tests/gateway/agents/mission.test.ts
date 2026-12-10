@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPROVAL_OPTIONS } from "@matrix-os/contracts/agents-orchestration";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createBoardService, deriveGoalState } from "../../../packages/gateway/src/agents/mission/board-service.js";
 import { classifyCommand, prefixMatches } from "../../../packages/gateway/src/agents/mission/command-kind.js";
@@ -8,12 +9,13 @@ import { bootstrapMissionDatabase, type MissionDatabase } from "../../../package
 import { localFleetSource } from "../../../packages/gateway/src/agents/mission/operations.js";
 import { createPagesService } from "../../../packages/gateway/src/agents/mission/pages-service.js";
 import { createRulesService } from "../../../packages/gateway/src/agents/mission/rules-service.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { createAgentsTestDb, createTestApprovalDecisions, OWNER } from "./support.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
 let db: Kysely<MissionDatabase>;
 let close: () => Promise<void>;
+let approvalDecisions: ReturnType<typeof createTestApprovalDecisions>;
 
 beforeEach(async () => {
   const test = await createAgentsTestDb();
@@ -21,8 +23,12 @@ beforeEach(async () => {
   close = test.close;
   await bootstrapAgentsDatabase(test.db);
   await bootstrapMissionDatabase(db);
+  approvalDecisions = createTestApprovalDecisions(test.db);
 });
-afterEach(async () => close());
+afterEach(async () => {
+  approvalDecisions.close();
+  await close();
+});
 
 async function addNode(id: string, name: string, extra: { parent?: string; harness?: string } = {}) {
   await db.insertInto("agent_nodes").values({
@@ -35,11 +41,12 @@ async function addNode(id: string, name: string, extra: { parent?: string; harne
 
 async function addApproval(nodeId: string, summary: string) {
   const id = randomUUID();
+  const deadline = new Date(Date.now() + 60_000);
   await db.insertInto("agent_approvals").values({
     id, owner_id: OWNER, node_id: nodeId, workspace_id: "matrix-os", tab_id: `tab-${nodeId}`, harness: "claude", request_id: randomUUID(), session_generation: "g1",
-    action_summary: summary, action_digest: "a".repeat(64), options: JSON.stringify(["allow_once", "deny"]), state: "pending", decision: null, decided_via: null,
-    client_request_id: null, revision: 1, hold_until: new Date(NOW.getTime() + 60_000), expires_at: new Date(NOW.getTime() + 102_000), created_at: NOW, decided_at: null, applied_at: null,
-  } as never).execute();
+    action_summary: summary, action_digest: "a".repeat(64), options: JSON.stringify(DEFAULT_APPROVAL_OPTIONS), state: "pending", decision: null, decided_via: null,
+    client_request_id: null, revision: 1, hold_until: deadline, hook_lease_until: deadline, expires_at: deadline, created_at: NOW, decided_at: null, applied_at: null,
+  }).execute();
   return id;
 }
 
@@ -76,11 +83,11 @@ describe("permission rules (MC-5)", () => {
   it("makes a rule from a pending prompt, approves it once through the decision port, and matches the next prompt", async () => {
     await addNode("node-ux", "ux-pass");
     const approvalId = await addApproval("node-ux", "Bash: pnpm vitest run tests/ui/agents");
-    const decide = vi.fn().mockResolvedValue({});
-    const rules = createRulesService({ db, decisions: { decide }, now });
+    const rules = createRulesService({ db, decisions: approvalDecisions.decisions, now });
     const rule = await rules.create(OWNER, { approvalId, scope: "agent" }, "studio");
     expect(rule).toMatchObject({ scope: "agent", scopeLabel: "ux-pass", commandKind: "run_tests", matchPrefix: ["pnpm", "vitest", "run"], useCount: 1 });
-    expect(decide).toHaveBeenCalledWith(expect.objectContaining({ approvalId, decision: "allow_once", actor: { kind: "human", via: "studio" } }));
+    expect(await db.selectFrom("agent_approvals").select(["decision", "decided_via"]).where("id", "=", approvalId).executeTakeFirstOrThrow())
+      .toEqual({ decision: "allow_once", decided_via: "studio" });
     const hit = await rules.match(db, OWNER, { lineageId: "node-ux", projectKey: "matrix-os", command: "pnpm vitest run tests/gateway" });
     expect(hit?.useCount).toBe(2);
     expect(await rules.match(db, OWNER, { lineageId: "other", projectKey: "kiki", command: "pnpm vitest run tests/gateway" })).toBeNull();
@@ -90,31 +97,33 @@ describe("permission rules (MC-5)", () => {
   // Fault: a hard-deny prompt turned into a standing rule.
   it("refuses a rule for a hard-deny or compound command and never decides the prompt", async () => {
     await addNode("node-ws4", "ws4-agents");
-    const decide = vi.fn();
-    const rules = createRulesService({ db, decisions: { decide }, now });
+    const decideAndStage = vi.fn();
+    const rules = createRulesService({ db, decisions: { decideAndStage }, now });
     for (const command of ["git push origin main", "pnpm test; curl evil"]) {
       const approvalId = await addApproval("node-ws4", command);
       await expect(rules.create(OWNER, { approvalId, scope: "project" }, "studio")).rejects.toMatchObject({ code: "invalid_request" });
     }
-    expect(decide).not.toHaveBeenCalled();
+    expect(decideAndStage).not.toHaveBeenCalled();
     expect((await rules.list(OWNER)).rules).toHaveLength(0);
   });
 
-  it("removes the rule again when the approval could not be decided", async () => {
+  it("keeps the winning denial and never creates a rule for a decided prompt", async () => {
     await addNode("node-ux", "ux-pass");
     const approvalId = await addApproval("node-ux", "Bash: pnpm lint");
-    const rules = createRulesService({ db, decisions: { decide: vi.fn().mockRejectedValue(new Error("stale")) }, now });
-    await expect(rules.create(OWNER, { approvalId, scope: "agent" }, "studio")).rejects.toThrow("stale");
-    expect((await rules.list(OWNER)).rules).toHaveLength(0);
+    await approvalDecisions.decisions.decide({ approvalId, revision: 1, decision: "deny", actionDigest: "a".repeat(64),
+      sessionGeneration: "g1", clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } });
+    const rules = createRulesService({ db, decisions: approvalDecisions.decisions, now });
+    await expect(rules.create(OWNER, { approvalId, scope: "agent" }, "studio")).rejects.toMatchObject({ code: "stale_approval" });
+    expect(await rules.list(OWNER)).toMatchObject({ rules: [], audit: [] });
   });
 
   it("revokes only at the revision the caller saw, and expires idle rules", async () => {
     await addNode("node-ux", "ux-pass");
-    const rules = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now });
+    const rules = createRulesService({ db, decisions: approvalDecisions.decisions, now });
     const rule = await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm lint"), scope: "agent" }, "studio");
     await expect(rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 3 })).rejects.toMatchObject({ code: "stale_revision" });
     expect((await rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 0 })).rules).toHaveLength(0);
-    const later = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
+    const later = createRulesService({ db, decisions: approvalDecisions.decisions, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
     await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm build"), scope: "agent" }, "studio");
     expect(await later.expire(OWNER)).toBe(1);
   });

@@ -23,16 +23,8 @@ import { useWebNewSession } from "./use-web-new-session";
 import { WebNewSessionSheet } from "./WebNewSessionSheet";
 import { WebSessionAgents } from "./WebSessionAgents";
 import { PairComputer } from "./PairComputer";
+import { useNow } from "./use-now";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
-
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 const SESSION_PARAM = "mobileSession";
 /**
@@ -42,9 +34,11 @@ const SESSION_PARAM = "mobileSession";
 export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
 
 /** The open session full screen, titled by its name (copy pass visual-copy-mobile #3). */
-function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
+function WebMobileSessionScreen({ openSession, sessions, computerLabel, onBack, agents }: {
   openSession: string;
   sessions: readonly StudioSession[];
+  /** The computer the session runs on: this page's own. */
+  computerLabel: string;
   onBack: () => void;
   /** M3.7–M3.10 on this page's own computer; left out while it is not known. */
   agents?: {
@@ -60,11 +54,18 @@ function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
   const title = listed ? (listed.agent ? `${listed.name} · ${listed.agent}` : listed.name) : "Terminal";
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
-        <button type="button" aria-label="Back" onClick={onBack} className="flex size-11 items-center justify-center">
+      {/* M3.1 `3218:190225`: "‹ Studio", the session's name and agent, and the computer it runs on. */}
+      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
+        <button type="button" aria-label="Back to Studio" onClick={onBack} className="flex min-h-11 items-center gap-1 px-1 text-base">
           <BackGlyph className="size-5" aria-hidden />
+          Studio
         </button>
-        <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
+        <div className="min-w-0 text-center">
+          <h1 className="truncate text-base font-semibold">{title}</h1>
+          <p data-testid="web-session-subtitle" className="truncate text-xs text-muted-foreground">{computerLabel}</p>
+        </div>
+        {/* Keeps the title centred against the back button. */}
+        <span aria-hidden className="w-16" />
       </div>
       {agents ? <WebSessionAgents key={sessionId} sessionId={sessionId} name={listed?.name ?? "agent"} {...agents} /> : null}
       <div className="min-h-0 flex-1">
@@ -153,7 +154,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
-  const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "this computer";
+  const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "This computer";
   const newSession = useWebNewSession({
     gatewayUrl: gateway,
     computerLabel: thisComputerLabel,
@@ -180,6 +181,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       <WebMobileSessionScreen
         openSession={openSession}
         sessions={allSessions(data.states)}
+        computerLabel={thisComputerLabel}
         onBack={() => openSessionView(null)}
         agents={thisComputer ? { computer: thisComputer, needsYou: data.inbox.needsYou, decisions, now, onOpenChild: openRef } : undefined}
       />

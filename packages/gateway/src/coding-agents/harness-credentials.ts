@@ -1,6 +1,7 @@
 import {
   isNativeGenericHarnessCredentialRoute,
   isLocallyObservedNativeHarnessRoute,
+  isLocallyObservedPiOwnerKeyRoute,
   isPortableGenericHarnessCredentialRoute,
   type ProviderHarnessKind,
   type ProviderSettingsSnapshot,
@@ -76,7 +77,9 @@ export function createCodingHarnessCredentialResolver(options: {
     if (enabled.length !== 1) throw new Error(SAFE_ERROR);
     const harness = enabled[0]!;
     const source = snapshot.accessSources.find((candidate) => candidate.id === harness.accessSourceId);
-    const localAttempt = isLocallyObservedNativeHarnessRoute(harness, source, options.now?.() ?? new Date());
+    const now = options.now?.() ?? new Date();
+    const localAttempt = isLocallyObservedNativeHarnessRoute(harness, source, now)
+      || isLocallyObservedPiOwnerKeyRoute(harness, source, now);
     if (!localAttempt && (harness.authState !== "authenticated"
       || harness.connectivity !== "online")) {
       throw new Error(SAFE_ERROR);

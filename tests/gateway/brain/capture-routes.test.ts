@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrainCaptureSchema, BrainDailyResponseSchema } from "@matrix-os/contracts/brain";
@@ -35,13 +35,42 @@ describe("Brain capture and daily notes", () => {
     await mkdir(join(h.home, "brain/Daily"), { recursive: true });
     await writeFile(join(h.home, "brain/Daily/2026-12-08.md"), "# 2026-12-08\n\nMy own line.\n\n## Captured today\n");
     await h.request("/notes?path=Daily%2F2026-12-08.md"); // ensure the vault exists
-    const saved = await (await capture({ clientCaptureId: randomUUID(), text: "line one\nline two" })).json();
+    const text = Array.from({ length: 256 }, (_, line) => `task ${line}`).join("\r\n");
+    const saved = BrainCaptureSchema.parse(await (await capture({ clientCaptureId: randomUUID(), text })).json());
     const undo = await h.request(`/captures/${saved.id}/undo`, { method: "POST" });
     expect(await undo.json()).toMatchObject({ status: "undone" });
     const note = await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8");
     expect(note).toContain("My own line.");
-    expect(note).not.toContain("line one");
-    expect(note).not.toContain("line two");
+    expect(note).not.toContain("task ");
+  });
+
+  it("preserves an edited capture when the owner asks to undo it", async () => {
+    const saved = BrainCaptureSchema.parse(await (await capture({ clientCaptureId: randomUUID(), text: "first line\nsecond line" })).json());
+    const path = join(h.home, "brain", saved.targetPath);
+    const edited = (await readFile(path, "utf8")).replace("  second line", "  my own words");
+    await writeFile(path, edited);
+    const undo = await h.request(`/captures/${saved.id}/undo`, { method: "POST" });
+    expect(undo.status).toBe(409);
+    expect(await readFile(path, "utf8")).toBe(edited);
+  });
+
+  it("can retry Undo when the capture file returns to its original path", async () => {
+    const saved = BrainCaptureSchema.parse(await (await capture({ clientCaptureId: randomUUID(), text: "call the clinic" })).json());
+    const original = join(h.home, "brain", saved.targetPath);
+    const moved = join(h.home, "brain", "Daily", "Moved.md");
+    const content = await readFile(original, "utf8");
+    await rename(original, moved);
+
+    const undo = () => h.request(`/captures/${saved.id}/undo`, { method: "POST" });
+    expect((await undo()).status).toBe(409);
+    expect(await readFile(moved, "utf8")).toBe(content);
+
+    await rename(moved, original);
+    const restored = await undo();
+    expect(restored.status).toBe(200);
+    expect(BrainCaptureSchema.parse(await restored.json()).status).toBe("undone");
+    expect(await readFile(original, "utf8")).not.toContain("call the clinic");
+    expect(BrainCaptureSchema.parse(await (await undo()).json())).toMatchObject({ status: "undone", replayed: true });
   });
 
   it("captures into a named note and rejects oversized or malformed input", async () => {

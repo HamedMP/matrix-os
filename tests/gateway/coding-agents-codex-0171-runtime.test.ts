@@ -28,7 +28,7 @@ exec "${process.execPath}" "${provider}" "$@"
 `, { mode: 0o700 });
     const launcher = createAgentLauncher({ codexExecutable: executable });
     const launch = await launcher.buildLaunch({
-      agent: "codex", cwd: home, providerEventPath: events, prompt: "Compatibility fixture",
+      agent: "codex", cwd: home, providerEventPath: events, providerControlPath: events.replace(/\.jsonl$/, ".sock"), prompt: "Compatibility fixture",
       approvalPolicy: "on-request", sandbox: { enabled: true, mode: "workspace-write", writableRoots: [home] },
     });
     const child = spawn(launch.command, launch.args, {

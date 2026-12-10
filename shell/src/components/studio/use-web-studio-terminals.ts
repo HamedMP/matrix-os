@@ -3,16 +3,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { dispatchStudioOpenBeside, STUDIO_TERMINAL_CREATED_EVENT } from "@/components/terminal/studio-client-panes";
 import { useCallback, useEffect } from "react";
+import { toast } from "sonner";
+import { usePaneThemeDrafts, type PaneThemeNotices } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
-import { createProjectTerminal } from "@/lib/web-project-terminal";
-import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab } from "@/lib/studio-terminal-host";
-import { webProjects, webTerminalSessions } from "./web-studio-terminals";
+import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
+import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
+import { webProjects, webTerminalSessions, type WebTerminalSession } from "./web-studio-terminals";
 
 const SESSIONS_REFRESH_MS = 5_000;
 const PROJECTS_REFRESH_MS = 30_000;
+const NO_TERMINALS: WebTerminalSession[] = [];
+const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
 
 /** This computer's terminal tabs and projects for the Studio sidebar, refreshed while the page is visible. */
 export function useWebStudioTerminals() {
@@ -38,10 +42,13 @@ export function useWebStudioTerminals() {
     retry: 1,
   });
   const refresh = useCallback(() => { void reloadSessions(); }, [reloadSessions]);
+  const themes = usePaneThemeDrafts(sessions.data ?? NO_TERMINALS, reloadSessions, writeStudioPaneTheme, THEME_NOTICES);
   return {
-    sessions: sessions.data ?? [],
+    ...themes,
     projects: projects.data ?? [],
     failed: sessions.isError,
+    /** The first list answer (or failure) has arrived: until then a missing terminal or scope is "not loaded yet". */
+    loaded: sessions.isFetched,
     refresh,
   };
 }
@@ -74,6 +81,16 @@ export async function openWebTerminalInProject(project: { slug: string; id?: str
   const ref = await createProjectTerminal(project);
   if (ref) openWebTerminalRef(ref);
   return ref;
+}
+
+/**
+ * Slice 1d inline create › Terminal: starts a terminal in `folder` (home-relative) and shows it in the Studio Terminal
+ * tab. False when it could not start (the row shows the error).
+ */
+export async function openWebTerminalInFolder(folder: string, name: string): Promise<boolean> {
+  const ref = await createFolderTerminal({ folder, name });
+  if (ref) openWebTerminalRef(ref);
+  return ref !== null;
 }
 
 /**

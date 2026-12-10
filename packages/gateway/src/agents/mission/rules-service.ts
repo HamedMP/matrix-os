@@ -4,7 +4,7 @@ import {
   HARD_DENY_KINDS, type CommandKind, type PermissionRule, type PermissionRuleCreateRequest, type PermissionRulesResponse,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
-import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
+import type { ApprovalDecisionTransactionPort } from "../approvals/decision-port.js";
 import { classifyCommand, classifySummary, prefixMatches } from "./command-kind.js";
 import type { MissionDatabase, MissionRulesTable } from "./database.js";
 
@@ -26,7 +26,7 @@ function toRule(row: Selectable<MissionRulesTable>): PermissionRule {
 
 export interface RulesService {
   list(ownerId: string): Promise<PermissionRulesResponse>;
-  /** Always allow…: makes the rule, then approves the prompt once through the decision port (the one human path). */
+  /** Always allow…: commits the rule and initial human approval together. */
   create(ownerId: string, input: PermissionRuleCreateRequest, via: "studio" | "mobile_action"): Promise<PermissionRule>;
   revoke(ownerId: string, input: { ruleId: string; baseRevision: number }): Promise<PermissionRulesResponse>;
   /**
@@ -38,7 +38,7 @@ export interface RulesService {
   expire(ownerId: string): Promise<number>;
 }
 
-export function createRulesService(deps: { db: Kysely<MissionDatabase>; decisions: ApprovalDecisionPort; now?: () => Date }): RulesService {
+export function createRulesService(deps: { db: Kysely<MissionDatabase>; decisions: Pick<ApprovalDecisionTransactionPort, "decideAndStage">; now?: () => Date }): RulesService {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
 
@@ -69,7 +69,12 @@ export function createRulesService(deps: { db: Kysely<MissionDatabase>; decision
       if (prefix.length === 0 || !prefixMatches(prefix, classified.argv)) throw new AgentsError("invalid_request");
       const scopeKey = input.scope === "agent" ? approval.node_id : approval.workspace_id;
       const at = now();
-      const rule = await db.transaction().execute(async (trx) => {
+      const staged: { rule?: PermissionRule } = {};
+      await deps.decisions.decideAndStage({
+        approvalId: approval.id, revision: approval.revision, decision: "allow_once", actionDigest: approval.action_digest,
+        sessionGeneration: approval.session_generation, clientRequestId: randomUUID(), actor: { kind: "human", via },
+      }, async (decisionTransaction) => {
+        const trx = decisionTransaction.withTables<Pick<MissionDatabase, "mission_rules" | "mission_rule_events">>();
         await sql`SELECT pg_advisory_xact_lock(hashtext(${`mission_rules:${ownerId}`}))`.execute(trx);
         const counts = await trx.selectFrom("mission_rules").select([
           sql<number>`count(*)::int`.as("all"),
@@ -82,20 +87,10 @@ export function createRulesService(deps: { db: Kysely<MissionDatabase>; decision
           created_at: at, expires_at: new Date(at.getTime() + RULE_IDLE_DAYS * DAY_MS), revision: 0,
         }).returningAll().executeTakeFirstOrThrow();
         await trx.insertInto("mission_rule_events").values({ id: randomUUID(), owner_id: ownerId, rule_id: row.id, kind: "created", command_kind: kind, at }).execute();
-        return row;
+        staged.rule = toRule(row);
       });
-      try {
-        await deps.decisions.decide({
-          approvalId: approval.id, revision: approval.revision, decision: "allow_once", actionDigest: approval.action_digest,
-          sessionGeneration: approval.session_generation, clientRequestId: randomUUID(), actor: { kind: "human", via },
-        });
-      } catch (error: unknown) {
-        // Acceptable orphan avoided: a rule whose prompt was not approved is removed again, so nothing runs unasked.
-        await db.updateTable("mission_rules").set({ revoked_at: now(), revoke_reason: "approval_failed", revision: sql`revision + 1` })
-          .where("owner_id", "=", ownerId).where("id", "=", rule.id).execute();
-        throw error;
-      }
-      return toRule(rule);
+      if (!staged.rule) throw new AgentsError("conflict");
+      return staged.rule;
     },
     async revoke(ownerId, { ruleId, baseRevision }) {
       await db.transaction().execute(async (trx) => {

@@ -16,6 +16,30 @@ import {
   type OwnedComputersTransport,
 } from "../../packages/ui/src/owned-computers/owned-computers-model";
 
+// t14m (a): the identity-store name is the one display name; Rename writes it, never the machine record. A small
+// in-memory store stands in for fid-harness's (same read/write API).
+const identityNames = new Map<string, string>();
+const identityListeners = new Set<() => void>();
+let identityVersion = 0;
+const setComputerName = vi.fn(async (id: string, name: string | null) => {
+  if (name) identityNames.set(id, name); else identityNames.delete(id);
+  identityVersion++;
+  for (const listener of identityListeners) listener();
+  return { ok: true as const };
+});
+vi.mock("../../packages/ui/src/studio/computers/computer-identity-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../packages/ui/src/studio/computers/computer-identity-store.js")>();
+  return {
+    ...actual,
+    setComputerName: (id: string, name: string | null) => setComputerName(id, name),
+    useComputerIdentityDetails: (id: string, defaultLabel: string) => {
+      React.useSyncExternalStore((listener) => { identityListeners.add(listener); return () => identityListeners.delete(listener); }, () => identityVersion);
+      const custom = identityNames.get(id) ?? null;
+      return { name: custom ?? defaultLabel, customName: custom, renamable: true, editable: true };
+    },
+  };
+});
+
 const ID_A = "4f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f";
 const ID_B = "5f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f";
 const ID_C = "6f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f";
@@ -51,7 +75,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); identityNames.clear(); setComputerName.mockClear(); });
 
 // Figma 3g.8 header has only Add computer; host choice and refresh are items of one overflow menu.
 async function chooseMore(item: "Choose host computer" | "Refresh") {
@@ -217,16 +241,19 @@ describe("OwnedComputersPanel", () => {
     expect(await screen.findByRole("list", { name: "Connected computers" })).toBeTruthy();
   });
 
-  it("renames inline and saves through the transport", async () => {
+  // t14m (a): Rename writes the identity-store name (the one display name); the machine record isn't PATCHed, and
+  // saving its own name again clears the owner's name. Fault: two diverging names for one computer.
+  it("renames through the identity store, never the machine record", async () => {
     const t = transport([computer()]);
     render(<OwnedComputersPanel scope="a" transport={t} />);
-    await openComputer("Lab server");
-    fireEvent.click(await screen.findByRole("button", { name: "Rename Lab server" }));
-    const input = screen.getByRole("textbox", { name: "Computer name" });
-    fireEvent.change(input, { target: { value: "Garage box" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText("Garage box");
-    expect(t.patch).toHaveBeenCalledWith(`/api/auth/owned-computers/${ID_A}`, { name: "Garage box" });
+    await startRename("Lab server", "Garage box");
+    await waitFor(() => expect(setComputerName).toHaveBeenCalledWith("computer:owned-0a1b2c3d", "Garage box"));
+    expect(await screen.findByRole("heading", { name: "Garage box" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "← Computers" }));
+    expect(screen.getByText("Garage box")).toBeTruthy();
+    expect(t.patch).not.toHaveBeenCalled();
+    await startRename("Garage box", "Lab server");
+    await waitFor(() => expect(setComputerName).toHaveBeenLastCalledWith("computer:owned-0a1b2c3d", null));
   });
 
   it("offers no updates or backups switch until those jobs exist, and says how to update (ENG-633, ENG-634)", async () => {
@@ -325,42 +352,6 @@ describe("OwnedComputersPanel", () => {
     expect(await screen.findByText("Lab server")).toBeTruthy();
   });
 
-  it("keeps other rows usable while one update is pending and ignores a stale reply", async () => {
-    const t = transport([computer(), computer({ machineId: ID_B, name: "Old laptop" })]);
-    const replies: Array<(value: unknown) => void> = [];
-    t.patch.mockImplementation(() => new Promise((resolve) => { replies.push(resolve); }));
-    render(<OwnedComputersPanel scope="a" transport={t} />);
-    await startRename("Lab server", "Garage box");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "← Computers" }));
-    await startRename("Old laptop", "Travel laptop");
-    expect(replies).toHaveLength(2);
-    replies[1]!(computer({ machineId: ID_B, name: "Travel laptop" }));
-    expect(await screen.findByRole("heading", { name: "Travel laptop" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "← Computers" }));
-    replies[0]!(computer({ name: "Garage box" }));
-    await screen.findByText("Garage box");
-    expect(screen.getByText("Travel laptop")).toBeTruthy();
-  });
-
-  it("does not apply a list load that overlaps a change, then refreshes once changes settle", async () => {
-    const t = transport([computer()]);
-    let resolvePatch: (value: unknown) => void = () => undefined;
-    t.patch.mockImplementation(() => new Promise((resolve) => { resolvePatch = resolve; }));
-    render(<OwnedComputersPanel scope="a" transport={t} />);
-    await startRename("Lab server", "Garage box");
-    // A refresh during the PATCH reads the name from before the change.
-    t.get.mockResolvedValue({ computers: [computer()], limit: 3 });
-    fireEvent.click(screen.getByRole("button", { name: "← Computers" }));
-    await chooseMore("Refresh");
-    await waitFor(() => expect(t.get).toHaveBeenCalledTimes(2));
-    t.get.mockResolvedValue({ computers: [computer({ name: "Garage box" })], limit: 3 });
-    resolvePatch(computer({ name: "Garage box" }));
-    await screen.findByText("Garage box");
-    await waitFor(() => expect(t.get).toHaveBeenCalledTimes(3));
-    expect(screen.getByText("Garage box")).toBeTruthy();
-  });
-
   it("never resurrects a removed computer from a load that started before the removal", async () => {
     const t = transport([computer()]);
     let resolveGet: (value: unknown) => void = () => undefined;
@@ -402,24 +393,29 @@ describe("OwnedComputersPanel", () => {
     await waitFor(() => expect(screen.queryByText("Lab server")).toBeNull());
   });
 
-  it("tells the surface after a successful change so its other computer lists refresh", async () => {
+  // A removal changes the computer lists, so the surface refreshes them; a rename doesn't need to (every list reads
+  // the identity store, which updates them itself).
+  it("tells the surface after a removal so its other computer lists refresh", async () => {
     const t = transport([computer()]);
     const onChanged = vi.fn();
     render(<OwnedComputersPanel scope="a" transport={t} onChanged={onChanged} />);
     await startRename("Lab server", "Garage box");
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    fireEvent.click(await screen.findByRole("button", { name: /^Remove (Lab server|Garage box)$/ }));
+    await waitFor(() => expect(setComputerName).toHaveBeenCalled());
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Garage box" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 
-  it("does not report a failed change", async () => {
+  it("does not report a failed removal", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const t = transport([computer()]);
-    t.patch.mockRejectedValue(new Error("down"));
+    t.remove.mockRejectedValue(new Error("down"));
     const onChanged = vi.fn();
     render(<OwnedComputersPanel scope="a" transport={t} onChanged={onChanged} />);
-    await startRename("Lab server", "Garage box");
+    await openComputer("Lab server");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Lab server" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await screen.findByRole("alert");
     expect(onChanged).not.toHaveBeenCalled();
   });

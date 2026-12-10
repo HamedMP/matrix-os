@@ -1,10 +1,14 @@
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { OwnedMachineDisplayNameSchema } from "#owned-machine";
 export * from "#browser-chat-approval";
-export { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+export {
+  LocalComputerBootstrapIdentitySchema, LocalComputerOwnerIdSchema, LocalComputerRuntimeSlotSchema,
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema,
+} from "#contract-primitives";
 export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
 export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";
@@ -87,6 +91,7 @@ export * from "#shared-app-link";
 export * from "#collaboration-direct";
 export * from "#collaboration-execution";
 export * from "#collaboration-peer";
+export * from "#collaboration-team-terminal";
 export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
@@ -195,6 +200,11 @@ export const TerminalRefSchema = z.object({
   workspaceId: TerminalWorkspaceIdSchema,
   tabId: TerminalTabIdSchema,
 }).strict();
+export const TerminalEndedTabRestartSchema = z.strictObject({
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+  requestId: z.uuid(),
+});
+export type TerminalEndedTabRestart = z.infer<typeof TerminalEndedTabRestartSchema>;
 
 export type TerminalRef = z.infer<typeof TerminalRefSchema>;
 
@@ -226,6 +236,16 @@ export const TerminalNativeHostStateSchema = TerminalNativeHostRefSchema.extend(
 }).strict();
 export type TerminalNativeHostRef = z.infer<typeof TerminalNativeHostRefSchema>;
 
+export const TerminalTabUiStatePatchSchema = z.strictObject({
+  placement: z.enum(["active", "background"]).optional(),
+  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  pinned: z.boolean().optional(),
+  themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).refine((patch) => patch.themeOverrideId === undefined || patch.expectedIncarnation !== undefined);
+export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
+
 export const TerminalTabSchema = z.object({
   id: TerminalTabIdSchema,
   workspaceId: TerminalWorkspaceIdSchema,
@@ -255,6 +275,7 @@ export const TerminalTabSchema = z.object({
     placement: z.enum(["active", "background"]).default("active"),
     lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
     pinned: z.boolean().optional(),
+    themeOverrideId: TerminalThemeIdSchema.optional(),
     layoutName: SafeDisplayStringSchema.optional(),
     legacyTabs: z.array(z.object({
       name: SafeDisplayStringSchema.optional(),

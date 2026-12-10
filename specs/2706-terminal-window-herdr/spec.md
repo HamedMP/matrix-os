@@ -8,7 +8,7 @@ status, attention), [2697 chat and terminal agents](../2697-chat-terminal-agents
 ## Goal
 
 The Electron Desktop Terminal window should look, behave and feel as fast as the
-Herdr app, for terminals on this Mac and on Matrix computers:
+Herdr app, for terminals on this computer and on Matrix computers:
 
 - a left sidebar that sorts terminals by what they need from the person
   (Needs you, Done, Working, Idle), with collapsible sections;
@@ -37,7 +37,7 @@ to the network round trip and idle terminals send nothing.
 ## Decisions (2026-11-21, Hamed)
 
 1. Splits use **one terminal per pane**, as Herdr does: a herdr-core terminal on
-   this Mac, a Matrix tab on a computer, a Herdr session when the computer has
+   this computer, a Matrix tab on a computer, a Herdr session when the computer has
    one. Not Zellij panes. Web adopts the same model later.
 2. Remote speed comes from **fixing the gateway path first** (no Zellij polling
    repaints, kept attachments, binary frames, one connection per computer). A
@@ -114,7 +114,7 @@ bottom status bar.
 ### Sidebar
 
 - **Spaces** (top), as Herdr's: an **All** row (every terminal; the state with
-  no filter), then each machine (This Mac, ssh machines, then Matrix computers)
+  no filter), then each machine (This computer, ssh machines, then Matrix computers)
   as a space row: a colored rounded letter (or icon) badge, its name (or the
   name the person gave it), what it is and whether it can be used now, its
   terminal count, `+` (a new terminal on it) and a status dot. There are no
@@ -224,7 +224,7 @@ then retries.
 Added 2026-11-22 (Hamed):
 
 - **Custom ssh**: besides `user@host[:port]` and a `~/.ssh/config` alias, the
-  form takes a port, an identity file (a path on this Mac, never uploaded) and
+  form takes a port, an identity file (a path on this computer, never uploaded) and
   a jump host (ProxyJump). With any of them, the main process builds the
   core's `via` line itself: `ssh -o BatchMode=yes [-p port] [-i path]
   [-J jump] -- user@host`, every value checked against a strict pattern (no
@@ -363,7 +363,7 @@ Seen (layer 4):
   `seen` frame naming its ref. Clients that do not know these frames ignore
   `attention`, and a client sends `seen` only after it has received an
   `attention` frame, so older gateways never see an unknown client frame.
-- This Mac and ssh machines: herdr-core's own `herdr.seen` label (the
+- This computer and ssh machines: herdr-core's own `herdr.seen` label (the
   terminal's `turn` when it was last looked at), as the Herdr app uses, so
   seen is shared with every client of that core.
 

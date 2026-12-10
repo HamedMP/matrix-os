@@ -13,6 +13,7 @@ import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { openTeamShared, useDesktopTeamSharedDirectory } from "./team-shared-directory";
 
 const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => useConnection.getState().platformHost }));
 
@@ -62,6 +63,9 @@ export function registerTeamStudio(host: StudioHost): () => void {
     getActiveOrganization: () => activeFrom(useConnection.getState().organizationId, undefined),
     useInviteLinksEnabled,
     useSidebarFlagLookup: useDesktopFlagLookup,
+    // ENG-767: Shared with me (shown only while studio_v2_team_sharing is on; registerTeamStudioWith gates it).
+    useSharedDirectory: useDesktopTeamSharedDirectory,
+    openShared: openTeamShared,
     events: focusEvents,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch((error: unknown) => {

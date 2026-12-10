@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { pushBlockedRow, type PushPermission } from "@matrix-os/contracts/mobile";
 
 import { InboxScreen } from "@/components/inbox/InboxScreen";
+import { InboxInvitations } from "@/components/team-sharing/InboxInvitations";
 import { MoveAgentSheet } from "@/components/fleet/MoveSheet";
 import { CapacityCards } from "@/components/fleet/CapacityCards";
 import { useHomeCapacity, useHomeFleet, useHomeMissionActivity } from "@/lib/fleet/use-home-fleet";
@@ -43,6 +44,7 @@ export default function InboxTab() {
       inbox={inbox}
       computerCount={computerCount}
       viewOf={viewOf}
+      invitations={<InboxInvitations />}
       blockedRow={permission ? pushBlockedRow(permission, "native") : null}
       onOpenNotificationSettings={() => void Linking.openSettings()}
       fleet={home && snapshot ? { snapshot, onOpen: openFleet } : null}

@@ -8,6 +8,13 @@
 export const STUDIO_V2_FLAG = "studio_v2" as const;
 export const STUDIO_V2_SHELL_FLAG = "studio_v2_shell" as const;
 export const STUDIO_V2_FIRST_RUN_FLAG = "studio_v2_first_run" as const;
+/**
+ * Folder page Share… (ENG-767). Off until WS-11's common picker and an exact-root grant-confirm authority replace the
+ * legacy organization-wide project confirmation. Explicit-only: MATRIX_FLAGS `all` never turns it on.
+ */
+export const STUDIO_V2_FOLDER_SHARE_FLAG = "studio_v2_folder_share" as const;
+/** Flags that `all` never turns on: they turn on only by explicit name (like `*_kill`). */
+const EXPLICIT_ONLY_FLAGS: ReadonlySet<string> = new Set([STUDIO_V2_FOLDER_SHARE_FLAG]);
 
 export const STUDIO_SHELL_FLAGS = [STUDIO_V2_FLAG, STUDIO_V2_SHELL_FLAG] as const;
 export const STUDIO_FIRST_RUN_FLAGS = [STUDIO_V2_FLAG, STUDIO_V2_SHELL_FLAG, STUDIO_V2_FIRST_RUN_FLAG] as const;
@@ -34,7 +41,7 @@ export function lookupMatrixFlag(flags: ReadonlyMap<string, boolean>, name: stri
   if (explicit !== undefined) return explicit && (name === "studio_v2" || flags.get("studio_v2") !== false);
   if (flags.get("studio_v2") === false) return false;
   // D19: `all` never turns on a kill switch; those turn on only by explicit name.
-  if (name.endsWith("_kill")) return fallback;
+  if (name.endsWith("_kill") || EXPLICIT_ONLY_FLAGS.has(name)) return fallback;
   return flags.get(MATRIX_FLAGS_ALL) ?? fallback;
 }
 
