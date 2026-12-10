@@ -607,6 +607,7 @@ export function createApp(deps: {
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     computerHealth: createComputerHealthReader(db, { platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher }),
     appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
+    workerChannel: { substrates, fetchDispatcher: customerVpsProxyDispatcher },
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {

@@ -1,3 +1,4 @@
+import { missionWorkerBrokerRoutes } from "./mission-worker-broker.js";
 import { placementRoutes } from './placement-routes.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -48,6 +49,7 @@ export interface PlatformPublicApiDeps {
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
   apiAccessKeys: ApiAccessKeys | null;
+  workerChannel?: Omit<import('../substrates/runtime-host-channel.js').RuntimeHostChannelOptions, 'platformSecret'>;
   platformSecret: string;
   legacyContainerRoutingEnabled: boolean;
   gate: PlatformFeatureGate;
@@ -122,6 +124,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   }
 
   routes.route('/', placementRoutes(deps, identify));
+  routes.route('/', missionWorkerBrokerRoutes(deps));
 
   // Schema only, readable without a session (spec 2773 Security).
   routes.get('/api/v1/platform/openapi.json', (c) => {

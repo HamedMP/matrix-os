@@ -146,6 +146,8 @@ export default defineConfig({
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
+      "@matrix-os/contracts/mission-goal-workers": path.resolve(__dirname, "packages/contracts/src/mission-goal-workers.ts"),
+      "@matrix-os/contracts/mission-worker-grant": path.resolve(__dirname, "packages/contracts/src/mission-worker-grant.ts"),
       "@matrix-os/contracts/mission-placements": path.resolve(__dirname, "packages/contracts/src/mission-placements.ts"),
       "@matrix-os/contracts/app-os": path.resolve(__dirname, "packages/contracts/src/app-os/index.ts"),
       "@matrix-os/contracts/public-api/mcp": path.resolve(__dirname, "packages/contracts/src/public-api/domains/mcp.ts"),
