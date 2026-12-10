@@ -214,6 +214,12 @@ describe("Files features with no state in the root (B1)", () => {
       registerFileTagsRecentsRoutes(app, { homePath: home, repository, ownerOf: () => "owner-1", enabled: () => true });
       expect((await post(app, "/api/files/tags", { path: "notes.md", tag: "red", on: true })).status).toBeLessThan(300);
       expect((await post(app, "/api/files/tags", { path: ".aws/credentials", tag: "red", on: true })).status).toBeGreaterThanOrEqual(400);
+      // Review nit: the tag route itself refuses a path through a symlink into an excluded folder (resolved check
+      // for writes), even without the Files routes' excluded answer in front of it.
+      const tagsOnly = new Hono();
+      registerFileTagsRecentsRoutes(tagsOnly, { homePath: home, repository, ownerOf: () => "owner-1", enabled: () => true });
+      expect((await post(tagsOnly, "/api/files/tags", { path: "keys/id_ed25519", tag: "red", on: true })).status).toBeGreaterThanOrEqual(400);
+      expect((await post(tagsOnly, "/api/files/tags", { path: "notes.md", tag: "blue", on: true })).status).toBeLessThan(300);
       expect((await get(app, "/api/files/recents", {})).status).toBe(200);
     } finally {
       await db.destroy();
