@@ -228,6 +228,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     runtime: terminalWorkspaceRuntime,
     layoutStore: terminalWindowLayoutStore,
     resolveFolderProject: options.resolveFolderProject,
+    status: terminalAgentServices.status,
     managedLaunch: options.managedLaunch,
     homePath,
     getPrincipal: (c) => requireRequestPrincipal(c),

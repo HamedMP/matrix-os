@@ -12,7 +12,7 @@ class PrivateNetworkRequestError extends Error {
   }
 }
 
-/** Also used by Agents & providers' This Mac card (Figma 93.6), on the computer that page shows. */
+/** Also used by Agents & providers' This computer card (Figma 93.6), on the computer that page shows. */
 export function createShellTransport(base: string): PrivateNetworkTransport {
   async function send<T>(
     method: "GET" | "POST" | "DELETE",

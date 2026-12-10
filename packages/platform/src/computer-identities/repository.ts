@@ -1,8 +1,11 @@
 import { sql, type Kysely } from 'kysely';
 import {
-  ComputerIdentityRecordSchema, MAX_COMPUTER_IDENTITIES,
-  type ComputerIdentityChoice, type ComputerIdentityRecord, type ComputerIdentitySetInput, type ComputerIdentitySetOutput,
+  ComputerIdentityNamedRecordSchema, MAX_COMPUTER_IDENTITIES,
+  type ComputerIdentityChoice, type ComputerIdentityNamedRecord, type ComputerIdentityNamedSetInput,
 } from '@matrix-os/contracts/studio';
+
+type ComputerIdentityRecord = ComputerIdentityNamedRecord;
+type ComputerIdentitySetInput = ComputerIdentityNamedSetInput;
 
 export interface ComputerIdentitiesTable {
   owner: string;
@@ -12,26 +15,39 @@ export interface ComputerIdentitiesTable {
   icon: string | null;
   revision: number;
   updated_at: Date;
+  name: string | null;
 }
 export interface ComputerIdentityDatabase { computer_identities: ComputerIdentitiesTable }
 
 export type ComputerIdentityWrite =
-  | { status: 'committed'; state: ComputerIdentitySetOutput }
+  | { status: 'committed'; state: ComputerIdentityRecord | { computerId: string; identity: null; name: null; revision: 0 } }
   | { status: 'conflict' }
   | { status: 'limit' };
 
-type Row = Pick<ComputerIdentitiesTable, 'computer_id' | 'color' | 'emoji' | 'icon' | 'revision'>;
-const COLUMNS = ['computer_id', 'color', 'emoji', 'icon', 'revision'] as const;
+type Row = Pick<ComputerIdentitiesTable, 'computer_id' | 'color' | 'emoji' | 'icon' | 'name' | 'revision'>;
+const COLUMNS = ['computer_id', 'color', 'emoji', 'icon', 'name', 'revision'] as const;
 
 /** A stored row as the contract shape, or null when it no longer validates (one bad row never blanks the list). */
 function toRecord(row: Row): ComputerIdentityRecord | null {
   const identity = row.color === null ? null : row.icon !== null ? { color: row.color, icon: row.icon } : { color: row.color, emoji: row.emoji };
-  const parsed = ComputerIdentityRecordSchema.safeParse({ computerId: row.computer_id, identity, revision: row.revision });
+  const parsed = ComputerIdentityNamedRecordSchema.safeParse({ computerId: row.computer_id, identity, name: row.name, revision: row.revision });
   return parsed.success ? parsed.data : null;
 }
 
-function columns(identity: ComputerIdentityChoice) {
+function glyphColumns(identity: ComputerIdentityChoice | null) {
+  if (identity === null) return { color: null, emoji: null, icon: null };
   return 'icon' in identity ? { color: identity.color, emoji: null, icon: identity.icon } : { color: identity.color, emoji: identity.emoji, icon: null };
+}
+
+/** The columns a write changes: only the fields it names (an omitted identity or name stays as stored). */
+function changed(input: ComputerIdentitySetInput) {
+  return { ...(input.identity !== undefined ? glyphColumns(input.identity) : {}), ...(input.name !== undefined ? { name: input.name } : {}) };
+}
+
+function committed(row: Row): ComputerIdentityWrite {
+  const record = toRecord(row);
+  if (!record) throw new Error('committed computer identity does not validate');
+  return { status: 'committed', state: record };
 }
 
 /**
@@ -52,18 +68,19 @@ export function createComputerIdentityRepository(db: Kysely<ComputerIdentityData
     return rows.flatMap((row) => toRecord(row) ?? []);
   }
 
-  async function insertFirst(owner: string, computerId: string, identity: ComputerIdentityChoice): Promise<ComputerIdentityWrite> {
-    const values = columns(identity);
+  async function insertFirst(owner: string, input: ComputerIdentitySetInput): Promise<ComputerIdentityWrite> {
+    const { computerId } = input;
+    const values = { ...glyphColumns(input.identity ?? null), name: input.name ?? null };
     return db.transaction().execute(async (trx) => {
       // Serializes this owner's first choices so the count below stays exact; other owners never wait.
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`computer_identities:${owner}`}, 0))`.execute(trx);
-      const inserted = await sql<Row>`INSERT INTO computer_identities (owner, computer_id, color, emoji, icon, revision, updated_at)
-        SELECT ${owner}, ${computerId}, ${values.color}, ${values.emoji}, ${values.icon}, 1, ${now()}
+      const inserted = await sql<Row>`INSERT INTO computer_identities (owner, computer_id, color, emoji, icon, name, revision, updated_at)
+        SELECT ${owner}, ${computerId}, ${values.color}, ${values.emoji}, ${values.icon}, ${values.name}, 1, ${now()}
         WHERE (SELECT count(*) FROM computer_identities WHERE owner = ${owner}) < ${MAX_COMPUTER_IDENTITIES}
         ON CONFLICT (owner, computer_id) DO NOTHING
-        RETURNING computer_id, color, emoji, icon, revision`.execute(trx);
+        RETURNING computer_id, color, emoji, icon, name, revision`.execute(trx);
       const row = inserted.rows[0];
-      if (row) return { status: 'committed', state: { computerId, identity, revision: row.revision } } satisfies ComputerIdentityWrite;
+      if (row) return committed(row);
       // Nothing inserted: another writer got there first (conflict), or the owner is at the cap.
       const existing = await trx.selectFrom('computer_identities').select('revision')
         .where('owner', '=', owner).where('computer_id', '=', computerId).executeTakeFirst();
@@ -72,21 +89,20 @@ export function createComputerIdentityRepository(db: Kysely<ComputerIdentityData
   }
 
   async function set(owner: string, input: ComputerIdentitySetInput): Promise<ComputerIdentityWrite> {
-    const { computerId, identity, baseRevision } = input;
-    if (identity === null && baseRevision === 0) {
-      // Auto on a computer that never had a choice stores nothing; once a row exists, base 0 is stale.
+    const { computerId, baseRevision } = input;
+    if (baseRevision === 0 && !input.identity && !input.name) {
+      // Restoring defaults on a computer that never stored anything stores nothing; once a row exists, base 0 is stale.
       const existing = await db.selectFrom('computer_identities').select('revision')
         .where('owner', '=', owner).where('computer_id', '=', computerId).executeTakeFirst();
-      return existing ? { status: 'conflict' } : { status: 'committed', state: { computerId, identity: null, revision: 0 } };
+      return existing ? { status: 'conflict' } : { status: 'committed', state: { computerId, identity: null, name: null, revision: 0 } };
     }
-    if (baseRevision === 0) return insertFirst(owner, computerId, identity!);
-    // A choice or a kept reset (glyph null): the revision only grows, so no later write can reuse one.
-    const values = identity === null ? { color: null, emoji: null, icon: null } : columns(identity);
+    if (baseRevision === 0) return insertFirst(owner, input);
+    // Only the named fields change; the revision only grows, so no later write can reuse one.
     const updated = await db.updateTable('computer_identities')
-      .set({ ...values, revision: sql<number>`revision + 1`, updated_at: now() })
+      .set({ ...changed(input), revision: sql<number>`revision + 1`, updated_at: now() })
       .where('owner', '=', owner).where('computer_id', '=', computerId).where('revision', '=', baseRevision)
-      .returning('revision').executeTakeFirst();
-    return updated ? { status: 'committed', state: { computerId, identity, revision: updated.revision } } : { status: 'conflict' };
+      .returning(COLUMNS).executeTakeFirst();
+    return updated ? committed(updated) : { status: 'conflict' };
   }
 
   return { list, set };

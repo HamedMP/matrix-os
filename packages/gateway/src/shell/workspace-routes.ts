@@ -30,6 +30,7 @@ import {
   type LegacyProjectOperationAdmission,
 } from "../collaboration/project-fence.js";
 import { z } from "zod/v4";
+import { currentTerminalFolder, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { toShellError } from "./errors.js";
 import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
 import { SHELL_SESSION_CREATE_RATE_LIMIT } from "./routes.js";
@@ -221,6 +222,7 @@ export function createTerminalWorkspaceRoutes(options: {
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
   resolveFolderProject?: ResolveFolderProject;
   terminalOwnerIds: readonly string[];
+  status?: Pick<TerminalAgentStatusSource, "agentFacts">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
@@ -272,9 +274,24 @@ export function createTerminalWorkspaceRoutes(options: {
 
   app.get("/workspaces", async (c) => {
     // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
-    const includeHerdr = (c.req.query("scopes") ?? "").split(",").includes("herdr")
-      && terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces({ includeHerdr }) }); }
+    const owner = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    const includeHerdr = owner && (c.req.query("scopes") ?? "").split(",").includes("herdr");
+    try {
+      const [workspaces, facts] = await Promise.all([
+        options.runtime.listWorkspaces({ includeHerdr }),
+        owner && c.req.query("cwd") === "live" ? options.status?.agentFacts?.() : undefined,
+      ]);
+      if (!facts) return c.json({ workspaces });
+      return c.json({
+        workspaces: workspaces.map((workspace) => ({
+          ...workspace,
+          tabs: workspace.tabs.map((tab) => tab.accessScope === "owner" ? {
+            ...tab,
+            currentFolder: currentTerminalFolder(facts, { workspaceId: workspace.id, tabId: tab.id }, tab) ?? null,
+          } : tab),
+        })),
+      });
+    }
     catch (error) { return runtimeFailure(c, error); }
   });
 

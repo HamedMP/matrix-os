@@ -1,5 +1,5 @@
 import { sql, type ColumnType } from 'kysely';
-import type { PlatformMigrationExecutor } from '../migration-types.js';
+import type { PlatformMigrationExecutor } from '../database/migration-types.js';
 
 /**
  * Spec 2796 (Studio v2 WS-18, ENG-756): published Matrix Academy certificates. Only what the owner chose to

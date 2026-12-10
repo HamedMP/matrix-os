@@ -7,7 +7,7 @@ export interface ChecklistItem { id: ChecklistFact; title: string; todo: string;
 
 /** Figma 3a.9 Setup checklist `3096:51410`. Each item ticks only from an observed fact (R38). */
 export const SETUP_CHECKLIST: readonly ChecklistItem[] = [
-  { id: "computer-connected", title: "Computers", todo: "Connect This Mac, a server or a Matrix computer.", done: "A computer is connected." },
+  { id: "computer-connected", title: "Computers", todo: "Connect This computer, a server or a Matrix computer.", done: "A computer is connected." },
   { id: "terminal-opened", title: "First terminal", todo: "Open a terminal", shortcut: "Mod+T", done: "You opened a terminal." },
   { id: "agent-started", title: "Subscriptions", todo: "Sign in to Claude, Codex and more.", done: "An agent ran with your login." },
   { id: "project-opened", title: "First project", todo: "Open or add a project on any computer.", done: "You opened a project." },

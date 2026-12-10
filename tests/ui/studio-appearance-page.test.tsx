@@ -17,11 +17,14 @@ it("lays out the sections in Figma's order with More collapsed below", () => {
     view={{ value: "studio", onChange: vi.fn() }}
     terminal={null}
     material={{ state: { supported: false, enabled: false } }}
-    preview={{ label: "Studio view · Matrix theme", content: <div>preview</div> }}
+    preview={{ label: "Studio view · Matrix theme" }}
     more={<h4>Typography</h4>} />);
   const titles = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
   expect(titles).toEqual(["Mode", "Skins", "Wallpaper", "Layout", "Material", "Motion", "Live preview"]);
   expect(screen.getByText("Studio view · Matrix theme")).toBeTruthy();
+  // Lead qa15: Layout has Text size (fid-polish's tokens, 13 px = Figma) and the preview is a miniature Studio.
+  expect(screen.getByRole("combobox", { name: "Text size" }).textContent).toContain("13 px");
+  expect(screen.getByRole("img", { name: "Studio preview" })).toBeTruthy();
   const more = screen.getByText("More").closest("details")!;
   expect(more.open).toBe(false);
   fireEvent.click(screen.getByText("More"));

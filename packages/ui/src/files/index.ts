@@ -5,7 +5,7 @@ export * from "./file-presentation";
 export * from "./selection-model";
 export * from "./use-files-listing";
 export type { FilesExplorerRequest } from "./use-new-folder-request";
-export { requestFilesNewFolder, useFilesNewFolderRequest } from "./new-folder-slot";
+export { requestFilesLocation, requestFilesNewFolder, useFilesRequest } from "./files-request-slot";
 export { registerFilesNewFolderAction } from "./studio-new-folder";
 export * from "./virtual-window";
 export * from "./FilePreviewBody";

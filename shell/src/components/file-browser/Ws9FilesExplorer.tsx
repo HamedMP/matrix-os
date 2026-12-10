@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, setFilesListingScope, useFilesNewFolderRequest, type FilesComputer } from "@matrix-os/ui/files-explorer";
+import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, setFilesListingScope, useFilesRequest, type FilesComputer } from "@matrix-os/ui/files-explorer";
 import { canOpenWithDefaultApp } from "@matrix-os/contracts/office-open-with";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -67,11 +67,14 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, activ
   useEffect(() => {
     if (wanted) useFileBrowser.getState().consumeViewRequest("files", pendingFolder);
   }, [pendingFolder, wanted]);
-  // Studio's New… › New folder (L7.1), for the foreground window. Web serves one computer, whatever id Studio names it.
-  const newFolderRequest = useFilesNewFolderRequest(foreground);
+  // Studio's one-shot Files requests (New folder, open a folder), for the foreground window. Web serves one
+  // Matrix computer, whatever id Studio names it; another computer's request stays as is (Files says so).
+  const slotRequest = useFilesRequest(foreground);
   const newFolder = useMemo(
-    () => newFolderRequest ? { ...newFolderRequest, location: { ...newFolderRequest.location, computerId: MAIN_COMPUTER_ID } } : null,
-    [newFolderRequest],
+    () => slotRequest?.location.computerId.startsWith("computer:")
+      ? { ...slotRequest, location: { ...slotRequest.location, computerId: MAIN_COMPUTER_ID } }
+      : slotRequest,
+    [slotRequest],
   );
   const [notice, setNotice] = useState<string | null>(null);
 

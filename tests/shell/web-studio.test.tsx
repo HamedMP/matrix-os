@@ -20,7 +20,7 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface } = await import("@matrix-os/ui/studio");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -30,6 +30,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
+        {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
+        {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
       </div>
     );
   }
@@ -48,6 +50,7 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
   openNewWebTerminal: () => openNewWebTerminal(),
+  openWebTerminalInFolder: vi.fn(async () => true),
 }));
 // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
 vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
@@ -99,6 +102,17 @@ async function pickView(title: string) {
   fireEvent.click(screen.getByRole("button", { name: /Matrix.*switch view/i }));
   const option = await screen.findByRole("option", { name: new RegExp(`^${title}, `) });
   act(() => { fireEvent.click(option); });
+}
+
+/** Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; with no owner the switch lasts the session. */
+async function groupByComputer() {
+  const trigger = screen.getByRole("button", { name: /^Group by:/ });
+  await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+  await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Computer" })); });
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Group by: Computer" })).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
 }
 
 describe("Web Studio", () => {
@@ -269,7 +283,7 @@ describe("Web Studio", () => {
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
       fireEvent.click(appsTab());
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
@@ -327,13 +341,13 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -467,7 +481,28 @@ describe("Web Studio", () => {
   it("the sidebar is excluded from session replay", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.getByRole("tree", { name: "Spaces" }).closest(".ph-no-capture")).not.toBeNull();
+    expect(screen.getByRole("tree", { name: "Sessions" }).closest(".ph-no-capture")).not.toBeNull();
+  });
+
+  // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox tab, the tab
+  // not getting the host's sources (it would say "Open Studio…"), or an Inbox row not opening its terminal.
+  it("the sidebar Inbox row counts what needs you and opens the Inbox tab, whose rows open like the sidebar's", () => {
+    const api = terminalSessions[0] as { visualStatus: string };
+    api.visualStatus = "waiting";
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      fireEvent.click(screen.getByRole("button", { name: "Inbox, 1 need you" }));
+      expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__inbox__"]);
+      expect(screen.getByRole("tab", { name: /Inbox/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("button", { name: "Inbox, 1 need you" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toBeInTheDocument();
+      openWebTerminalRef.mockClear();
+      fireEvent.click(within(screen.getByRole("listitem", { name: /^api/ })).getByRole("button", { name: "Open" }));
+      expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
+    } finally {
+      api.visualStatus = "idle";
+    }
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
@@ -623,11 +658,12 @@ describe("Web Studio", () => {
     expect(bar).not.toHaveTextContent("1 computer");
   });
 
-  it("the status bar counts the paired machines the sidebar lists", () => {
+  it("the status bar counts the paired machines the sidebar lists", async () => {
     pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
+      await groupByComputer();
       expect(screen.getAllByText("build-box").length).toBeGreaterThan(0);
       expect(screen.getByText(/^2 computers/)).toBeInTheDocument();
     } finally {
@@ -711,31 +747,62 @@ describe("Web Studio", () => {
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
   });
 
-  // Figma L5.1/L5.2 parity gap: Web Studio had no New project; Electron did. Home's Add project opens it, Cancel closes it.
-  it("Add project on the empty state opens New project on this computer", () => {
-    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+  // Hamed 14:4x (projects are folders, no modal): the New project dialog is retired; folders come from the sidebar's
+  // inline row (New… › New folder / Open folder… › From a Git URL). Home no longer offers Add project.
+  it("the empty state offers no Add project and opens no New project dialog", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add project" }));
-    const dialog = screen.getByRole("dialog", { name: "New project" });
-    expect(within(dialog).getByText("Main computer")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Add project" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
   });
 
-  // fid-shell: a computer row's "+" New project ignored the row; it now opens on that row's computer.
-  it("a computer row's New… > New project opens New project on that computer", async () => {
-    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+  // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
+  // row under that computer (Folder · Terminal; no Chat/Agent path takes a folder yet), not a New project dialog; Esc
+  // closes it. Clone from a Git URL… (Open folder… flattens to it while there is no folder picker, ui-review) opens the
+  // same row in git-url mode, with no picker.
+  it("a computer row's New… > New folder opens the inline row under that computer; Clone from a Git URL… its git-url mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    const plus = screen.getByRole("button", { name: "New in Main computer" });
-    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
-    const dialog = screen.getByRole("dialog", { name: "New project" });
-    expect(within(dialog).getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
+    await groupByComputer();
+    const openPlus = async () => {
+      const plus = screen.getByRole("button", { name: "New in Main computer" });
+      await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      return within(screen.getByRole("menu"));
+    };
+    const menu = await openPlus();
+    expect(menu.queryByRole("menuitem", { name: /New project/ })).toBeNull();
+    await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
+    const row = screen.getByRole("group", { name: "New in Main computer" });
+    expect(within(within(row).getByRole("radiogroup")).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Folder", "Terminal"]);
+    expect(within(row).getByText("~/projects/")).toBeInTheDocument();
+    expect(within(row).getByText("↵ create on Main computer · esc cancel")).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
+    expect(screen.queryByRole("group", { name: "New in Main computer" })).toBeNull();
+    // Focus returns to the "+" that opened the row (a frame later).
+    await waitFor(() => expect(screen.getByRole("button", { name: "New in Main computer" })).toHaveFocus());
+
+    const again = await openPlus();
+    expect(again.queryByRole("menuitem", { name: "Open folder…" })).toBeNull();
+    await act(async () => { fireEvent.click(again.getByRole("menuitem", { name: "Clone from a Git URL…" })); });
+    const git = screen.getByRole("group", { name: "New in Main computer" });
+    expect(within(git).queryByRole("radiogroup")).toBeNull();
+    expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
+    expect(within(git).getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
+  });
+
+  // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).
+  it("Then by: Folder stays chosen for the session", async () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const open = async () => {
+      const trigger = screen.getByRole("button", { name: /^Group by:/ });
+      await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      return within(screen.getByRole("menu")).getByRole("group", { name: "Then by" });
+    };
+    await act(async () => { fireEvent.click(within(await open()).getByRole("menuitemradio", { name: "Folder" })); });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(within(await open()).getByRole("menuitemradio", { name: "Folder" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("finds and opens Studio from the command palette", async () => {

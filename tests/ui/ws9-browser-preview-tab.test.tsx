@@ -76,6 +76,24 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(preview.onPromote).toHaveBeenCalledWith(context, "http://localhost:5173/recipes");
   });
 
+  // QA 3b.15 (t1jb, ws9-chat7): Figma shows the device/viewport toggle beside open-out on every host. Without a
+  // local simulator it sizes the page to a phone and back.
+  it("toggles the page between desktop and phone width beside open-out when there is no simulator", async () => {
+    const Tab = previewTab(source())!.component;
+    render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
+    const bar = screen.getByRole("toolbar", { name: "Preview" });
+    const buttons = within(bar).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(buttons.slice(-2)).toEqual(["Phone size", "Open in a Browser tab"]);
+    const toggle = within(bar).getByRole("button", { name: "Phone size" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector("[data-preview-viewport]")?.getAttribute("data-preview-viewport")).toBe("desktop");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-preview-viewport]")?.getAttribute("data-preview-viewport")).toBe("phone");
+    expect((await screen.findByTestId("preview-page")).textContent).toBe("http://localhost:5173/recipes");
+  });
+
   it("offers the local simulator only when the host injects it, and renders it active", async () => {
     const renderLocalSimulator = vi.fn(({ active }: { active: boolean }) => <div data-testid="simulator">{String(active)}</div>);
     const Tab = previewTab(source({ renderLocalSimulator }))!.component;

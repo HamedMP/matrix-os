@@ -3,9 +3,10 @@ import type { PlatformMigrationExecutor } from '../database/migration-types.js';
 
 /**
  * Bump generation (and the fingerprint label) whenever this DDL changes. Gen 2 keeps a reset computer's row (its
- * glyph null) so its revision keeps growing and a stale write can never land after a reset (WS-15 review).
+ * glyph null) so its revision keeps growing and a stale write can never land after a reset (WS-15 review). Gen 3 adds
+ * the owner's name for the computer (Hamed 2026-12-10).
  */
-export const COMPUTER_IDENTITIES_SCHEMA_REVISION = { generation: 2, fingerprint: 'computer-identities-v2-kept-reset' } as const;
+export const COMPUTER_IDENTITIES_SCHEMA_REVISION = { generation: 3, fingerprint: 'computer-identities-v3-name' } as const;
 
 const GLYPH_CHECK = sql`CHECK ((color IS NULL AND emoji IS NULL AND icon IS NULL)
   OR (color IS NOT NULL AND (emoji IS NULL) <> (icon IS NULL)))`;
@@ -25,12 +26,18 @@ export async function migrateComputerIdentities(db: PlatformMigrationExecutor): 
     icon TEXT CHECK (char_length(icon) <= 16),
     revision INTEGER NOT NULL CHECK (revision > 0),
     updated_at TIMESTAMPTZ NOT NULL,
+    name TEXT,
     PRIMARY KEY (owner, computer_id),
-    CONSTRAINT computer_identities_glyph ${GLYPH_CHECK}
+    CONSTRAINT computer_identities_glyph ${GLYPH_CHECK},
+    CONSTRAINT computer_identities_name CHECK (char_length(name) BETWEEN 1 AND 64)
   )`.execute(db);
   // Gen 1 -> 2: color may be null, and the unnamed gen-1 glyph check gives way to the named one.
   await sql`ALTER TABLE computer_identities ALTER COLUMN color DROP NOT NULL`.execute(db);
   await sql`ALTER TABLE computer_identities DROP CONSTRAINT IF EXISTS computer_identities_check`.execute(db);
   await sql`ALTER TABLE computer_identities DROP CONSTRAINT IF EXISTS computer_identities_glyph`.execute(db);
   await sql`ALTER TABLE computer_identities ADD CONSTRAINT computer_identities_glyph ${GLYPH_CHECK}`.execute(db);
+  // Gen 2 -> 3: the name column and its bound.
+  await sql`ALTER TABLE computer_identities ADD COLUMN IF NOT EXISTS name TEXT`.execute(db);
+  await sql`ALTER TABLE computer_identities DROP CONSTRAINT IF EXISTS computer_identities_name`.execute(db);
+  await sql`ALTER TABLE computer_identities ADD CONSTRAINT computer_identities_name CHECK (char_length(name) BETWEEN 1 AND 64)`.execute(db);
 }

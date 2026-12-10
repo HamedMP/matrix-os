@@ -71,3 +71,14 @@ describe("createHerdrImportAdapters", () => {
     expect(h.created.every((entry) => entry.session === "a" || entry.close.mock.calls.length === 1)).toBe(true);
   });
 });
+
+describe("import adapters allow-list", () => {
+  it("opens only sessions on MATRIX_HERDR_IMPORT_SESSIONS", async () => {
+    const dir = await runtimeDir(["default", "qa-import"]);
+    const created: string[] = [];
+    const adapters = createHerdrImportAdapters({ runtimeDir: dir, env: {}, allow: new Set(["qa-import"]), createAdapter: (session) => { created.push(session); return { close: () => undefined } as never; } });
+    expect(await adapters.get("default")).toBeNull();
+    expect(await adapters.get("qa-import")).not.toBeNull();
+    expect(created).toEqual(["qa-import"]);
+  });
+});

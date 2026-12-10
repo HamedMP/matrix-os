@@ -22,13 +22,46 @@ describe("New… menu (L7.1)", () => {
       isFlagOn: (flag) => flag === "rabbits",
       newChat: { run: vi.fn(), shortcut: "Alt+Shift+N" },
       newTerminal: { run: vi.fn(), shortcut: "Alt+Shift+T" },
-      newProject: { run: vi.fn() },
+      newFolder: { run: vi.fn() },
+      openFolder: { fromGitUrl: { run: vi.fn() } },
     }));
     expect(result.current.map((section) => section.items.map((item) => item.label))).toEqual([
       ["New chat", "New terminal"],
-      ["New project", "New rabbit"],
+      ["New folder", "Clone from a Git URL…", "New rabbit"],
     ]);
     expect(result.current[0]!.items[1]!.shortcut).toBe("Alt+Shift+T");
+  });
+
+  // Hamed 14:4x (projects are folders; t14m's New… menu): "New project" is gone; New folder opens the inline row and
+  // Open folder… holds Choose a folder… (only with a host picker) and From a Git URL. Without a picker, ui-review: the
+  // submenu flattens to one "Clone from a Git URL…" entry (same id, so a computer's "+" still scopes it), because
+  // "Open folder… ›" promises a local folder picker. Faults: New project still offered; Choose a folder… shown with
+  // nothing to run it; "Open folder…" offered with no picker; two "New folder" items once Files registers its own.
+  it("New folder and Open folder… replace New project; Choose a folder… needs a host picker; Files' New folder is not doubled", () => {
+    registerCreateAction({ id: "files.new-folder", label: "New folder", icon: FileText, run: vi.fn(), group: "file" });
+    const newFolder = vi.fn();
+    const choose = vi.fn();
+    const fromGitUrl = vi.fn();
+    const { result, rerender } = renderHook(({ withPicker }) => useNewMenuSections({
+      isFlagOn: () => true,
+      newFolder: { run: newFolder },
+      openFolder: { ...(withPicker ? { choose: { run: choose } } : {}), fromGitUrl: { run: fromGitUrl } },
+    }), { initialProps: { withPicker: false } });
+    const items = () => result.current.flatMap((section) => section.items);
+    expect(items().map((item) => item.label)).toEqual(["New folder", "Clone from a Git URL…"]);
+    expect(items().some((item) => item.id === "new-project")).toBe(false);
+    const clone = items().find((item) => item.id === "open-folder-git-url")!;
+    expect(clone.children).toBeUndefined();
+    clone.onSelect();
+    expect(fromGitUrl).toHaveBeenCalledOnce();
+    rerender({ withPicker: true });
+    expect(items().map((item) => item.label)).toEqual(["New folder", "Open folder…"]);
+    expect(items().find((item) => item.id === "open-folder")!.children?.map((child) => child.label)).toEqual(["Choose a folder…", "From a Git URL"]);
+    items().find((item) => item.id === "new-folder")!.onSelect();
+    expect(newFolder).toHaveBeenCalledOnce();
+    // Without the host's inline New folder, Files' own entry stays.
+    const plain = renderHook(() => useNewMenuSections({ isFlagOn: () => true }));
+    expect(plain.result.current.flatMap((section) => section.items).map((item) => item.id)).toEqual(["files.new-folder"]);
   });
 
   // Hamed (13:0x): New agent session ⌘⇧N and New folder ⌘⌥N show their keys in the New… menu, in the form this
@@ -53,11 +86,11 @@ describe("New… menu (L7.1)", () => {
       isFlagOn: () => true,
       newChat: { run: vi.fn() },
       newTerminal: { run: vi.fn() },
-      newProject: { run: vi.fn() },
+      newFolder: { run: vi.fn() },
     }));
     expect(result.current.map((section) => section.items.map((item) => item.label))).toEqual([
       ["New chat", "New terminal", "New agent session"],
-      ["New project", "New rabbit"],
+      ["New folder", "New rabbit"],
     ]);
   });
 

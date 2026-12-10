@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function listen(homePath: string, sessionId: string, reply?: string, replyDelayMs = 0) {
-  const path = codexProviderControlPath(homePath, sessionId);
+  const path = await codexProviderControlPath(homePath, sessionId);
   await mkdir(dirname(path), { recursive: true });
   const frames: unknown[] = [];
   const sockets = new Set<Socket>();

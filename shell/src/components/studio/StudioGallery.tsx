@@ -2,7 +2,7 @@
 
 import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
 import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery, WatchdogGallery } from "@matrix-os/ui/agents";
-import { ImportInsightsGallery } from "@matrix-os/ui/growth";
+import { ImportInsightsGallery, ReferralGallery } from "@matrix-os/ui/growth";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { useShellStudioFlags, useShellFlagLookup } from "./use-shell-studio-flags";
 
@@ -19,7 +19,7 @@ export function WebStudioGallery() {
       <StudioGallery showTerminalFixtures={isFlagOn("studio_v2_terminals")} showAgentFixtures={isFlagOn("studio_v2_agents")}>
         {isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}
         <AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery />
-        {isFlagOn("studio_v2_growth") && <ImportInsightsGallery />}
+        {isFlagOn("studio_v2_growth") && <><ImportInsightsGallery /><ReferralGallery /></>}
       </StudioGallery>
     </div>
   );

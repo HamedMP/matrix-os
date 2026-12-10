@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { createHerdrAdoptionService } from "./herdr-adoption-service.js";
 import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { connectHerdrCore } from "./herdr-core-service.js";
-import { listHerdrImport } from "./herdr-import.js";
+import { herdrImportAllowList, listHerdrImport } from "./herdr-import.js";
 import type { TerminalWorkspaceStore } from "./workspace-store.js";
 
 const CALL_TIMEOUT_MS = 5_000;
@@ -18,6 +18,7 @@ export function herdrAdoptionFromEnv(env: NodeJS.ProcessEnv, options: { store: T
   const runtimeDir = env.XDG_RUNTIME_DIR?.trim() || `/run/user/${process.getuid?.() ?? 0}`;
   if (!isAbsolute(runtimeDir)) return undefined;
   const socketFor = (session: string) => join(runtimeDir, "herdr-core", `${session}.sock`);
+  const allow = herdrImportAllowList(env);
   const withCore = async <T>(session: string, work: (call: (method: string, params: Record<string, unknown>) => Promise<unknown>) => Promise<T>) => {
     const connection = await connectHerdrCore({ socketPath: socketFor(session), mode: { managed: false }, timeoutMs: CALL_TIMEOUT_MS });
     try {
@@ -28,6 +29,7 @@ export function herdrAdoptionFromEnv(env: NodeJS.ProcessEnv, options: { store: T
   };
   return createHerdrAdoptionService({
     store: options.store,
+    ...(allow ? { allowSession: (session: string) => allow.has(session) } : {}),
     list: async (session) => {
       const [listed] = await listHerdrImport({
         sessions: [session], homePath: homedir(), timeoutMs: CALL_TIMEOUT_MS,

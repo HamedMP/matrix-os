@@ -1,6 +1,7 @@
 /* Studio primitives (spec 2781 R4). Figma 03 Components `3030:3`. Only --studio-* tokens; no raw colors. */
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
+@import "./shell/inbox.css";
 @import "../terminal/secret-finding/secret-finding.css";
 @import "./primitives/work-steps.css";
 @import "./primitives/chat-transcript.css";
@@ -51,6 +52,29 @@
   --studio-size-titlebar: 40px;
   --studio-size-status-bar: 26px;
 }
+/* Settings › Appearance › Text size (3g.13, Figma "13 px"). 13 px leaves the root unmarked and tokens.css
+   applies as generated; another size moves every text style's size and line height by --studio-text-delta. */
+[data-studio-v2][data-studio-text-size] {
+  --studio-text-caption: 400 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-caption-medium: 500 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-overline: 500 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-small: 400 calc(12px + var(--studio-text-delta)) / calc(16px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-small-medium: 500 calc(12px + var(--studio-text-delta)) / calc(16px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body: 400 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body-medium: 500 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body-strong: 600 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-chat: 400 calc(14px + var(--studio-text-delta)) / calc(22px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-heading: 600 calc(15px + var(--studio-text-delta)) / calc(20px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-title: 600 calc(18px + var(--studio-text-delta)) / calc(24px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-display: 500 calc(28px + var(--studio-text-delta)) / calc(34px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-mono: 400 calc(12px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-mono);
+  --studio-text-mono-13: 400 calc(13px + var(--studio-text-delta)) / calc(20px + var(--studio-text-delta)) var(--studio-font-mono);
+  --studio-text-mono-medium: 500 calc(12px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-mono);
+}
+[data-studio-v2][data-studio-text-size="12"] { --studio-text-delta: -1px; }
+[data-studio-v2][data-studio-text-size="14"] { --studio-text-delta: 1px; }
+[data-studio-v2][data-studio-text-size="15"] { --studio-text-delta: 2px; }
+[data-studio-v2][data-studio-text-size="16"] { --studio-text-delta: 3px; }
 [data-studio-v2][data-studio-density="spacious"] {
   --studio-size-row: 36px;
   --studio-size-control: 36px;

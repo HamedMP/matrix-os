@@ -24,7 +24,7 @@ export interface TerminalSettingsOptions {
   /** The primary computer's transport (spec: the appearance doc's single writer). */
   request: AppearanceRequest;
   mode(): AppColorMode;
-  /** Electron passes the apps it found on this Mac; Web leaves it out (file import only). */
+  /** Electron passes the apps it found on this computer; Web leaves it out (file import only). */
   fonts?: readonly string[];
 }
 

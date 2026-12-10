@@ -66,8 +66,9 @@ async function trustedParents(executable: string, uid: number | undefined, syste
   return false;
 }
 
-/** Use the verified absolute file as the executable so the stored path cannot supply arguments. */
-export async function validateHarnessExecutable(home: string, path: string): Promise<string | null> {
+const UNSAFE_LOCATION = Symbol("unsafe harness executable location");
+
+async function inspectHarnessExecutable(home: string, path: string): Promise<string | typeof UNSAFE_LOCATION | null> {
   if (CONTROL_CHARACTERS.test(path) || path.split("/").includes("..")) return null;
   const candidate = path.startsWith("~/") && safeAbsolutePath(home) ? join(home, path.slice(2)) : path;
   if (!safeAbsolutePath(candidate)) return null;
@@ -77,15 +78,21 @@ export async function validateHarnessExecutable(home: string, path: string): Pro
     const metadata = await stat(resolved);
     const uid = process.getuid?.();
     const systemUid = uid === undefined ? 0 : (await stat(parse(resolved).root)).uid;
-    if (!metadata.isFile() || (metadata.mode & 0o6022) !== 0 || (uid !== undefined && metadata.uid !== uid && metadata.uid !== systemUid)) {
-      return null;
-    }
+    if (!metadata.isFile()) return null;
     await access(resolved, constants.X_OK);
-    return await trustedParents(resolved, uid, systemUid) ? resolved : null;
+    if ((metadata.mode & 0o6022) !== 0 || (uid !== undefined && metadata.uid !== uid && metadata.uid !== systemUid)
+      || !await trustedParents(resolved, uid, systemUid)) return UNSAFE_LOCATION;
+    return resolved;
   } catch (error) {
     if (isUnavailablePath(error)) return null;
     throw error;
   }
+}
+
+/** Use the verified absolute file as the executable so the stored path cannot supply arguments. */
+export async function validateHarnessExecutable(home: string, path: string): Promise<string | null> {
+  const result = await inspectHarnessExecutable(home, path);
+  return typeof result === "string" ? result : null;
 }
 
 function harnessRegistry(acpAgents: readonly ProviderLocalAcpAgent[] | undefined): Harness[] {
@@ -165,17 +172,22 @@ async function findBinary(harness: Harness, input: HarnessBinaryDiscoveryInput, 
     state: "found", version: await versionOf(executable, input.home, path), source, pathLabel,
   });
   const override = Object.hasOwn(input.overrides ?? {}, harness.id) ? input.overrides?.[harness.id] : undefined;
+  const blocked = { state: "blocked", reason: "unsafe_location" } as const;
+  const missing = { state: "not_found_on_path" } as const;
   if (override !== undefined) {
-    const executable = await validateHarnessExecutable(input.home, override);
-    return executable ? found(executable, "override", "Custom path") : { state: "not_found_on_path" };
+    const executable = await inspectHarnessExecutable(input.home, override);
+    if (executable === UNSAFE_LOCATION) return blocked;
+    return executable ? found(executable, "override", "Custom path") : missing;
   }
+  let blockedCandidate = false;
   for (const directory of directories) {
     for (const name of harness.commands) {
-      const executable = await validateHarnessExecutable(input.home, join(directory.path, name));
-      if (executable) return found(executable, directory.source, directory.label);
+      const executable = await inspectHarnessExecutable(input.home, join(directory.path, name));
+      if (typeof executable === "string") return found(executable, directory.source, directory.label);
+      if (executable === UNSAFE_LOCATION) blockedCandidate = true;
     }
   }
-  return { state: "not_found_on_path" };
+  return blockedCandidate ? blocked : missing;
 }
 
 export async function discoverHarnessBinaries(input: HarnessBinaryDiscoveryInput): Promise<ProviderHarnessDiscoveryEntry[]> {

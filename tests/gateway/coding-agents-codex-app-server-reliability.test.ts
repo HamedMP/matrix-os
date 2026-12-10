@@ -136,6 +136,7 @@ async function startFakeRuntime(
   }
   const config = Buffer.from(JSON.stringify({
     prompt: "Fix the route.",
+    controlPath,
     approvalPolicy: "on-request",
     sandbox: "workspace-write",
     writableRoots: [homePath],

@@ -12,7 +12,6 @@ vi.mock("@/components/studio/use-shell-studio-flags", () => ({
 }));
 vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", () => ({
   useDesktopStudioGate: () => true,
-  desktopStudioMaterial: () => "flat",
   useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_growth" && flags.growth,
 }));
 
@@ -29,10 +28,13 @@ describe.each([["Web", WebStudioGallery], ["Electron", DesktopStudioGalleryGate]
       history.replaceState(null, "", "/#studio-gallery");
       const { rerender } = render(<Gallery />);
       expect(screen.queryByRole("heading", { name: /1,240 chats/ })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Give $5, get $5" })).toBeNull();
       flags.growth = true;
       rerender(<Gallery />);
       expect(await screen.findByRole("heading", { name: /1,240 chats/ })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Add 4 and continue" })).toBeTruthy();
+      const billing = within(screen.getByRole("region", { name: "81.13 Billing referral" }));
+      expect(billing.getByRole("heading", { name: "Give $5, get $5" })).toBeTruthy();
     });
 
     it("opens the onboarding import dialog from the gallery with three selectable providers", async () => {

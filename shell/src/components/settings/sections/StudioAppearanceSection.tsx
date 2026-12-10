@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BUILTIN_VIEW_SUMMARIES, type ViewList } from "@matrix-os/contracts/view-registry";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
-import { FONT_OPTIONS, MONO_FONT_OPTIONS, getThemeVariant, getUnifiedTheme } from "@matrix-os/brand/themes";
-import { ThemePreview } from "@matrix-os/ui/appearance";
+import { getUnifiedTheme } from "@matrix-os/brand/themes";
 import { StudioAppearancePage, wallpaperTiles } from "@matrix-os/ui/settings";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getShellMatrixClient } from "@/lib/matrix-client";
@@ -13,7 +12,8 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 import { useShellTerminalLooks } from "@/components/terminal/TerminalAccountAppearance";
-import { studioHost } from "@matrix-os/ui/studio";
+import { getActiveContext, studioHost } from "@matrix-os/ui/studio";
+import { requestFilesLocation } from "@matrix-os/ui/files-explorer";
 import { ThemeSettings } from "../ThemeSettings";
 import { StudioThemesBlock } from "./StudioThemesBlock";
 import { AppearanceSection } from "./AppearanceSection";
@@ -100,21 +100,22 @@ export function StudioAppearanceSection() {
   const currentView = active ? "studio" : lastNonStudioView === "canvas" ? "canvas" : "desktop";
   const background = config.background;
   const value = appearance.value;
-  const variant = getThemeVariant(value.themeId, appearance.resolvedMode, value.customTheme);
-  const font = (FONT_OPTIONS.find((option) => option.id === value.fontId) ?? FONT_OPTIONS[0]).family;
-  const mono = (MONO_FONT_OPTIONS.find((option) => option.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
 
   return (
     <StudioAppearancePage
-      themes={<StudioThemesBlock>{(galleryReady) => galleryReady ? null : <ThemeSettings showPreview={false} />}</StudioThemesBlock>}
+      themes={<StudioThemesBlock onOpenFolder={() => {
+        // WS-9 one-shot request (expires in 10 s), then Files claims it: ~/system/themes on this computer.
+        const computerId = getActiveContext().computerId ?? "computer:primary";
+        requestFilesLocation({ computerId, path: "system/themes" });
+        studioHost.host.openTab({ kind: "builtin", computerId, path: "__file-browser__" }, { title: "Files" });
+      }}>{(galleryReady) => galleryReady ? null : <ThemeSettings showPreview={false} />}</StudioThemesBlock>}
       skins={{ views, currentView, onSelect: (view) => setView(view as ClientViewMode), onManageViews: () => studioHost.host.openSettings("views-plugins") }}
       wallpaper={{ tiles, selected: background.type === "wallpaper" ? background.name : null, onSelect: (name) => void selectWallpaper(name),
         onUpload: (file) => void uploadWallpaper(file), busy: wallpaperBusy, error: wallpaperError }}
       view={{ value: currentView, onChange: (view) => setView(view) }}
       terminal={terminal.state.status === "unavailable" ? null : terminal}
       material={{ state: { supported: false, enabled: false } }}
-      preview={{ label: `Studio view · ${getUnifiedTheme(value.themeId).name} theme`,
-        content: <ThemePreview variant={variant} fontFamily={font} monoFamily={mono} /> }}
+      preview={{ label: `Studio view · ${getUnifiedTheme(value.themeId).name} theme` }}
       more={<>
         <ThemeSettings showThemePickers={false} showPreview={false} />
         <AppearanceSection only="background-dock" />

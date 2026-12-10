@@ -11,8 +11,11 @@ function binding(response: Response): ComputerBinding & { request: ReturnType<ty
     signal: new AbortController().signal, request: vi.fn(async () => response) };
 }
 
-it("asks for harness discovery on the snapshot read", () => {
-  expect(new URL(providerSettingsSnapshotPath(), "https://x").searchParams.get("includeHarnessDiscovery")).toBe("true");
+it("asks for harness discovery, with its safety detail, on the snapshot read", () => {
+  const params = new URL(providerSettingsSnapshotPath(), "https://x").searchParams;
+  expect(params.get("includeHarnessDiscovery")).toBe("true");
+  // WS-15 3529bd37cc: without this opt-in a blocked executable comes back as legacy not_found_on_path.
+  expect(params.get("includeHarnessDiscoverySafety")).toBe("true");
 });
 
 it("puts a harness path on the bound computer", async () => {

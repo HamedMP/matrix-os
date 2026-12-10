@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -58,11 +58,24 @@ function update(app: Hono, path: string | null, baseRevision: number, machineId:
   });
 }
 
-const read = async (app: Hono) => {
-  const response = await app.request("/api/ai/provider-settings?includeHarnessDiscovery=true");
+const read = async (app: Hono, includeSafety = false) => {
+  const response = await app.request("/api/ai/provider-settings?includeHarnessDiscovery=true"
+    + (includeSafety ? "&includeHarnessDiscoverySafety=true" : ""));
   expect(response.status).toBe(200);
   return ProviderSettingsSnapshotSchema.parse(await response.json()).harnessDiscovery;
 };
+
+it("negotiates the unsafe-location reason while keeping the legacy discovery response parseable", async () => {
+  const bin = join(home, ".local", "bin");
+  await mkdir(bin, { recursive: true, mode: 0o700 });
+  await writeFile(join(bin, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  await chmod(bin, 0o775);
+  const app = mount();
+  await vi.waitFor(async () => expect(await read(app)).toMatchObject({ state: "ready" }));
+  const getOpenCode = async (includeSafety: boolean) => (await read(app, includeSafety))?.harnesses.find(row => row.id === "opencode");
+  expect((await getOpenCode(false))?.binary).toEqual({ state: "not_found_on_path" });
+  expect((await getOpenCode(true))?.binary).toEqual({ state: "blocked", reason: "unsafe_location" });
+});
 
 it("negotiates discovery, returns promptly while checking and persists a redacted path on its computer", async () => {
   const binary = join(home, "my private codex");
