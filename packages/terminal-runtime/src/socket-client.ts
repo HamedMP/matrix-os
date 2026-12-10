@@ -136,8 +136,16 @@ export class TerminalRuntimeSocketClient {
   }
 
   /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */
-  async listAgentFacts(): Promise<TerminalAgentFactsEntry[]> {
-    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(await this.call("ListAgentFacts", {}));
+  async listAgentFacts({ includeCwd = false }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+    let raw: unknown;
+    try {
+      raw = await this.call("ListAgentFacts", includeCwd ? { includeCwd: true } : {});
+    } catch (error: unknown) {
+      // The previous runtime validates an empty input. Its observations have no folder sample.
+      if (!includeCwd || !(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+      raw = await this.call("ListAgentFacts", {});
+    }
+    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(raw);
     return parsed.map((entry) => ({ ...entry, ref: TerminalRefSchema.parse(entry.ref) }));
   }
 

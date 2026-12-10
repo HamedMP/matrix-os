@@ -20,7 +20,7 @@ export interface HerdrTerminalSource {
 export type TerminalAgentPipelineRuntime = TerminalAgentVerbRuntime & {
   listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>;
   /** Herdr-style agent facts of Matrix tabs (spec 2772 agent-status S1). */
-  listAgentFacts?(): Promise<TerminalAgentFactsEntry[]>;
+  listAgentFacts?(options?: { includeCwd?: boolean }): Promise<TerminalAgentFactsEntry[]>;
 };
 
 function warn(message: string, error: unknown): void {
@@ -76,7 +76,7 @@ export function withHerdrTerminals(
       return [...own, ...extra];
     },
 
-    ...(runtime.listAgentFacts ? { listAgentFacts: () => runtime.listAgentFacts!() } : {}),
+    ...(runtime.listAgentFacts ? { listAgentFacts: (options) => runtime.listAgentFacts!(options) } : {}),
   };
 }
 

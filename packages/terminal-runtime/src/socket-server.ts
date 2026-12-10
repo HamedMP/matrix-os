@@ -92,7 +92,7 @@ export interface TerminalRuntimeSocketServerOptions {
   agentStatus?: {
     list(): Promise<unknown[]>;
     /** Herdr-style agent facts per live tab (spec 2772 agent-status S1). */
-    agentFacts?(): Promise<unknown[]>;
+    agentFacts?(options?: { includeCwd?: boolean }): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
@@ -437,7 +437,7 @@ export class TerminalRuntimeSocketServer {
         return request.input.includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
       }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
-      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.()) ?? [];
+      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.(request.input)) ?? [];
       case "ListHerdrImport": return this.options.herdrImport ? await this.options.herdrImport.list() : null;
       case "AdoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.adopt(request.input) : null;
       case "UnadoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.unadopt(request.input) : null;

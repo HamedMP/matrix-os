@@ -1,11 +1,9 @@
 import type { TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
-import type { TerminalAgentStatusSource } from "./status-source.js";
-import { terminalRefKey } from "./status-source.js";
+import { currentTerminalFolder, terminalRefKey, type AgentFactsRead, type TerminalAgentStatusSource } from "./status-source.js";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
-import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import type { TerminalAgentWireFacts, TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 
-type AgentFactsRead = { entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean };
 const NO_AGENT_FACTS: AgentFactsRead = { entries: new Map(), fresh: true };
 
 const DEFAULT_POLL_MS = 1_000;
@@ -33,6 +31,7 @@ export interface TerminalTabFacts {
   ref: TerminalRef;
   name: string;
   cwd: string;
+  currentFolder?: TerminalCurrentFolder;
   projectId?: string;
   state: "live" | "finished";
   exitCode?: number | null;
@@ -53,7 +52,8 @@ export type TerminalEvent =
   | { kind: "removed"; ref: TerminalRef }
   | { kind: "finished"; ref: TerminalRef; exitCode: number | null }
   | { kind: "status"; ref: TerminalRef; status: TerminalAgentStatus | null; message?: string }
-  | { kind: "title"; ref: TerminalRef; name: string };
+  | { kind: "title"; ref: TerminalRef; name: string }
+  | { kind: "cwd"; ref: TerminalRef; currentFolder: TerminalCurrentFolder | null };
 
 /** A done tab (finished, or reporting `done`): when it became done and whether it was opened since. */
 export interface TerminalTabAttention {
@@ -80,6 +80,7 @@ export interface TerminalEventSubscriber {
   backlog?(): number;
   /** Whether this subscriber may see a tab; tabs it may not see never reach it. Default: every tab. */
   visible?(ref: TerminalRef): boolean;
+  includeCwd?: boolean;
 }
 
 interface SubscriberState extends TerminalEventSubscriber {
@@ -141,11 +142,13 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
     // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
+    const currentFolder = currentTerminalFolder(agentFacts, ref, tab);
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
       // Bounded so a snapshot of every live tab stays small; full folders come from `get`.
       cwd: tab.cwd.slice(0, MAX_STREAM_CWD_CHARS),
+      ...(currentFolder ? { currentFolder } : {}),
       ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}),
       state: finished ? "finished" : "live",
       ...(finished ? { exitCode: tab.exitCode ?? null } : {}),
@@ -155,6 +158,12 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     });
   }
   return { facts, done };
+}
+
+/** Older clients validate the tab shape strictly. Only send added facts on opt-in. */
+function withoutCurrentFolder({ currentFolder: _folder, ...tab }: TerminalTabFacts): TerminalTabFacts {
+  void _folder;
+  return tab;
 }
 
 /** Most attention entries sent: as many tabs as a client keeps (live tabs plus finished history). */
@@ -189,6 +198,11 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
     if (!before) {
       events.push({ kind: "created", ref: tab.ref, tab });
       continue;
+    }
+    if (before.currentFolder?.cwd !== tab.currentFolder?.cwd
+      || before.currentFolder?.incarnation !== tab.currentFolder?.incarnation
+      || before.currentFolder?.updatedAt !== tab.currentFolder?.updatedAt) {
+      events.push({ kind: "cwd", ref: tab.ref, currentFolder: tab.currentFolder ?? null });
     }
     if (before.name !== tab.name) events.push({ kind: "title", ref: tab.ref, name: tab.name });
     if (before.agentStatus !== tab.agentStatus || before.statusMessage !== tab.statusMessage) {
@@ -347,12 +361,21 @@ export function createTerminalEventHub(options: {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
         const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true);
-        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs })
+        const projected = subscriber.includeCwd ? tabs : tabs.map(withoutCurrentFolder);
+        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs: projected })
           || (options.seen && !deliver(subscriber, visibleTo(subscriber, attentionFrame())))) dead.push(subscriber);
         continue;
       }
       for (const frame of frames) {
         if (frame.type === "event" && subscriber.visible && !subscriber.visible(frame.event.ref)) continue;
+        if (frame.type === "event" && !subscriber.includeCwd) {
+          if (frame.event.kind === "cwd") continue;
+          if (frame.event.kind === "created" && frame.event.tab.currentFolder) {
+            const event = { ...frame.event, tab: withoutCurrentFolder(frame.event.tab) };
+            if (!deliver(subscriber, { ...frame, event })) { dead.push(subscriber); break; }
+            continue;
+          }
+        }
         if (!deliver(subscriber, visibleTo(subscriber, frame))) {
           dead.push(subscriber);
           break;

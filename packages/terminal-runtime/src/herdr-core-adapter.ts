@@ -42,7 +42,7 @@ import {
   MATRIX_OWNER_VALUE,
 } from "./herdr-labels.js";
 import { HC_STREAMS_PER_CONNECTION, HcStreamPool, type HcStreamLease } from "./herdr-stream-pool.js";
-import type { HerdrStatusFact } from "./agent-status.js";
+import type { HerdrAgentFact, HerdrStatusFact } from "./agent-status.js";
 import type { ZellijAttachment, ZellijObserver, ZellijObserverEvent, ZellijRuntimeAdapter } from "./runtime.js";
 
 const CALL_TIMEOUT_MS = 5_000;
@@ -65,6 +65,7 @@ const TerminalSchema = z.object({
   cols: z.number().int().min(0).max(65_535).optional().catch(undefined),
   rows: z.number().int().min(0).max(65_535).optional().catch(undefined),
   labels: LabelsSchema,
+  foreground: z.object({ cwd: z.string().max(4096) }).nullish().catch(null),
   status: z.object({
     state: z.string().max(32),
     msg: z.string().max(4_096).nullable().optional().catch(undefined),
@@ -563,8 +564,8 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
    * and the parent's pane id when it is a Matrix terminal here. Missing core
    * times stay null (D58). One list per workspace, as `statuses`.
    */
-  async agentFacts(sessionNames: readonly string[]): Promise<ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>> {
-    const facts = new Map<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>();
+  async agentFacts(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrAgentFact>> {
+    const facts = new Map<string, HerdrAgentFact>();
     const names = [...new Set(sessionNames)].filter(isHerdrSessionName);
     const observedAtMs = Date.now();
     // The limit watch forgets terminals it is not shown, so it sees every workspace at once.
@@ -585,7 +586,13 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         const parent = typeof record.parent === "string" ? record.parent : undefined;
         const parentPaneId = parent && !parent.includes("/") ? herdrPaneId(parent) : undefined;
         const wire = agentWireFactsFromHc(raw, { observedAtMs });
-        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}) });
+        const session = terminal.labels?.[HERDR_LABEL.workspace];
+        const internalName = terminal.labels?.[HERDR_LABEL.tab];
+        // Herdr resolves this against its foreground process on the terminal host.
+        // Preserve the path exactly; the wire display facts may collapse whitespace.
+        const path = terminal.foreground?.cwd;
+        const directory = session && internalName && path ? { session, internalName, path } : undefined;
+        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}), ...(directory ? { directory } : {}) });
         byAddress.set(terminal.address, wire);
         candidates.push({
           address: terminal.address,
