@@ -13,7 +13,7 @@ import { scheduleTemplates } from "./schedule-templates.js";
  */
 const main = { computerId: "computer:primary", label: "Main computer", kind: "matrix" as const, online: true, alwaysOn: true };
 const buildServer = { computerId: "computer:build-server", label: "build-server", kind: "ssh" as const, online: true, alwaysOn: true };
-const thisMac = { computerId: "computer:this-mac", label: "This Mac", kind: "local" as const, online: false, alwaysOn: false };
+const thisMac = { computerId: "computer:this-mac", label: "This computer", kind: "local" as const, online: false, alwaysOn: false };
 const OPTIONS = ScheduleOptionsSchema.parse({
   projects: ["matrix-os", "kiki", "Matrix"],
   computers: [main, buildServer, thisMac],

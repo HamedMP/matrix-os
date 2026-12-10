@@ -12,7 +12,7 @@ import { createAgentsInboxStore, type AgentsInboxStore } from "./inbox-store.js"
 type FixtureComputer = { id: string; name: string };
 export const FIXTURE_COMPUTERS: readonly FixtureComputer[] = [
   { id: "primary", name: "Main computer" },
-  { id: "this-mac", name: "This Mac" },
+  { id: "this-mac", name: "This computer" },
   { id: "build", name: "build-server" },
 ];
 
