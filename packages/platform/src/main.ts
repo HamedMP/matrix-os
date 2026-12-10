@@ -355,6 +355,7 @@ export function createApp(deps: {
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  ownedSlotActions?: import('./owned-machines/runtime.js').OwnedMachinesRuntime['slotActions'];
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** PostHog runtime switches (the Store rollout switch reads it). */
   featureFlags?: ServerFeatureFlags;
@@ -603,7 +604,7 @@ export function createApp(deps: {
   }
   const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
-    appOrigin: appOrigin(appEnv), gate: studioGate, logRouteError: logPlatformRouteError,
+    appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {

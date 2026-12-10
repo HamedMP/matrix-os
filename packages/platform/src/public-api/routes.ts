@@ -42,6 +42,7 @@ type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<Stud
 
 export interface PlatformPublicApiDeps {
   appOrigin?: string;
+  ownedSlotActions?: import('../owned-machines/runtime.js').OwnedMachinesRuntime['slotActions'];
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
@@ -69,6 +70,10 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
 
   const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
+    'computers.update': async (owner, input) => deps.ownedSlotActions
+      ? deps.ownedSlotActions(owner, APP_OS_OPERATIONS['computers.update'].input.parse(input)) : appOsFailure('unavailable'),
+    'computers.remove': async (owner, input) => deps.ownedSlotActions
+      ? deps.ownedSlotActions(owner, APP_OS_OPERATIONS['computers.remove'].input.parse(input)) : appOsFailure('unavailable'),
     'computers.list': async (userId, input, _flags, computers) => {
       const parsed = APP_OS_OPERATIONS['computers.list'].input.parse(input);
       return { ok: true, result: await listOwnerComputersPage(deps.db, userId, { ...parsed, slots: computers }) };
@@ -99,10 +104,10 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     },
   };
 
-  async function identify(c: Context): Promise<AppDomainIdentity | null | 'error'> {
+  async function identify(c: Context, allowCookie = true): Promise<AppDomainIdentity | null | 'error'> {
     try {
       return await resolveIdentity({
-        authHeader: c.req.header('authorization'), cookieHeader: c.req.header('cookie'),
+        authHeader: c.req.header('authorization'), cookieHeader: allowCookie ? c.req.header('cookie') : undefined,
         clerkAuth: deps.clerkAuth, db: deps.db, platformJwtSecret: deps.platformJwtSecret,
         allowUnroutedClerkIdentity: true, clerkPrincipalOnly: true,
         legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled, runtimeSlot: 'primary',
@@ -170,8 +175,15 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
     c.header('Cache-Control', 'no-store');
     const bearer = apiAccessBearer(c.req.header('authorization'));
+    const managesSlot = name === 'computers.update' || name === 'computers.remove';
+    let allowCookie = true;
+    if (managesSlot) {
+      allowCookie = Boolean(deps.appOrigin) && c.req.header('origin') === deps.appOrigin
+        && (c.req.header('sec-fetch-site') ?? 'same-origin') === 'same-origin';
+      if (bearer || (!c.req.header('authorization') && !allowCookie)) return failure(c, 'denied');
+    }
     const claims = bearer ? await verifyPlatformApiAccessJwt(bearer, deps.apiAccessKeys) : null;
-    const identity = bearer ? null : await identify(c);
+    const identity = bearer ? null : await identify(c, allowCookie);
     if (identity === 'error') return failure(c, 'unavailable');
     const owner = claims?.sub ?? identity?.userId;
     if (!owner) return c.json(appOsFailure('denied'), 401);
