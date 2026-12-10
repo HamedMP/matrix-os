@@ -24,6 +24,7 @@ export * from "./shell/EmptyState.js";
 export * from "./shell/Menu.js";
 export * from "./shell/NewMenu.js";
 export * from "./shell/menu-model.js";
+export * from "./shell/terminal-pin-menu.js";
 export * from "./shell/PaletteRow.js";
 export * from "./shell/PaneErrorBoundary.js";
 export * from "./shell/Rail.js";

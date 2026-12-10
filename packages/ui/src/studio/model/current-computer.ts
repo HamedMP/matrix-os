@@ -9,6 +9,8 @@ export interface SessionSummaryLike {
   name: string;
   /** What the user calls it (Electron: `subtitle`); falls back to `name`. */
   title?: string;
+  revision?: number;
+  pinned?: boolean;
   projectId?: string;
   project?: string;
   status?: "active" | "exited" | "degraded";

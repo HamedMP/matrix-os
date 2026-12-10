@@ -8,6 +8,7 @@ const TabSchema = z.object({
   status: z.string().max(32),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   accessScope: z.string().max(32).optional(),
+  uiState: z.object({ pinned: z.boolean().optional() }).optional(),
   updatedAt: z.string().max(64).optional(),
   agent: z.object({ providerId: z.string().max(80) }).optional(),
 });
@@ -37,6 +38,7 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
       sessions.push({
         name: `${workspace.data.id}:${tab.data.id}`,
         title: tab.data.name,
+        ...(tab.data.uiState?.pinned !== undefined ? { pinned: tab.data.uiState.pinned } : {}),
         status,
         // A live shell is idle until an agent reports work; agent status arrives with WS-1's events.
         ...(status === "active" ? { visualStatus: "idle" as const } : {}),

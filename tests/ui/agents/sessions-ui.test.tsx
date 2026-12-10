@@ -22,6 +22,7 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
 
   it("orders the menu like L10.2, hides absent interfaces, and drops Stop for a finished session", () => {
     const labels = (items: ReturnType<typeof sessionMenu>) => items.map((group) => group.map((item) => item.label));
+    expect(sessionMenu(node("a")).flat().filter(item => item.destructive).map(item => item.action)).toEqual(["delete"]);
     expect(labels(sessionMenu(node("a")))).toEqual([["Open in new tab", "Open to the side", "Rename", "Pin"], ["Stop agent", "Archive", "Delete"]]);
     expect(labels(sessionMenu(node("a", { agentStatus: "blocked", pinned: true }), { fork: true, share: true }))).toEqual([
       ["Open (needs you)", "Open to the side", "Rename", "Unpin", "Fork session", "Share read-only link…"], ["Stop agent", "Archive", "Delete"],

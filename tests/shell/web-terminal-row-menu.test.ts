@@ -11,6 +11,7 @@ vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ o
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
 
 import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../shell/src/components/studio/web-terminal-row-menu";
+import { webTerminalSessions } from "../../shell/src/components/studio/web-studio-terminals";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
 
 const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
@@ -66,4 +67,20 @@ describe("Web terminal row menu", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active" }]);
     expect(labels({ ...ctx, computerId: "computer:other" })).toEqual([]);
   });
+});
+
+it("unpins the exact Web workspace/tab using its listed revision and refreshes the sidebar", async () => {
+  const refresh = vi.fn();
+  const live = webTerminalSessions({ workspaces: [{ id: "tws_a", tabs: [{ id: "tt_1", name: "Agent", status: "running", revision: 4, uiState: { pinned: true } }] }] });
+  setWebTerminalRowMenuState("computer:primary", live, refresh);
+  const items = buildRowMenu(ctx, sidebarRowMenus.list(), () => true).flatMap(section => section.items);
+  const action = items.find(item => item.label === "Unpin");
+  expect(action).toBeDefined();
+  const patch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  action!.run?.(ctx);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(patch).toHaveBeenCalledWith("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1/ui-state", expect.objectContaining({
+    method: "PATCH", body: JSON.stringify({ pinned: false, baseRevision: 4 }),
+  }));
+  expect(labels({ ...ctx, computerId: "computer:other" })).not.toContain("Unpin");
 });
