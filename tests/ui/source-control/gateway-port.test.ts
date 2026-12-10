@@ -104,8 +104,8 @@ describe("gateway port: pull requests", () => {
   });
 
   it("asks who would draft the message", async () => {
-    const { request, port: p } = port(() => json({ ready: true, label: "claude" }));
-    expect(await p.getDraftAgent?.()).toEqual({ ready: true, label: "claude" });
+    const { request, port: p } = port(() => json({ ready: true, label: "claude", reason: null, harness: "claude" }));
+    expect(await p.getDraftAgent?.()).toEqual({ ready: true, label: "claude", reason: null, harness: "claude" });
     expect(request.mock.calls[0]![0]).toBe(`/api/studio/source-control/commit-message/agent?project=${encodeURIComponent(PROJECT)}`);
   });
 });

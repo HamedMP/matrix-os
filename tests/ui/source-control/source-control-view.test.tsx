@@ -117,6 +117,19 @@ it("names the drafting agent, or disables the button with a reason, or hides it"
   expect(screen.queryByRole("button", { name: /to write the message$/ })).toBeNull();
 });
 
+// t1jb: the disabled hint names what is missing, from the lookup's reason (WS-5 phase B), never a stale guess.
+it.each([
+  [{ reason: "sign_in", harness: "claude" }, "Sign in to Claude to draft messages."],
+  [{ reason: "sign_in", harness: null }, "Sign in to your AI account to draft messages."],
+  [{ reason: "not_funded", harness: "matrix" }, "Add Matrix AI credit to draft messages."],
+  [{ reason: "no_default", harness: null }, "Choose a default AI in Settings to draft messages."],
+  [{ reason: "unsupported", harness: "pi" }, "Pi can't draft messages yet. Choose another default in Settings."],
+  [{ reason: "unavailable", harness: null }, "Drafting messages is unavailable right now."],
+] as const)("says why drafting is off: %o", async (why, copy) => {
+  render(<SourceControlView port={{ ...createFixtureSourceControlPort(), getDraftAgent: async () => ({ ready: false, label: null, ...why }) }} />);
+  expect(await screen.findByText(copy)).toBeTruthy();
+});
+
 // Fault (vacuous truth): a clean branch shows an empty diff area with Commit still offered.
 it("shows the empty state when there are no changes", async () => {
   render(<SourceControlView port={createFixtureSourceControlPort({ status: { ...SOURCE_CONTROL_FIXTURE_STATUS, files: [] } })} />);

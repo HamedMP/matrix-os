@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import type { StudioSourceControlDraftNotReady } from "@matrix-os/contracts/studio";
 import { SOURCE_CONTROL_MESSAGE_MAX, type SourceControlDiff, type SourceControlPort, type SourceControlStatus } from "./source-control-port.js";
 import { SourceControlPortError } from "./gateway-source-control-port.js";
 
@@ -7,7 +8,10 @@ export type SourceControlDiffEntry = { state: "loading" } | { state: "ready"; di
 export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "suggest" | null;
 
 /** The "Ask … to write the message" button: hidden, disabled with a reason, or naming who drafts. */
-export type SourceControlDraftAgent = { state: "hidden" } | { state: "not-ready" } | { state: "ready"; label: string | null };
+export type SourceControlDraftAgent =
+  | { state: "hidden" }
+  | { state: "not-ready"; reason: StudioSourceControlDraftNotReady | null; harness: string | null }
+  | { state: "ready"; label: string | null };
 
 export interface SourceControlView {
   status: SourceControlStatus | null;
@@ -58,7 +62,9 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     if (!port.getDraftAgent) return;
     let current = true;
     port.getDraftAgent().then(
-      (answer) => { if (current) setDraftAgent(answer.ready ? { state: "ready", label: answer.label } : { state: "not-ready" }); },
+      (answer) => {
+        if (current) setDraftAgent(answer.ready ? { state: "ready", label: answer.label } : { state: "not-ready", reason: answer.reason ?? null, harness: answer.harness ?? null });
+      },
       (error: unknown) => {
         console.warn("[source-control] draft agent unavailable", error instanceof Error ? error.name : typeof error);
         if (current) setDraftAgent({ state: "hidden" });

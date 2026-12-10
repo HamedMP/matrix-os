@@ -3,7 +3,7 @@ import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lu
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { canOpenPullRequest, canPush, commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { canOpenPullRequest, canPush, commitLabel, draftNotReadyCopy, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPullRequest } from "./source-control-port.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlAlert, SourceControlFileButton } from "./SourceControlParts.js";
@@ -75,7 +75,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
                 <Sparkles aria-hidden strokeWidth={1.75} />
                 {view.busy === "suggest" ? "Stop writing the message" : `Ask ${agent} to write the message`}
               </Button>
-              {drafting.state === "not-ready" ? <p className="st-sc-hint st-sc-suggest-reason">{SOURCE_CONTROL_COPY.draftNotReady}</p> : null}
+              {drafting.state === "not-ready" ? <p className="st-sc-hint st-sc-suggest-reason">{draftNotReadyCopy(drafting.reason, drafting.harness)}</p> : null}
             </>
           ) : null}
         </div>

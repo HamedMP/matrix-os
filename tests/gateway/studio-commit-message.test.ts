@@ -124,15 +124,25 @@ describe("commit message draft agent route", () => {
     const describe = vi.fn(async () => ({ harness: "claude", label: "claude" }));
     const ready = await get(app(s, { draft, describeDefaultRoute: describe }));
     expect(ready.headers.get("cache-control")).toContain("no-store");
-    expect(StudioSourceControlDraftAgentResponseSchema.parse(await ready.json())).toEqual({ ready: true, label: "claude" });
+    expect(StudioSourceControlDraftAgentResponseSchema.parse(await ready.json())).toEqual({ ready: true, label: "claude", reason: null, harness: "claude" });
     expect(describe).toHaveBeenCalledWith({ owner: { type: "personal", ownerId: "owner-1" }, projectId: "proj_demo", signal: expect.any(AbortSignal) });
-    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => null }))).json()).toEqual({ ready: false, label: null });
+    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => null }))).json()).toEqual({ ready: false, label: null, reason: null, harness: null });
+  });
+
+  // WS-5 phase B: the lookup says why nothing can draft, so the hint can't drift from it (t1jb).
+  it("passes the not-ready reason and harness through, and reads an unknown reason as unavailable", async () => {
+    const s = setup();
+    const answer = (route: unknown) => get(app(s, { draft, describeDefaultRoute: async () => route as never })).then((response) => response.json());
+    expect(await answer({ ready: false, reason: "sign_in", harness: "claude" })).toEqual({ ready: false, label: null, reason: "sign_in", harness: "claude" });
+    expect(await answer({ ready: false, reason: "not_funded" })).toEqual({ ready: false, label: null, reason: "not_funded", harness: null });
+    expect(await answer({ ready: false, reason: "provider exploded", harness: "../x" })).toEqual({ ready: false, label: null, reason: "unavailable", harness: null });
+    expect(await answer({ ready: true, harness: "codex", label: "codex" })).toEqual({ ready: true, label: "codex", reason: null, harness: "codex" });
   });
 
   it("falls back to Matrix for a drafter without the lookup or an odd label, and answers 503 without a drafter or on failure", async () => {
     const s = setup();
-    expect(await (await get(app(s, { draft }))).json()).toEqual({ ready: true, label: "Matrix" });
-    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => ({ harness: "x", label: "a".repeat(80) }) }))).json()).toEqual({ ready: true, label: "Matrix" });
+    expect(await (await get(app(s, { draft }))).json()).toEqual({ ready: true, label: "Matrix", reason: null, harness: null });
+    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => ({ harness: "x", label: "a".repeat(80) }) }))).json()).toEqual({ ready: true, label: "Matrix", reason: null, harness: "x" });
     expect((await get(app(s))).status).toBe(503);
     const failing = await get(app(s, { draft, describeDefaultRoute: async () => { throw new Error("provider secret"); } }));
     expect([failing.status, await failing.json()]).toEqual([503, { error: "unavailable" }]);

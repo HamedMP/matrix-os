@@ -69,11 +69,17 @@ export const StudioSourceControlCommitMessageRequestSchema = z.strictObject({
   ...ProjectRef,
   paths: z.array(RepoPath).min(1).max(STUDIO_SOURCE_CONTROL_MAX_FILES).optional(),
 }).refine(oneProject, ONE_PROJECT);
-/** Who would draft the message: the owner's default route's label, or not ready (the button says why). */
+/** Why nothing can draft (WS-5's default-route lookup); the button's hint follows it. */
+export const StudioSourceControlDraftNotReadySchema = z.enum(["no_default", "not_funded", "sign_in", "unsupported", "unavailable"]);
+/** Who would draft the message: the owner's default route's label, or not ready and why (the button says it). */
 export const StudioSourceControlDraftAgentResponseSchema = z.strictObject({
   ready: z.boolean(),
   label: z.string().min(1).max(32).nullable(),
+  reason: StudioSourceControlDraftNotReadySchema.nullable(),
+  /** The default route's harness id ("claude", "codex", "matrix"), when known. */
+  harness: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).nullable(),
 });
+export type StudioSourceControlDraftNotReady = z.infer<typeof StudioSourceControlDraftNotReadySchema>;
 export const StudioSourceControlCommitMessageResponseSchema = z.strictObject({
   /** Conventional Commits, at most 72 characters. */
   subject: z.string().min(1).max(72),

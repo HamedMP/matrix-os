@@ -16,6 +16,7 @@ import {
   StudioSourceControlCommitMessageRequestSchema,
   StudioSourceControlCommitMessageResponseSchema,
   StudioSourceControlDraftAgentResponseSchema,
+  StudioSourceControlDraftNotReadySchema,
   StudioPrFactsResponseSchema,
   type StudioSourceControlErrorCode,
   type StudioSourceControlProjectRef,
@@ -53,7 +54,24 @@ const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 413
 export interface CommitMessageDrafter {
   draft(input: { owner: { type: "personal"; ownerId: string }; diff: string; projectId?: string; signal: AbortSignal }): Promise<{ subject: string; body: string }>;
   /** The route draft() would use, or null whenever it would answer not_ready. */
-  describeDefaultRoute?(input: { owner: { type: "personal"; ownerId: string }; projectId?: string; signal: AbortSignal }): Promise<{ harness: string; label: string } | null>;
+  describeDefaultRoute?(input: { owner: { type: "personal"; ownerId: string }; projectId?: string; signal: AbortSignal }): Promise<DraftRouteAnswer>;
+}
+/** Phase A answers a route or null; phase B adds `ready` and, when not ready, a reason. */
+type DraftRouteAnswer =
+  | { ready?: true; harness: string; label: string }
+  | { ready: false; reason: string; harness?: string | null }
+  | null;
+const HARNESS_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
+function draftAgentAnswer(route: DraftRouteAnswer) {
+  if (!route) return { ready: false, label: null, reason: null, harness: null };
+  const harness = typeof route.harness === "string" && HARNESS_ID.test(route.harness) ? route.harness : null;
+  if (route.ready === false) {
+    const reason = StudioSourceControlDraftNotReadySchema.safeParse(route.reason);
+    return { ready: false, label: null, reason: reason.success ? reason.data : "unavailable", harness: reason.success ? harness : null };
+  }
+  const label = DRAFT_AGENT_LABEL.test(route.label.trim()) ? route.label.trim() : "Matrix";
+  return { ready: true, label, reason: null, harness };
 }
 const DRAFT_AGENT_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
 const DRAFT_CODES = new Set<StudioSourceControlErrorCode>(["unavailable", "not_ready", "too_large", "invalid_request"]);
@@ -266,10 +284,9 @@ export function createStudioSourceControlRoutes(options: {
     try {
       const { project } = await options.resolveProject(query.data, principal);
       // A drafter without the lookup (WS-5 phase A) drafts on Matrix AI only.
-      if (!drafter.describeDefaultRoute) return c.json(StudioSourceControlDraftAgentResponseSchema.parse({ ready: true, label: "Matrix" }));
+      if (!drafter.describeDefaultRoute) return c.json(StudioSourceControlDraftAgentResponseSchema.parse({ ready: true, label: "Matrix", reason: null, harness: null }));
       const route = await drafter.describeDefaultRoute({ owner: { type: "personal", ownerId: principal.userId }, ...(project.id ? { projectId: project.id } : {}), signal: c.req.raw.signal });
-      const label = route && DRAFT_AGENT_LABEL.test(route.label.trim()) ? route.label.trim() : "Matrix";
-      return c.json(StudioSourceControlDraftAgentResponseSchema.parse(route ? { ready: true, label } : { ready: false, label: null }));
+      return c.json(StudioSourceControlDraftAgentResponseSchema.parse(draftAgentAnswer(route)));
     } catch (error: unknown) {
       return failure(c, error);
     }
