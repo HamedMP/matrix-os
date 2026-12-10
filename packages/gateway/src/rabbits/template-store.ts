@@ -62,7 +62,7 @@ export function createRabbitTemplateStore(env: Record<string, string | undefined
       if (!response.ok) {
         await response.body?.cancel();
         if (operation === "verify" && (response.status === 401 || response.status === 403)) throw new RabbitError("forbidden");
-        if (operation === "resolve" && response.status === 404) throw new RabbitError("not_found");
+        if (operation !== "verify" && response.status === 404) throw new RabbitError("not_found");
         if (operation === "publish" && response.status === 400) throw new RabbitError("invalid_request");
         if (operation === "publish" && response.status === 403) throw new RabbitError("forbidden");
         if (operation === "publish" && response.status === 409) throw new RabbitError("conflict");

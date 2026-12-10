@@ -19,6 +19,7 @@ describe("portable Rabbit template links", () => {
   it("publishes a scrubbed source version and freshly resolves every destination import before writing", async () => {
     let version: RabbitTemplateVersion | undefined;
     let rejected = false;
+    let publishDenied = false;
     let badDigest = false;
     const fetchStore = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input));
@@ -33,6 +34,7 @@ describe("portable Rabbit template links", () => {
       if (url.pathname === publish) {
         expect(body).toMatchObject({ ...authoring, runtimeSlot: "source-slot" });
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-source-slot");
+        if (publishDenied) return Response.json({ error: "not_found" }, { status: 404 });
         version = RabbitTemplateVersionSchema.parse(body.version);
         expect(JSON.stringify(version)).not.toContain("personal@example.com");
         return Response.json({ link: { slug: "pixel-template", version, audience: authoring.audience,
@@ -84,5 +86,10 @@ describe("portable Rabbit template links", () => {
     expect((await importLink({ ...signedLink, clientRequestId: "req_import_again" })).status).toBe(404);
     expect(storeCalls()).toHaveLength(6);
     expect(await drafts()).toHaveLength(1);
+
+    publishDenied = true;
+    const denied = await source.request(publishPath, post(authoring));
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).toMatchObject({ code: "not_found" });
   });
 });
