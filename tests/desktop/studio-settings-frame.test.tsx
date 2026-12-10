@@ -116,4 +116,24 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Settings" })).toBeNull();
   });
+
+  it("lets a hosted Settings page use the Electron Studio return callback", { timeout: 60_000 }, async () => {
+    vi.stubEnv("VITE_MATRIX_FLAGS", "all");
+    const { registerSettingsPage } = await import("@matrix-os/ui/settings");
+    const { Download } = await import("lucide-react");
+    const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
+    const unregister = registerSettingsPage({
+      id: "return-to-app-probe", label: "Import completion", group: "workspace", icon: Download,
+      load: async () => ({ onReturnToApp }) => <button onClick={onReturnToApp}>Finish import</button>,
+    });
+    const onClose = vi.fn();
+    const view = render(<SettingsView section={"return-to-app-probe" as never} onClose={onClose} />);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Finish import" }));
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      unregister();
+    }
+  });
 });

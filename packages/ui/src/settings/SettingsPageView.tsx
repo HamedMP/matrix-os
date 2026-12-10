@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import type { SettingsHostContext, SettingsPage, SettingsPageProps } from "./registry.js";
+import type { SettingsPage, SettingsPageProps } from "./registry.js";
 import { loadSettingsPage } from "./page-loader.js";
 import { Button } from "../Button.js";
 
@@ -11,7 +11,7 @@ type LoadState =
 const SKELETON_DELAY_MS = 150;
 
 /** Renders one page; a skeleton only after 150 ms, and a failed load as an error with Retry. */
-export function SettingsPageView({ page, context, tab, onNavigate }: { page: SettingsPage; context: SettingsHostContext; tab?: string; onNavigate?: (pageId: string) => void }) {
+export function SettingsPageView({ page, context, tab, onNavigate, onReturnToApp }: SettingsPageProps & { page: SettingsPage }) {
   const [state, setState] = useState<LoadState>({ status: "loading", page });
   const [attempt, setAttempt] = useState(0);
   const [slow, setSlow] = useState(false);
@@ -36,7 +36,7 @@ export function SettingsPageView({ page, context, tab, onNavigate }: { page: Set
 
   if (current.status === "ready") {
     const { Component } = current;
-    const navigation = onNavigate ? { onNavigate } : {};
+    const navigation = { ...(onNavigate ? { onNavigate } : {}), ...(onReturnToApp ? { onReturnToApp } : {}) };
     return tab === undefined ? <Component context={context} {...navigation} /> : <Component context={context} tab={tab} {...navigation} />;
   }
   if (current.status === "failed") {

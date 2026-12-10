@@ -4,6 +4,7 @@ import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
+import { captureRuntimeGeneration } from "../../stores/runtime-generation";
 
 const MAX_PLATFORM_BYTES = 256 * 1024;
 const transports = new WeakMap<ApiClient, ComputePlatformTransport>();
@@ -46,4 +47,4 @@ bindComputeNodesPlatform(() => {
 bindSetupImportClient(() => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api).setupImport : null;
-});
+}, captureRuntimeGeneration);

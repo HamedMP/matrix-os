@@ -33,21 +33,35 @@ const DISCONNECTED: SetupImportClient = {
 };
 
 let source: (() => SetupImportNamespace | null) | null = null;
-let cached: { ns: SetupImportNamespace; client: SetupImportClient } | null = null;
+let runtimeGeneration: (() => number) | undefined;
+interface SetupImportBinding { id: number; client: SetupImportClient }
+const disconnectedBinding: SetupImportBinding = { id: 0, client: DISCONNECTED };
+let generation = 0;
+let cached: (SetupImportBinding & { ns: SetupImportNamespace; runtime: number | undefined }) | null = null;
 
-/** The host binds its gateway client once at registration; the namespace is read on each call. */
-export function bindSetupImportClient(next: (() => SetupImportNamespace | null) | null): void {
+/** A host can provide its authenticated runtime generation to retain the binding across transport refreshes. */
+export function bindSetupImportClient(next: (() => SetupImportNamespace | null) | null, readRuntimeGeneration?: () => number): void {
   source = next;
+  runtimeGeneration = readRuntimeGeneration;
   cached = null;
 }
 
-/** The bound gateway client, stable while its connection is; unavailable until a host binds one (tests inject the fixture). */
+/** The current gateway client and an ID for the lifetime of the authenticated runtime. */
+export function setupImportBinding(): SetupImportBinding {
+  const ns = source?.();
+  if (!ns) {
+    cached = null;
+    return disconnectedBinding;
+  }
+  const runtime = runtimeGeneration?.();
+  if (cached?.ns === ns && cached.runtime === runtime) return cached;
+  const id = runtime !== undefined && cached?.runtime === runtime ? cached.id : ++generation;
+  cached = { id, ns, runtime, client: setupImportClientFrom(ns) };
+  return cached;
+}
+
 export function setupImportClient(): SetupImportClient {
-  if (!source) return DISCONNECTED;
-  const ns = source();
-  if (!ns) return DISCONNECTED;
-  if (cached?.ns !== ns) cached = { ns, client: setupImportClientFrom(ns) };
-  return cached.client;
+  return setupImportBinding().client;
 }
 
 export function setupImportTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {
