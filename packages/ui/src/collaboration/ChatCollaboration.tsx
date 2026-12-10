@@ -23,6 +23,7 @@ import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 import { collaborationDraftKey, collaborationDraftModeKey, createCollaborationDraftStore, type CollaborationDraft } from "./chat-state.js";
 import { deriveChatPermissions } from "./permissions.js";
 import { SharedChatControls } from "./SharedChatControls.js";
+import { sharedChatScopeForAccessRole } from "./shared-chat-composer-model.js";
 import { SharedProjectView } from "./SharedProjectView.js";
 import { SharedTerminalControls } from "./SharedTerminalControls.js";
 import { projectSharedChatTimeline } from "./chat-projection.js";
@@ -754,6 +755,8 @@ export function SharedChatPanel(props: Parameters<typeof useSharedChatController
   onMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
   headerContainer?: HTMLElement | null;
   layers?: CollaborationOverlayLayers;
+  /** A Studio shared tab's verified role; it can only lower what this panel offers. */
+  accessRole?: "owner" | "editor" | "viewer";
 }) {
   const { state, loadMoreMessages, updateDraft, changeDraftMode, send } = useSharedChatController(props);
   if (state.loading) return <p role="status" className="p-8">Loading shared Chat…</p>;
@@ -765,7 +768,7 @@ export function SharedChatPanel(props: Parameters<typeof useSharedChatController
 }
 
 function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMoreMessages, updateDraft, changeDraftMode, send,
-  headerContainer, layers }: {
+  headerContainer, layers, accessRole }: {
   api: CollaborationApi;
   actorId: string;
   runtimeId: string;
@@ -778,11 +781,13 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
   send(): Promise<void>;
   headerContainer?: HTMLElement | null;
   layers?: CollaborationOverlayLayers;
+  accessRole?: "owner" | "editor" | "viewer";
 }) {
+  const scope = useMemo(() => sharedChatScopeForAccessRole(state.scope, accessRole), [state.scope, accessRole]);
   const [discussionOpen, setDiscussionOpen] = useState(false);
   const discussionTrigger = useRef<HTMLButtonElement>(null);
   const timeline = projectSharedChatTimeline(state.messages);
-  const discussion = useSessionDiscussion({ api, scope: state.scope, actorId, runtimeId, open: discussionOpen, storage });
+  const discussion = useSessionDiscussion({ api, scope, actorId, runtimeId, open: discussionOpen, storage });
   const closeDiscussion = useCallback(() => {
     setDiscussionOpen(false);
     queueMicrotask(() => discussionTrigger.current?.focus());
@@ -796,7 +801,7 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
         <span className="hidden sm:inline">Discussion</span><span aria-hidden className="sm:hidden">Notes</span>
         {BigInt(discussion.latestSequence) > BigInt(0) ? <span className="ml-1" aria-label="Discussion has notes">•</span> : null}
       </button>
-      <SessionAccessControl key={state.scope.id} api={api} scope={state.scope} zIndex={layers?.popover} />
+      <SessionAccessControl key={scope.id} api={api} scope={scope} zIndex={layers?.popover} />
     </div>;
   return <main data-slot="native-shared-chat" className="relative mx-auto flex h-full min-h-0 w-full flex-col overflow-hidden">
     {headerContainer
@@ -804,7 +809,7 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
       : <div data-slot="collaboration-session-subheader" className="flex min-h-11 items-center justify-end border-b px-3">
         {collaborationChrome}
       </div>}
-    <SharedChatControls key={state.scope.id} api={api} scope={state.scope} actorId={actorId}
+    <SharedChatControls key={scope.id} api={api} scope={scope} actorId={actorId}
       resourceRevision={state.chat.revision} draft={state.draft} updateDraft={updateDraft}
       changeDraftMode={changeDraftMode} discussionSending={state.sending} discussionError={state.error === "send"}
       sendDiscussion={send} refreshVersion={state.refreshVersion}

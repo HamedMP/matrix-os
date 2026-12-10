@@ -26,6 +26,11 @@ export type StudioSharedOkAccess = Extract<StudioSharedAccess, { status: "ok" }>
 export interface StudioSharedViewCallbacks {
   /** ENG-570: the terminal incarnation the view attached to; ignored when invalid or unchanged. */
   onTerminalBound(incarnation: string): void;
+  /**
+   * WS-5: the view's own authority stream says the item is gone (denied, removed or not found). The surface drops the
+   * view, shows the unavailable state and stops re-checking this item.
+   */
+  onUnavailable?(): void;
 }
 
 /** What both hosts provide around their tab panels (StudioSharedContext). */

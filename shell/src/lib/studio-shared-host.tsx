@@ -8,6 +8,7 @@ import { useMemo, type ReactNode } from "react";
 import type { CollaborationDirectApi } from "@matrix-os/ui";
 import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
 import { ShellSharedTerminal } from "@/components/terminal/ShellSharedTerminal";
+import { SharedChatView } from "@/components/chat/SharedChatView";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -26,11 +27,16 @@ export function readShellSharedScope(api: Pick<CollaborationDirectApi, "direct">
 /**
  * The per-kind shared views (spec 2789 §19). Terminal: WS-1's Team terminal viewer (ENG-570) with the exact target: the
  * tab's locator plus the verified scope's organization, and the incarnation bound on an earlier attach (restore); the
- * incarnation it attaches to is written back into the tab. Other kinds keep the placeholder until their owners' views land.
+ * incarnation it attaches to is written back into the tab. Chat: WS-5's shared conversation, with the gate's verified role
+ * deciding the composer and the view's unavailable report clearing through the gate. Other kinds keep the placeholder
+ * until their owners' views land.
  */
 export const renderShellShared: NonNullable<StudioSharedHost["renderShared"]> = (access, locator, view) => {
   // The gate only grants "ok" for the selected organization, so a verified scope always names it; refuse defensively.
   const organizationId = access.scope.organizationId;
+  if (locator.kind === "chat" && organizationId) {
+    return <SharedChatView scopeId={locator.scopeId} role={access.role} {...(view?.onUnavailable ? { onUnavailable: view.onUnavailable } : {})} />;
+  }
   if (locator.kind !== "terminal" || !organizationId) return renderStudioSharedPlaceholder(access, locator, view);
   const team = {
     scopeId: locator.scopeId, ownerId: locator.ownerId, runtimeId: locator.runtimeId, organizationId,

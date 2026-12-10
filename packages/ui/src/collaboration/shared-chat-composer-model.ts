@@ -42,6 +42,24 @@ export function sharedChatComposerModel({ scope, aiStatus }: {
   return { composer: "team+agent", agent: { visible: true, enabled, reason } };
 }
 
+const ROLE_RANK: Record<CollaborationScope["role"], number> = { viewer: 0, editor: 1, owner: 2 };
+
+/**
+ * The Studio shared tab's gate verified `accessRole` against the owner before mounting the view; it is authoritative
+ * for what the composer offers. It can only lower the panel's own scope: a Viewer loses every write capability, an
+ * Editor loses owner management. The server still enforces each write.
+ */
+export function sharedChatScopeForAccessRole<Scope extends Pick<CollaborationScope, "role" | "capabilities">>(
+  scope: Scope,
+  accessRole: CollaborationScope["role"] | undefined,
+): Scope {
+  if (!accessRole || ROLE_RANK[accessRole] >= ROLE_RANK[scope.role]) return scope;
+  const capabilities = accessRole === "viewer"
+    ? { ...scope.capabilities, discuss: false, requestAi: false, manageMembers: false }
+    : { ...scope.capabilities, manageMembers: false };
+  return { ...scope, role: accessRole, capabilities };
+}
+
 /** Fixed client copy for each status. No server text reaches the user. */
 export function sharedChatAgentReasonCopy(reason: SharedChatAgentReason, role: CollaborationScope["role"]): string {
   switch (reason) {

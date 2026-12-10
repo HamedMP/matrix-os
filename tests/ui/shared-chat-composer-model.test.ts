@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   sharedChatAgentReasonCopy,
   sharedChatComposerModel,
+  sharedChatScopeForAccessRole,
 } from "../../packages/ui/src/collaboration/shared-chat-composer-model";
 
 // Fault detected: a host or role combination that offers a write the server will
@@ -68,6 +69,17 @@ describe("sharedChatComposerModel", () => {
   it("lets project members ask while the first status check is pending", () => {
     expect(sharedChatComposerModel({ scope: { ...editorScope, membershipMode: "inherited" }, aiStatus: "checking" }).agent)
       .toEqual({ visible: true, enabled: true, reason: null });
+  });
+
+  // The Studio shared tab's gate role is authoritative for what the composer offers; it can only lower the panel's.
+  it("lowers the panel's scope to the gate's role and never raises it", () => {
+    const asViewer = sharedChatScopeForAccessRole(editorScope, "viewer");
+    expect(asViewer).toMatchObject({ role: "viewer", capabilities: { read: true, discuss: false, requestAi: false, manageMembers: false } });
+    expect(sharedChatComposerModel({ scope: asViewer, aiStatus: "available" }).composer).toBe("none");
+    expect(sharedChatScopeForAccessRole(viewerScope, "owner")).toBe(viewerScope);
+    expect(sharedChatScopeForAccessRole(ownerScope, "editor")).toMatchObject({ role: "editor",
+      capabilities: { discuss: true, requestAi: true, manageMembers: false } });
+    expect(sharedChatScopeForAccessRole(editorScope, undefined)).toBe(editorScope);
   });
 
   it("uses fixed copy that keeps Message team usable", () => {

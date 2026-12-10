@@ -200,6 +200,7 @@ export { SharedChatControls } from "./collaboration/SharedChatControls.js";
 export {
   sharedChatAgentReasonCopy,
   sharedChatComposerModel,
+  sharedChatScopeForAccessRole,
   type SharedChatAgentReason,
   type SharedChatAiStatus,
   type SharedChatComposerModel,
