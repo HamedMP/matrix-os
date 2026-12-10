@@ -44,7 +44,8 @@ import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
-import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
@@ -198,7 +199,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, useDesktopStudioMaterial());
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(isFlagOn);
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).

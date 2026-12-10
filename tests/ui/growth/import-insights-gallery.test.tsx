@@ -12,7 +12,6 @@ vi.mock("@/components/studio/use-shell-studio-flags", () => ({
 }));
 vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", () => ({
   useDesktopStudioGate: () => true,
-  desktopStudioMaterial: () => "flat",
   useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_growth" && flags.growth,
 }));
 
