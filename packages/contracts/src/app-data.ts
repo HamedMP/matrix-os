@@ -62,6 +62,9 @@ export const PersonalWritesAvailableSchema = z.strictObject({ action: z.literal(
 export const PersonalWritesAvailabilitySchema = z.strictObject({ available: z.boolean() });
 export const MergePeopleActionSchema = MergePeopleInputSchema.extend({ action: z.literal("mergePeople") });
 export const AcceptChoreSwapActionSchema = AcceptChoreSwapInputSchema.extend({ action: z.literal("acceptChoreSwap") });
+export function isPersonalAppWriteAction(action: string): boolean {
+  return action === "personalWritesAvailable" || action === "mergePeople" || action === "acceptChoreSwap";
+}
 export const MergePeopleResultSchema = z.union([
   z.strictObject({ ok: z.literal(true), person: PeopleMergeSnapshotSchema, removedId: PersonalAppRowIdSchema }),
   z.strictObject({ ok: z.literal(false), reason: z.enum(["stale", "notes_too_long"]) }),

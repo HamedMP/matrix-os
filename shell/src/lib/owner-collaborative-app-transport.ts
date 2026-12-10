@@ -8,11 +8,13 @@ import {
   MAX_APP_DATABASE_REQUEST_BYTES,
   type CollaborativeAppParticipant,
 } from "@matrix-os/contracts";
+import { isPersonalAppWriteAction } from "@matrix-os/contracts/app-data";
 import { CollaborationDirectError } from "@matrix-os/ui";
 import { z } from "zod/v4";
 
 const AppIdSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
-const ActionSchema = z.object({ action: z.string().min(1).max(64) }).passthrough();
+const ActionSchema = z.object({ action: z.string().min(1).max(64) }).passthrough()
+  .refine(({ action }) => !isPersonalAppWriteAction(action));
 const LegacyCountResponseSchema = z.strictObject({ count: z.number().int().nonnegative() });
 const MAX_PENDING_MUTATIONS = 32;
 

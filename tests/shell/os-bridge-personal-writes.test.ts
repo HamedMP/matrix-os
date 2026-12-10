@@ -7,6 +7,7 @@ import { createNativeAppQueryRequester } from "../../desktop/src/main/embeds/nat
 import { createNativeAppDatabase, type NativeAppQuery } from "../../desktop/src/shared/native-app-bridge";
 import { NativeAppCollaborationRequestSchema } from "../../desktop/src/shared/native-app-collaboration";
 import { buildBridgeScript } from "../../shell/src/lib/os-bridge";
+import { createOwnerCollaborativeAppTransport } from "../../shell/src/lib/owner-collaborative-app-transport";
 
 const swap = { swapId: randomUUID(), chore: { id: randomUUID(), assignee: null }, withChore: { id: randomUUID(), assignee: "Other" } };
 
@@ -68,10 +69,21 @@ it("binds native actions to the registered app and accepts only typed replies", 
   expect(JSON.parse(String(init?.body))).toEqual({ app: "chores", action: "acceptChoreSwap", ...swap });
 });
 
-it("keeps the personal actions outside the collaboration query and mutation schemas", () => {
+it("keeps the personal actions outside all collaboration transports, including legacy fallback", async () => {
   const action: NativeAppQuery = { action: "acceptChoreSwap", ...swap };
   expect(BridgeQueryBodySchema.safeParse({ ...action, app: "chores" }).success).toBe(false);
   expect(NativeAppCollaborationRequestSchema.safeParse({
     kind: "mutate", action, scopeId: null, clientRequestId: randomUUID(), expectedRevision: "0",
   }).success).toBe(false);
+  expect(NativeAppCollaborationRequestSchema.safeParse({ kind: "query", action }).success).toBe(false);
+  const get = vi.fn();
+  const legacyRequest = vi.fn();
+  const transport = createOwnerCollaborativeAppTransport({
+    appId: "chores", api: { get, direct: { request: vi.fn(), subscribeEvents: vi.fn() } },
+    legacyRequest, onChanged: vi.fn(),
+  });
+  await expect(transport.mutate(action, "0")).rejects.toThrow();
+  await expect(transport.query(action)).rejects.toThrow();
+  expect(get).not.toHaveBeenCalled();
+  expect(legacyRequest).not.toHaveBeenCalled();
 });
