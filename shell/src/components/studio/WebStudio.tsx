@@ -149,8 +149,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
-  // Each row names this computer, so its row menu (L10.1) acts here only.
-  const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? [], 50, Date.now(), COMPUTER_ID), masters), [chat?.conversations, masters]);
+  // Each row names this computer, so its row menu (L10.1) acts here only (default limit and clock).
+  const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? [], undefined, undefined, COMPUTER_ID), masters), [chat?.conversations, masters]);
   // Sidebar slice 1b (Figma 97.2): rows come from the owner-global sidebar config (one source per signed-in account);
   // no owner (dev doors) starts on the defaults and keeps changes for this session only. A rejected write keeps the current config.
   const sidebarUi = useUiConfig(useAccountUiConfigSource(startup.cacheScope?.userId ?? null, webUiConfigClient), "sidebar");
