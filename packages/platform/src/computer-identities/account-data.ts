@@ -23,8 +23,15 @@ export async function exportComputerIdentitiesOwner(db: Executor, owner: string)
   return rows.rows;
 }
 
-/** Account deletion. */
+/**
+ * Account deletion: the owner's identities and name theme, in one transaction (the caller's, or one of its own), so a
+ * failure on one table never leaves the other erased (WS-15).
+ */
 export async function eraseComputerIdentitiesOwner(db: Executor, owner: string): Promise<void> {
-  if (await present(db)) await sql`DELETE FROM computer_identities WHERE owner = ${owner}`.execute(db);
-  if (await present(db, 'computer_identity_settings')) await sql`DELETE FROM computer_identity_settings WHERE owner = ${owner}`.execute(db);
+  const erase = async (x: Executor) => {
+    if (await present(x)) await sql`DELETE FROM computer_identities WHERE owner = ${owner}`.execute(x);
+    if (await present(x, 'computer_identity_settings')) await sql`DELETE FROM computer_identity_settings WHERE owner = ${owner}`.execute(x);
+  };
+  if (db.isTransaction) await erase(db);
+  else await (db as Kysely<unknown>).transaction().execute(erase);
 }

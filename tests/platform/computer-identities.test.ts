@@ -190,6 +190,24 @@ describe("computer name theme", () => {
   });
 });
 
+// WS-15 P1 on f4cd79e84c: account erase deletes from two owner tables; a failure on the second must not leave the
+// first committed, whatever executor the deletion adapter passes.
+describe("account erase", () => {
+  it("removes both owner tables together, or neither", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
+    await r.setTheme(alice, { theme: "sky", baseRevision: 0 });
+    await sql`CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`.execute(db.kysely);
+    await sql`CREATE TRIGGER refuse_settings_delete BEFORE DELETE ON computer_identity_settings FOR EACH ROW EXECUTE FUNCTION refuse_delete()`.execute(db.kysely);
+    await expect(eraseComputerIdentitiesOwner(db.kysely as never, alice)).rejects.toThrow();
+    expect(await r.list(alice)).toHaveLength(1);
+    await sql`DROP TRIGGER refuse_settings_delete ON computer_identity_settings`.execute(db.kysely);
+    await eraseComputerIdentitiesOwner(db.kysely as never, alice);
+    expect(await r.list(alice)).toEqual([]);
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+  });
+});
+
 describe("mixed releases", () => {
   it("answers released clients in the released shapes and leaves a stored name as it is", async () => {
     const r = repo();
