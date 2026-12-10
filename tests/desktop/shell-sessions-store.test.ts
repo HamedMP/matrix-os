@@ -84,7 +84,7 @@ describe("useShellSessions workspace/tab contract", () => {
     ]));
     await useShellSessions.getState().load(makeApi({ get }));
 
-    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces");
+    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?cwd=live");
     expect(useShellSessions.getState().sessions).toEqual([
       expect.objectContaining({
         name: REF_ONE,

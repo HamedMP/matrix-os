@@ -59,7 +59,7 @@ describe("desktop shell-session synchronization", () => {
     const get = vi.fn().mockResolvedValue({ workspaces: [] });
 
     expect(await syncShellSessions({ get } as unknown as ApiClient)).toEqual([]);
-    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces");
+    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?cwd=live");
     const after = useTabs.getState();
     expect(after.tabs.map((tab) => tab.id)).toEqual([localId]);
     expect(after.activeTabId).toBe(localId);

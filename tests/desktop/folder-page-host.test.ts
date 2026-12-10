@@ -16,6 +16,7 @@ vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await i
 import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
 import { AppError } from "@desktop/shared/app-error";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { readShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 afterEach(() => {
@@ -50,6 +51,25 @@ describe("desktopFolderLive", () => {
     ];
     expect(desktopFolderLive(sessions as never, "computer:primary", "computer:primary", "code/kiki-tools").map((item) => [item.id, item.title])).toEqual([["s1", "kiki-tools"]]);
     expect(desktopFolderLive(sessions as never, "computer:primary", "local", "code/kiki-tools")).toEqual([]);
+  });
+
+  it("counts the exact live cwd returned by the gateway instead of grouping a moved tab by its launch cwd", async () => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const incarnation = `ti_${"3".repeat(32)}`;
+    const tab = { id: tabId, incarnation, name: "noble-harbor", cwd: "", status: "running" };
+    const home = "projects/fid-j5/repo";
+    const get = vi.fn(async (url: string) => ({ workspaces: [{ id: workspaceId, tabs: [{ ...tab,
+      ...(url === "/api/terminal/workspaces?cwd=live" ? { currentFolder: { cwd: home, incarnation, updatedAt: "2026-12-10T21:47:01.822Z" } } : {}),
+    }] }] }));
+    const sessions = await readShellSessions({ get } as never);
+    expect(desktopFolderLive(sessions, "computer:primary", "computer:primary", home).map(({ id, title }) => [id, title])).toEqual([[`${workspaceId}:${tabId}`, "noble-harbor"]]);
+
+    get.mockResolvedValueOnce({ workspaces: [{ id: workspaceId, tabs: [{ ...tab,
+      currentFolder: { cwd: home, incarnation: `ti_${"4".repeat(32)}`, updatedAt: "2026-12-10T21:47:01.822Z" },
+    }] }] });
+    const replaced = await readShellSessions({ get } as never);
+    expect(desktopFolderLive(replaced, "computer:primary", "computer:primary", home)).toEqual([]);
   });
 });
 
