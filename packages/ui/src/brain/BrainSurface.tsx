@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { SectionLoading } from "../studio-section/SectionStates.js";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { useRegistry } from "../studio/registry/create-registry.js";
 import { studioCommands } from "../studio/registry/registries.js";
@@ -78,6 +79,15 @@ function useClock(intervalMs = 30_000): number {
     return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
+}
+
+function CompanySampleLoading() {
+  const slow = useDelayedFlag(true);
+  return (
+    <div className="mxb-main__fill">
+      <SectionLoading slow={slow} label="Loading Company Brain" />
+    </div>
+  );
 }
 
 function Notice({ title, body, alert, children }: { title: string; body: string; alert?: boolean; children?: ReactNode }) {
@@ -324,7 +334,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       <div className="mxb-body">
         {sidebarTarget ? createPortal(sidebar, sidebarTarget) : sidebar}
         <main className="mxb-main">
-          {companyPage ? <Suspense fallback={<div aria-busy="true" />}><CompanyBrainSample page={companyPage} onOpen={page => store.showView(page)} /></Suspense> :
+          {companyPage ? <Suspense fallback={<CompanySampleLoading />}><CompanyBrainSample page={companyPage} onOpen={page => store.showView(page)} /></Suspense> :
             <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />}
         </main>
       </div>
