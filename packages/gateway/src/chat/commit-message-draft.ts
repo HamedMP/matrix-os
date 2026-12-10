@@ -28,6 +28,7 @@ export const COMMIT_MESSAGE_SUBJECT_MAX_LENGTH = 72;
 const BODY_WIDTH = 72;
 const BODY_MAX_LENGTH = 4096;
 const DEFAULT_TIMEOUT_MS = 60_000;
+const DESCRIBE_TIMEOUT_MS = 15_000;
 /** One draft per owner; the gateway serves one owner, so this cap only bounds a misbehaving caller. */
 const MAX_IN_FLIGHT = 64;
 const MANAGED_TEXT_SOURCES = ["matrix_cloudflare", "matrix_included"] as const;
@@ -64,9 +65,31 @@ export interface CommitMessageDraft {
   body: string;
 }
 
+export type CommitMessageDraftHarness = "matrix" | "claude" | "codex";
+
+/** Display only: no provider, account or model detail. */
+export interface CommitMessageDraftRoute {
+  harness: CommitMessageDraftHarness;
+  label: string;
+}
+
+const DRAFT_HARNESS_LABELS: Record<CommitMessageDraftHarness, CommitMessageDraftRoute> = {
+  matrix: { harness: "matrix", label: "Matrix" },
+  claude: { harness: "claude", label: "claude" },
+  codex: { harness: "codex", label: "codex" },
+};
+
+type DraftTarget = { harness: "matrix"; selection: CanonicalChatModelSelection; route: AppAiRouteSelection };
+
 export interface CommitMessageDrafter {
   /** Rejects with {@link CommitMessageDraftError}, or a DOMException `AbortError` when `input.signal` aborts. */
   draft(input: CommitMessageDraftInput): Promise<CommitMessageDraft>;
+  /**
+   * The route `draft` would run on right now, from the same resolver, or null when a draft would not run (no owner
+   * default, not runnable, not funded, unsupported harness, organization owner, or a failed read). Rejects only with an
+   * `AbortError` when `input.signal` aborts.
+   */
+  describeDefaultRoute(input: Omit<CommitMessageDraftInput, "diff">): Promise<CommitMessageDraftRoute | null>;
 }
 
 export interface CommitMessageDrafterDependencies {
@@ -202,22 +225,37 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
   const inFlight = new Set<string>();
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  async function resolveRoute(owner: ChatOwner, projectId: string | undefined) {
+  /** The route a draft can actually run on for this selection, or null. */
+  async function targetFor(selection: CanonicalChatModelSelection): Promise<DraftTarget | null> {
+    if (selection.instanceId === MANAGED_PI_INSTANCE_ID) {
+      if (!deps.fundedCredentialProvider?.enabled) return null;
+      const route = managedTextRoute(await deps.providers.getSnapshot({ admissionScope: "managed_matrix" }), selection);
+      return route ? { harness: "matrix", selection, route } : null;
+    }
+    return null;
+  }
+
+  /**
+   * The one resolver both `draft` and `describeDefaultRoute` use: the first owner choice the catalog can run now and
+   * a draft can run on, or null. Throws `unavailable` for an owner it cannot read for.
+   */
+  async function resolveTarget(owner: ChatOwner, projectId: string | undefined): Promise<DraftTarget | null> {
     // Catalog reads run as the runtime owner; organization-scoped Chat defaults have no catalog principal here.
     if (owner.type !== "personal") throw new CommitMessageDraftError("unavailable");
     const principal: RequestPrincipal = { userId: owner.ownerId, source: "configured-container" };
     for (const choice of ownerChoices(await deps.chatDefaults.get(owner), projectId)) {
       const validated = validateChatProviderSelection({ catalog: await deps.catalog.getCatalog(principal, choice), selection: choice });
       if (!validated.ok) continue;
-      const route = managedTextRoute(await deps.providers.getSnapshot({ admissionScope: "managed_matrix" }), validated.selection);
-      if (route) return { selection: validated.selection, route };
+      const target = await targetFor(validated.selection);
+      if (target) return target;
     }
-    throw new CommitMessageDraftError("not_ready");
+    return null;
   }
 
   async function run(input: CommitMessageDraftInput, diff: string, signal: AbortSignal): Promise<CommitMessageDraft> {
-    const { selection, route } = await untilAborted(resolveRoute(input.owner, input.projectId), signal);
-    if (!deps.fundedCredentialProvider?.enabled) throw new CommitMessageDraftError("not_ready");
+    const target = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
+    if (!target) throw new CommitMessageDraftError("not_ready");
+    const { selection, route } = target;
     // Checked again before the prompt is sent and after the reply: the owner's route must still be this one.
     const revalidate = async () => {
       const current = managedTextRoute(await deps.providers.getSnapshot({ admissionScope: "managed_matrix" }), selection);
@@ -233,6 +271,19 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
   }
 
   return {
+    async describeDefaultRoute(input) {
+      if (input.signal.aborted) throw abortError();
+      const signal = AbortSignal.any([input.signal, AbortSignal.timeout(Math.min(timeoutMs, DESCRIBE_TIMEOUT_MS))]);
+      try {
+        const target = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
+        return target ? { ...DRAFT_HARNESS_LABELS[target.harness] } : null;
+      } catch (error: unknown) {
+        if (input.signal.aborted) throw abortError();
+        if (!(error instanceof CommitMessageDraftError)) console.warn("[commit-message-draft] Default route read failed:", errorName(error));
+        return null;
+      }
+    },
+
     async draft(input) {
       if (typeof input.diff !== "string" || input.diff.trim() === "") throw new CommitMessageDraftError("invalid_request");
       if (Buffer.byteLength(input.diff, "utf8") > COMMIT_MESSAGE_DIFF_MAX_BYTES) throw new CommitMessageDraftError("too_large");

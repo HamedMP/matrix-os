@@ -4,6 +4,7 @@ import { makeAiProviderSnapshot } from "../fixtures/ai-provider-snapshot.js";
 import { buildBundledModelCatalog } from "../../packages/gateway/src/ai-providers/model-catalog.js";
 import { managedPiChatInstances } from "../../packages/gateway/src/chat/managed-chat-catalog.js";
 import type { MatrixFundedCredentialProvider } from "../../packages/gateway/src/funded-ai-credential-manager.js";
+import type { ChatOwner } from "../../packages/gateway/src/chat/records.js";
 import {
   COMMIT_MESSAGE_DIFF_MAX_BYTES, CommitMessageDraftError, createCommitMessageDrafter,
 } from "../../packages/gateway/src/chat/commit-message-draft.js";
@@ -44,6 +45,7 @@ interface Sent { url: string; body: Record<string, unknown>; signal: AbortSignal
 function harness(options: {
   snapshot?: AiProviderSnapshotV3;
   defaults?: ChatDefaults;
+  readDefaults?: () => Promise<ChatDefaults>;
   funded?: boolean;
   reply?: (url: string, init: RequestInit) => Promise<Response> | Response;
   timeoutMs?: number;
@@ -52,7 +54,8 @@ function harness(options: {
   const sent: Sent[] = [];
   const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     sent.push({ url: String(url), body: JSON.parse(String(init!.body)) as Record<string, unknown>, signal: init!.signal! });
-    return (options.reply ?? (() => openAiReply("feat(app): mark the app ready")))(String(url), init!);
+    const defaultReply = (target: string) => (target.endsWith("/messages") ? anthropicReply : openAiReply)("feat(app): mark the app ready");
+    return (options.reply ?? defaultReply)(String(url), init!);
   });
   const funded = {
     enabled: true, maxRunMs: 60_000, invalidate() {}, close() {},
@@ -61,7 +64,7 @@ function harness(options: {
   } satisfies MatrixFundedCredentialProvider;
   const drafter = createCommitMessageDrafter({
     homePath: "/nonexistent-home",
-    chatDefaults: { get: async () => options.defaults ?? { revision: 1, newChat: { instanceId: "matrix_pi_default", model: DEEPSEEK }, projects: {} } },
+    chatDefaults: { get: options.readDefaults ?? (async () => options.defaults ?? { revision: 1, newChat: { instanceId: "matrix_pi_default", model: DEEPSEEK }, projects: {} }) },
     catalog: { getCatalog: async () => catalogFor(snapshot) },
     providers: { getSnapshot: async () => snapshot },
     fundedCredentialProvider: options.funded === false ? undefined : funded,
@@ -231,5 +234,52 @@ describe("commit message drafts", () => {
     expect(error.message).not.toMatch(/SECRET|ECONNREFUSED|quota/);
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/SECRET|ECONNREFUSED|quota/);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("the default draft route", () => {
+  const notRunnable = () => {
+    const snapshot = snapshotWithWorkers();
+    snapshot.accessSources.find((source) => source.id === "matrix_cloudflare")!.state = "unavailable";
+    return snapshot;
+  };
+  const cases: Array<[string, Parameters<typeof harness>[0], ChatOwner?]> = [
+    ["a runnable Matrix AI default", {}],
+    ["a project default that runs while the New chats default does not", { snapshot: notRunnable(), defaults: { revision: 1,
+      newChat: { instanceId: "matrix_pi_default", model: DEEPSEEK },
+      projects: { proj_web: { source: "setting", selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" } } } } }],
+    ["no owner default", { defaults: { revision: 0, newChat: null, projects: {} } }],
+    ["a default the catalog cannot run", { snapshot: notRunnable() }],
+    ["unfunded Matrix AI", { funded: false }],
+    ["a harness drafts cannot use", { defaults: { revision: 1, newChat: { instanceId: "codex", model: "gpt-5.5" }, projects: {} } }],
+    ["an organization owner", {}, { type: "organization", ownerId: "org_team" }],
+  ];
+
+  it.each(cases)("is shown only when a draft would run: %s", async (_case, options, caseOwner = owner) => {
+    const { drafter, fetchImpl } = harness(options);
+    const input = { owner: caseOwner, projectId: "proj_web", signal: new AbortController().signal };
+    const route = await drafter.describeDefaultRoute(input);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const drafted = await drafter.draft({ ...input, diff: DIFF }).then(() => true, (error: unknown) => {
+      expect(error).toBeInstanceOf(CommitMessageDraftError);
+      return false;
+    });
+    expect(route !== null).toBe(drafted);
+    if (route) expect(route).toEqual({ harness: "matrix", label: "Matrix" });
+  });
+
+  it("answers null for a failed read, logging only the error name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { drafter } = harness({ readDefaults: async () => { throw new Error("connection to db-secret.internal refused"); } });
+    await expect(drafter.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith("[commit-message-draft] Default route read failed:", "Error");
+  });
+
+  it("rejects with AbortError when the caller aborts a slow read", async () => {
+    const { drafter } = harness({ readDefaults: () => new Promise<ChatDefaults>(() => {}) });
+    const controller = new AbortController();
+    const pending = drafter.describeDefaultRoute({ owner, signal: controller.signal });
+    controller.abort();
+    expect(((await rejection(pending)) as DOMException).name).toBe("AbortError");
   });
 });
