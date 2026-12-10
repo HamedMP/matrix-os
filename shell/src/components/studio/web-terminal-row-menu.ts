@@ -15,11 +15,15 @@ let currentComputerId = "computer:primary";
 let onChanged: () => void = () => undefined;
 
 /** Web Studio hands the menu its live terminals (with event status), computer and refresh, before it renders. */
-export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void): void {
+export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void, agentOf?: (name: string) => string | null): void {
   currentComputerId = computerId;
   sessions = live;
   if (refresh) onChanged = refresh;
+  if (agentOf) liveAgentOf = agentOf;
 }
+
+/** The running agent by terminal (herdr facts); Web sessions carry no agent name for the End card. */
+let liveAgentOf: (name: string) => string | null = () => null;
 
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
 const running = (session: SessionSummaryLike | undefined) => Boolean(session && ["working", "needs-you"].includes(sessionStatus(session)));
@@ -57,7 +61,7 @@ export function registerWebTerminalRowMenu(): void {
       if (!session) return;
       if (running(session)) {
         openWebTerminalRef(ctx.id);
-        useWebEndTerminalRequest.getState().request({ terminalRef: ctx.id, title: session.title || session.name, program: session.agent ?? null });
+        useWebEndTerminalRequest.getState().request({ terminalRef: ctx.id, title: session.title || session.name, program: session.agent ?? liveAgentOf(ctx.id) ?? null });
         return;
       }
       void deleteWebTerminal(ctx.id).then(() => onChanged());

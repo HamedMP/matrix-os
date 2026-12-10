@@ -54,6 +54,14 @@ describe("Web terminal row menu", () => {
     expect(openWebTerminalBeside).toHaveBeenCalledWith("tws_a:tt_1");
   });
 
+  // Lead (QA 9531bafebe): the card said "A program is still running" for a Codex agent; Web sessions carry no agent
+  // name, so the host's live agent lookup (herdr facts) names it.
+  it("the End confirm names the agent from the host's live lookup", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", title: "fix-ci", status: "active", agentVisualStatus: "running" }], undefined, (name) => (name === "tws_a:tt_1" ? "codex" : null));
+    sidebarRowMenus.get("web.session.delete")!.run(ctx);
+    expect(useWebEndTerminalRequest.getState().pending).toMatchObject({ terminalRef: "tws_a:tt_1", program: "codex" });
+  });
+
   it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
     expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
