@@ -4,6 +4,7 @@ import {
   BROWSER_CHANNELS, BrowserDevtoolsRequestSchema, BrowserNetworkLogResponseSchema, BrowserPartitionRequestSchema, BrowserPartitionResponseSchema,
   BrowserRouteStateSchema,
 } from "../shared/browser";
+import { parseCliVersion, STUDIO_CLI_VERSION_CHANNEL } from "../shared/cli";
 import { parseDeepLink } from "../shared/deep-links";
 import type { LocalTerminalChannel, LocalTerminalRequest, LocalTerminalResponse, StudioDeepLink, StudioHostBridge, StudioSshProgress } from "../shared/host";
 import { createStreamHandle } from "../shared/local-terminal-handle";
@@ -122,6 +123,13 @@ const bridge: StudioHostBridge = {
     },
     async configHosts() {
       return SshConfigHostsResponseSchema.parse(await ipcRenderer.invoke(SSH_CHANNELS.configHosts));
+    },
+  },
+
+  cli: {
+    async version() {
+      const value: unknown = await ipcRenderer.invoke(STUDIO_CLI_VERSION_CHANNEL);
+      return typeof value === "string" ? parseCliVersion(value) : null;
     },
   },
 

@@ -27,6 +27,8 @@ export interface StudioHostBridge {
   browser: StudioBrowserBridge;
   /** Gateway apps (Docs, Sheets, Calendar, Mail, ...) with `window.MatrixOS`, in a `<webview>`. */
   apps: StudioAppsBridge;
+  /** The `matrix` CLI on this device: its version (`matrix --version`), or null when not installed. */
+  cli: { version(): Promise<string | null> };
 }
 
 // ---- Gateway apps ------------------------------------------------------------

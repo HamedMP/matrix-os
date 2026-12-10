@@ -7,6 +7,7 @@ import { homedir, userInfo } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { APPS_PARTITION, APPS_SCHEME, isAppUrl } from "../shared/apps";
 import { BROWSER_CHANNELS } from "../shared/browser";
+import { STUDIO_CLI_VERSION_CHANNEL } from "../shared/cli";
 import { deepLinkFromArgv, DEEP_LINK_SCHEMES } from "../shared/deep-links";
 import { LOCAL_TERMINAL_VERSION, type LocalTerminalFact } from "../shared/local-terminals";
 import {
@@ -15,6 +16,7 @@ import {
 import { DOOR_URL, obtainBearer } from "./auth";
 import { createAppHost } from "./apps/host";
 import { registerBrowser } from "./browser";
+import { installedCliVersion } from "./cli";
 import { studioCsp } from "./csp";
 import { allowFraming } from "./framing";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
@@ -374,6 +376,10 @@ ipcMain.handle(STUDIO_THEME_CHANNEL, async (event, theme: unknown) => {
   for (const win of windows) if (!win.isDestroyed()) win.setBackgroundColor(windowBackground());
   await saveAppearance(app.getPath("userData"), theme).catch((error: unknown) => console.warn("[studio] theme not saved:", error instanceof Error ? error.name : "unknown"));
   return true;
+});
+ipcMain.handle(STUDIO_CLI_VERSION_CHANNEL, async (event) => {
+  if (!authorizeSender(event)) return null;
+  return installedCliVersion();
 });
 ipcMain.handle(STUDIO_DEEP_LINK_READY, (event) => {
   if (!authorizeSender(event)) return false;
