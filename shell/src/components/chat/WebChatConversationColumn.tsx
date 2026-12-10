@@ -277,13 +277,16 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const { sessionId, messages, grouped, busy, composerProps, projectSetup, setupView, botTranscript, routineOrigin, routineApprovals, onOpenChat } = props;
   const { composer } = composerProps;
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
+  // Figma 5.12: the side chat docks full height on the right, beside (never over) the transcript and composer.
+  const [sideDock, setSideDock] = useState<HTMLDivElement | null>(null);
   return (
     // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
     <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}>
-    <div className="relative flex flex-1 flex-col min-h-0">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
           The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
-      <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
+      <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)} sideDock={sideDock}>
       <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
       <Conversation className={setupView ? "min-h-0" : undefined}>
         <ConversationContent data-chat-thread={setupView ? undefined : ""} className={setupView
@@ -334,6 +337,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
       </WebChatBranchingScope>
 
       <WebChatComposerArea {...props} />
+    </div>
+    <div ref={setSideDock} data-slot="side-chat-dock" className="flex min-h-0 shrink-0" />
     </div>
     </ChatApprovalDockProvider>
   );
