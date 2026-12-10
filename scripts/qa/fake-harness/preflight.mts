@@ -15,6 +15,11 @@
 //                           account lifecycle (login status, logout, account metadata) resolve it.
 //   gateway.codex_control_socket  the runner's control socket for this home fits the 108-byte
 //                           Unix socket path limit (codexProviderControlPath).
+//   codex.admission_ready   the gateway's own Codex Chat admission (createNativeCodexRuntime ->
+//                           createCodexExecutionAdmission, its app-server account reader on the verified
+//                           fake, the saved consent row) admits the runtime owner now. Read-only: no
+//                           session is started, registered or stopped and no file is written; it is
+//                           independent of the Settings page's cached account status.
 //   resolve.chat.claude     buildClaudeChatLaunch + claudeChatLaunchEnvironment + resolveClaudeNativeProtocol
 //                           (the absolute command Chat probes and launches; the same PATH lookup as
 //                           agent-launcher detection and the SDK model inventory, which spawn `claude`
@@ -79,6 +84,141 @@ function readIdentity(prefix: string | null): Identity | null {
   } catch (error: unknown) {
     if (error instanceof SyntaxError || errorCode(error) === "ENOENT") return null;
     throw error;
+  }
+}
+
+type AdmissionReason = "no_consent_row" | "principal_mismatch" | "native_proof_stale" | "native_account_unavailable" | "revoked" | "unavailable";
+interface CodexRow { harness: string; accessSourceId?: string; selectedAccountId?: string; nativeAccountGeneration?: string; nativeAccountConsentRevision?: number }
+interface SavedSettings { revision: number; harnesses: CodexRow[] }
+// The admission runs only on the reviewed fake: a real codex app-server may refresh tokens over the network.
+const ADMISSION_PREREQUISITES = ["gateway.identity", "install.hashes", "install.reviewed_source", "resolve.chat.codex"];
+// Session references this close to expiry could expire during the run (see codexAdmissionReady).
+const SESSION_EXPIRY_MARGIN_MS = 5 * 60_000;
+
+/** lstat existence, as the admission's revocation gate tests it: anything but ENOENT counts as present. */
+function entryPresent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error: unknown) {
+    return errorCode(error) !== "ENOENT";
+  }
+}
+
+/** Why running the admission could write, or null: its session registry evicts expired references first. */
+function sessionIndexHazard(path: string): string | null {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error: unknown) {
+    if (errorCode(error) === "ENOENT") return null;
+    if (error instanceof SyntaxError) return "codex_session_index_unreadable";
+    throw error;
+  }
+  if (!Array.isArray(entries)) return "codex_session_index_unreadable";
+  const horizon = Date.now() + SESSION_EXPIRY_MARGIN_MS;
+  return entries.every((entry) => typeof entry?.expiresAt === "number" && entry.expiresAt > horizon)
+    ? null : "expired_codex_session_references_pending";
+}
+
+/**
+ * The admission's getSnapshot input. In the gateway, ProviderSettingsStore projects it from the Postgres-backed
+ * canonical V3 provider service, which a read-only preflight cannot construct offline, so this supplies only what the
+ * admission reads for the saved Codex row: the saved revision (writable), the owner OpenAI profile source and its
+ * account. That account's authState is the Settings projection of the same native proof the admission then reads and
+ * verifies itself; it is the cached label #24e must not depend on. Every other gate runs unchanged: owner, revocation,
+ * saved row shape and revision, a fresh verified native principal, and the consent match.
+ */
+function admissionSnapshot(read: () => Promise<SavedSettings | null>) {
+  return async () => {
+    const config = await read();
+    const rows = config?.harnesses.filter((row) => row.harness === "codex") ?? [];
+    const row = rows.length === 1 ? rows[0] : undefined;
+    if (!config || !row?.accessSourceId || !row.selectedAccountId) throw new Error("No single saved Codex row");
+    return { revision: config.revision, access: { mode: "writable" },
+      accessSources: [{ id: row.accessSourceId, kind: "provider_account", providerId: "openai", accountId: row.selectedAccountId, fundingKind: "owner_account" }],
+      accounts: [{ id: row.selectedAccountId, providerId: "openai", accessSourceId: row.accessSourceId, authMethod: "terminal", authState: "authenticated" }] };
+  };
+}
+
+/**
+ * codex.admission_ready: the gateway's Codex Chat admission, composed as server.ts composes it, answering for the
+ * runtime owner. `start(owner)` without a session id is the admission check alone: it registers no session. The
+ * admission throws one generic error, so a read-only diagnosis in the same order names the failure. It also finds the
+ * two states in which running the admission would write, and refuses instead: expired session references (the
+ * registry stops them and records a revocation when it cannot) and a legacy consent match (the admission saves the
+ * upgrade alias). Account ids, emails and principals are never reported.
+ */
+async function codexAdmissionReady(home: string, executable: string, env: Map<string, string>): Promise<Check> {
+  const id = "codex.admission_ready";
+  const fail = (reason: AdmissionReason, note?: string): Check => ({ id, ok: false, reason, ...(note ? { note } : {}) });
+  const { buildAgentRuntimeEnvironment } = await import(join(GATEWAY_SOURCE, "agent-launcher.ts"));
+  const { codexNativeEnvironment } = await import(join(GATEWAY_SOURCE, "ai-providers/codex-native-environment.ts"));
+  const { createNativeCodexRuntime } = await import(join(GATEWAY_SOURCE, "server/native-codex-runtime.ts"));
+  const { readSavedProviderSettingsConfiguration } = await import(join(GATEWAY_SOURCE, "ai-providers/provider-settings-persistence.ts"));
+  const { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint, verifyNativeAccountMetadata } =
+    await import(join(GATEWAY_SOURCE, "ai-providers/native-account-metadata-binding.ts"));
+  const { readCodexConsentAlias, savedCodexConsentMatches } = await import(join(GATEWAY_SOURCE, "coding-agents/codex-consent-alias.mjs"));
+  const providers = join(home, "system", "ai-providers");
+  const readSaved = (): Promise<SavedSettings | null> => readSavedProviderSettingsConfiguration(join(providers, "settings.json"));
+
+  // server.ts terminalRuntimeOwnerIds: the only principal the gateway admits.
+  const configuredOwner = env.get("MATRIX_USER_ID") ?? env.get("MATRIX_CLERK_USER_ID");
+  const ownerIds = configuredOwner ? [configuredOwner] : env.get("NODE_ENV") === "production" ? [] : ["default"];
+  if (!ownerIds.length) return fail("unavailable", "no_runtime_owner");
+  // server.ts createNativeCodexRuntime. The profile guard asks the terminal service whether a provider login tab is
+  // running (a concurrency guard, not an admission input); the session runtime is never called by start().
+  const runtime = createNativeCodexRuntime({
+    homePath: home, executable, ownerIds,
+    environment: () => codexNativeEnvironment(home, buildAgentRuntimeEnvironment(home), env.get("CODEX_HOME")),
+    profileGuard: { assertReadable: async () => undefined },
+    getSettings: () => ({ getSnapshot: admissionSnapshot(readSaved) }) as never,
+    getRuntime: () => null,
+  });
+
+  let reason: AdmissionReason | undefined;
+  let note: string | undefined;
+  let hazard = sessionIndexHazard(join(providers, "codex-execution-sessions.json"));
+  if (entryPresent(join(providers, "codex-execution-revocation.json"))) reason = "revoked";
+  let row: CodexRow | undefined;
+  try {
+    const rows = (await readSaved())?.harnesses.filter((entry) => entry.harness === "codex") ?? [];
+    row = rows.length === 1 ? rows[0] : undefined;
+    if (!rows.length || (row && (!row.nativeAccountGeneration || row.nativeAccountConsentRevision === undefined))) reason ??= "no_consent_row";
+  } catch (error: unknown) {
+    reason ??= "unavailable";
+    note = `settings_unreadable_${errorCode(error).toLowerCase()}`;
+  }
+  if (!reason && row?.nativeAccountGeneration) {
+    const observed = await runtime.readAccount({ includeUsage: false });
+    const now = Date.now();
+    if (!observed || observed.authMethod !== "terminal") reason = "native_account_unavailable";
+    else if (!(Date.parse(observed.checkedAt) <= now && Date.parse(observed.staleAfter) > now)) reason = "native_proof_stale";
+    else {
+      const verified = await verifyNativeAccountMetadata(observed);
+      if (!verified) reason = "native_account_unavailable";
+      else {
+        const current = nativeAccountPrincipalFingerprint(verified);
+        let alias = null;
+        try {
+          alias = await readCodexConsentAlias(home);
+        } catch (error: unknown) {
+          reason = "unavailable";
+          note = `consent_alias_unreadable_${errorCode(error).toLowerCase()}`;
+        }
+        if (!reason && !savedCodexConsentMatches(row.nativeAccountGeneration, current, alias, nativeAccountLegacyPrincipalFingerprint(verified))) {
+          reason = "principal_mismatch";
+        } else if (!reason && !savedCodexConsentMatches(row.nativeAccountGeneration, current, alias)) hazard ??= "legacy_consent_upgrade_pending";
+      }
+    }
+  }
+  if (hazard) return fail(reason ?? "unavailable", hazard);
+  try {
+    const binding = await runtime.admission.start(ownerIds[0]);
+    // A native subscription admission always binds; the API-key paths return none and are not this fixture.
+    return typeof binding === "string" ? { id, ok: true } : fail(reason ?? "unavailable", note ?? "admitted_without_native_binding");
+  } catch (error: unknown) {
+    return fail(reason ?? "unavailable", note ?? `admission_refused_${errorCode(error).toLowerCase()}`);
   }
 }
 
@@ -238,6 +378,10 @@ export async function runPreflight(pid: number, source: Source = "codex"): Promi
         ? { id: "gateway.codex_control_socket", ok: false, resolved: socket, reason: "runtime_dir_not_owner_private_0700" }
         : socketCheck(socket, { note: "runtime_dir_created_0700_at_first_codex_launch" }));
     }
+    const chatCodex = checks.find((check) => check.id === "resolve.chat.codex")?.resolved;
+    checks.push(home && chatCodex && ADMISSION_PREREQUISITES.every((id) => checks.find((check) => check.id === id)?.ok)
+      ? await codexAdmissionReady(home, chatCodex, env)
+      : { id: "codex.admission_ready", ok: false, reason: "native_account_unavailable", note: "not_run_codex_is_not_the_verified_fake" });
   } else {
     const launch = buildClaudeChatLaunch({
       input: { executionRoot: runtimeHome, selection: { instanceId: "claude_code_default", model: "claude-sonnet-5" }, interactionMode: "default" },

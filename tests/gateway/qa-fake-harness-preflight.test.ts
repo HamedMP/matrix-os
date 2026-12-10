@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { appendFile, chmod, lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import { resolveWorkspaceProviderRuntime } from "../../packages/gateway/src/codi
 import { resolveCodexNativeExecutable } from "../../packages/gateway/src/ai-providers/codex-native-terminal-command";
 import { codexNativeEnvironment } from "../../packages/gateway/src/ai-providers/codex-native-environment";
 import { createCodexNativeAccountMetadataReader } from "../../packages/gateway/src/ai-providers/codex-native-account-metadata";
+import { nativeAccountPrincipalFingerprint } from "../../packages/gateway/src/ai-providers/native-account-metadata-binding";
 import { createCodexEventBridge } from "../../packages/gateway/src/coding-agents/codex-event-bridge";
 import { createCodexModelCatalogSource } from "../../packages/gateway/src/chat/codex-model-catalog";
 import { buildAgentRuntimeEnvironment } from "../../packages/gateway/src/agent-launcher";
@@ -81,16 +83,50 @@ function preflight(pid: number, source: "codex" | "claude" = "codex") {
 }
 
 const failed = (report: ReturnType<typeof preflight>["report"]) => report?.checks.filter((check) => !check.ok).map((check) => check.id) ?? [];
+const admission = (result: ReturnType<typeof preflight>) => result.report!.checks.find((check) => check.id === "codex.admission_ready");
+
+/** The synthetic ChatGPT principal the fake reports, observed through the gateway's native account reader. */
+async function fakeCodexPrincipal(f: Fakes): Promise<string> {
+  const metadata = await createCodexNativeAccountMetadataReader({ executable: f.bin("codex"), cwd: f.home,
+    environment: codexNativeEnvironment(f.home, { PATH: process.env.PATH ?? "", MATRIX_NODE_PREFIX: f.prefix }) })({ includeUsage: false });
+  const generation = metadata ? nativeAccountPrincipalFingerprint(metadata) : null;
+  if (!generation) throw new Error("The fake Codex account was not observed");
+  return generation;
+}
+
+/** Saved Codex consent, as Settings saves it after a verified login (tests/helpers/codex-production-path.ts). */
+async function writeCodexConsent(f: Fakes, generation: string): Promise<void> {
+  await mkdir(join(f.home, "system", "ai-providers"), { recursive: true });
+  await writeFile(join(f.home, "system", "ai-providers", "settings.json"), JSON.stringify({ schemaVersion: 1, revision: 3,
+    harnesses: [{ id: "codex", driverId: "codex", harness: "codex", displayName: "Codex", accentColor: null, enabled: true,
+      selectedAccountId: "owner_codex", accessSourceId: "owner_openai_profile", nativeAccountGeneration: generation, nativeAccountConsentRevision: 1,
+      route: { kind: "fixed", providerId: "openai", modelId: "openai/gpt-5.6" } }],
+    accountProfiles: [], gatewayPolicy: null, receipts: [] }));
+}
+
+/** Every entry under the home with its type, mode, mtime and content: any write, create or delete changes it. */
+async function homeDigest(home: string): Promise<string> {
+  const hash = createHash("sha256");
+  for (const name of (await readdir(home, { recursive: true })).sort()) {
+    const path = join(home, name);
+    const info = await lstat(path);
+    hash.update(`${name}\0${info.mode}\0${info.isFile() ? `${info.mtimeMs}\0${info.size}` : ""}\0`);
+    if (info.isFile()) hash.update(await readFile(path));
+    else if (info.isSymbolicLink()) hash.update(await readlink(path));
+  }
+  return hash.digest("hex");
+}
 
 describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", () => {
   it("passes for the Codex source when Chat, native admission and Settings resolve the fakes and the environment is clean", async () => {
     fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
     const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi" })));
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.report!.checks.map((check) => check.id)).toEqual(expect.arrayContaining([
       "gateway.identity", "gateway.credentials", "gateway.funded_ai", "install.hashes", "install.reviewed_source",
       "gateway.workspace_providers", "resolve.chat.codex", "resolve.settings.codex", "gateway.codex_control_socket",
-      "resolve.chat.pi", "resolve.settings.pi"]));
+      "codex.admission_ready", "resolve.chat.pi", "resolve.settings.pi"]));
     expect(result.report!.checks.find((check) => check.id === "resolve.chat.codex")!.resolved).toBe(join(fakes.prefix, "bin", "codex"));
   }, 90_000);
 
@@ -174,6 +210,7 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
 
   it("fails closed when the gateway does not compose the source or Pi workspace provider", async () => {
     fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
     const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex" })));
     expect(result.status).toBe(1);
     expect(failed(result.report)).toEqual(["gateway.workspace_providers"]);
@@ -206,6 +243,7 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
 
   it("fails closed on credential variables or funded AI in the gateway environment, naming variables only", async () => {
     fakes = await installQaFakeHarness();
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
     const secret = "sk-ant-api03-must-never-be-printed";
     const result = preflight(await standInGateway(qaGatewayEnv(fakes, {
       ANTHROPIC_API_KEY: secret, CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret", CODEX_HOME: "/codex-home", OPENAI_API_KEY: "",
@@ -213,7 +251,9 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
       MATRIX_FUNDED_AI_ENABLED: "true",
     })));
     expect(result.status).toBe(1);
-    expect(failed(result.report)).toEqual(["gateway.credentials", "gateway.funded_ai"]);
+    // A CODEX_HOME outside the runtime home is refused by the gateway's native Codex profile, so admission cannot read the account.
+    expect(failed(result.report)).toEqual(["gateway.credentials", "gateway.funded_ai", "codex.admission_ready"]);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "native_account_unavailable" });
     expect(result.report!.checks.find((check) => check.id === "gateway.credentials")!.names!.sort())
       .toEqual(["ANTHROPIC_API_KEY", "CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
     expect(result.stdout + result.stderr).not.toContain("chatgpt-secret");
@@ -226,6 +266,88 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
     const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_HANDLE: "studio-dev", MATRIX_RUNTIME_SLOT: "owned-9a7e0001" })));
     expect(result.status).toBe(1);
     expect(failed(result.report)).toContain("gateway.identity");
+  }, 90_000);
+});
+
+// #24e: the Settings page can show "Status out of date" from a cached projection while Chat admission would
+// still admit (or the reverse). codex.admission_ready runs the gateway's own Codex Chat admission
+// (createNativeCodexRuntime -> createCodexExecutionAdmission, the real app-server account reader against the
+// installed fake, the saved consent row) without starting a session or writing anything.
+// User outcome: the fixture pools are installed only when a Codex Chat send would be admitted on QA Main.
+// Faults caught: missing or foreign consent, an open revocation, a missing fake, and a preflight that writes.
+describe("preflight: codex.admission_ready runs the gateway's real Codex Chat admission, read-only", () => {
+  const codexGateway = (f: Fakes) => standInGateway(qaGatewayEnv(f, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi" }));
+
+  it("admits when the saved consent is the fake's synthetic principal, prints no account detail and changes no file", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const generation = await fakeCodexPrincipal(fakes);
+    await writeCodexConsent(fakes, generation);
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(admission(result)).toEqual({ id: "codex.admission_ready", ok: true });
+    expect(await homeDigest(fakes.home)).toBe(before);
+    for (const detail of [generation, "qa-codex-limit@studio-qa.invalid", "qa-codex-subscription"]) {
+      expect(result.stdout + result.stderr).not.toContain(detail);
+    }
+  }, 90_000);
+
+  it("fails no_consent_row when no Codex row is saved", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(failed(result.report)).toEqual(["codex.admission_ready"]);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "no_consent_row" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+  }, 90_000);
+
+  it("fails principal_mismatch when the saved consent names another account", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, createHash("sha256").update("another ChatGPT account").digest("hex"));
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "principal_mismatch" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+  }, 90_000);
+
+  it("fails revoked while a Codex revocation is open", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    await writeFile(join(fakes.home, "system", "ai-providers", "codex-execution-revocation.json"), JSON.stringify({ version: 1, state: "draining" }));
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+  }, 90_000);
+
+  it("fails closed, running no other codex, when the fake is missing", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    await rm(join(fakes.prefix, "bin", "codex"));
+    const marker = join(fakes.root, "real-codex-ran");
+    await realStub(join(fakes.root, "gateway-path"), "codex", marker);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "native_account_unavailable" });
+    expect(existsSync(marker)).toBe(false);
+  }, 90_000);
+
+  // The admission's session registry stops and drops expired session references before it answers, and
+  // records a revocation if it cannot. The preflight must never do either on QA Main, so it refuses instead.
+  it("refuses without running admission while an expired Codex session reference is pending, writing nothing", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    await writeFile(join(fakes.home, "system", "ai-providers", "codex-execution-sessions.json"),
+      JSON.stringify([{ sessionId: "sess_qa_expired", userId: "default", binding: null, expiresAt: Date.now() - 1000 }]));
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(admission(result)).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+    expect(existsSync(join(fakes.home, "system", "ai-providers", "codex-execution-revocation.json"))).toBe(false);
   }, 90_000);
 });
 
