@@ -23,6 +23,32 @@ import { useRunActions, type RunActions } from "./use-run-actions.js";
 const WATCHABLE = new Set<BrowserRun["state"]>(["browsing", "waiting_approval", "handoff", "owner_control"]);
 /** Tiles that stream at once (the gateway allows 8 viewers per owner; the run card's view needs one). */
 const MAX_STREAMING_TILES = 6;
+/** Bounded page walk shared by BrowserRunsView and useBrowserRunsCount so tiles and counts never diverge. */
+export const MAX_BROWSER_RUN_PAGES = 10;
+
+export async function loadBrowserRuns(
+  client: BrowserRunsClient,
+  computerId: string | undefined,
+  signal: AbortSignal,
+): Promise<{ runs: BrowserRun[]; truncated: boolean }> {
+  const runs: BrowserRun[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_BROWSER_RUN_PAGES; page += 1) {
+    if (signal.aborted) return { runs, truncated: true };
+    const response = await client.list(
+      { ...(computerId ? { computerId } : {}), ...(cursor ? { cursor } : {}), limit: 100 },
+      { signal },
+    );
+    runs.push(...response.runs);
+    const next = response.nextCursor;
+    if (!next) return { runs, truncated: false };
+    if (seenCursors.has(next)) return { runs, truncated: true };
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return { runs, truncated: true };
+}
 
 function StreamingTile({ run, live, openStream, onOpen }: { run: BrowserRun; live: boolean; openStream: BrowserRunsClient["openStream"]; onOpen: (run: BrowserRun) => void }) {
   const connect = useBrowserViewConnector();
@@ -112,7 +138,7 @@ export interface BrowserRunsViewProps {
 export function BrowserRunsView({ client, computerId, embedded = false, activeOnly = false, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: BrowserRunsViewProps) {
   const scopedComputerId = normalizeBrowserComputerId(computerId);
   const runs = useSectionResource(
-    (signal) => client.list({ ...(scopedComputerId ? { computerId: scopedComputerId } : {}), limit: 100 }, { signal }),
+    (signal) => loadBrowserRuns(client, scopedComputerId, signal),
     `runs:${scopedComputerId ?? "all"}`,
   );
   const health = useRefreshHealth(runs.status, refreshMs);

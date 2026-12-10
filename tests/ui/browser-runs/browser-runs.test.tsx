@@ -290,4 +290,33 @@ describe("Browser runs tiles (84.15)", () => {
     act(() => unbind());
     capped.unmount();
   });
+
+  // Fault: BrowserRunsView loads only page 1 while useBrowserRunsCount follows nextCursor; an active run on page 2
+  // makes the Browsers chip show 1 while the embedded activeOnly grid shows empty.
+  it("loads paginated runs in embedded activeOnly BrowserRunsSurface so page-2 active runs match useBrowserRunsCount", async () => {
+    const baseClient = createBrowserRunsFixtureClient({ now });
+    const allRuns = (await baseClient.list({ limit: 100 })).runs;
+    const endedOnPage1 = allRuns.filter((run) => run.state === "done" || run.state === "failed");
+    const activeOnPage2 = allRuns.filter((run) => run.state === "browsing");
+    expect(endedOnPage1.length).toBeGreaterThan(0);
+    expect(activeOnPage2).toHaveLength(1);
+    const paginated = {
+      ...baseClient,
+      list: async (query: { cursor?: string }) => (query.cursor === "p2"
+        ? { runs: activeOnPage2, nextCursor: null }
+        : { runs: endedOnPage1, nextCursor: "p2" }),
+    };
+    let unbind = () => undefined as void;
+    const countHook = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(paginated); });
+    await waitFor(() => expect(countHook.result.current.ready).toBe(true));
+    expect(countHook.result.current.active).toBe(1);
+
+    render(<BrowserRunsSurface embedded activeOnly refreshMs={0} />);
+    const tiles = await screen.findAllByTestId("browser-live-tile");
+    expect(tiles).toHaveLength(1);
+    expect(within(tiles[0]!).getByText(/Browsing united\.com/)).toBeTruthy();
+    act(() => unbind());
+    countHook.unmount();
+  });
 });
