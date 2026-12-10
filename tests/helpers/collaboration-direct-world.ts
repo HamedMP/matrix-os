@@ -22,6 +22,7 @@ const platformKey = ed25519PrivateKeyFromSeed(Buffer.alloc(32, 7).toString("base
 export type Json = Record<string, unknown>;
 
 export interface HomeState {
+  runtimeId: string;
   generation: number;
   sessions: Map<string, { publicKey: string; scopeId: string; expiresAt: string; renewAfter: string; generation: number }>;
   consumed: Set<string>;
@@ -45,7 +46,7 @@ const PLATFORM_ROUTES = new Set(["/api/collaboration/connections", "/api/collabo
 export function fakeDirectWorld(options: { endpointOrigin?: string } = {}) {
   const endpointOrigin = options.endpointOrigin ?? RELAY;
   const home: HomeState = {
-    generation: 3, sessions: new Map(), consumed: new Set(), offline: false, protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION,
+    runtimeId, generation: 3, sessions: new Map(), consumed: new Set(), offline: false, protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION,
     nextSessionTtlMs: 300_000, requests: [], renewFails: false,
   };
   const platform = { tickets: [] as Json[], offlineScopes: new Set<string>(), inbox: [] as Json[], shared: [] as Json[] };
@@ -57,7 +58,7 @@ export function fakeDirectWorld(options: { endpointOrigin?: string } = {}) {
     const issuedAt = now();
     const ticket = {
       protocolVersion: home.protocolVersion, ticketId: randomUUID(), nonce: randomUUID().replaceAll("-", ""), actorId, organizationId,
-      resource: { scopeId: body.scopeId, kind: "chat" }, purpose: body.purpose, runtime: { runtimeId, authorityGeneration: home.generation },
+      resource: { scopeId: body.scopeId, kind: "chat" }, purpose: body.purpose, runtime: { runtimeId: home.runtimeId, authorityGeneration: home.generation },
       proofKeyThumbprint: proofKeyThumbprint(body.proofPublicKey as string), maxActions: 1000,
       issuedAt: issuedAt.toISOString(), expiresAt: new Date(issuedAt.getTime() + 30_000).toISOString(),
     };
@@ -71,7 +72,7 @@ export function fakeDirectWorld(options: { endpointOrigin?: string } = {}) {
     const expiresAt = new Date(issuedAt.getTime() + home.nextSessionTtlMs).toISOString();
     const renewAfter = new Date(issuedAt.getTime() + home.nextSessionTtlMs - 60_000).toISOString();
     const session = {
-      protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, id, actorId, organizationId, scopeId: (ticket.resource as Json).scopeId as string, runtimeId,
+      protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, id, actorId, organizationId, scopeId: (ticket.resource as Json).scopeId as string, runtimeId: (ticket.runtime as { runtimeId: string }).runtimeId,
       authorityGeneration: (ticket.runtime as Json).authorityGeneration as number, purpose: "direct_session", proofKeyThumbprint: ticket.proofKeyThumbprint,
       issuedAt: issuedAt.toISOString(), expiresAt, evidenceExpiresAt: new Date(issuedAt.getTime() + 20_000).toISOString(), renewAfter,
     };
