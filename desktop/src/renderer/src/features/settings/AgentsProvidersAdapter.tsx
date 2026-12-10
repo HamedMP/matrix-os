@@ -121,7 +121,7 @@ function ConnectedAgentsProvidersAdapter({
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
   const harnessDiscovery = useRef(false);
   const transport = useMemo(() => withHarnessDiscovery(
-    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), harnessDiscovery,
+    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), () => harnessDiscovery.current,
   ), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {

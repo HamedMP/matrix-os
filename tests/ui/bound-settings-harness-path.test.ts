@@ -23,12 +23,12 @@ it("asks for harness discovery, with its safety detail, only when asked", () => 
 
 it("adds discovery to snapshot reads only while the flag is on", async () => {
   const bound = binding(Response.json({}));
-  const flag = { current: false };
-  const transport = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), flag);
+  let shouldDiscover = false;
+  const transport = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), () => shouldDiscover);
   await transport.getSnapshot().catch(() => undefined);
   expect(String(bound.request.mock.calls[0]![0])).not.toContain("includeHarnessDiscovery");
   bound.request.mockResolvedValueOnce(Response.json({}));
-  flag.current = true;
+  shouldDiscover = true;
   await transport.getSnapshot().catch(() => undefined);
   expect(String(bound.request.mock.calls[1]![0])).toContain("includeHarnessDiscovery=true");
 });

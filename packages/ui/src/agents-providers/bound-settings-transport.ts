@@ -155,11 +155,11 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
 }
 
 /**
- * Adds harness discovery (WS-15; it probes the computer's CLIs) to snapshot reads while `flag.current` is set, i.e.
- * while All harnesses (93.7) is open (lead #24e), so ordinary Settings visits never probe.
+ * Adds harness discovery to snapshot reads while All harnesses is open (93.7). The caller supplies the current
+ * choice when the request starts so ordinary Settings visits never probe the computer's CLIs.
  */
-export function withHarnessDiscovery<T extends Pick<ProviderSettingsTransport, "getSnapshot">>(transport: T, flag: { readonly current: boolean }): T {
-  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: flag.current }) };
+export function withHarnessDiscovery<T extends Pick<ProviderSettingsTransport, "getSnapshot">>(transport: T, shouldDiscover: () => boolean): T {
+  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: shouldDiscover() }) };
 }
 
 export function createBoundProviderSettingsTransport(binding: ComputerBinding, onMutation?: () => void): ValidatedSettingsTransport {
