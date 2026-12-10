@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Installs the QA-only fake Chat harnesses (claude, pi) into the QA runtime's OWN agent prefix.
-// qa-env runs this; nothing else should. See README.md for the full contract.
+// Installs the QA-only fake Chat harnesses into the QA runtime's OWN agent prefix: by default the
+// #24e pair, codex (source) and pi (destination); `--harness claude,pi` installs the documented
+// Claude-source fallback instead. qa-env runs this; nothing else should. See README.md.
 //
 //   node scripts/qa/fake-harness/install.mjs install --prefix <qa-node-prefix> \
-//     --home <qa-home>=<runtime-slot> [--home <qa-home-2>=<slot>] [--harness claude,pi]
+//     --home <qa-home>=<runtime-slot> [--home <qa-home-2>=<slot>] [--harness codex,pi]
 //   node scripts/qa/fake-harness/install.mjs uninstall --prefix <qa-node-prefix> [--purge-receipts --home <qa-home>=<slot>]
 //   node scripts/qa/fake-harness/install.mjs status --prefix <qa-node-prefix>
 //
@@ -19,8 +20,9 @@ import { IDENTITY_FILE, INSTALL_DIRECTORY, QA_HANDLE } from "./qa-guard.mjs";
 import { RECEIPT_DIRECTORY } from "./qa-receipt.mjs";
 
 const SOURCE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
-const HARNESSES = ["claude", "pi"];
-const RUNTIME_FILES = ["qa-guard.mjs", "qa-receipt.mjs", "claude.mjs", "pi.mjs"];
+const HARNESSES = ["claude", "codex", "pi"];
+const DEFAULT_HARNESSES = ["codex", "pi"];
+const RUNTIME_FILES = ["qa-guard.mjs", "qa-receipt.mjs", "claude.mjs", "codex.mjs", "pi.mjs"];
 const MARKER = "# matrix-qa-fake-harness v1";
 
 class UsageError extends Error {
@@ -32,7 +34,7 @@ class UsageError extends Error {
 
 function parseArguments(argv) {
   const [command, ...rest] = argv;
-  const options = { command, homes: [], harnesses: HARNESSES, purgeReceipts: false };
+  const options = { command, homes: [], harnesses: DEFAULT_HARNESSES, purgeReceipts: false };
   for (let index = 0; index < rest.length; index += 1) {
     const name = rest[index];
     if (name === "--purge-receipts") { options.purgeReceipts = true; continue; }
@@ -47,7 +49,7 @@ function parseArguments(argv) {
     } else if (name === "--harness") {
       options.harnesses = value.split(",").filter(Boolean);
       if (options.harnesses.length === 0 || options.harnesses.some((harness) => !HARNESSES.includes(harness))) {
-        throw new UsageError("--harness takes claude, pi or claude,pi");
+        throw new UsageError("--harness takes a comma list of claude, codex and pi");
       }
     } else throw new UsageError(`unknown option ${name}`);
   }

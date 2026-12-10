@@ -38,14 +38,14 @@ function run(command: string, args: string[], env: Record<string, string>) {
 }
 
 describe("ingress guard: the fakes run only on the QA runtime", () => {
-  it.each(["claude", "pi"] as const)("%s answers on the QA runtime it was installed for", async (harness) => {
+  it.each(["claude", "codex", "pi"] as const)("%s answers on the QA runtime it was installed for", async (harness) => {
     fakes = await installQaFakeHarness();
     const result = run(fakes.bin(harness), ["--version"], fakes.env);
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe(harness === "claude" ? "0.0.1 (Claude Code)\n" : "0.99.2\n");
+    expect(result.stdout).toBe({ claude: "0.0.1 (Claude Code)\n", codex: "codex-cli 0.174.0\n", pi: "0.99.2\n" }[harness]);
   });
 
-  it.each(["claude", "pi"] as const)("%s refuses every launch that is not the QA runtime, before any stdout", async (harness) => {
+  it.each(["claude", "codex", "pi"] as const)("%s refuses every launch that is not the QA runtime, before any stdout", async (harness) => {
     fakes = await installQaFakeHarness();
     const other = join(fakes.root, "devhome-other");
     await writeQaHandle(other);
@@ -75,6 +75,11 @@ describe("ingress guard: the fakes run only on the QA runtime", () => {
     fakes = await installQaFakeHarness();
     const result = run(fakes.bin("pi"), ["--version"], { ...fakes.env, MATRIX_HANDLE: "studio-qa", MATRIX_RUNTIME_SLOT: "primary", MATRIX_HOME: fakes.home });
     expect(result.status).toBe(0);
+    // The gateway's own probes (the Codex event bridge's version check) carry the gateway process
+    // environment: the OS HOME, with MATRIX_HOME naming the QA runtime.
+    const gatewayProbe = run(fakes.bin("codex"), ["--version"], { ...fakes.env, HOME: "/home/someone", MATRIX_HOME: fakes.home,
+      MATRIX_HANDLE: "studio-qa", MATRIX_RUNTIME_SLOT: "primary" });
+    expect(gatewayProbe).toMatchObject({ status: 0, stdout: "codex-cli 0.174.0\n" });
   });
 });
 
@@ -102,24 +107,26 @@ describe("installer: the QA runtime's own prefix only", () => {
   it("uninstall removes only what it installed", async () => {
     fakes = await installQaFakeHarness();
     await writeFile(join(fakes.prefix, "bin", "opencode"), "#!/bin/sh\necho real opencode\n", { mode: 0o755 });
-    expect(JSON.parse(runInstaller(["status", "--prefix", fakes.prefix]).stdout).bins).toEqual({ claude: "qa-fake", pi: "qa-fake" });
+    expect(JSON.parse(runInstaller(["status", "--prefix", fakes.prefix]).stdout).bins).toEqual({ claude: "qa-fake", codex: "qa-fake", pi: "qa-fake" });
     expect(runInstaller(["uninstall", "--prefix", fakes.prefix]).status).toBe(0);
     expect(JSON.parse(runInstaller(["status", "--prefix", fakes.prefix]).stdout)).toMatchObject({
-      bins: { claude: "absent", pi: "absent" }, identity: null });
+      bins: { claude: "absent", codex: "absent", pi: "absent" }, identity: null });
     expect(await readFile(join(fakes.prefix, "bin", "opencode"), "utf8")).toBe("#!/bin/sh\necho real opencode\n");
   });
 });
 
 describe("the fakes stay QA-only", () => {
   it("open no network, spawn nothing and read no credentials", async () => {
-    for (const file of ["claude.mjs", "pi.mjs", "qa-guard.mjs", "qa-receipt.mjs"]) {
+    for (const file of ["claude.mjs", "codex.mjs", "pi.mjs", "qa-guard.mjs", "qa-receipt.mjs"]) {
       // Code only: the files' comments explain what they never read.
       const source = (await readFile(join(FAKE_HARNESS_SOURCE, file), "utf8")).split("\n")
         .filter((line) => !line.trimStart().startsWith("//")).join("\n");
       const imports = [...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]);
       expect(imports.every((name) => ["node:crypto", "node:fs", "node:path", "node:url", "node:readline",
         "./qa-guard.mjs", "./qa-receipt.mjs"].includes(name!)), `${file} imports ${imports.join(", ")}`).toBe(true);
-      expect(source).not.toMatch(/fetch\(|node:(net|http|https|dgram|tls|child_process)|API_KEY|AUTH_TOKEN|credentials|auth\.json/);
+      // `cli_auth_credentials_store` is a config/read answer key, not a file read.
+      expect(source.replaceAll("cli_auth_credentials_store", "")).not.toMatch(
+        /fetch\(|node:(net|http|https|dgram|tls|child_process)|API_KEY|AUTH_TOKEN|credentials|auth\.json|CODEX_HOME/);
       expect([...source.matchAll(/env\.([A-Z_]+)/g)].map((match) => match[1])
         .every((name) => ["HOME", "MATRIX_NODE_PREFIX", "MATRIX_HANDLE", "MATRIX_RUNTIME_SLOT", "MATRIX_HOME"].includes(name!))).toBe(true);
     }

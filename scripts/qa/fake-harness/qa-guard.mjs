@@ -7,9 +7,10 @@
 //   1. this file runs from <prefix>/lib/matrix-qa-fake-harness, next to the qa-identity.json
 //      the QA installer wrote (a repo checkout or a copied file has no identity: refused);
 //   2. MATRIX_NODE_PREFIX is that same QA prefix;
-//   3. HOME is one of the QA homes recorded at install, and that home's system/handle.json
-//      (written by the QA gateway from MATRIX_HANDLE) names the QA handle;
-//   4. MATRIX_HANDLE, MATRIX_RUNTIME_SLOT and MATRIX_HOME, when present, agree with 1-3.
+//   3. MATRIX_HOME (the gateway's own environment) or else HOME (a harness launch) is one of the
+//      QA homes recorded at install, and that home's system/handle.json (written by the QA
+//      gateway from MATRIX_HANDLE) names the QA handle;
+//   4. MATRIX_HANDLE and MATRIX_RUNTIME_SLOT, when present, agree with 1-3.
 // Any mismatch exits 78 before a single byte reaches stdout, so no adapter can read a
 // protocol frame from a refused fake. The guard reads no credentials and opens no sockets.
 import { readFileSync, realpathSync } from "node:fs";
@@ -68,8 +69,12 @@ export function checkQaRuntime(moduleUrl, env = process.env) {
   if (prefix !== identity.prefix) throw new Refused("identity_prefix_moved");
   if (selfDirectory !== join(prefix, "lib", INSTALL_DIRECTORY)) throw new Refused("not_installed_in_qa_prefix");
   if (env.MATRIX_NODE_PREFIX === undefined || real(env.MATRIX_NODE_PREFIX) !== prefix) throw new Refused("node_prefix_mismatch");
-  if (env.HOME === undefined) throw new Refused("home_missing");
-  const home = real(env.HOME);
+  // The gateway's own probes (the Codex event bridge's `codex --version`, the model catalog) run
+  // with the gateway process environment, whose HOME is the OS home on QA; its MATRIX_HOME names
+  // the runtime. Harness launches set HOME to the runtime home and may omit MATRIX_HOME.
+  const homeVariable = env.MATRIX_HOME ?? env.HOME;
+  if (homeVariable === undefined) throw new Refused("home_missing");
+  const home = real(homeVariable);
   const entry = identity.homes.find((candidate) => candidate && candidate.path === home);
   if (!entry || typeof entry.slot !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.slot)) {
     throw new Refused("home_not_qa");
@@ -78,7 +83,6 @@ export function checkQaRuntime(moduleUrl, env = process.env) {
   if (!handle || handle.handle !== QA_HANDLE) throw new Refused("home_handle_mismatch");
   if (env.MATRIX_HANDLE !== undefined && env.MATRIX_HANDLE !== QA_HANDLE) throw new Refused("handle_mismatch");
   if (env.MATRIX_RUNTIME_SLOT !== undefined && env.MATRIX_RUNTIME_SLOT !== entry.slot) throw new Refused("slot_mismatch");
-  if (env.MATRIX_HOME !== undefined && real(env.MATRIX_HOME) !== home) throw new Refused("matrix_home_mismatch");
   return { handle: QA_HANDLE, home, slot: entry.slot, prefix };
 }
 
