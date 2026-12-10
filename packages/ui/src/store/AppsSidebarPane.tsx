@@ -143,8 +143,12 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const lead = source.newApp ? 2 : 1;
   const mineFirst = lead + recent.length;
   const orgFirst = mineFirst + (list.status === "ready" ? mine.length : 0);
-  const orgStarts = orgGroups.reduce<number[]>((starts, group, i) => [...starts, i === 0 ? orgFirst : starts[i - 1]! + orgGroups[i - 1]!.items.length], []);
-  const sharedFirst = orgFirst + orgGroups.reduce((n, group) => n + group.items.length, 0);
+  const orgStarts: number[] = [];
+  let sharedFirst = orgFirst;
+  for (const group of orgGroups) {
+    orgStarts.push(sharedFirst);
+    sharedFirst += group.items.length;
+  }
   const { tree, row } = useRovingRows(sharedFirst + shared.length);
   const open = (app: AppsPaneApp) => source.openApp(app);
   return (
@@ -188,20 +192,3 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   );
 }
 
-const RECENT_MAX = 3;
-
-/**
- * Recently used from what a host knows is open (Web windows by stacking order, Electron tabs by
- * activity), most recent first: the apps list's entries for those keys, de-duplicated, at most three.
- */
-export function recentAppsPaneList(list: AppsPaneList, openKeys: readonly string[], by: "id" | "path"): AppsPaneList {
-  if (list.status !== "ready") return list.status === "loading" ? list : { status: "ready", items: [] };
-  const byKey = new Map(list.items.map(app => [app[by], app]));
-  const items: AppsPaneApp[] = [];
-  for (const key of openKeys) {
-    const app = byKey.get(key);
-    if (app && !items.includes(app)) items.push(app);
-    if (items.length === RECENT_MAX) break;
-  }
-  return { status: "ready", items };
-}
