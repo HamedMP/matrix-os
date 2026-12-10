@@ -29,6 +29,14 @@ const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 /// The `node` program is about 127 MB.
 const MAX_PROGRAM_BYTES: u64 = 192 * 1024 * 1024;
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
+/// For the whole download: about 59 MB must also arrive over a slow link.
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+/// The `node` program of 24.24.0 for x86_64, as measured on 2026-12-10.
+#[cfg(test)]
+const MEASURED_PROGRAM_BYTES: u64 = 126_954_960;
+/// The whole 24.24.0 x86_64 archive unpacked, as measured the same day.
+#[cfg(test)]
+const MEASURED_UNPACKED_BYTES: u64 = 201_911_816;
 
 /// (CPU as Rust names it, CPU as Node.js names it, SHA-256 of
 /// `node-v<version>-linux-<cpu>.tar.gz` from nodejs.org's
@@ -82,6 +90,11 @@ pub struct Runtime {
     pub dir: PathBuf,
     pub version: String,
     pub node_sha256: String,
+    /// While a newer program is being put in place: its SHA-256, taken
+    /// from the verified archive. Until the install finishes, the file
+    /// may be either one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_sha256: Option<String>,
 }
 
 impl Runtime {
@@ -106,6 +119,15 @@ impl Runtime {
         self.dir.join("node")
     }
 
+    /// True when `file` is a program this record vouches for: the
+    /// installed one, or the verified one an unfinished install was
+    /// putting in its place.
+    fn is_ours(&self, file: &Path) -> bool {
+        fsutil::sha256_file(file).is_ok_and(|found| {
+            found == self.node_sha256 || self.pending_sha256.as_deref() == Some(found.as_str())
+        })
+    }
+
     /// Nobody but the owner can have changed what is in the directory.
     pub fn in_safe_place(&self) -> bool {
         fsutil::dir_is_unreplaceable(&self.dir, crate::privilege::current_uid())
@@ -115,9 +137,7 @@ impl Runtime {
     /// only the owner can change it. Checked before every start; hashing
     /// it takes a moment.
     pub fn verify(&self) -> Result<()> {
-        if self.in_safe_place()
-            && fsutil::sha256_file(&self.node()).is_ok_and(|found| found == self.node_sha256)
-        {
+        if self.in_safe_place() && self.is_ours(&self.node()) {
             return Ok(());
         }
         Err(Error::local(format!(
@@ -165,10 +185,7 @@ pub fn fetch(paths: &NodePaths, pin: &Pin, dir: &Path) -> Result<Runtime> {
     // A file of the owner's own in that directory is never written over.
     let dest = dir.join("node");
     let known = Runtime::load(paths).filter(|known| known.dir == dir);
-    if std::fs::symlink_metadata(&dest).is_ok()
-        && !known
-            .is_some_and(|known| fsutil::sha256_file(&dest).is_ok_and(|found| found == known.node_sha256))
-    {
+    if std::fs::symlink_metadata(&dest).is_ok() && !known.as_ref().is_some_and(|known| known.is_ours(&dest)) {
         return Err(Error::local(format!(
             "{} already exists and was not installed by matrix-node, so it was left alone and Node.js was not \
              installed.",
@@ -190,8 +207,11 @@ pub fn fetch(paths: &NodePaths, pin: &Pin, dir: &Path) -> Result<Runtime> {
     cleanup();
     fsutil::ensure_private_dir(&staging)?;
     let result = (|| -> Result<Runtime> {
-        let fetched = PlatformClient::with_timeout(&pin.base_url, std::time::Duration::from_secs(30))
-            .download(&pin.path, &archive, MAX_ARCHIVE_BYTES)?;
+        let fetched = PlatformClient::with_timeout(&pin.base_url, DOWNLOAD_TIMEOUT).download(
+            &pin.path,
+            &archive,
+            MAX_ARCHIVE_BYTES,
+        )?;
         if fetched.status != 200 {
             return Err(Error::remote(format!(
                 "Node.js {} could not be downloaded (HTTP {}). Nothing was installed.",
@@ -213,16 +233,35 @@ pub fn fetch(paths: &NodePaths, pin: &Pin, dir: &Path) -> Result<Runtime> {
                 ))
             },
         )?;
+        let new_sha256 = fsutil::sha256_file(&unpacked)?;
+        // Before the file moves, the record vouches for both programs:
+        // the one in place and the verified one about to replace it. An
+        // install cut short on either side of the move is then still
+        // known to be ours, and is completed by fetching again.
+        let before = match &known {
+            Some(known) => Runtime {
+                dir: dir.to_path_buf(),
+                version: known.version.clone(),
+                node_sha256: known.node_sha256.clone(),
+                pending_sha256: Some(new_sha256.clone()),
+            },
+            None => Runtime {
+                dir: dir.to_path_buf(),
+                version: pin.version.clone(),
+                node_sha256: new_sha256.clone(),
+                pending_sha256: None,
+            },
+        };
+        before.save(paths)?;
         let runtime = Runtime {
             dir: dir.to_path_buf(),
             version: pin.version.clone(),
-            node_sha256: fsutil::sha256_file(&unpacked)?,
+            node_sha256: new_sha256,
+            pending_sha256: None,
         };
-        // Recorded before the file moves: an install cut short here is
-        // still known to be ours, and is completed by fetching again.
-        runtime.save(paths)?;
         std::fs::rename(&unpacked, runtime.node())
             .map_err(|err| Error::io("install", &runtime.node(), err))?;
+        runtime.save(paths)?;
         Ok(runtime)
     })();
     cleanup();
@@ -247,7 +286,7 @@ pub fn uninstall(paths: &NodePaths) -> Result<Vec<String>> {
             ));
         }
     } else if std::fs::symlink_metadata(&node).is_ok() {
-        if fsutil::sha256_file(&node).is_ok_and(|found| found == runtime.node_sha256) {
+        if runtime.is_ours(&node) {
             fsutil::remove_file_if_exists(&node)?;
             // Only removed when nothing else is in it.
             let _ = std::fs::remove_dir(&runtime.dir);
@@ -282,6 +321,13 @@ mod tests {
         // No build for these: nothing is guessed.
         assert_eq!(pin_for("linux", "arm"), None);
         assert_eq!(pin_for("macos", "aarch64"), None);
+    }
+
+    #[test]
+    fn the_caps_leave_room_for_the_pinned_release() {
+        // The program and the whole archive, with a quarter to spare.
+        const { assert!(MEASURED_PROGRAM_BYTES * 5 / 4 < MAX_PROGRAM_BYTES) };
+        const { assert!(MEASURED_UNPACKED_BYTES * 5 / 4 < MAX_PROGRAM_BYTES * 2) };
     }
 
     #[test]

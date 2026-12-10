@@ -180,3 +180,52 @@ fn a_folder_other_accounts_could_replace_is_refused() {
     assert!(err.contains("other users can write"), "{err}");
     assert!(host.requests().is_empty(), "nothing is downloaded for a folder that is refused");
 }
+
+/// Writes the record an install leaves when it is cut short around the
+/// moment the new program replaces the old one.
+fn interrupted_record(paths: &NodePaths, dir: &Path, old: &[u8], new: &[u8]) {
+    let record = serde_json::json!({
+        "dir": dir, "version": "24.0.0", "nodeSha256": sha256(old), "pendingSha256": sha256(new)
+    });
+    std::fs::write(paths.config_dir.join("nodejs-runtime.json"), record.to_string()).expect("record");
+}
+
+#[test]
+fn an_install_cut_short_on_either_side_of_the_swap_is_still_ours_and_can_be_finished() {
+    const OLD: &[u8] = b"#!/bin/sh\necho v24.0.0\n";
+    let bytes = archive(&[(MEMBER, PROGRAM)]);
+    let digest = sha256(&bytes);
+    let host = host(bytes);
+
+    for in_place in [OLD, PROGRAM] {
+        let (_root, paths, dir) = closed_root();
+        // A first install, so the folders exist as the node makes them.
+        runtime::fetch(&paths, &pin(&host, &digest), &dir).expect("first install");
+        std::fs::write(dir.join("node"), in_place).unwrap();
+        interrupted_record(&paths, &dir, OLD, PROGRAM);
+
+        // Either program is one matrix-node verified: it may be started,
+        let left = Runtime::load(&paths).expect("record");
+        left.verify().expect("still ours");
+        // the install can be run again to finish it,
+        let finished = runtime::fetch(&paths, &pin(&host, &digest), &dir).expect("finish");
+        assert_eq!(finished.node_sha256, sha256(PROGRAM));
+        assert_eq!(finished.pending_sha256, None);
+        assert_eq!(std::fs::read(dir.join("node")).unwrap(), PROGRAM);
+        assert_eq!(Runtime::load(&paths), Some(finished));
+
+        // and from the same cut-short state it can be removed.
+        std::fs::write(dir.join("node"), in_place).unwrap();
+        interrupted_record(&paths, &dir, OLD, PROGRAM);
+        assert_eq!(runtime::uninstall(&paths).expect("uninstall"), Vec::<String>::new());
+        assert!(!dir.join("node").exists());
+    }
+
+    // A third program is nobody's: the pending checksum vouches for one file only.
+    let (_root, paths, dir) = closed_root();
+    runtime::fetch(&paths, &pin(&host, &digest), &dir).expect("first install");
+    std::fs::write(dir.join("node"), "#!/bin/sh\necho other\n").unwrap();
+    interrupted_record(&paths, &dir, OLD, PROGRAM);
+    assert!(Runtime::load(&paths).expect("record").verify().is_err());
+    assert!(runtime::fetch(&paths, &pin(&host, &digest), &dir).is_err());
+}
