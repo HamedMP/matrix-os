@@ -1,5 +1,6 @@
 import { createJobComputerService } from "./job-computers.js";
 import { listBoardPrograms, resolveBoardProgram } from "./board-program.js";
+import { boardComputers, type BoardPlacements } from "./placement-inventory.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -24,6 +25,7 @@ const MOVE_CANCELLABLE = ["requested", "summarizing", "approvals_cancelled", "st
 
 /** Where computer health and account usage come from (WS-3 computers, WS-15 `system.capacity` and `usage.summary`). */
 export interface FleetSource {
+  local?: { computerId: string; runtimeSlot: string };
   computers(ownerId: string): Promise<FleetComputer[]>;
   /** Null when the account inventory is unavailable, an empty array after a successful read. */
   accounts(ownerId: string): Promise<FleetAccount[] | null>;
@@ -144,10 +146,10 @@ export function createBoardService(deps: BoardServiceDeps) {
   const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
-  async function goalComputers(ownerId: string, rows: readonly Selectable<MissionGoalsTable>[]) {
+  async function goalComputers(ownerId: string, rows: readonly Selectable<MissionGoalsTable>[], readPlacements?: () => Promise<BoardPlacements>) {
     if (!rows.some(row => !row.subtitle && row.create_plan)) return [];
     try {
-      return await deps.fleet.computers(ownerId);
+      return await boardComputers(ownerId, deps.fleet, await readPlacements?.());
     } catch (error) {
       // Computer labels are optional. The stored plan still supplies the target count.
       console.warn("[agents] Board computer labels unavailable", error instanceof Error ? error.name : "unknown");
@@ -174,7 +176,7 @@ export function createBoardService(deps: BoardServiceDeps) {
   }
 
   return {
-    async createGoal(ownerId: string, input: BoardGoalCreateRequest): Promise<GoalSummary> {
+    async createGoal(ownerId: string, input: BoardGoalCreateRequest, placements?: BoardPlacements): Promise<GoalSummary> {
       const parsed = BoardGoalCreateRequestSchema.safeParse(input);
       if (!parsed.success) throw new AgentsError("invalid_request");
       const plan = parsed.data;
@@ -190,10 +192,11 @@ export function createBoardService(deps: BoardServiceDeps) {
         return toSummary(row, now(), targets ?? await goalComputers(ownerId, [row]));
       };
       const existing = await prior(db);
-      if (existing) return replay(db, existing);
-      const targets = await deps.fleet.computers(ownerId);
+      if (existing && placements === undefined) return replay(db, existing);
+      const targets = await boardComputers(ownerId, deps.fleet, placements);
       const computers = new Set(targets.map(computer => computer.computerId));
       if (plan.computerIds.some(id => !computers.has(id)) || (plan.specComputerId && !computers.has(plan.specComputerId))) throw new AgentsError("not_found");
+      if (existing) return replay(db, existing, targets);
       return db.transaction().execute(async trx => {
         const program = await resolveBoardProgram(trx, ownerId, plan.programId, now());
         const result = await sql<Selectable<MissionGoalsTable>>`
@@ -209,7 +212,7 @@ export function createBoardService(deps: BoardServiceDeps) {
       });
     },
 
-    async listGoals(ownerId: string, input: GoalsListRequest): Promise<GoalsListResponse> {
+    async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalsListResponse> {
       const programs = await listBoardPrograms(db, ownerId);
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
@@ -221,7 +224,7 @@ export function createBoardService(deps: BoardServiceDeps) {
       const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
       const at = now();
       const visible = rows.slice(0, limit);
-      const computers = await goalComputers(ownerId, visible);
+      const computers = await goalComputers(ownerId, visible, readPlacements);
       const goals = visible.map(row => toSummary(row, at, computers));
       const last = rows.length > limit ? rows[limit - 1]! : null;
       // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
@@ -242,9 +245,9 @@ export function createBoardService(deps: BoardServiceDeps) {
       };
     },
 
-    async getGoal(ownerId: string, goalId: string): Promise<GoalDetail> {
+    async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalDetail> {
       const row = await goalRow(ownerId, goalId);
-      const goal = toSummary(row, now(), await goalComputers(ownerId, [row]));
+      const goal = toSummary(row, now(), await goalComputers(ownerId, [row], readPlacements));
       const stall = row.stall as GoalDetail["stall"];
       return {
         goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
@@ -257,8 +260,8 @@ export function createBoardService(deps: BoardServiceDeps) {
       };
     },
 
-    async fleet(ownerId: string): Promise<FleetSnapshot> {
-      const [computers, inventory] = await Promise.all([deps.fleet.computers(ownerId), deps.fleet.accounts(ownerId)]);
+    async fleet(ownerId: string, placements?: BoardPlacements): Promise<FleetSnapshot> {
+      const [computers, inventory] = await Promise.all([boardComputers(ownerId, deps.fleet, placements), deps.fleet.accounts(ownerId)]);
       const accounts = inventory ?? [];
       const queuedCounts = await db.selectFrom("mission_heavy_jobs").select(["computer_id", sql<number>`count(*)::int`.as("n")]).where("owner_id", "=", ownerId).where("state", "=", "queued").groupBy("computer_id").execute();
       return {
