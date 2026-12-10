@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { OnboardingChatSlot, useMasterChats } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
-import { openWebMasterChatFirst } from "./web-master-chat";
+import { useWebMasterChatFirst } from "./web-master-chat";
+import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -20,6 +21,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
+import { closeStudioFocusedPane } from "@/components/terminal/studio-client-panes";
 import { WebEndTerminalConfirm } from "./web-end-terminal";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
@@ -62,8 +64,6 @@ const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
-/** 5.1: the master chat opens as the first tab once per page load, never again after the owner closes it. */
-let webMasterTabEnsured = false;
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -99,7 +99,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const railPane = useRailPane(shellFlagLookup);
   // Customize the rail (D66): the signed-in account's rail, kept across computers.
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
-  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, { sessionFallback: process.env.NODE_ENV === "development" });
+  // Dev builds and the local-auth-bypass doors (QA, stable evidence) have no Clerk owner: a session-only rail there.
+  // Each NEXT_PUBLIC_ variable is read literally so Next inlines it into the client bundle.
+  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, {
+    sessionFallback: webRailSessionFallback({ NODE_ENV: process.env.NODE_ENV, NEXT_PUBLIC_E2E_TEST_BYPASS: process.env.NEXT_PUBLIC_E2E_TEST_BYPASS }),
+  });
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
@@ -114,7 +118,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
   // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
   // (no re-render), so an effect would leave the first open with an empty menu.
-  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh), [liveSessions, terminals.refresh]);
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh, (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null), [liveSessions, terminals.refresh, eventTabs]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
@@ -151,7 +155,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       renameRequest,
       findRequest,
       // L10.2 Delete on a running terminal asks "End X?" in its own pane.
-      paneOverlay: (sessionId) => <WebEndTerminalConfirm terminalRef={sessionId} onEnded={refreshTerminals} />,
+      paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
@@ -246,14 +250,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.
   const startupSettled = useWebStudioStartup({ ...startup, openSettings, open: openBehind });
-  // 5.1: once the saved layout has loaded, a start with no Chat window shows the master chat as the first tab.
+  // 5.1: once the saved layout and the Chat list have loaded, a start with no Chat window shows the master chat first.
   const globalMasterId = masters.find((row) => row.scope === "global")?.chatId ?? null;
-  const switchConversation = chat?.switchConversation;
-  useEffect(() => {
-    if (!startupSettled || !globalMasterId || !switchConversation || webMasterTabEnsured) return;
-    webMasterTabEnsured = true;
-    openWebMasterChatFirst(globalMasterId, switchConversation);
-  }, [startupSettled, globalMasterId, switchConversation]);
+  useWebMasterChatFirst({ startupSettled, masterChatId: globalMasterId, chat });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
   // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
   const projectNavigation = useMemo(() => ({
@@ -299,22 +298,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }), [chat, openSettings]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const mod = event.metaKey || event.ctrlKey;
-    if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
-      event.preventDefault();
-      onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
-    } else if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
-      event.preventDefault();
-      const rp = useWebStudioShell.getState().layout.rightPanel;
-      setLayout({ rightPanel: { ...rp, open: !rp.open } });
-    } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-      event.preventDefault();
-      setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
-    } else if (mod && !event.shiftKey && /^[1-9]$/.test(event.key)) {
-      const list = useWindowManager.getState().windows;
-      const target = event.key === "9" ? list.at(-1) : list[Number(event.key) - 1];
-      if (target) { event.preventDefault(); activate(target.id); }
-    } else if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
+    if (event.key === "?" && !event.metaKey && !event.ctrlKey && !isTypingTarget(event.target)) {
       event.preventDefault();
       setSheetOpen(true);
     }
@@ -332,7 +316,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     else if (action === "find") setFindRequest((n) => n + 1);
     else if (action === "new-terminal") newTerminal();
     else if (action === "new-chat") newChat();
-    else if (action === "close" && activeWindow) close(activeWindow.id);
+    else if (action === "close" && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id);
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onTerminalKey(event);
@@ -372,12 +356,31 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
   const agentEnabled = useShellMatrixAgentEnabled();
 
-  // Studio's own ⌘K palette (3b.9–3b.11). The capture listener claims ⌘K while Studio is mounted and prevents it,
-  // so the shell's global handler (which skips prevented events) never opens the Desktop palette here.
+  // Studio's palette (3b.9–3b.11), sidebar, right panel, tab N, view switch and registered command keys, captured
+  // before a focused terminal (t14m). The hook prevents what it handles, so the shell's global handler (which skips
+  // prevented events) never opens the Desktop palette here.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useStudioChordKeys({
+    isFlagOn: shellFlagLookup,
+    palette: () => setPaletteOpen((current) => !current),
+    sidebar: () => setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed }),
+    rightPanel: () => {
+      const rp = useWebStudioShell.getState().layout.rightPanel;
+      setLayout({ rightPanel: { ...rp, open: !rp.open } });
+    },
+    view: onViewChange,
+    tab: (index) => {
+      const list = useWindowManager.getState().windows;
+      const target = index === 9 ? list.at(-1) : list[index - 1];
+      return target ? () => activate(target.id) : null;
+    },
+  });
+  // Off macOS bare Ctrl+K is a focused terminal's (kill-line). Anywhere else in Studio it still opens Studio's
+  // palette, never the Desktop palette that the shell's global handler would open.
   useEffect(() => {
     const onCapture = (event: KeyboardEvent) => {
-      if (event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      if (event.defaultPrevented || event.repeat || isMacPlatform() || !matchesShortcut(event, "Ctrl+K", false)) return;
+      if (event.target instanceof Element && event.target.closest(".xterm, [data-terminal]")) return;
       event.preventDefault();
       setPaletteOpen((current) => !current);
     };

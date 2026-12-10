@@ -1,6 +1,13 @@
 import { useEffect } from "react";
 import { browserRunsClientFor, type BrowserRunsClient, type MatrixClient } from "@matrix-os/client";
-import { bindBrowserRunsClient, bindBrowserViewConnector, declareBrowserRunWindow } from "@matrix-os/ui/browser-runs";
+import { bindBrowserRunsClient, bindBrowserViewConnector, declareBrowserRunWindow, studioBrowserRunNavigation, type BrowserRunNavigation } from "@matrix-os/ui/browser-runs";
+
+/**
+ * Electron's browser-run routes: Studio's own. Take control opens the native Browser tab named for the run
+ * (WS-3 routes the builtin `__browser__` to it; FollowedRunGate shows that run). It stays gated until this
+ * binding declares the window, i.e. while a computer is connected.
+ */
+export const desktopBrowserRunNavigation: BrowserRunNavigation = studioBrowserRunNavigation;
 import { desktopBrowserViewConnector } from "./browser-view-connector";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";

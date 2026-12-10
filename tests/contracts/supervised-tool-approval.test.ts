@@ -39,6 +39,13 @@ it("settles a session grant as allowed for this chat", () => {
     .toEqual({ kind: "allowed", line: "Command allowed for this chat" });
 });
 
+// Fault (QA :3890, fid-chat): Stop while a command waited fell to the generic card, which said "The agent is waiting
+// for your decision." and "Approval ended without a recorded decision" at once, in the old amber style.
+it("settles an approval the run ended before anyone decided as stopped, not waiting", () => {
+  expect(supervisedToolApproval({ title: "Run a command", pending: false, allowedDecisions: decisions }))
+    .toEqual({ kind: "cancelled", line: "Stopped before you decided · Command not run" });
+});
+
 // Fault: the caption printed "undefined" or a dangling separator when the host knows only part of where the run is.
 it("words the run context caption from the parts the host knows", () => {
   expect(supervisedToolApprovalContext("matrix-os", "Main computer")).toBe("in matrix-os · Main computer");

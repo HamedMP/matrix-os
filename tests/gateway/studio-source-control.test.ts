@@ -88,9 +88,20 @@ describe("studio source control: status", () => {
   });
 
   // Fault (QA home is itself a repo): a project folder without its own repo shows the enclosing repo's changes.
-  it("refuses a project folder that is not its own repository", async () => {
+  // Fault (QA 02:27 incident): a project folder without its own .git makes git act on the owner's HOME repo.
+  // Every operation, reads and writes alike, must refuse, and the home repo must gain no commit or staged file.
+  it("refuses a project folder that is not its own repository, for every operation", async () => {
     const s = setup(); s.git(s.home, "init", "-q", "-b", "main");
-    await expect(sc(s).status(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    writeFileSync(join(s.home, "secret.token"), "do-not-commit\n");
+    writeFileSync(join(s.project, "a.ts"), "x\n");
+    const ops = sc(s);
+    await expect(ops.status(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.diff(s.project, "a.ts")).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.commit(s.project, "Should never land")).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.push(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    await expect(ops.pull(s.project)).rejects.toMatchObject({ code: "not_a_repository" });
+    expect(() => s.git(s.home, "rev-parse", "-q", "--verify", "HEAD")).toThrow();
+    expect(s.git(s.home, "diff", "--cached", "--name-only").trim()).toBe("");
   });
 });
 
@@ -195,6 +206,7 @@ describe("source control routes", () => {
       flagOn: async () => options.flag ?? true,
       resolveProject: createProjectResolver({ homePath: s.home }),
       sourceControl: sc(s),
+      listPullRequests: async () => [],
     });
   }
   const q = (project: string) => `?project=${encodeURIComponent(project)}`;
@@ -253,4 +265,91 @@ describe("source control routes", () => {
 
 it("SourceControlError carries only a code", () => {
   expect(new SourceControlError("busy").code).toBe("busy");
+});
+
+/** A stand-in `gh`: records its arguments, then answers like `gh pr create` (or fails with the given stderr). */
+function fakeGh(s: ReturnType<typeof setup>, options: { stderr?: string } = {}) {
+  const log = join(s.home, "gh-args.log");
+  const script = join(s.home, "fake-gh");
+  writeFileSync(script, options.stderr
+    ? `#!/bin/sh\necho "$@" >> "${log}"\necho "${options.stderr}" >&2\nexit 1\n`
+    : `#!/bin/sh\necho "$@" >> "${log}"\necho "https://github.com/o/r/pull/7"\n`, { mode: 0o755 });
+  return { script, log };
+}
+
+describe("studio source control: pull requests", () => {
+  // Fault: "Create draft PR" opens a PR for an unpushed branch (gh would prompt), or not as a draft, or on the wrong repo.
+  it("pushes a new branch, then opens a draft PR on the project's GitHub repo", async () => {
+    const s = setup(); seedRepo(s); withRemote(s);
+    s.git(s.project, "checkout", "-q", "-b", "fix-ci");
+    writeFileSync(join(s.project, "a.ts"), "fixed\n");
+    s.git(s.project, "commit", "-q", "-am", "Fix reconnect");
+    const gh = fakeGh(s);
+    const pr = await createStudioSourceControl({ homePath: s.home, ghCommand: gh.script }).createPullRequest(s.project, { owner: "o", repo: "r" });
+    expect(pr).toEqual({ number: 7, title: "Fix reconnect", url: "https://github.com/o/r/pull/7", draft: true });
+    expect(execFileSync("cat", [gh.log], { encoding: "utf8" }).trim()).toBe("pr create --repo o/r --head fix-ci --draft --fill");
+    expect(s.git(s.project, "rev-parse", "--abbrev-ref", "fix-ci@{upstream}").trim()).toBe("origin/fix-ci");
+  });
+
+  it("names the failure: no remote, already open, GitHub not signed in or gh missing", async () => {
+    const s = setup(); seedRepo(s);
+    await expect(createStudioSourceControl({ homePath: s.home, ghCommand: fakeGh(s).script }).createPullRequest(s.project, { owner: "o", repo: "r" })).rejects.toMatchObject({ code: "no_remote" });
+    withRemote(s);
+    s.git(s.project, "checkout", "-q", "-b", "fix-ci");
+    const exists = fakeGh(s, { stderr: "a pull request for branch fix-ci into branch main already exists" });
+    await expect(createStudioSourceControl({ homePath: s.home, ghCommand: exists.script }).createPullRequest(s.project, { owner: "o", repo: "r" })).rejects.toMatchObject({ code: "pull_request_exists" });
+    const auth = fakeGh(s, { stderr: "To get started with GitHub CLI, please run:  gh auth login" });
+    await expect(createStudioSourceControl({ homePath: s.home, ghCommand: auth.script }).createPullRequest(s.project, { owner: "o", repo: "r" })).rejects.toMatchObject({ code: "github_unavailable" });
+    await expect(createStudioSourceControl({ homePath: s.home, ghCommand: join(s.home, "no-such-gh") }).createPullRequest(s.project, { owner: "o", repo: "r" })).rejects.toMatchObject({ code: "github_unavailable" });
+  });
+
+  // Fault (QA 02:27 lesson): a PR is opened from the owner's home repo when the project folder has no .git.
+  it("refuses outside the project's own repo", async () => {
+    const s = setup(); s.git(s.home, "init", "-q", "-b", "main");
+    await expect(createStudioSourceControl({ homePath: s.home, ghCommand: fakeGh(s).script }).createPullRequest(s.project, { owner: "o", repo: "r" })).rejects.toMatchObject({ code: "not_a_repository" });
+  });
+});
+
+describe("pull request routes", () => {
+  const owner = { userId: "owner-1", source: "configured" } as never;
+  function prApp(s: ReturnType<typeof setup>, options: { github?: boolean; prs?: Array<{ number: number; title: string; headRef: string }> } = {}) {
+    const resolve = createProjectResolver({ homePath: s.home });
+    return createStudioSourceControlRoutes({
+      principal: () => owner,
+      isOwner: () => true,
+      flagOn: async () => true,
+      resolveProject: async (ref, principal) => {
+        const found = await resolve(ref, principal);
+        return options.github ? { ...found, project: { ...found.project, github: { owner: "o", repo: "r", htmlUrl: "https://github.com/o/r" } } } : found;
+      },
+      sourceControl: createStudioSourceControl({ homePath: s.home, ghCommand: fakeGh(s).script }),
+      listPullRequests: async () => (options.prs ?? []).map((pr) => ({ ...pr, author: null, baseRef: "main", state: "OPEN" })),
+    });
+  }
+
+  // Fault: the PR row shows a made-up PR, another branch's PR, or a link that isn't the PR's GitHub page.
+  it("finds the open PR for the current branch and links it on GitHub", async () => {
+    const s = setup(); seedRepo(s); withRemote(s);
+    s.git(s.project, "checkout", "-q", "-b", "fix-ci");
+    const res = await prApp(s, { github: true, prs: [{ number: 3, title: "Other", headRef: "other" }, { number: 9, title: "Fix CI", headRef: "fix-ci" }] })
+      .request("/api/studio/source-control/pull-request?slug=demo");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ pullRequest: { number: 9, title: "Fix CI", url: "https://github.com/o/r/pull/9" }, canOpen: true });
+  });
+
+  it("says a PR can't be opened for a project that isn't on GitHub", async () => {
+    const s = setup(); seedRepo(s); withRemote(s);
+    expect(await (await prApp(s).request("/api/studio/source-control/pull-request?slug=demo")).json()).toEqual({ pullRequest: null, canOpen: false });
+    const create = await prApp(s).request("/api/studio/source-control/pull-request", { method: "POST", body: JSON.stringify({ slug: "demo" }), headers: { "content-type": "application/json" } });
+    expect(create.status).toBe(409);
+    expect(await create.json()).toEqual({ error: "github_unavailable" });
+  });
+
+  it("opens a draft PR for a GitHub project", async () => {
+    const s = setup(); seedRepo(s); withRemote(s);
+    s.git(s.project, "checkout", "-q", "-b", "fix-ci");
+    const create = await prApp(s, { github: true }).request("/api/studio/source-control/pull-request", { method: "POST", body: JSON.stringify({ slug: "demo" }), headers: { "content-type": "application/json" } });
+    expect(create.status).toBe(200);
+    expect((await create.json()).pullRequest).toMatchObject({ number: 7, url: "https://github.com/o/r/pull/7", draft: true });
+  });
 });

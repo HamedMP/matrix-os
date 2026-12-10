@@ -10,6 +10,7 @@ import { ControlBar } from "./ControlBar.js";
 import { cursorLabel, displayUrl } from "./format.js";
 import { LivePage } from "./LivePreview.js";
 import { followedRun, hasActiveRun } from "./run-copy.js";
+import { useAgentPanelRun } from "./run-focus.js";
 import { StepList } from "./StepList.js";
 import { useLiveRefresh, useRefreshHealth, BROWSER_RUNS_REFRESH_MS } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
@@ -65,6 +66,13 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl }: {
  */
 export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: AgentBrowserPanelProps) {
   const [pinned, setPinned] = useState<string | null>(null);
+  // Chat's Review names a run (84.3); a newer request replaces a pin chosen here.
+  const requested = useAgentPanelRun();
+  const [seenRequest, setSeenRequest] = useState(requested);
+  if (requested !== seenRequest) {
+    setSeenRequest(requested);
+    setPinned(null);
+  }
   const runs = useSectionResource((signal) => client.list({ computerId, limit: 50 }, { signal }), `runs:${computerId}`);
   const health = useRefreshHealth(runs.status, refreshMs);
   const actions = useRunActions(client, runs.reload, (action, target) => {
@@ -73,7 +81,7 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   }, { openRunWindow: onOpenRunWindow });
   const list = runs.data?.runs ?? [];
   useLiveRefresh(hasActiveRun(list) || health.failing, runs.reload, health.intervalMs);
-  const run = followedRun(list, pinned);
+  const run = followedRun(list, pinned ?? requested);
 
   if (!runs.data) {
     // The error stays up through each automatic retry (no flash back to a loading screen).

@@ -24,6 +24,7 @@ export interface StudioPaneDescription {
   agent?: string | null;
   status?: import("@matrix-os/ui/studio").StudioStatusKind;
   activity?: string | null;
+  program?: { name: string } | null;
 }
 
 /** Describes any terminal of the Studio tab, so each split pane gets its own Figma header (3b.1). */

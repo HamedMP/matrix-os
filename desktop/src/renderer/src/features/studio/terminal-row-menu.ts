@@ -1,5 +1,6 @@
+import { toast } from "sonner";
 import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
-import { registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow } from "@matrix-os/ui/studio";
+import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow } from "@matrix-os/ui/studio";
 import { useTabs } from "../../stores/tabs";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
@@ -42,8 +43,7 @@ async function stopAgent(sessionName: string): Promise<void> {
 }
 
 /**
- * Figma L10.2 "Right-click an agent session": Open in new tab, Rename, Copy resume command, Stop agent, Delete.
- * Items whose feature does not exist yet (Open to the side, Pin, Fork, Share, Archive) are left out, never dead.
+ * Figma L10.2 actions for a terminal session on the active computer.
  */
 export function registerTerminalRowMenu(): void {
   if (sidebarRowMenus.get("session.open")) return;
@@ -51,6 +51,12 @@ export function registerTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => { openBeside(ctx); } });
   registerSidebarRowMenu({ id: "session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { const tabId = openRow(ctx); if (tabId) requestAnimationFrame(() => useStudioTerminalRequests.getState().request(tabId, "rename")); } });
+  registerTerminalPinMenu("session", ctx => useConnection.getState().api ? sessionOf(ctx) : undefined, (ctx, pinned) => {
+    const api = useConnection.getState().api;
+    if (api) void useShellSessions.getState().patchUiState(api, ctx.id, { pinned }).then(ok => {
+      if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");
+    });
+  });
   registerSidebarRowMenu({ id: "session.resume", rowKinds: ["session"], group: "open", order: 60, label: "Copy resume command", icon: Copy, when: (ctx) => Boolean(sessionOf(ctx)?.attachCommand),
     run: (ctx) => { const command = sessionOf(ctx)?.attachCommand; if (command) void navigator.clipboard?.writeText(command).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
   registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square,

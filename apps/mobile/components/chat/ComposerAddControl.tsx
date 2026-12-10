@@ -3,7 +3,8 @@ import { Alert } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 
 import { AddIcon, IconButton, Sheet } from "@/components/ui";
-import { pickFiles, pickPhotos } from "@/lib/chat-attachment-picker";
+import { CameraPermissionError } from "@/lib/camera-permission-error";
+import { pickFiles, pickPhotos, takePhoto } from "@/lib/chat-attachment-picker";
 import { rejectionNotice, type ChatAttachmentKind, type ComposerAttachment } from "@/lib/chat-attachments";
 import type { ChatSlashEntry } from "@/lib/chat-slash-entries";
 
@@ -58,14 +59,16 @@ export function ComposerAddControl({
     setSheet((current) => (current.open ? { ...current, open: false } : current));
   }
 
-  async function attach(source: "photos" | "files") {
+  async function attach(source: "photos" | "camera" | "files") {
     if (disabled || picking) return;
     setPicking(true);
     try {
-      // The library and the file browser open over the sheet, which stays
-      // where it is until something has been chosen: a second sheet cannot be
-      // opened safely while the first is on its way out.
-      const picked = source === "photos" ? await pickPhotos(room) : await pickFiles(room, kinds);
+      // The library, the camera and the file browser open over the sheet,
+      // which stays where it is until something has been chosen: a second
+      // sheet cannot be opened safely while the first is on its way out.
+      const picked = source === "photos" ? await pickPhotos(room)
+        : source === "camera" ? await takePhoto(room)
+          : await pickFiles(room, kinds);
       // Backing out returns to the sheet, as it was.
       if (!picked) return;
       close();
@@ -74,7 +77,8 @@ export function ComposerAddControl({
       if (notice) Alert.alert("Not everything was attached", notice);
     } catch (error: unknown) {
       console.warn("[chat] attachment picker failed", error instanceof Error ? error.name : "unknown");
-      Alert.alert(source === "photos" ? "Could not open your photos" : "Could not open your files", "Try again.");
+      if (error instanceof CameraPermissionError) Alert.alert("Camera is off for Matrix OS", "Allow the camera in Settings to take a photo.");
+      else Alert.alert(source === "photos" ? "Could not open your photos" : source === "camera" ? "Could not open the camera" : "Could not open your files", "Try again.");
     } finally {
       setPicking(false);
     }
@@ -112,6 +116,7 @@ export function ComposerAddControl({
           skills={skills}
           busy={picking}
           onPhotos={() => { void attach("photos"); }}
+          onCamera={() => { void attach("camera"); }}
           onFiles={() => { void attach("files"); }}
           onMatrixFiles={matrix ? () => setSheet({ open: true, page: "matrix", matrixKey }) : undefined}
           onShowSkills={() => setSheet({ open: true, page: "skills" })}

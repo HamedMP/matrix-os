@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import {
-  AgentThreadEventSchema,
   SUPERVISED_TOOL_APPROVAL_TTL_MS,
-  supervisedToolApprovalCopy,
   type AgentThreadEvent,
   type ApprovalDecisionRequest,
 } from "@matrix-os/contracts";
-import { approvalCardSubject } from "../chat/claude-builtin-tool-approval.js";
 import { logCodingAgentWarning } from "./diagnostics.js";
+import {
+  SUPERVISED_APPROVAL_DECISIONS,
+  supervisedApprovalRequested,
+  supervisedApprovalWithdrawn,
+  type SupervisedApprovalContext,
+} from "./supervised-approval-events.js";
 
 /**
  * OpenCode supervised approvals (spec 2783, "OpenCode supervised approvals").
@@ -38,7 +41,7 @@ const NATIVE_ID = /^per_[A-Za-z0-9]{1,64}$/;
 const MAX_PENDING = 16;
 const MAX_DECIDED = 128;
 const MAX_SUBJECT_CHARS = 4_000;
-const DECISIONS = ["approve", "decline", "cancel"] as const;
+const DECISIONS = SUPERVISED_APPROVAL_DECISIONS;
 
 /** Only read_only, or workspace_write with on_request approvals, can be enforced. */
 export function openCodePermissionProfile(sandboxMode: string | undefined, approvalPolicy: string | undefined): OpenCodePermissionProfile | null {
@@ -171,28 +174,16 @@ export function createOpenCodePermissionController(options: {
 }
 
 /** Canonical events for the server process's approval records; never publishes raw OpenCode text. */
-export function openCodeApprovalEvents(record: Record<string, unknown>, context: {
-  threadId: string; homePath: string; now: () => Date; nextEventId: () => string;
-}): AgentThreadEvent[] {
-  const base = { eventId: context.nextEventId(), threadId: context.threadId, occurredAt: context.now().toISOString() };
-  if (record.type === "matrix.approval.resolved") {
-    return [AgentThreadEventSchema.parse({ ...base, type: "approval.resolved", approvalId: record.approvalId, decision: "cancel" })];
-  }
+export function openCodeApprovalEvents(record: Record<string, unknown>, context: SupervisedApprovalContext): AgentThreadEvent[] {
+  const { approvalId, correlationId } = record;
+  if (typeof approvalId !== "string") throw new Error("OpenCode approval request invalid");
+  if (record.type === "matrix.approval.resolved") return [supervisedApprovalWithdrawn(approvalId, context)];
   if (!isGated(record.permission)) throw new Error("OpenCode approval permission unavailable");
+  if (typeof correlationId !== "string") throw new Error("OpenCode approval request invalid");
   const gated = GATED[record.permission];
-  const copy = supervisedToolApprovalCopy(gated.tool);
   const raw = typeof record.subject === "string" ? record.subject : undefined;
-  const subject = raw && approvalCardSubject(record.permission === "webfetch" ? raw.replace(/^https?:\/\//i, "") : raw, context.homePath);
-  const event = (title: string) => AgentThreadEventSchema.safeParse({
-    ...base, type: "approval.requested",
-    approval: {
-      approvalId: record.approvalId, threadId: context.threadId, title, safeDescription: copy.summary,
-      risk: copy.risk, actionKind: gated.actionKind, allowedDecisions: [...DECISIONS], correlationId: record.correlationId,
-    },
-  });
-  const titled = subject ? event(`${copy.title} · “${subject}”`) : undefined;
-  if (titled?.success) return [titled.data];
-  const plain = event(copy.title);
-  if (!plain.success) throw new Error("OpenCode approval request invalid");
-  return [plain.data];
+  return [supervisedApprovalRequested({
+    tool: gated.tool, actionKind: gated.actionKind, approvalId, correlationId,
+    ...(raw ? { subject: record.permission === "webfetch" ? raw.replace(/^https?:\/\//i, "") : raw } : {}),
+  }, context)];
 }

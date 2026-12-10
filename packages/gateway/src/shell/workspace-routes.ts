@@ -1,5 +1,6 @@
 import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
+import type { TerminalWindowLayoutStore } from "./terminal-window-layout-store.js";
 import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -197,6 +198,7 @@ export async function terminalRuntimeRefAccess(
 export function createTerminalWorkspaceRoutes(options: {
   runtime: TerminalWorkspaceRouteRuntime;
   homePath?: string;
+  layoutStore?: Pick<TerminalWindowLayoutStore, "deleteCanonicalTab">;
   managedLaunch?: Pick<CanonicalTerminalLaunch, "launch" | "fence" | "fenceWorkspace" | "available">;
   getPrincipal: (context: Context) => RequestPrincipal;
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
@@ -350,7 +352,8 @@ export function createTerminalWorkspaceRoutes(options: {
       const principal = options.getPrincipal(c);
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "run", async () => {
         options.managedLaunch?.fence(ref);
-        await deleteTab(ref);
+        if (options.layoutStore) await options.layoutStore.deleteCanonicalTab(ref, () => deleteTab(ref));
+        else await deleteTab(ref);
         return c.body(null, 204);
       });
     } catch (error) { return requestFailure(c, error); }

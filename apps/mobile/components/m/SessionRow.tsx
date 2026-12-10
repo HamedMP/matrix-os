@@ -1,10 +1,10 @@
 import { Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
-import { ChatSessionIcon, TerminalSessionIcon } from "@/components/m/icons";
+import { BareTerminalIcon, ChatSessionIcon } from "@/components/m/icons";
 import { Icon, PressableScale } from "@/components/ui";
 import { mTokens } from "@/lib/m-tokens";
-import type { SessionStatus, StudioSession } from "@/lib/studio/model";
+import { sessionTrailing, type SessionStatus, type StudioSession } from "@/lib/studio/model";
 
 const STATUS_WORD: Record<SessionStatus, string> = {
   working: "Working",
@@ -17,8 +17,10 @@ const STATUS_WORD: Record<SessionStatus, string> = {
 
 export interface MSessionRowProps {
   session: StudioSession;
-  /** Right column: "2m", "Needs you", "Done". */
+  /** Right column: "2m", "Needs you", "Done". Defaults to the M2.1 trailing column. */
   meta?: string;
+  /** Clock for the default trailing time. */
+  now?: number;
   /** Second line: project, computer, what it waits on. */
   detail?: string;
   pinned?: boolean;
@@ -31,7 +33,7 @@ export interface MSessionRowProps {
 }
 
 /** M/Session row `3211:399`: working / needs-you / done / failed / idle / offline. Status is icon plus word. */
-export function MSessionRow({ session, meta, detail, pinned, dimmed, onPress, onLongPress, onPressIn, onAction }: MSessionRowProps) {
+export function MSessionRow({ session, meta, now, detail, pinned, dimmed, onPress, onLongPress, onPressIn, onAction }: MSessionRowProps) {
   const { theme } = useUnistyles();
   const tone = {
     working: theme.v2.colors.highlight,
@@ -63,16 +65,16 @@ export function MSessionRow({ session, meta, detail, pinned, dimmed, onPress, on
       style={[styles.row, dimmed && styles.dimmed]}
     >
       <View style={[styles.dot, { backgroundColor: tone }, session.status === "working" && styles.ring]} />
-      <Icon icon={session.kind === "chat" ? ChatSessionIcon : TerminalSessionIcon} size={20} color={theme.v2.colors.textSubtle} />
+      <Icon icon={session.kind === "chat" ? ChatSessionIcon : BareTerminalIcon} size={20} color={theme.v2.colors.textSubtle} />
       <View style={styles.text}>
         <Text numberOfLines={2} style={styles.title}>{title}</Text>
         {detail ? <Text numberOfLines={1} style={styles.detail}>{detail}</Text> : null}
       </View>
       <Text
         numberOfLines={1}
-        style={[styles.meta, session.status === "needs_you" && styles.metaNeedsYou]}
+        style={[styles.meta, session.status === "needs_you" && styles.metaNeedsYou, session.status === "failed" && { color: theme.v2.colors.danger }]}
       >
-        {meta ?? word}
+        {meta ?? (now === undefined ? word : sessionTrailing(session, now).text)}
       </Text>
     </PressableScale>
   );

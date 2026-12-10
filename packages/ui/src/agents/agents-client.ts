@@ -5,7 +5,7 @@
  */
 import { z } from "zod/v4";
 import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
+import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
@@ -22,6 +22,7 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AgentsTransport {
   request(path: string, init: RequestInit): Promise<Response>;
+  chatNavigation?(signal: AbortSignal): Promise<CanonicalChatNavigationResponse>;
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
   socketUrl(path: string): string | Promise<string>;
   createSocket?(url: string): AgentsSocket;
@@ -55,7 +56,13 @@ export class AgentsClientError extends Error {
   }
 }
 
+export interface RunningChats {
+  chats: { id: string; title: string; needsYou: boolean }[];
+  truncated: boolean;
+}
+
 export interface AgentsClient {
+  chatRuns?(signal: AbortSignal): Promise<RunningChats>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
     list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
@@ -174,7 +181,15 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       (value) => AgentNodeSchema.parse((value as { node?: unknown }).node));
   }
 
+  const { chatNavigation } = transport;
   return {
+    chatRuns: chatNavigation ? async signal => {
+      const { items, truncated } = await chatNavigation(signal);
+      return { chats: items.flatMap(({ chat, activeRun }) => activeRun ? [{
+        id: chat.id, title: chat.title, needsYou: activeRun.status === "waiting_for_input" || activeRun.status === "waiting_for_approval"
+          || chat.attention === "approval_required" || chat.attention === "input_required",
+      }] : []), truncated };
+    } : undefined,
     inbox: {
       stall(itemId, signal) {
         return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);

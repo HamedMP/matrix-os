@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
@@ -73,11 +75,18 @@ interface StudioClientPanesOptions {
   /** This Terminal tab's launch target: "Open to the side" requests name it. */
   launchTargetId?: string;
   activeTabId?: string;
+  setActiveTabId: (id: string) => void;
   focusedPaneId?: string | null;
 }
 
 /** L10.2 "Open to the side": show a terminal beside the focused pane of the Studio Terminal tab `targetId`. */
 export const STUDIO_OPEN_BESIDE_EVENT = "matrix:studio-terminal-open-beside";
+
+const STUDIO_CLOSE_FOCUSED_PANE = "matrix:studio-close-focused-pane";
+
+export function closeStudioFocusedPane(windowId: string): void {
+  window.dispatchEvent(new CustomEvent(STUDIO_CLOSE_FOCUSED_PANE, { detail: windowId }));
+}
 
 export function dispatchStudioOpenBeside(terminalRef: string, targetId: string): void {
   window.dispatchEvent(new CustomEvent(STUDIO_OPEN_BESIDE_EVENT, { detail: { terminalRef, targetId } }));
@@ -94,9 +103,11 @@ function leafWithSession(node: PaneNode, sessionId: string): Leaf | null {
  * Closing a pane keeps its terminal running, and the last pane of a tab stays.
  */
 export function useStudioClientPanes(options: StudioClientPanesOptions) {
-  const inStudio = useContext(StudioPaneChromeContext) !== null;
+  const chrome = useContext(StudioPaneChromeContext);
+  const inStudio = chrome !== null;
   const [zoomed, setZoomed] = useState<string | null>(null);
   const splitting = useRef(false);
+  const mountedWindow = useRef<string | null>(null);
   const latest = useRef(options);
   useLayoutEffect(() => { latest.current = options; });
 
@@ -153,6 +164,62 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
         return;
     }
   }, []);
+
+  const requestClose = useEffectEvent((event: Event) => {
+    const { launchTargetId, activeTabId, focusedPaneId, tabsRef } = latest.current;
+    if (!chrome || !launchTargetId || (event as CustomEvent<unknown>).detail !== launchTargetId) return;
+    const tab = tabsRef.current.find((entry) => entry.id === activeTabId);
+    if (!tab) return;
+    const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
+    if (!pane) return;
+    // End can finish after a focus change, split or rebind. Resolve the original pane again.
+    const closeView = () => {
+      const current = latest.current;
+      const tabs = current.tabsRef.current;
+      const target = tabs.find((entry) => entry.id === tab.id);
+      const leaf = target && findLeaf(target.paneTree, pane.id);
+      if (mountedWindow.current !== launchTargetId || !target || !leaf || leaf.sessionId !== pane.sessionId) return;
+      if (target.paneTree.type === "split") {
+        run(pane.id, { type: "close" });
+      } else if (tabs.length === 1) {
+        const windows = useWindowManager.getState();
+        // Explicit view-only close also releases the setup window's teardown ownership.
+        if (windows.windows.find((win) => win.id === launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+        windows.closeWindow(launchTargetId);
+      } else {
+        const remaining = tabs.filter((entry) => entry.id !== tab.id);
+        current.markDirty();
+        current.tabsRef.current = remaining;
+        current.setTabs(remaining);
+        if (current.activeTabId === tab.id) {
+          current.setActiveTabId(remaining[0].id);
+          current.requestPaneFocus(getFirstPaneId(remaining[0].paneTree));
+        }
+      }
+    };
+    const presence = chrome.presenceOf?.(pane.sessionId);
+    const busy = presence?.status === "working" || presence?.status === "needs-you";
+    if (pane.sessionId && (presence?.program || busy)) {
+      useWebEndTerminalRequest.getState().request({
+        terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId) ?? "Terminal",
+        program: presence?.program?.name ?? presence?.agent ?? null,
+        paneId: pane.id, windowId: launchTargetId, onEnded: closeView,
+      });
+    } else closeView();
+  });
+  const windowId = options.launchTargetId;
+  useEffect(() => {
+    if (!inStudio || !windowId) return;
+    mountedWindow.current = windowId;
+    const listener = (event: Event) => requestClose(event);
+    window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+    return () => {
+      mountedWindow.current = null;
+      window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+      const store = useWebEndTerminalRequest.getState();
+      if (store.pending?.windowId === windowId) store.clear();
+    };
+  }, [inStudio, windowId]);
 
   // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
   useEffect(() => {

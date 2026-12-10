@@ -13,6 +13,7 @@ import { createBoardService, type BoardService, type FleetSource, type JobComput
 import { bootstrapMissionDatabase, type MissionDatabase } from "./database.js";
 import { createPagesService, type PagesService } from "./pages-service.js";
 import { createRulesService, type RulesService } from "./rules-service.js";
+import { readFleetAccountInventory, type ReadMissionFleetAccounts } from "./fleet-accounts.js";
 import { readBoardPlacements } from "./placement-inventory.js";
 
 const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "unavailable" | "denied" | "too_large" | "invalid_request"> = {
@@ -101,7 +102,7 @@ async function remainingCreditMinor(source: MissionCreditSource, signal?: AbortS
  * Serves the mission-control operations (public-api/domains/agents-mission.ts). Same gate as WS-4's operations plus
  * `agents_mission_control`; `agents.approve` operations need an interactive owner session (human-only scope).
  */
-export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; managedCredit?: MissionCreditSource; env?: Record<string, string | undefined> }): void {
+export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; managedCredit?: MissionCreditSource; readFleetAccounts?: ReadMissionFleetAccounts; env?: Record<string, string | undefined> }): void {
   const owners = [...new Set(deps.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const env = deps.env ?? process.env;
 
@@ -140,9 +141,13 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.fleet.get", (p, input, ctx) => run(p, ctx, false, async (s) => {
     const placements = await readBoardPlacements(p, ctx, env.NODE_ENV !== "production");
     const credit = deps.managedCredit;
-    const ownerRead = credit && credit.ownerId === p.userId && s.ownerId === p.userId && ctx.caller.kind === "owner"
+    const ownerRead = s.ownerId === p.userId && ctx.caller.kind === "owner"
       && (p.source === "jwt" || p.source === "platform-verified");
-    const [fleet, remaining] = await Promise.all([s.board.fleet(s.ownerId, placements), ownerRead ? remainingCreditMinor(credit, ctx.signal) : null]);
+    const read = deps.readFleetAccounts;
+    const accounts = ownerRead && read ? () => readFleetAccountInventory(read, s.ownerId, ctx.signal) : undefined;
+    const [fleet, remaining] = await Promise.all([s.board.fleet(s.ownerId, placements, accounts),
+      ownerRead && credit?.ownerId === p.userId ? remainingCreditMinor(credit, ctx.signal) : null]);
+    if (!input.includeNullableAgentCounts && fleet.accounts.some(account => account.agentCount === null)) throw new AgentsError("unavailable");
     // The ledger reports a monthly spending cap, but does not report the pool's starting balance.
     const snapshot = remaining === null ? fleet : { ...fleet, creditMinor: remaining };
     if (input.includeAccountsSource) return snapshot;

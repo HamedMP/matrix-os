@@ -11,6 +11,7 @@ import { GMAIL_SERVICE } from "./gmail.js";
 import { GOOGLE_SERVICES } from "./google.js";
 import { listValidation } from "./list-validation.js";
 import { GITHUB_DEPTH_ACTIONS } from "./github-depth.js";
+import { GITHUB_ASSIGNED_ACTIONS, LINEAR_ASSIGNED_ACTIONS } from "./assigned-issues.js";
 import { CATALOG_SERVICE_REGISTRY } from "./registry-catalog.js";
 import { MANAGED_SERVICE_REGISTRY } from "./registry-managed.js";
 import { BOKIO_SERVICE } from "./registry-bokio.js";
@@ -113,6 +114,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     // than smuggling arbitrary path segments into a real URL.
     actions: {
       ...GITHUB_DEPTH_ACTIONS,
+      ...GITHUB_ASSIGNED_ACTIONS,
       // GitHub API: GET /user/repos. Defaults to sort=updated so the most
       // active repos surface first; matches what `gh repo list` does.
       list_repos: {
@@ -234,6 +236,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     icon: "code",
     logoUrl: `${LOGO_BASE}/linear/logo/48`,
     actions: {
+      ...LINEAR_ASSIGNED_ACTIONS,
       viewer: {
         description: "Get the connected Linear user",
         risk: "read",

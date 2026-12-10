@@ -7,11 +7,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
-import { useWebEndTerminalRequest, WebEndTerminalConfirm } from "../../shell/src/components/studio/web-end-terminal";
+import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import { deleteWebTerminal, useWebEndTerminalRequest, WebEndTerminalConfirm } from "../../shell/src/components/studio/web-end-terminal";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); useWebEndTerminalRequest.getState().clear(); });
 
 describe("Web in-pane End confirm", () => {
+  it("ends an imported Herdr session by its current physical address", async () => {
+    const tabId = "tt_00000000000000000000000000000001";
+    const list = { available: true, status: "ready", sessions: [{ id: "t42", tabId, title: "edit", status: "working" }] };
+    const transport = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(list)).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await deleteWebTerminal(`${HERDR_TERMINAL_WORKSPACE_ID}:${tabId}`)).toBe(true);
+    expect(transport).toHaveBeenLastCalledWith("http://gw/api/terminal/herdr/t42", expect.objectContaining({ method: "DELETE" }));
+  });
+
   it("shows only in the pending terminal's pane; End deletes its tab; Keep leaves it", async () => {
     const onEnded = vi.fn();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));

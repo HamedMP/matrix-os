@@ -1,19 +1,22 @@
 import { CloudGlyph, LaptopGlyph, ServerGlyph, StudioGlyph } from "./icons";
 import type { ComputerStatus, StudioComputer } from "@matrix-os/contracts/mobile";
 
-const DOT: Record<ComputerStatus, string> = { online: "bg-emerald-500", working: "bg-amber-500", reconnecting: "bg-amber-500", offline: "bg-muted-foreground/50", sleeping: "bg-sky-500" };
+type CardStatus = ComputerStatus | "checking";
+
+// Theme status tokens, so Dark and custom themes follow (ui-review 3ea5b4a9b0).
+const DOT: Record<CardStatus, string> = { online: "bg-success", working: "bg-warning", reconnecting: "bg-warning", offline: "bg-muted-foreground/50", sleeping: "bg-[var(--info)]", checking: "bg-muted-foreground/50" };
 const WORD: Record<ComputerStatus, string> = { online: "Online", working: "Working", reconnecting: "Reconnecting", offline: "Offline", sleeping: "Asleep" };
 
 /** Web twin of M/Computer card `3211:258`. */
 export function WebComputerCard({ title, caption, status, kind, selected, onSelect }: {
-  title: string; caption: string; status: ComputerStatus; kind: StudioComputer["kind"] | "all"; selected: boolean; onSelect: () => void;
+  title: string; caption: string; status: CardStatus; kind: StudioComputer["kind"] | "all"; selected: boolean; onSelect: () => void;
 }) {
   const Icon = kind === "all" ? StudioGlyph : kind === "owned" ? LaptopGlyph : kind === "self_hosted" ? ServerGlyph : CloudGlyph;
   return (
     <button
       type="button"
       aria-pressed={selected}
-      aria-label={`${title}, ${WORD[status]}, ${caption}`}
+      aria-label={status === "checking" ? `${title}, ${caption}` : `${title}, ${WORD[status]}, ${caption}`}
       onClick={onSelect}
       className={`flex min-h-[92px] w-[148px] shrink-0 flex-col gap-1 rounded-[14px] border p-3 text-left ${selected ? "border-border bg-secondary" : "border-border bg-background"} ${status === "offline" || status === "sleeping" ? "opacity-60" : ""}`}
     >

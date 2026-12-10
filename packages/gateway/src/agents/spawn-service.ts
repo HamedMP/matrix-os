@@ -1,6 +1,6 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  AgentNodeSchema, MAX_SPAWN_DEPTH, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
+  AgentNodeSchema, MAX_SPAWN_DEPTH, spawnedNodeId, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentNodesTable, AgentsDatabase } from "./database.js";
 import { AGENT_EVENT_PAYLOAD_MAX_BYTES, appendAgentEvent } from "./events.js";
@@ -14,6 +14,13 @@ import { terminalAgentsError } from "./terminal-errors.js";
 type Row = Selectable<AgentNodesTable>;
 export interface TabRef { workspaceId: string; tabId: string }
 
+/** The launcher reports the pool member used for this tab incarnation. */
+export interface SpawnStarted {
+  ref: TabRef;
+  tab: { incarnation?: string; name: string };
+  poolMemberId?: string | null;
+}
+
 /** The terminal runtime's agent launcher (terminal-agent `agents.run`), narrowed. */
 export interface SpawnRunner {
   run(input: {
@@ -22,7 +29,7 @@ export interface SpawnRunner {
     /** The spawn's clientRequestId, kept on the tab so `findLaunch` can find it after a restart. */
     requestId?: string;
     worktreePrepared?: true;
-    onStarted?: (started: { ref: TabRef; tab: { incarnation?: string; name: string } }) => void;
+    onStarted?: (started: SpawnStarted) => void;
   }): Promise<{ ref: TabRef; firstMessage?: { sent: boolean } }>;
   /** Ends exactly the tab a launch made (that incarnation) when its node could not be saved. */
   discard?(ref: TabRef, incarnation?: string): Promise<void>;
@@ -100,7 +107,6 @@ export function createSpawnService(options: {
       console.warn("[agents] spawn change listener failed:", error instanceof Error ? error.name : "unknown_error");
     }
   };
-  const nodeKey = (tab: TabRef, incarnation: string) => `${options.computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${incarnation}`;
 
   async function latestForTab(ownerId: string, tab: TabRef): Promise<Row | undefined> {
     return db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
@@ -112,7 +118,7 @@ export function createSpawnService(options: {
     const existing = await latestForTab(ownerId, tab);
     if (existing) return existing;
     const at = now();
-    const id = nodeKey(tab, "adopted");
+    const id = spawnedNodeId(options.computerId, tab, "adopted");
     await db.insertInto("agent_nodes").values({
       id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation: "adopted",
       parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
@@ -228,7 +234,7 @@ export function createSpawnService(options: {
         const cwd = resolveWithinHome(options.homePath, input.cwd ?? ".");
         if (!cwd) throw new AgentsError("invalid_request");
 
-        let started: { ref: TabRef; tab: { incarnation?: string; name: string } } | null = null;
+        let started: SpawnStarted | null = null;
         let resolveStarted!: () => void;
         const startedSignal = new Promise<void>((resolve) => { resolveStarted = resolve; });
         const running = options.runner.run({
@@ -245,7 +251,7 @@ export function createSpawnService(options: {
           onStarted: (value) => { started = value; resolveStarted(); },
         });
         await Promise.race([startedSignal, running]);
-        const start = started as { ref: TabRef; tab: { incarnation?: string; name: string } } | null;
+        const start = started as SpawnStarted | null;
         if (!start) throw new AgentsError("unavailable");
         // The first task is delivered by the runner in the background (up to 60 s); it never blocks the
         // answer. A task that did not arrive, or a delivery that failed, is recorded on the saved node.
@@ -263,12 +269,13 @@ export function createSpawnService(options: {
         background.add(tail);
 
         const at = now();
-        const id = nodeKey(start.ref, start.tab.incarnation ?? "1");
+        const id = spawnedNodeId(options.computerId, start.ref, start.tab.incarnation ?? "1");
         let row: Row;
         try {
           row = await db.transaction().execute(async (trx) => {
             const inserted = await trx.insertInto("agent_nodes").values({
               id, owner_id: ownerId, computer_id: options.computerId, workspace_id: start.ref.workspaceId, tab_id: start.ref.tabId,
+              pool_member_id: start.poolMemberId ?? null,
               incarnation: start.tab.incarnation ?? "1", parent_node_id: parent?.id ?? null, space_id: input.spaceId ?? null,
               name: input.name, labels: JSON.stringify(input.labels ?? {}), harness: input.harness ?? null, template: input.template ?? null,
               placement: input.target, focus: !input.background && initiator.kind === "user", pin_side: input.pinSide,

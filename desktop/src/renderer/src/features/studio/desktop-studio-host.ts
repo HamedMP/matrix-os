@@ -18,6 +18,8 @@ export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string
       const previous = useTabs.getState().activeTabId;
       // A chat ref (e.g. WS-5's "Open Matrix chat") opens that conversation in the Chat surface, not a studio tab.
       if (ref.kind === "chat") useTabs.getState().openTab({ kind: "chat", title: options?.title ?? "Chat", chatId: ref.chatId, chatView: "conversation", closable: false });
+      // The builtin Browser is Electron's native Browser tab (WS-9 84.4 Take control), not a registered surface.
+      else if (ref.kind === "builtin" && ref.path === "__browser__") useTabs.getState().openTab({ kind: "browser", title: options?.title ?? "Browser" });
       else useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
       // focus:false opens in the background. Electron has no split view yet: split placements open a tab.
       if (options?.focus === false && previous) useTabs.getState().focusTab(previous);

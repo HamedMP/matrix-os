@@ -8,6 +8,7 @@ import { createAgentsTestDb } from "./agents/support.js";
 import { mountAgentOrchestration } from "../../packages/gateway/src/server/agents-routes.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { SpawnRequestSchema } from "@matrix-os/contracts/agents-orchestration";
+import { createStudioSourceControl } from "../../packages/gateway/src/studio-source-control/git-repo.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
 import { createTerminalAgentServices } from "../../packages/gateway/src/terminal-agent/services.js";
 
@@ -51,6 +52,44 @@ function launcher(user = owner) {
     },
   };
 }
+
+it.each([undefined, false, true])("creates a scratch project with an owner-authored empty main commit (worktreePerTask=%s)", async (worktreePerTask) => {
+  await writeFile(join(home, ".gitconfig"), "[user]\n name = Project Owner\n email = owner@example.invalid\n[init]\n defaultBranch = custom\n");
+  const request = projects();
+  const body = { mode: "scratch", name: "Alpha", clientRequestId: "req_first_alpha", worktreePerTask };
+  const created = await request("/api/projects", "POST", body);
+  expect(created.status).toBe(201);
+  const { project } = await created.json();
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: project.localPath })).stdout.trimEnd();
+  expect(await createStudioSourceControl({ homePath: home }).status(project.localPath)).toMatchObject({
+    branch: "main", hasRemote: false, files: [],
+  });
+  expect(project.defaultBranch).toBe("main");
+  expect(await git("remote")).toBe("");
+  const first = await git("rev-parse", "HEAD");
+  expect(await git("rev-list", "--count", "HEAD")).toBe("1");
+  expect(await git("ls-tree", "-r", "--name-only", "HEAD")).toBe("");
+  expect(await git("log", "-1", "--format=%an <%ae> | %cn <%ce>")).toBe("Project Owner <owner@example.invalid> | Project Owner <owner@example.invalid>");
+  expect((await request("/api/projects", "POST", body)).status).toBe(200);
+  expect(await git("rev-parse", "HEAD")).toBe(first);
+});
+
+it("keeps a failed scratch name available for retry and uses the bootstrap identity in a fresh home", async () => {
+  const request = projects();
+  const body = { mode: "scratch", name: "Retry", clientRequestId: "req_init_retry" };
+  const config = join(home, ".gitconfig");
+  await writeFile(config, "[invalid config");
+  const failed = await request("/api/projects", "POST", body);
+  expect(failed.status).toBe(503);
+  expect(await readdir(join(home, "projects"))).toEqual([]);
+
+  await rm(config);
+  const retry = await request("/api/projects", "POST", body);
+  expect(retry.status).toBe(201);
+  const { project } = await retry.json();
+  const { stdout } = await exec("git", ["log", "-1", "--format=%an <%ae>"], { cwd: project.localPath });
+  expect(stdout.trim()).toBe("Matrix <matrix@localhost>");
+});
 
 it("creates and edits the owner project policy, binding it to idempotent project creation", async () => {
   const request = projects();
@@ -163,7 +202,10 @@ it("starts a task from the empty custom folder that both New project hosts regis
 
 it("enables an empty legacy scratch project without importing a populated non-Git folder into Git", async () => {
   const request = projects();
-  await request("/api/projects", "POST", { name: "Old", mode: "scratch" });
+  const created = await request("/api/projects", "POST", { name: "Old", mode: "scratch" });
+  const { project } = await created.json();
+  // Recreate the empty, uninitialized repository directory written by older gateways.
+  await rm(join(project.localPath, ".git"), { recursive: true, force: true });
   expect((await request("/api/projects/old", "PATCH", { worktreePerTask: true })).status).toBe(200);
   expect(await launcher().run("old", "req_existing_scratch")).not.toBe(home);
   await mkdir(join(home, "original"));

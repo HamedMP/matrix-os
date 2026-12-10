@@ -1,4 +1,4 @@
-import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import { isCanonicalShellSessionId } from "@/components/terminal/terminal-session-id";
 import { openTerminalSession } from "./terminal-session-open";
 
@@ -41,6 +41,22 @@ export async function openWebAgentTerminal(target: { workspaceId: string; tabId:
     deps.onError?.();
     return;
   }
+  await navigateToAgentComputer(computerId, deps, HANDOFF_PARAM, HANDOFF_SLOT_PARAM, sessionId);
+}
+
+const CHAT_PARAM = "openAgentChat";
+const CHAT_SLOT = "openAgentChatSlot";
+
+export async function openWebAgentChat(chatId: string, computerId: string, deps: WebAgentTerminalDeps, open: (id: string) => void): Promise<void> {
+  if (!CanonicalChatIdSchema.safeParse(chatId).success || !MatrixComputerRuntimeSlotSchema.safeParse(computerId).success) {
+    deps.onError?.();
+    return;
+  }
+  if (computerId === deps.currentSlot) open(chatId);
+  else await navigateToAgentComputer(computerId, deps, CHAT_PARAM, CHAT_SLOT, chatId);
+}
+
+async function navigateToAgentComputer(computerId: string, deps: WebAgentTerminalDeps, param: string, slotParam: string, id: string): Promise<void> {
   const source = window.location.href;
   let record: Awaited<ReturnType<WebAgentTerminalDeps["computers"]["get"]>>;
   try {
@@ -57,8 +73,8 @@ export async function openWebAgentTerminal(target: { workspaceId: string; tabId:
     return;
   }
   const url = new URL(record.gatewayPath, window.location.origin);
-  url.searchParams.set(HANDOFF_PARAM, sessionId);
-  url.searchParams.set(HANDOFF_SLOT_PARAM, computerId);
+  url.searchParams.set(param, id);
+  url.searchParams.set(slotParam, computerId);
   deps.navigate(`${url.pathname}${url.search}`);
 }
 
@@ -67,13 +83,23 @@ export async function openWebAgentTerminal(target: { workspaceId: string; tabId:
  * (an invalid or misdirected one is only removed).
  */
 export function consumeAgentTerminalHandoff(): void {
-  if (typeof window === "undefined") return;
+  const id = consumeHandoff(HANDOFF_PARAM, HANDOFF_SLOT_PARAM);
+  if (id && isCanonicalShellSessionId(id)) openTerminalSession(id);
+}
+
+export function consumeAgentChatHandoff(open: (id: string) => void): void {
+  const id = CanonicalChatIdSchema.safeParse(consumeHandoff(CHAT_PARAM, CHAT_SLOT));
+  if (id.success) open(id.data);
+}
+
+function consumeHandoff(param: string, slotParam: string): string | null {
+  if (typeof window === "undefined") return null;
   const url = new URL(window.location.href);
-  const sessionId = url.searchParams.get(HANDOFF_PARAM);
-  const slot = url.searchParams.get(HANDOFF_SLOT_PARAM);
-  if (sessionId === null && slot === null) return;
-  url.searchParams.delete(HANDOFF_PARAM);
-  url.searchParams.delete(HANDOFF_SLOT_PARAM);
+  const ids = url.searchParams.getAll(param);
+  const slots = url.searchParams.getAll(slotParam);
+  if (!ids.length && !slots.length) return null;
+  url.searchParams.delete(param);
+  url.searchParams.delete(slotParam);
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  if (sessionId !== null && slot === currentDocumentSlot() && isCanonicalShellSessionId(sessionId)) openTerminalSession(sessionId);
+  return ids.length === 1 && slots.length === 1 && slots[0] === currentDocumentSlot() ? ids[0]! : null;
 }

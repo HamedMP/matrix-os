@@ -28,17 +28,12 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { isSelfHostedDocument } from "@/lib/self-host-mode";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
-import {
-  clearMatrixAppSession,
-  clerkSignOutWithTimeout,
-  getSignInRedirectUrl,
-  isTimeoutError,
-} from "@/lib/sign-out";
+import { useShellSignOut } from "@/lib/use-shell-sign-out";
 
 type UserButtonVariant = "dock" | "menubar" | "settings";
 type AccountSettingsSection = "appearance" | "billing" | "agents-providers";
@@ -157,11 +152,10 @@ function MountedUserButton({
   onOpenSettings?: (section: AccountSettingsSection) => void;
   showSharedWithMe: boolean;
 }) {
-  const { isLoaded, isSignedIn, signOut, getToken } = useAuth();
+  const { isLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
   const clerk = useClerk();
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const { signingOut, error: signOutError, signOut: handleSignOut } = useShellSignOut();
   const { status: organizationStatus } = useCollaborationOrganization();
   // Opening the checklist moves focus into it; the closing menu must not pull focus back.
   const keepFocusOnClose = useRef(false);
@@ -180,31 +174,6 @@ function MountedUserButton({
   const secondary = email && email !== displayName ? email : null;
   const isSettings = variant === "settings";
   const isMenubar = variant === "menubar";
-  async function handleSignOut() {
-    if (signingOut) return;
-    setSigningOut(true);
-    setSignOutError(null);
-    const redirectUrl = getSignInRedirectUrl();
-    try {
-      await clearMatrixAppSession(getToken);
-    } catch (error: unknown) {
-      console.warn("[auth] Matrix app session sign-out failed", error instanceof Error ? error.name : typeof error);
-      setSigningOut(false);
-      setSignOutError("Sign-out is temporarily unavailable. Try again.");
-      return;
-    }
-    try {
-      await clerkSignOutWithTimeout(signOut, redirectUrl);
-      window.location.replace(redirectUrl);
-    } catch (error: unknown) {
-      if (isTimeoutError(error)) {
-        console.warn("[auth] Clerk sign-out timed out");
-      } else {
-        console.error("[auth] Clerk sign-out failed", error instanceof Error ? error.name : typeof error);
-      }
-      window.location.replace(redirectUrl);
-    }
-  }
 
   return (
     <DropdownMenuPrimitive.Root>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { askOutcome, captureFiledLabel, type StoreCard, type StudioComputer, type Ws7AskResult } from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
+import { WebBrainToday } from "./WebBrainToday";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
-import { askBrain, captureToBrain, homeComputer, readRabbits, readStoreHome, searchStore, undoBrainCapture } from "./web-mobile-reach";
+import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture } from "./web-mobile-reach";
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -14,45 +15,6 @@ function Header({ title, subtitle }: { title: string; subtitle?: string }) {
       <h1 className="text-[30px] font-semibold leading-[41px]">{title}</h1>
       {subtitle ? <p className="text-sm text-muted-foreground">{subtitle}</p> : null}
     </header>
-  );
-}
-
-/** M6.1 on Web Mobile: rabbits from every reachable computer, with an honest empty state. */
-export function RabbitsTab({ computers }: { computers: readonly StudioComputer[] }) {
-  const reachable = computers.filter((computer) => computer.availability === "available");
-  const queries = useQueries({
-    queries: reachable.map((computer) => ({
-      queryKey: ["web-mobile-rabbits", computer.id],
-      queryFn: () => readRabbits(computer),
-      refetchInterval: 15_000,
-      retry: (failures: number, error: unknown) => !(error instanceof WebFeatureUnsupportedError) && failures < 1,
-    })),
-  });
-  const rows = queries.flatMap((query) => query.data ?? []);
-  const silent = reachable.filter((_, index) => queries[index]?.isError).map((computer) => computer.label);
-  const loading = queries.some((query) => query.isPending);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="web-rabbits">
-      <Header title="Rabbits" subtitle={loading ? undefined : `${rows.length} ${rows.length === 1 ? "rabbit" : "rabbits"}`} />
-      {silent.length > 0 ? <p role="status" className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Not heard from ${silent.join(", ")}.`}</p> : null}
-      {!loading && rows.length === 0 && silent.length === 0 ? (
-        <div data-testid="web-rabbits-empty" className="px-8 py-12 text-center">
-          <p className="font-semibold">No rabbits yet</p>
-          <p className="text-sm text-muted-foreground">A rabbit is an agent with a purpose that keeps working on its own. Hatch one from the desktop for now.</p>
-        </div>
-      ) : null}
-      {rows.map((row) => (
-        <div key={`${row.computerId}/${row.id}`} className="flex min-h-[72px] items-center gap-3 px-4 py-2" aria-label={`${row.name}, ${row.career}, ${row.stateWord}, ${row.where}, ${row.today}`}>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold" aria-hidden>{row.name.slice(0, 1)}</span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{row.name}</span>
-            <span className="block truncate text-xs text-muted-foreground">{`${row.career} · ${row.where}`}</span>
-            <span className="block truncate text-xs text-muted-foreground">{row.today}</span>
-          </span>
-          <span className={`text-xs ${row.state === "needs_you" ? "text-orange-600" : "text-muted-foreground"}`}>{row.stateWord}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -64,6 +26,10 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
   const [text, setText] = useState("");
   const [filed, setFiled] = useState<{ id: string; label: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [opened] = useState(() => new Date());
+  const queryClient = useQueryClient();
+  // A capture or its Undo changes today's note.
+  const refreshToday = () => { if (home) void queryClient.invalidateQueries({ queryKey: ["web-mobile-brain-daily", home.id] }); };
   const ask = async () => {
     if (!home || !question.trim()) return;
     setNotice(null);
@@ -81,6 +47,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
       const saved = await captureToBrain(home, text.trim());
       setText("");
       setFiled({ id: saved.id, label: captureFiledLabel(saved.targetPath) });
+      refreshToday();
     } catch (error: unknown) {
       console.warn("[web-mobile] capture failed", error instanceof Error ? error.name : typeof error);
       setNotice("Couldn't save that. Your text is still here.");
@@ -101,6 +68,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
           {outcome.kind === "answer" ? <p className="mt-2 flex flex-wrap gap-1 text-xs">{answer?.sources.map((source) => <span key={source.n} className="rounded-full bg-background px-2 py-1">{`[${source.n}] ${source.title}`}</span>)}</p> : null}
         </div>
       ) : null}
+      {home ? <WebBrainToday home={home} now={opened} /> : null}
       <div className="flex flex-col gap-2 px-4">
         <textarea aria-label="Quick capture" value={text} onChange={(event) => setText(event.target.value)} maxLength={8_000} placeholder="Capture a thought, a todo, a person…" className="min-h-20 rounded-md border p-3" />
         <Button variant="secondary" className="min-h-11" disabled={!home || !text.trim()} onClick={() => void capture()}>Capture</Button>
@@ -108,7 +76,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
       {filed ? (
         <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
           {filed.label}
-          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => { const id = filed.id; setFiled(null); if (home) void undoBrainCapture(home, id); }}>Undo</button>
+          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => { const id = filed.id; setFiled(null); if (home) void undoBrainCapture(home, id).then(refreshToday); }}>Undo</button>
         </div>
       ) : null}
       {notice ? <p role="alert" className="mx-4 text-sm">{notice}</p> : null}

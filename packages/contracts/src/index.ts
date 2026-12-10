@@ -101,6 +101,7 @@ export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
 export * from "#provider-managed-credit";
+export * from "#provider-usage-lines";
 export * from "#funded-ai";
 export * from "#funded-ai-pricing";
 export * from "#jev";

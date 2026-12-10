@@ -209,6 +209,19 @@ export function isDefinitiveCanonicalChatRejection(error: unknown): boolean {
     && error.status < 500;
 }
 
+/** Read a bounded snapshot on the caller's selected gateway. */
+export async function readShellChatNavigation(request: (path: string, init: RequestInit) => Promise<Response>, signal?: AbortSignal): Promise<CanonicalChatNavigationResponse> {
+  markChatNavigation("request");
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const response = await request("/api/chat-navigation?version=1&limit=100", {
+    headers: { "X-Matrix-Chat-Import-Source": "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
+  const raw = await response.text();
+  if (new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024) throw new Error("NavigationTooLarge");
+  return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
+}
+
 export function createCanonicalShellChatClient(options: {
   gatewayUrl: string;
   fetchFn?: typeof fetch;
@@ -252,13 +265,7 @@ export function createCanonicalShellChatClient(options: {
       if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
       return response;
     },
-    async navigation(){
-      markChatNavigation("request");
-      const response=await fetchFn(`${options.gatewayUrl}/api/chat-navigation?version=1&limit=100`,{headers:{"X-Matrix-Chat-Import-Source":"1"},signal:AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
-      if(!response.ok) throw new CanonicalShellChatRequestError(response.status);
-      const raw=await response.text();if(new TextEncoder().encode(raw).byteLength>2*1024*1024)throw new Error("NavigationTooLarge");
-      return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
-    },
+    navigation: () => readShellChatNavigation((path, init) => fetchFn(options.gatewayUrl + path, init)),
     async navigationPage(input) {
       const parsed = CanonicalChatNavigationPageQuerySchema.parse(input);
       const query = new URLSearchParams({ group: parsed.group, limit: String(parsed.limit) });

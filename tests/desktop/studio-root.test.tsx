@@ -343,18 +343,27 @@ describe("Electron Studio root", () => {
     fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true, metaKey: true });
     expect(onViewChange).toHaveBeenCalledWith("canvas");
     const before = useStudioShell.getState().layout.sidebarCollapsed;
-    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    // ⌘B on macOS; Ctrl+Shift+B elsewhere, where bare Ctrl+B is the shell's (t14m, Herdr).
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) });
     expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    if (!mac) {
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+      expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    }
   });
 
   it("⌘⌥B opens and closes the right panel without touching the tabs", () => {
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    // ⌘⌥B on macOS, Ctrl+Alt+B elsewhere.
+    const mac = /mac/i.test(navigator.platform);
+    const chord = { code: "KeyB", key: "∫", altKey: true, metaKey: mac, ctrlKey: !mac };
+    fireEvent.keyDown(window, chord);
     expect(screen.getByRole("complementary", { name: "Right panel" })).toBeInTheDocument();
     expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    fireEvent.keyDown(window, chord);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
 

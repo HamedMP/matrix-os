@@ -34,4 +34,18 @@ describe("Electron master chat tab", () => {
     expect(tab).toMatchObject({ kind: "work", chatId: "chat_main", chatView: "conversation" });
     unbind();
   });
+
+  // WS-9 84.4 (Take control → full browser tab): the builtin __browser__ ref opened a generic studio tab
+  // ("This page isn't available") instead of the native Browser.
+  it("the builtin Browser ref opens the native Browser tab, and focus:false keeps the current tab", () => {
+    const unbind = bindDesktopStudioHost();
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    const before = useTabs.getState().activeTabId;
+    studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__browser__" }, { title: "Browser", focus: false });
+    expect(useTabs.getState().tabs.some((entry) => entry.kind === "browser")).toBe(true);
+    expect(useTabs.getState().activeTabId).toBe(before);
+    studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__browser__" });
+    expect(useTabs.getState().tabs.find((entry) => entry.id === useTabs.getState().activeTabId)?.kind).toBe("browser");
+    unbind();
+  });
 });

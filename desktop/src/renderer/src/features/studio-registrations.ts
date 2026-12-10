@@ -37,7 +37,8 @@ import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins"
 import { registerDesktopRightPanelTabs } from "./files/studio-right-panel"; // WS-3 + WS-9 right panel
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
-import { bindBrowserRunNavigation, registerBrowserRunsStudioWhenEnabled, studioBrowserRunNavigation } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
+import { bindBrowserRunNavigation, registerBrowserRunsStudioWhenEnabled } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
+import { desktopBrowserRunNavigation } from "./chat/use-browser-runs-binding"; // WS-9 Take control → native Browser
 import { desktopRegistryFlagLookup } from "./studio/use-desktop-studio-flags";
 import { registerAcademyDesktopStudio } from "./academy/academy-studio"; // WS-18 Academy
 import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboarding"; // spec 2798 compute nodes
@@ -85,14 +86,8 @@ setMissionClientResolver((computerId) => {
   const api = useConnection.getState().api;
   return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) }), missionComputer) : null;
 }, (onChange) => useConnection.subscribe(onChange));
-// Electron shows the agent's window through the WS-9 live view: Take control opens the named run in Browser
-// runs, whose aside streams the page and takes the owner's input (OwnerControlSurface). The route stays
-// gated until the live-view binding (use-browser-runs-binding) declares that window. Bound for every view.
-bindBrowserRunNavigation({
-  watch: studioBrowserRunNavigation.watch!,
-  openSettings: studioBrowserRunNavigation.openSettings!,
-  openRunWindow: studioBrowserRunNavigation.watch!,
-});
+// WS-9 browser-run routes for every view; Take control opens the native Browser on the run (use-browser-runs-binding).
+bindBrowserRunNavigation(desktopBrowserRunNavigation);
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

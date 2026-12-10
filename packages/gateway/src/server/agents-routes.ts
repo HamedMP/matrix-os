@@ -95,7 +95,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   runner?: SpawnRunner;
   homePath?: string;
   sendText?: (ref: TabRef, text: string) => Promise<void>;
-  terminate?: (ref: TabRef) => Promise<void>;
+  terminate?: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   env?: Record<string, string | undefined>;
   /** Composer contract (D18): do fallible steps first and mount routes last, since Hono cannot unmount. */
   deferRoutes?: boolean;
@@ -118,7 +118,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     ? { run: (input) => admitted.run(input), discard: (ref, incarnation) => admitted.discard(ref, incarnation), findLaunch: (requestId) => admitted.findLaunch(requestId) }
     : undefined);
   const sendText = options.sendText ?? (admitted ? (ref: TabRef, text: string) => admitted.send(ref, text) : undefined);
-  const terminate = options.terminate ?? (admitted ? (ref: TabRef) => admitted.stop(ref) : undefined);
+  const terminate = options.terminate ?? (admitted ? (ref: TabRef, expectedIncarnation?: string) => admitted.stop(ref, expectedIncarnation) : undefined);
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
   // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
@@ -338,7 +338,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
     const missionServices = missionServicesFactory({ db: ctx.kysely, runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
-    registerMissionOperations({ services: missionServices, managedCredit: ctx.managedCredit, ownerIds: ctx.ownerIds, env: ctx.env });
+    registerMissionOperations({ services: missionServices, readFleetAccounts: ctx.readFleetAccounts, managedCredit: ctx.managedCredit, ownerIds: ctx.ownerIds, env: ctx.env });
     // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
     const missionGate = async (): Promise<boolean> => {
       const gate = ctx.ports.get(FEATURE_GATE_PORT);

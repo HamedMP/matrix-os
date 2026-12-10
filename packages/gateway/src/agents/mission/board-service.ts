@@ -1,3 +1,4 @@
+import { fleetAccountCounts } from "./fleet-accounts.js";
 import { createJobComputerService } from "./job-computers.js";
 import { distributedGoalCounts, distributedGoalDetail, withinWorkerDeadline, type ActiveWorkerReads, type BoardWorkerReads } from "./distributed-goal-workers.js";
 import { createGoalWorkerTarget, goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
@@ -325,9 +326,9 @@ export function createBoardService(deps: BoardServiceDeps) {
       return withGoalWorkerScope(ownerId, readPlacements, workerReads, resolve => getGoal(ownerId, goalId, resolve));
     },
 
-    async fleet(ownerId: string, placements?: BoardPlacements): Promise<FleetSnapshot> {
-      const [computers, inventory] = await Promise.all([boardComputers(ownerId, deps.fleet, placements), deps.fleet.accounts(ownerId)]);
-      const accounts = inventory ?? [];
+    async fleet(ownerId: string, placements?: BoardPlacements, readAccounts?: () => Promise<FleetAccount[] | null>): Promise<FleetSnapshot> {
+      const [computers, inventory] = await Promise.all([boardComputers(ownerId, deps.fleet, placements), readAccounts ? readAccounts() : deps.fleet.accounts(ownerId)]);
+      const accounts = await fleetAccountCounts(db, ownerId, deps.fleet.local, placements, computers, inventory ?? []);
       const queuedCounts = await db.selectFrom("mission_heavy_jobs").select(["computer_id", sql<number>`count(*)::int`.as("n")]).where("owner_id", "=", ownerId).where("state", "=", "queued").groupBy("computer_id").execute();
       return {
         computers: computers.slice(0, 64).map((computer) => ({ ...computer, queuedCount: queuedCounts.find((entry) => entry.computer_id === computer.computerId)?.n ?? 0 })),
