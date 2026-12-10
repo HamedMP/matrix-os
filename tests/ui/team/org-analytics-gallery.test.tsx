@@ -13,6 +13,7 @@ it("opens the development analytics preview and filters the usage and adoption t
   const request = vi.fn();
   const host = { openTab: vi.fn(), openSettings: vi.fn() };
   const environment = {
+    developmentPreviews: false,
     client: createTeamClient(request),
     useActiveOrganization: () => null,
     getActiveOrganization: () => null,
@@ -33,6 +34,13 @@ it("opens the development analytics preview and filters the usage and adoption t
     expect(surface.railId).toBe("team");
     const Analytics = surface.component;
     render(<Analytics tabId="sample-analytics" tabRef={tabRef} active />);
+    expect(screen.getByText("Sample data · preview")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Org analytics · Example Studio" })).toBeTruthy();
+    const delegates = within(screen.getByRole("region", { name: "Top people by delegated tasks" }));
+    expect(delegates.getAllByRole("listitem")).toHaveLength(3);
+    for (const name of ["Riley Hart", "Morgan Bell", "Jordan Lee"]) {
+      expect(delegates.getByText(name)).toBeTruthy();
+    }
     for (const value of ["1,240 h", "3,812", "186", "$0.84", "19×"]) {
       expect(screen.getByText(value)).toBeTruthy();
     }

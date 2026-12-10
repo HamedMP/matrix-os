@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { Menu } from "../studio/shell/Menu.js";
 import "./org-analytics-gallery.css";
 
@@ -11,9 +12,9 @@ const teams = [
   { name: "Sales", hours: 50, previousHours: 44, tasks: 250, started: 300, merged: 5, factory: 4, spend: 164, value: 2500, active: 38 },
 ] as const;
 const delegates = [
-  { name: "Yuhan", team: "Engineering", tasks: 412, spend: 310 },
-  { name: "Nima", team: "Operations", tasks: 388, spend: 290 },
-  { name: "Amin", team: "Finance", tasks: 301, spend: 205 },
+  { name: "Riley Hart", team: "Engineering", tasks: 412, spend: 310 },
+  { name: "Morgan Bell", team: "Operations", tasks: 388, spend: 290 },
+  { name: "Jordan Lee", team: "Finance", tasks: 301, spend: 205 },
 ] as const;
 const numbers = new Intl.NumberFormat("en-US");
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -37,7 +38,8 @@ export function OrgAnalyticsGallery() {
   ];
   return <section className="org-analytics-gallery" aria-label="Organization analytics">
     <header className="org-analytics-gallery-header">
-      <h1>Org analytics · finna.ai</h1><span>December</span>
+      <h1>Org analytics · Example Studio</h1><span>December</span>
+      <Pill tone="info">Sample data · preview</Pill>
       <Menu label="Filter by team" align="end" trigger={<Button tone="studio" variant="outline">{team}<ChevronDown size={14} aria-hidden /></Button>}
         sections={[{ id: "teams", radio: true, items: ["All teams", ...teams.map(row => row.name)].map(name => ({
         id: name, label: name, checked: team === name, onSelect: () => setTeam(name),
