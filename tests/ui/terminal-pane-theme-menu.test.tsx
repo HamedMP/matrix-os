@@ -71,3 +71,22 @@ it("returns to the same panes when the theme editor closes", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("region", { name: "docs-sync · opencode" })).toBe(docs);
 });
+
+it("splits, zooms and opens the actions of the selected pane from its header", async () => {
+  render(<PaneThemeGallery />);
+  const docs = screen.getByRole("region", { name: "docs-sync · opencode" });
+  const header = within(docs).getByRole("group", { name: "docs-sync · opencode pane" });
+  const zoom = within(header).getByRole("button", { name: "Zoom pane" });
+  fireEvent.click(zoom);
+  expect(screen.queryByRole("region", { name: "fix-ci · claude" })).toBeNull();
+  fireEvent.click(within(header).getByRole("button", { name: "Restore pane" }));
+  expect(screen.getByRole("region", { name: "fix-ci · claude" })).toBeTruthy();
+  fireEvent.keyDown(within(header).getByRole("button", { name: "More pane actions" }), { key: "Enter" });
+  const actions = await screen.findByRole("menu", { name: "More pane actions" });
+  expect(within(actions).getByRole("menuitem", { name: "Theme" })).toBeTruthy();
+  fireEvent.keyDown(actions, { key: "Escape" });
+  fireEvent.click(within(header).getByRole("button", { name: "Split right" }));
+  expect(screen.getAllByRole("region", { name: "docs-sync · opencode" })).toHaveLength(2);
+  fireEvent.click(within(header).getByRole("button", { name: "Split down" }));
+  expect(screen.getAllByRole("region", { name: "docs-sync · opencode" })).toHaveLength(3);
+});
