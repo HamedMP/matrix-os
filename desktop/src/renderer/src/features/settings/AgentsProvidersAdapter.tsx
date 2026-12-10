@@ -1,5 +1,5 @@
 import { invalidateDesktopProviderCatalog, invalidateDesktopChatgptPlanCatalog } from "../chat/provider-catalog-invalidation";
-import type { ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { setHarnessPathAndRefresh, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
 import type { ProviderSettingsSnapshot, ProviderWorkflow } from "@matrix-os/contracts";
 import {
   AgentsProvidersView,
@@ -225,6 +225,9 @@ function ConnectedAgentsProvidersAdapter({
         setActionError(null);
         void controller.refresh();
       }}
+      onSetHarnessPath={boundClient && controller.snapshot?.harnessDiscovery ? (id, path) => isIdentityCurrent()
+        ? setHarnessPathAndRefresh(boundClient, controller.snapshot!.harnessDiscovery!, () => controller.refresh(), id, path)
+        : Promise.resolve(false) : undefined}
       onRefreshForConnection={async (receipt) => {
         if (!isIdentityCurrent()) return null;
         const snapshot = await controller.refreshForConnection(receipt);

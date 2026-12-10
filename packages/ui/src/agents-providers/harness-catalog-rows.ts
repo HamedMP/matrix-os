@@ -1,10 +1,14 @@
-import type { ProviderHarnessInstance, ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import {
+  ProviderHarnessKindSchema, type ProviderHarnessDiscovery, type ProviderHarnessDiscoveryEntry, type ProviderHarnessInstance,
+  type ProviderSettingsSnapshot,
+} from "@matrix-os/contracts";
 import type { HarnessCatalogRow } from "./HarnessCatalogTable.js";
 import type { HarnessRow } from "./StudioRoutesTable.js";
+import { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 
 type InstallState = ProviderHarnessInstance["installState"];
 
-/** What the V3 snapshot knows about a 93.6 row, for its 93.7 columns. */
+/** What the V3 snapshot knows about a 93.6 row, for its 93.7 columns when local discovery is unavailable. */
 export interface HarnessCatalogFacts {
   installState: InstallState;
   version?: string | null;
@@ -18,24 +22,86 @@ export function harnessCatalogFacts(harness: ProviderHarnessInstance, snapshot: 
   return { installState: harness.installState, version: harness.version, modelCount: live ? provider.models.length : null };
 }
 
+function snapshotRow(row: HarnessRow, fact: HarnessCatalogFacts | undefined): HarnessCatalogRow {
+  const state = fact?.installState ?? "unknown";
+  return {
+    id: row.id, name: row.name, mark: { harness: row.harness },
+    discovery: state === "unknown" || state === "installing" ? { state: "checking" }
+      : state === "installed" ? { state: "found", ...(fact?.version ? { version: fact.version } : {}) }
+      : { state: "not_found_on_path" },
+    models: state === "unknown" ? { state: "discovering" }
+      : fact?.modelCount != null ? { state: "live", count: fact.modelCount } : { state: "unknown" },
+    status: row.status,
+  };
+}
+
+function discoveredColumns(entry: ProviderHarnessDiscoveryEntry): Pick<HarnessCatalogRow, "discovery" | "models"> {
+  const { binary } = entry;
+  return {
+    discovery: binary.state === "found"
+      ? { state: "found", ...(binary.version ? { version: binary.version } : {}), pathLabel: binary.pathLabel }
+      : { state: binary.state },
+    models: entry.models?.live ? { state: "live", count: entry.models.count }
+      : binary.state === "checking" ? { state: "discovering" } : { state: "unknown" },
+  };
+}
+
+/** A discovered harness Matrix can't run yet: its status says what the computer has. */
+function discoveredStatus(entry: ProviderHarnessDiscoveryEntry): string {
+  if (entry.binary.state === "checking") return "Checking";
+  if (entry.binary.state === "not_found_on_path") return "Not found";
+  return entry.models?.live ? "Ready" : "Found";
+}
+
+function discoveredMark(entry: ProviderHarnessDiscoveryEntry): HarnessCatalogRow["mark"] {
+  const kind = ProviderHarnessKindSchema.safeParse(entry.id);
+  if (kind.success) return { harness: kind.data };
+  if (entry.id === "antigravity") return { agent: "antigravity" };
+  return { letter: entry.displayName.charAt(0).toUpperCase() };
+}
+
 /**
- * Figma 93.7 rows from the 93.6 rows (same names and statuses), with Found and Models from the V3 snapshot.
- * Discovery outside the snapshot (custom paths, non-native harnesses) waits for WS-15's backend.
+ * Figma 93.7 rows. The 93.6 rows come first with their names and statuses; with WS-15's local discovery
+ * (2798 §3.5.1) Found and Models come from the computer and every other discovered harness gets a row. Without it,
+ * Found and Models come from the V3 snapshot.
  */
-export function harnessCatalogRows(rows: readonly HarnessRow[], facts: ReadonlyMap<string, HarnessCatalogFacts>): HarnessCatalogRow[] {
-  return rows.map((row) => {
-    const fact = facts.get(row.id);
-    const state = fact?.installState ?? "unknown";
-    return {
-      id: row.id,
-      name: row.name,
-      mark: { harness: row.harness },
-      discovery: state === "unknown" || state === "installing" ? { state: "checking" }
-        : state === "installed" ? { state: "found", ...(fact?.version ? { version: fact.version } : {}) }
-        : { state: "not_found_on_path" },
-      models: state === "unknown" ? { state: "discovering" }
-        : fact?.modelCount != null ? { state: "live", count: fact.modelCount } : { state: "unknown" },
-      status: row.status,
-    };
+export function harnessCatalogRows(
+  rows: readonly HarnessRow[], facts: ReadonlyMap<string, HarnessCatalogFacts>, discovery?: ProviderHarnessDiscovery,
+): HarnessCatalogRow[] {
+  const entries = discovery && discovery.state !== "unavailable" ? discovery.harnesses : [];
+  const used = new Set<string>();
+  const known = rows.map((row): HarnessCatalogRow => {
+    const entry = entries.find((item) => item.id === row.harness);
+    if (!entry) return snapshotRow(row, facts.get(row.id));
+    used.add(entry.id);
+    // The discovery id is what Set path writes to.
+    return { id: entry.id, name: row.name, mark: { harness: row.harness }, ...discoveredColumns(entry), status: row.status };
   });
+  const extra = entries.filter((entry) => !used.has(entry.id)).map((entry): HarnessCatalogRow => ({
+    id: entry.id, name: entry.displayName, mark: discoveredMark(entry), ...discoveredColumns(entry), status: discoveredStatus(entry),
+  }));
+  return [...known, ...extra];
+}
+
+export interface HarnessPathWriter {
+  setHarnessPath?(id: string, input: { baseRevision: number; path: string | null }, signal?: AbortSignal): Promise<{ revision: number }>;
+}
+
+/**
+ * Set path (93.7) at the discovery revision the owner saw, then re-read. A stale revision re-reads too, so the table
+ * shows the computer's current paths; it reports false so the UI can say it didn't save.
+ */
+export async function setHarnessPathAndRefresh(
+  writer: HarnessPathWriter, discovery: ProviderHarnessDiscovery, refresh: () => Promise<unknown>, id: string, path: string | null,
+): Promise<boolean> {
+  if (!writer.setHarnessPath) return false;
+  try {
+    await writer.setHarnessPath(id, { baseRevision: discovery.revision, path });
+  } catch (failure: unknown) {
+    console.warn("[harness-path] save failed", failure instanceof ProviderSettingsTransportError ? failure.code : failure instanceof Error ? failure.name : typeof failure);
+    if (failure instanceof ProviderSettingsTransportError && failure.code === "revision_conflict") await refresh();
+    return false;
+  }
+  await refresh();
+  return true;
 }

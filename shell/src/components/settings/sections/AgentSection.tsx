@@ -3,7 +3,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
-import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
+import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { getGatewayUrl } from "@/lib/gateway";
 import { subscribeToNavigation, useGatewayUrl } from "@/lib/use-gateway-url";
@@ -149,6 +149,9 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         error={controller.error}
         onSelectHarness={controller.onSelectHarness}
         onRefresh={() => { void controller.refresh(); }}
+        onSetHarnessPath={boundClient && controller.snapshot?.harnessDiscovery ? (id, path) => isCurrent()
+          ? setHarnessPathAndRefresh(boundClient, controller.snapshot!.harnessDiscovery!, () => controller.refresh(), id, path)
+          : Promise.resolve(false) : undefined}
         onRefreshForConnection={async (receipt) => {
           if (!isCurrent()) return null;
           const snapshot = await controller.refreshForConnection(receipt);

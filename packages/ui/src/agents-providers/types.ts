@@ -75,6 +75,8 @@ export interface AgentsProvidersViewProps {
   matrixAnthropicClient?: import("./matrix-anthropic-connection-client.js").MatrixAnthropicConnectionClient;
   onOpenAuthorizationUrl?: (url: string) => void;
   onLoadUsageHistory?: (cursor: string | null, signal: AbortSignal) => Promise<import("@matrix-os/contracts").AiCreditHistoryResponse>;
+  /** 93.7 Set path (WS-15): resolves true once saved and re-read; false shows an error on All harnesses. */
+  onSetHarnessPath?: (id: string, path: string) => Promise<boolean>;
   speechClient?: {
     capabilities(signal?: AbortSignal): Promise<SpeechCapabilitiesResponse>;
   };

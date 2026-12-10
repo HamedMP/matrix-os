@@ -39,7 +39,10 @@ export function HarnessRail({
   catalogView = false,
   onCatalogRefresh,
   catalogRefreshing,
+  onCatalogSetPath,
 }: {
+  /** 93.7 Set path for a harness not on PATH (only where the computer allows it). */
+  onCatalogSetPath?: (id: string, path: string) => void;
   /** 93.7 header Refresh (re-reads the snapshot). */
   onCatalogRefresh?: () => void;
   catalogRefreshing?: boolean;
@@ -114,7 +117,8 @@ export function HarnessRail({
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
   if (studioSnapshot && catalogView) {
-    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts)} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery)}
+      onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
   }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (

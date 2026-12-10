@@ -379,6 +379,30 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
 });
 
+// WS-15 93.7 discovery (a95ddeddd1, t14m): Found = version · path, every discovered harness has a row, Set path
+// saves through the host and says so when it didn't. Faults: Found without the path; extra harnesses dropped; a
+// failed save that looks saved.
+it("shows discovered harnesses with version · path and sets a path", async () => {
+  const data = snapshot();
+  data.harnessDiscovery = { state: "ready", revision: 4, canSetPath: true, harnesses: [
+    { id: data.harnesses[0]!.harness, displayName: "x", binary: { state: "found", version: "2.1.4", pathLabel: "~/.local/bin", source: "path" }, overrideSet: false, models: { count: 6, live: true } },
+    { id: "cursor", displayName: "Cursor", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  const onSetHarnessPath = vi.fn(async () => false);
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onSetHarnessPath={onSetHarnessPath} studioAccounts={<h2>Account pool</h2>} />);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).getByText("2.1.4 · ~/.local/bin")).toBeTruthy();
+  expect(within(catalog).getByRole("row", { name: /Cursor/ })).toBeTruthy();
+  fireEvent.click(within(catalog).getByRole("button", { name: "Set path for Cursor" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Path to Cursor" }), { target: { value: "/opt/cursor/bin/cursor" } });
+  fireEvent.submit(screen.getByRole("textbox", { name: "Path to Cursor" }).closest("form")!);
+  await waitFor(() => expect(onSetHarnessPath).toHaveBeenCalledWith("cursor", "/opt/cursor/bin/cursor"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
+});
+
 // Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.
 it("offers Add account on the Accounts page without a Manage accounts item", async () => {
   const { AccountsOverview } = await import("../../packages/ui/src/ai-accounts/AccountsOverview.js");

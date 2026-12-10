@@ -85,6 +85,7 @@ export {
   sessionProviderSettingsSnapshotCache,
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
+export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,

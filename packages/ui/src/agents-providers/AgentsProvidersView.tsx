@@ -79,6 +79,7 @@ function VerifiedAgentsProvidersView({
   onOpenAuthorizationUrl,
   onLoadUsageHistory,
   speechClient,
+  onSetHarnessPath,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
   const poolRequest = useContext(AccountPoolNavigationContext);
@@ -106,6 +107,13 @@ function VerifiedAgentsProvidersView({
   const harnessesButton = useRef<HTMLButtonElement>(null);
   const harnessesBack = useRef<HTMLButtonElement>(null);
   const harnessesOpened = useRef(false);
+  const [harnessPathFailed, setHarnessPathFailed] = useState(false);
+  const setHarnessPath = onSetHarnessPath && snapshot.harnessDiscovery?.canSetPath && snapshot.access.mode !== "read_only"
+    ? (id: string, path: string) => {
+        setHarnessPathFailed(false);
+        void onSetHarnessPath(id, path).then((saved) => setHarnessPathFailed(!saved));
+      }
+    : undefined;
   useEffect(() => {
     if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); return; }
     if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); }
@@ -341,9 +349,10 @@ function VerifiedAgentsProvidersView({
           <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
             onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
         </div> : null}
+        {harnessesPage && harnessPathFailed ? <div className="matrix-ap-notice" data-tone="danger" role="alert">Couldn't set the path. Try again.</div> : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
-          catalogView={harnessesPage} onCatalogRefresh={refreshSettings} catalogRefreshing={busy}
+          catalogView={harnessesPage} onCatalogRefresh={refreshSettings} catalogRefreshing={busy} onCatalogSetPath={setHarnessPath}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
             <Button ref={harnessesButton} tone="studio" size="sm" variant="ghost" onClick={() => setHarnessesPage(true)}>All harnesses</Button>
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
