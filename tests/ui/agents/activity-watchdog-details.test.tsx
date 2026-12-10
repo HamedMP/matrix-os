@@ -68,8 +68,15 @@ it("shows both parties and directions for the selected cycle and cancels the nam
   expect(legacy.edges[0]).not.toHaveProperty("startedAt");
   expect((await client.waitGraph.get(cycleId)).edges[0]?.startedAt).toBe(new Date(clock - 360_000).toISOString());
   show();
-  const panel = within(await screen.findByTestId("deadlock-card"));
+  const deadlockCard = await screen.findByTestId("deadlock-card");
+  const filters = document.querySelector('[aria-label="Activity filters"]');
+  expect(filters).not.toBeNull();
+  const labels = Array.from(filters!.querySelectorAll("button"), button => button.textContent);
+  expect(labels.join(" ")).not.toMatch(/Sign-in|Usage|Maybe/);
+
+  const panel = within(deadlockCard);
   expect(await panel.findByText("claude · Main Computer")).toBeVisible();
+  expect(Array.from(deadlockCard.querySelectorAll("button"), button => button.textContent)).not.toContain("Dismiss");
   expect(panel.getByText("codex · Main Computer")).toBeVisible();
   const diagram = within(panel.getByRole("group", {name: "Wait cycle"}));
   expect(diagram.getByLabelText("engineer waits for reviewer")).toHaveTextContent(/waits for reviewer/i);
@@ -107,6 +114,8 @@ it("shows the stalled pane’s measured signals and a frozen read of its output"
 it("distinguishes the unreachable computer tile from the computer that answered", async () => {
   show(true);
   const list = within(await screen.findByRole("list", {name:"Computers"}));
+  const banner = document.querySelector('[aria-label="Activity availability"] > [role="status"]');
+  expect(banner?.getAttribute("data-tone")).toBe("needs-you");
   const failed = list.getByText("Build server").closest("li")!;
   const healthy = list.getByText("Main Computer").closest("li")!;
   expect(failed.style.background).toContain("--studio-tint-needs-you");
