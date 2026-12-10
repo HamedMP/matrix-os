@@ -42,8 +42,8 @@ describe("the response shape this gateway asks the platform for", () => {
       orgs: () => client.orgs!(), orgStore: () => client.orgStore!("org_acme"), orgGate: () => client.orgGate!("org_acme", LISTING), orgAction: () => client.orgAction!("org_acme", {} as never),
     };
     // The answers are empty objects: most calls reject them, which is not what is looked at here.
-    for (const call of Object.values(calls)) await call().catch(() => undefined);
-    await createListingAnalyticsReader({ url: "http://platform.test", machine, fetchImpl })(LISTING).catch(() => undefined);
+    for (const call of Object.values(calls)) await Promise.allSettled([call()]);
+    await Promise.allSettled([createListingAnalyticsReader({ url: "http://platform.test", machine, fetchImpl })(LISTING)]);
 
     expect(seen).toHaveLength(Object.keys(calls).length + 1);
     expect(seen.filter(request => request.shape !== "2")).toEqual([]);

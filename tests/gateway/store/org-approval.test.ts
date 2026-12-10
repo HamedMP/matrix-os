@@ -168,7 +168,7 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
   describe("the gate is asked about the bundled starter's own release and scope set", () => {
     const mail = { ...folio, services: [{ id: "gmail", name: "Gmail", actions: ["send_email"] }] };
     const bundledRelease = starterRelease(firstPartyListingFromGalleryApp(mail as never, "2026-12-01T00:00:00.000Z"));
-    const noGrant = async () => expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8").catch(() => "none")).toBe("none");
+    const noGrant = () => expect(readFile(join(homePath, "system/app-capabilities.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     beforeEach(() => writeFile(join(root, "catalog.json"), JSON.stringify({ version: 1, apps: [mail] })));
 
     it("every question of an install names them, and a matching platform release installs the starter", async () => {

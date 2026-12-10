@@ -76,7 +76,7 @@ describe.skipIf(process.platform !== "linux")("an undecided install checkpoint a
     expect(await reconcileInterruptedInstalls(homePath, { committed: async () => false })).toEqual({ restored: ["garden"], cleared: [], pending: [] });
     expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
     // Nothing of the decided checkpoint is left behind, in either place.
-    const left = await Promise.all(["checkpoints", "checkpoint-writes"].map(dir => readdir(join(homePath, "data/store-staging", dir)).catch(() => [] as string[])));
+    const left = await Promise.all(["checkpoints", "checkpoint-writes"].map(dir => readdir(join(homePath, "data/store-staging", dir))));
     expect(left).toEqual([[], []]);
   });
 
