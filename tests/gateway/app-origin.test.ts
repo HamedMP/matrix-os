@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,5 +83,23 @@ describe.skipIf(process.platform !== "linux")("where an app in the catalog came 
     await app("planner", {}, "drafts/planner");
     await record("planner", RECORD);
     expect(await origins()).toEqual({ garden: "owner", planner: "owner" });
+  });
+
+  // Outcome: Mine never claims a Store app whose manifest the owner edited, also on a computer
+  // where the Store's record of it cannot be opened.
+  // Fault (ENG-764 Codex r12, round-11 P3-2): when the record read failed the catalog left
+  // `origin` out, and the Apps pane counts an app without one as the owner's own.
+  it.skipIf(process.getuid?.() === 0)("an app whose Store record cannot be opened is not reported as the owner's", async () => {
+    // The stamp is gone (an edited manifest) and the record is there but unreadable to the gateway.
+    await app("garden");
+    await record("garden", RECORD);
+    await chmod(join(homePath, "data/store-installs/garden.json"), 0o000);
+    // An app Matrix ships stays Matrix's, and an app with no record at all stays the owner's.
+    await app("notes", { author: "system" });
+    await record("notes", RECORD);
+    await chmod(join(homePath, "data/store-installs/notes.json"), 0o000);
+    await app("budget");
+
+    expect(await origins()).toEqual({ garden: "store", notes: "system", budget: "owner" });
   });
 });

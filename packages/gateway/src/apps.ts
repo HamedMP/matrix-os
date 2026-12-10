@@ -20,7 +20,8 @@ export interface AppEntry extends AppMeta {
   iconUrl?: string;
   /**
    * Where the app came from: shipped by Matrix, installed by the Matrix Store, or the owner's own.
-   * The catalog sets it on every row it could decide; absent only when the Store's records could not be read.
+   * The catalog sets it on every row. When the Store's records could not be read it is never
+   * "owner" (safeAppOrigin). Optional because other producers of this shape have no origin to give.
    */
   origin?: AppOrigin;
 }
@@ -271,13 +272,20 @@ async function scanRuntimeApps(
   }
 }
 
-/** undefined when the Store's records could not be read: the row then says nothing, never a guess. */
-async function safeAppOrigin(homePath: string, app: AppManifestIndexEntry): Promise<AppOrigin | undefined> {
+/**
+ * The app's origin, always a value. When the Store's records could not be read, nobody knows
+ * whether the Store installed the app, and it is not reported as the owner's: a row without an
+ * origin is counted as the owner's by the Apps pane (Mine), which would claim a Store app whose
+ * manifest was edited. An app Matrix ships stays "system"; any other is "store", the value that
+ * keeps it out of Mine until the records can be read again. It decides nothing else: every Store
+ * action reads the record itself.
+ */
+async function safeAppOrigin(homePath: string, app: AppManifestIndexEntry): Promise<AppOrigin> {
   try {
     return await appOrigin(homePath, app);
   } catch (err: unknown) {
     logAppScanSkip(app.relativePath, err);
-    return undefined;
+    return app.manifest.author === "system" ? "system" : "store";
   }
 }
 
