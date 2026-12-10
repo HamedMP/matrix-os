@@ -760,9 +760,13 @@ function WorkTabContent({
       route,
       sharedScopeId,
     ]);
+  const sharingProject = route === "project" ? projects.find((candidate) => candidate.slug === projectSlug) : undefined;
+  const sharingProjectId = route === "project" ? sharingProject?.id ?? projectSlug : undefined;
+  const sharingProjectName = sharingProject?.name;
   const sharingControl = useMemo(() => api && initialChatId ? (
-    <ChatSharingButton key={`${runtimeSlot}:${authGeneration}:${initialChatId}`} api={api} chatId={initialChatId} copyText={async (text) => { await navigator.clipboard.writeText(text); }} />
-  ) : null, [api, initialChatId, runtimeSlot, authGeneration]);
+    <ChatSharingButton key={`${runtimeSlot}:${authGeneration}:${initialChatId}`} api={api} chatId={initialChatId} copyText={async (text) => { await navigator.clipboard.writeText(text); }}
+      chat={{ title: activeChatTitle, projectId: sharingProjectId ?? null, projectName: sharingProjectName ?? null }} />
+  ) : null, [api, initialChatId, runtimeSlot, authGeneration, activeChatTitle, sharingProjectId, sharingProjectName]);
   const sharedChromeSlot = useMemo(() => (
     <div ref={setSharedHeaderContainer} data-slot="desktop-shared-chat-controls"
       className="no-drag pointer-events-auto flex items-center gap-1">
