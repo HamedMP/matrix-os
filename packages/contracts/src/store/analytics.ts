@@ -46,7 +46,18 @@ export type StoreListingAnalytics = z.infer<typeof StoreListingAnalyticsSchema>;
 
 /** R-PS-3: analytics cover the last 30 days unless another window is asked for. */
 export const STORE_ANALYTICS_DEFAULT_DAYS = 30;
-/** R-PS-3: a source with fewer installs than this in the window is folded into "Other". */
+/**
+ * The only windows a report can be asked for, in UTC days ending today. A fixed few, so that no
+ * window can be chosen to differ from another by one particular day.
+ */
+export const STORE_ANALYTICS_WINDOWS = [7, 30, 90] as const;
+/**
+ * R-PS-3: a source is named for a finished Monday to Sunday UTC week inside the window only when
+ * it had at least this many installs in that week. Everything else is "Other": weeks not finished
+ * or cut by the window, and sources under the minimum. `sources` therefore runs behind `daily`
+ * (today's installs are "Other" until their week ends), and a 7 day report names no source. It is
+ * what keeps two overlapping reports from giving away where a single install came from.
+ */
 export const STORE_ANALYTICS_SOURCE_MIN = 5;
-/** The window as it arrives in a query string: whole days, 1 to 90. */
-export const StoreAnalyticsDaysSchema = z.string().regex(/^[1-9]\d?$/).transform(Number).pipe(z.int().min(1).max(90));
+/** The window as it arrives in a query string: one of STORE_ANALYTICS_WINDOWS. */
+export const StoreAnalyticsDaysSchema = z.enum(["7", "30", "90"]).transform(Number);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import type { KyselyPlugin } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { STORE_INSTALL_SOURCES, StoreInstallRecordSchema, StoreInstallSourceSchema, StoreListingAnalyticsSchema, type StoreInstallSource } from '../../../packages/contracts/src/store/index.js';
+import { STORE_INSTALL_SOURCES, StoreAnalyticsDaysSchema, StoreInstallRecordSchema, StoreInstallSourceSchema, StoreListingAnalyticsSchema, type StoreInstallSource } from '../../../packages/contracts/src/store/index.js';
 import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { getListingAnalytics } from '../../../packages/platform/src/store/listing-analytics.js';
@@ -62,6 +62,67 @@ describe('listing analytics reads its installs once', () => {
   });
 });
 
+// Codex r9 P2-3. Outcome: a publisher can never work out where one particular install came from.
+// Fault: any window of 1 to 90 days could be asked for and a source was named once it had 5
+// installs in that window. Two windows that differ by one day (8 days and 7 days, or the same 30
+// days asked a day later) both stayed over 5, and subtracting them gave the source of the single
+// install on the day they differ by. A source's count for today also grew as installs arrived.
+describe('listing analytics cannot be compared to single out one install', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  /** How many installs a report attributes to a source by name (0 when it is not named). */
+  const named = (report: Awaited<ReturnType<typeof getListingAnalytics>>, label: string) =>
+    Math.round((report.sources.find(s => s.label === label)?.share ?? 0) * report.installs.total);
+
+  beforeAll(async () => {
+    await listing('pat:quiet', 'user_pat');
+    // Monday 16 to Sunday 22 November: six installs from Search.
+    await installs('pat:quiet', '2026-11-17', 'search', 3);
+    await installs('pat:quiet', '2026-11-19', 'search', 3);
+    // Tuesday 24 November: one install, from Search. It is the one a publisher must not place.
+    await installs('pat:quiet', '2026-11-24', 'search', 1);
+    await installs('pat:quiet', '2026-11-26', 'category', 5);
+  });
+
+  it('only the 7, 30 and 90 day windows exist, so no window differs from another by a day of its own choosing', async () => {
+    for (const days of [1, 6, 8, 29, 31, 89]) {
+      await expect(getListingAnalytics(db, { ownerId: 'user_pat', listingId: 'pat:quiet', days, now: new Date('2026-11-30T12:00:00.000Z') }), String(days)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    for (const days of ['1', '8', '29', '31', '89']) expect(StoreAnalyticsDaysSchema.safeParse(days).success, days).toBe(false);
+    for (const days of ['7', '30', '90']) expect(StoreAnalyticsDaysSchema.parse(days)).toBe(Number(days));
+  });
+
+  it('a source is counted by name in whole finished weeks of 5 or more, whichever day and window the report is for', async () => {
+    const seen = new Set<string>();
+    for (let now = Date.parse('2026-11-30T12:00:00.000Z'); now <= Date.parse('2026-12-25T12:00:00.000Z'); now += DAY) {
+      for (const days of [7, 30, 90]) {
+        const report = await getListingAnalytics(db, { ownerId: 'user_pat', listingId: 'pat:quiet', days, now: new Date(now) });
+        // Search is the week of the 16th (6) or nothing: the lone install of the 24th never moves it.
+        expect([0, 6], `${new Date(now).toISOString()} ${days}`).toContain(named(report, 'Search'));
+        expect([0, 5]).toContain(named(report, 'Category pages'));
+        seen.add(`${named(report, 'Search')}/${named(report, 'Category pages')}`);
+        // What is not named is still counted: the report adds up to its total.
+        expect(Math.round(report.sources.reduce((sum, s) => sum + s.share, 0) * 1000) / 1000).toBe(report.installs.total === 0 ? 0 : 1);
+      }
+    }
+    // Both weeks were named in some report (90 and 30 days), the older one left the 30 day
+    // report whole, and a 7 day report never holds a finished week.
+    expect([...seen].sort()).toEqual(['0/0', '0/5', '6/5']);
+  });
+
+  it('installs of a week that has not finished are Other, so a report asked twice in a day cannot place the install in between', async () => {
+    await listing('pat:today', 'user_pat');
+    await installs('pat:today', '2026-12-09', 'search', 5);
+    const at = { ownerId: 'user_pat', listingId: 'pat:today', now: new Date('2026-12-09T12:00:00.000Z') };
+    expect((await getListingAnalytics(db, at)).sources).toEqual([{ label: 'Other', share: 1 }]);
+    await installs('pat:today', '2026-12-09', 'search', 1);
+    const later = await getListingAnalytics(db, at);
+    expect(later.installs.total).toBe(6);
+    expect(later.sources).toEqual([{ label: 'Other', share: 1 }]);
+    // Once the week is over it is reported whole.
+    expect((await getListingAnalytics(db, { ...at, now: new Date('2026-12-14T00:00:01.000Z') })).sources).toEqual([{ label: 'Search', share: 1 }]);
+  });
+});
+
 // Codex r8 P2-3 (platform side). Outcome: the chart can label each bar with the right day.
 // Fault: nothing said what a "day" was, so a client formatted the date-only value in local time
 // and an American publisher saw the previous date.
@@ -71,9 +132,9 @@ describe('listing analytics days are UTC calendar days', () => {
     // 23:59 UTC on the 8th is the 9th in Auckland and the 8th in New York: it is the 8th here.
     expect(await recordStoreInstall(db, { listingId: 'pat:late', ownerId: 'user_a', machineId: 'm1', source: 'search', now: new Date('2026-12-08T23:59:59.000Z') })).toBe(true);
     expect(await recordStoreInstall(db, { listingId: 'pat:late', ownerId: 'user_b', machineId: 'm1', source: 'search', now: new Date('2026-12-09T00:00:00.000Z') })).toBe(true);
-    const report = await getListingAnalytics(db, { ownerId: 'user_pat', listingId: 'pat:late', days: 3, now: new Date('2026-12-09T00:00:01.000Z') });
+    const report = await getListingAnalytics(db, { ownerId: 'user_pat', listingId: 'pat:late', days: 7, now: new Date('2026-12-09T00:00:01.000Z') });
     expect(report.timeZone).toBe('UTC');
-    expect(report.daily).toEqual([
+    expect(report.daily.slice(-3)).toEqual([
       { date: '2026-12-07', installs: 0 },
       { date: '2026-12-08', installs: 1 },
       { date: '2026-12-09', installs: 1 },
@@ -122,10 +183,11 @@ describe('the install report carries where the install came from', () => {
 
   it('shows a source with enough installs by name, and folds the small ones into Other', async () => {
     await listing('pat:sourced', 'user_pat');
-    await installs('pat:sourced', '2026-12-09', 'search', 6);
-    await installs('pat:sourced', '2026-12-09', 'org', 5);
-    await installs('pat:sourced', '2026-12-09', 'made_for_you', 4);
-    await installs('pat:sourced', '2026-12-09', 'link', 1);
+    // In a week that has finished (30 November to 6 December): see the r9 P2-3 suite above.
+    await installs('pat:sourced', '2026-12-01', 'search', 6);
+    await installs('pat:sourced', '2026-12-01', 'org', 5);
+    await installs('pat:sourced', '2026-12-01', 'made_for_you', 4);
+    await installs('pat:sourced', '2026-12-01', 'link', 1);
     const a = await getListingAnalytics(db, { ownerId: 'user_pat', listingId: 'pat:sourced', now: new Date('2026-12-09T12:00:00.000Z') });
     expect(a.sources).toEqual([
       { label: 'Search', share: 0.375 },
