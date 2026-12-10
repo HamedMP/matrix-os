@@ -1,9 +1,11 @@
-import { ArrowLeft, ArrowRight, Download, ExternalLink, Globe, Lock, LockOpen, Monitor, PanelBottom, PenLine, Puzzle, RotateCw, Send } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, ExternalLink, Globe, Lock, LockOpen, Monitor, PanelBottom, PenLine, Puzzle, RotateCw, Send, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button, EmptyState, Icon, IconButton, InfoTip, Popover, Textarea, ViaChip } from "@matrix-os/studio-ui";
+import { Button, EmptyState, ErrorBanner, Icon, IconButton, InfoTip, Popover, Textarea, ViaChip } from "@matrix-os/studio-ui";
+import { host } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
 import { notify } from "@/platform/notifications";
 import { useComputers } from "@/platform/use-computers";
+import { useBrowserPartition, WebView, type WebViewHandle } from "@/platform/web-view";
 import { useWorkspace } from "@/platform/workspace";
 import { displayUrl, isSecure, normalizeAddress, sandboxFor, titleForUrl } from "./browser-model";
 import { historyBack, historyForward, historyPush, initialHistory, type History } from "./model";
@@ -17,19 +19,32 @@ const DEVTOOLS: ReadonlyArray<{ id: DevtoolsTab; label: string }> = [
   { id: "application", label: "Application" },
 ];
 
-interface NetworkLine { id: number; method: string; path: string; status: string; time: string }
+interface NetworkLine { id: number; method: string; path: string; status: string; time: string; via: string }
 const MAX_LOG = 200;
+const LOCAL = "this-mac";
+
+const pathOf = (url: string) => {
+  const parsed = URL.parse(url);
+  return parsed ? `${parsed.pathname}${parsed.search}` : url;
+};
 
 /**
  * Browser (Figma 71 · 37.1) as a Studio tab: back/forward/reload, the URL bar with its via chip,
- * annotate, extensions, downloads, open-in-window and the devtools drawer. Pages load in a
- * sandboxed frame; navigations made here are logged in Network.
+ * annotate, extensions, downloads, open-in-window and the devtools drawer.
+ *
+ * Desktop app: the page is a `<webview>` in the tab's computer's partition, so every request and
+ * DNS lookup goes through that computer (`localhost:5173` is the computer's dev server); This Mac
+ * uses its own browser. Devtools reads the route's network log and opens real Chromium DevTools.
+ * Web page (captures): a sandboxed frame on this device.
  */
 export function BrowserSurface({ tab, active }: SurfaceProps) {
   const updateTab = useWorkspace((state) => state.updateTab);
   const { computers } = useComputers();
   const slot = tab.computer ?? "primary";
   const computer = computers.find((candidate) => candidate.slot === slot);
+  const native = Boolean(host);
+  const routed = native && slot !== LOCAL;
+  const { partition, error: routeError } = useBrowserPartition(native ? slot : null);
   const initialUrl = typeof tab.params.url === "string" ? tab.params.url : "";
   const [history, setHistory] = useState<History>(() => initialHistory(initialUrl));
   const url = history.stack[history.index] ?? "";
@@ -40,20 +55,26 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
   const [devtoolsTab, setDevtoolsTab] = useState<DevtoolsTab>("network");
   const [log, setLog] = useState<NetworkLine[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const [nav, setNav] = useState({ canGoBack: false, canGoForward: false });
+  const [consoleCounts, setConsoleCounts] = useState({ errors: 0, warnings: 0 });
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [annotate, setAnnotate] = useState(false);
   const [note, setNote] = useState("");
   const [extensions, setExtensions] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
   const annotateAnchor = useRef<HTMLButtonElement>(null);
   const extensionsAnchor = useRef<HTMLButtonElement>(null);
+  const view = useRef<WebViewHandle>(null);
   const started = useRef(0);
   const nextLine = useRef(1);
+  const via = native ? (routed ? computer?.label ?? "your computer" : "this Mac") : "this device";
 
   useEffect(() => {
     if (!editing) setDraft(displayUrl(url));
-    updateTab(tab.id, { title: titleForUrl(url), params: { ...tab.params, url, devtools } });
+    updateTab(tab.id, { title: pageTitle ?? titleForUrl(url), params: { ...tab.params, url, devtools } });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- params are written here, not read
-  }, [url, devtools, tab.id, updateTab]);
+  }, [url, devtools, pageTitle, tab.id, updateTab]);
 
   const logged = useRef("");
   useEffect(() => {
@@ -63,9 +84,26 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
     logged.current = key;
     started.current = performance.now();
     setLoading(true);
-    const parsed = URL.parse(url);
-    setLog((lines) => [...lines, { id: nextLine.current++, method: "GET", path: parsed ? `${parsed.pathname}${parsed.search}` : url, status: "…", time: "" }].slice(-MAX_LOG));
-  }, [url, reloadKey]);
+    setLog((lines) => [...lines, { id: nextLine.current++, method: "GET", path: pathOf(url), status: "…", time: "", via }].slice(-MAX_LOG));
+  }, [url, reloadKey, via]);
+
+  // Routed tabs: the route's own log (every request the page made, with status and the computer it went through).
+  useEffect(() => {
+    if (!routed || !devtools || !active || devtoolsTab !== "network" || !host) return;
+    let live = true;
+    const read = () => {
+      host!.browser.networkLog(slot).then((entries) => {
+        if (!live) return;
+        setLog(entries.slice(-MAX_LOG).map((entry, index) => ({
+          id: index + 1, method: entry.method, path: pathOf(entry.url), via: entry.via,
+          status: entry.status === null ? entry.error ?? "failed" : String(entry.status), time: "",
+        })));
+      }, (error: unknown) => console.warn("[browser] network log failed", error instanceof Error ? error.name : "UnknownError"));
+    };
+    read();
+    const timer = setInterval(read, 1500);
+    return () => { live = false; clearInterval(timer); };
+  }, [routed, devtools, active, devtoolsTab, slot]);
 
   useEffect(() => { if (active && !url) addressRef.current?.focus(); }, [active, url]);
 
@@ -74,9 +112,16 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
     const next = normalizeAddress(draft);
     if (!next) { notify({ tone: "warning", title: "That address can’t open here", body: "Use an http or https address." }); return; }
     setEditing(false);
-    if (next === url) setReloadKey((key) => key + 1);
-    else setHistory((previous) => historyPush(previous, next));
+    setLoadError(null);
+    if (next === url) reload();
+    else { setPageTitle(null); setHistory((previous) => historyPush(previous, next)); }
     addressRef.current?.blur();
+  };
+
+  const reload = () => {
+    setLoadError(null);
+    if (native) view.current?.reload();
+    setReloadKey((key) => key + 1);
   };
 
   const onLoaded = () => {
@@ -94,18 +139,23 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
     notify({ tone: "info", title: "Opened a chat about this page", body: text.slice(0, 140) });
   };
 
-  // Honest routing label: tabs are not routed through `computer` until the routed browser lands.
-  const viaLabel = "via this device";
-  const routeTarget = computer?.label ?? "this computer";
+  const openDevTools = () => {
+    const id = view.current?.webContentsId();
+    if (!host || !id) { notify({ tone: "info", title: "Open a page first" }); return; }
+    void host.browser.openDevTools(id, "bottom").then((opened) => {
+      if (!opened) notify({ tone: "warning", title: "DevTools didn’t open", body: "Reload the page and try again." });
+    });
+  };
+
   const sandbox = url ? sandboxFor(url, location.origin) : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Toolbar (3149:103688) */}
       <div className="flex h-[43px] shrink-0 items-center gap-1 border-b border-border-default px-2">
-        <IconButton icon={ArrowLeft} label="Back" disabled={history.index === 0} onClick={() => setHistory(historyBack)} />
-        <IconButton icon={ArrowRight} label="Forward" disabled={history.index >= history.stack.length - 1} onClick={() => setHistory(historyForward)} />
-        <IconButton icon={RotateCw} label="Reload" disabled={!url} onClick={() => setReloadKey((key) => key + 1)} />
+        <IconButton icon={ArrowLeft} label="Back" disabled={native ? !nav.canGoBack : history.index === 0} onClick={() => (native ? view.current?.back() : setHistory(historyBack))} />
+        <IconButton icon={ArrowRight} label="Forward" disabled={native ? !nav.canGoForward : history.index >= history.stack.length - 1} onClick={() => (native ? view.current?.forward() : setHistory(historyForward))} />
+        <IconButton icon={RotateCw} label="Reload" disabled={!url} onClick={reload} />
         <form onSubmit={navigate} className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md bg-surface-sunken px-2.5 focus-within:ring-1 focus-within:ring-ring">
           <Icon icon={!url || isSecure(url) ? Lock : LockOpen} size={14} className="shrink-0 text-text-muted" />
           <input
@@ -120,12 +170,12 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
             onKeyDown={(event) => { if (event.key === "Escape") { setDraft(displayUrl(url)); event.currentTarget.blur(); } }}
             className="type-body min-w-0 flex-1 bg-transparent text-text-primary outline-none placeholder:text-text-faint"
           />
-          {url ? <ViaChip icon={Monitor} label={viaLabel} /> : null}
-          {url ? <InfoTip label="About routing">{`Pages load from this device. Routing this tab through ${routeTarget} needs the routed browser, which is not wired into Studio yet.`}</InfoTip> : null}
+          {url ? <ViaChip icon={Monitor} label={`via ${via}`} /> : null}
+          {url && !native ? <InfoTip label="About routing">Pages load from this device here. The desktop app routes each tab through its computer.</InfoTip> : null}
         </form>
         <IconButton ref={annotateAnchor} icon={PenLine} label="Annotate this page" disabled={!url} aria-haspopup="dialog" aria-expanded={annotate} onClick={() => setAnnotate((open) => !open)} />
         <IconButton ref={extensionsAnchor} icon={Puzzle} label="Extensions" aria-haspopup="dialog" aria-expanded={extensions} onClick={() => setExtensions((open) => !open)} />
-        <IconButton icon={Download} label="Downloads" onClick={() => openFilesTab(slot, "folder:Downloads")} />
+        <IconButton icon={Download} label="Downloads" onClick={() => openFilesTab(slot === LOCAL ? "primary" : slot, "folder:Downloads")} />
         <IconButton icon={ExternalLink} label="Open in a window" disabled={!url} onClick={() => window.open(url, "_blank", "noopener,noreferrer")} />
         <IconButton icon={PanelBottom} label={devtools ? "Hide devtools" : "Show devtools"} active={devtools} onClick={() => setDevtools((open) => !open)} />
       </div>
@@ -142,13 +192,39 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
       <Popover anchor={extensionsAnchor} open={extensions} onClose={() => setExtensions(false)} label="Extensions" align="end" width={260}>
         <div className="flex flex-col gap-1 p-2">
           <span className="type-small-medium text-text-primary">No extensions</span>
-          <span className="type-small text-text-muted">Password managers and other extensions run in the desktop browser.</span>
+          <span className="type-small text-text-muted">Password managers and other extensions run in your own browser.</span>
         </div>
       </Popover>
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1 bg-surface-base">
-          {url ? (
+          {!url ? (
+            <EmptyState className="absolute inset-0 m-auto h-fit" icon={Globe} title="New tab" description="Type an address or a search above." />
+          ) : native ? (
+            routeError ? (
+              <div className="p-4"><ErrorBanner message={routeError} /></div>
+            ) : partition ? (
+              <>
+                <WebView
+                  ref={view}
+                  partition={partition}
+                  src={url}
+                  title={pageTitle ?? titleForUrl(url)}
+                  allowPopups
+                  className="absolute inset-0"
+                  onLoading={(busy) => { if (busy) setLoading(true); else onLoaded(); }}
+                  onNavigate={(next, state) => {
+                    setNav(state);
+                    if (next !== url) { setPageTitle(null); setHistory((previous) => historyPush(previous, next)); }
+                  }}
+                  onTitle={setPageTitle}
+                  onConsole={(level) => setConsoleCounts((counts) => (level === "error" ? { ...counts, errors: counts.errors + 1 } : level === "warning" ? { ...counts, warnings: counts.warnings + 1 } : counts))}
+                  onFail={setLoadError}
+                />
+                {loadError ? <div className="absolute inset-x-0 top-0 p-3"><ErrorBanner message={`This page didn’t load: ${loadError}`} /></div> : null}
+              </>
+            ) : null
+          ) : (
             <iframe
               key={`${url}#${reloadKey}`}
               title={titleForUrl(url)}
@@ -158,8 +234,6 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
               onLoad={onLoaded}
               className="absolute inset-0 size-full border-0 bg-surface-base"
             />
-          ) : (
-            <EmptyState className="absolute inset-0 m-auto h-fit" icon={Globe} title="New tab" description="Type an address or a search above." />
           )}
           {loading ? <span aria-hidden className="absolute top-0 left-0 h-0.5 w-1/3 animate-pulse bg-status-info" /> : null}
         </div>
@@ -180,7 +254,7 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
                 </button>
               ))}
               <span className="flex-1" />
-              <span className="type-small text-text-muted">Network runs through this device</span>
+              <span className="type-small text-text-muted">Network runs through {via}</span>
             </div>
             <div role="tabpanel" aria-label={devtoolsTab} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
               {devtoolsTab === "network" ? (
@@ -190,13 +264,18 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
                     <span className="w-[200px] truncate">{line.path || "/"}</span>
                     <span className="w-[36px]">{line.status}</span>
                     <span className="w-[56px]">{line.time}</span>
-                    <span>{viaLabel}</span>
+                    <span>{line.via}</span>
                   </div>
                 ))
+              ) : native ? (
+                <div className="flex items-center gap-3">
+                  {devtoolsTab === "console" ? <span className="type-small text-text-muted">{`${consoleCounts.errors} errors · ${consoleCounts.warnings} warnings`}</span> : null}
+                  <Button size="sm" variant="outline" icon={SquareTerminal} disabled={!url} onClick={openDevTools}>Open DevTools</Button>
+                </div>
               ) : (
                 <span className="type-small inline-flex items-center gap-1 text-text-muted">
-                  {DEVTOOLS.find((panel) => panel.id === devtoolsTab)?.label} needs the desktop browser engine.
-                  <InfoTip label="Why">This tab shows pages in a sandboxed frame, which can’t be inspected from Studio.</InfoTip>
+                  {DEVTOOLS.find((panel) => panel.id === devtoolsTab)?.label} needs the desktop app.
+                  <InfoTip label="Why">This page shows sites in a sandboxed frame, which can’t be inspected from here.</InfoTip>
                 </span>
               )}
             </div>
