@@ -9,6 +9,7 @@ import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import { createProjectTestsService, type ProjectTestsService } from "./project-tests/service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
@@ -30,6 +31,7 @@ export interface AgentOrchestrationServices {
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
   races: RaceService;
+  projectTests: ProjectTestsService;
   sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
@@ -93,6 +95,7 @@ export async function createAgentOrchestrationServices(options: {
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);
+  const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
@@ -127,6 +130,7 @@ export async function createAgentOrchestrationServices(options: {
     waitGraph,
     watchdog,
     races,
+    projectTests,
     sessions,
     stream,
     async close() {
@@ -137,6 +141,7 @@ export async function createAgentOrchestrationServices(options: {
       clearInterval(holdSweep);
       await watchdog.close();
       await races.close();
+      await projectTests.close();
       approvals.close();
       await spawn.close();
       await Promise.all(sources.map((source) => source.close()));

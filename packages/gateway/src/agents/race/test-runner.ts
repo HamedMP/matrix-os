@@ -39,6 +39,8 @@ export interface TestRunResult {
   exitCode: number | null;
   counts: TestCounts | null;
   timedOut: boolean;
+  /** The captured output (at most 1 MiB), for readers that want more than the counts. */
+  output: string;
 }
 
 /**
@@ -87,7 +89,8 @@ export function runTests(options: {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       killGroup();
-      resolve({ exitCode, counts: parseTestOutput(Buffer.concat(chunks).toString("utf8")), timedOut });
+      const output = Buffer.concat(chunks).toString("utf8");
+      resolve({ exitCode, counts: parseTestOutput(output), timedOut, output });
     };
     const timer = setTimeout(() => { timedOut = true; finish(null); }, options.timeoutMs ?? TEST_TIMEOUT_MS);
     const onAbort = () => finish(null);
