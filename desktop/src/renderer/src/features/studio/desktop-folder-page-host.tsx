@@ -14,7 +14,7 @@ import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { openDesktopFolderSourceControl } from "../source-control/register-source-control-studio";
-import { activateStudioTab } from "./studio-actions";
+import { activateStudioTab, openStudioChatTab } from "./studio-actions";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const READ_TIMEOUT_MS = 10_000;
@@ -119,7 +119,7 @@ function useDesktopFolderLive(computerId: string, path: string): readonly Folder
 
 /**
  * Electron Studio's StudioFolderPageContext value; create it once (useMemo). "Open terminal here" uses fid-shell's
- * createStudioTerminalInFolder (the window's Matrix computer only). No folder-scoped agent or chat start yet.
+ * createStudioTerminalInFolder (the window's Matrix computer only). Chat opens on that same computer.
  */
 export function createDesktopFolderPageHost(options: {
   computerName(computerId: string): string;
@@ -147,6 +147,9 @@ export function createDesktopFolderPageHost(options: {
       else toast.error("Couldn't start a terminal in this folder. Try again.");
     },
     openNew: options.openNew,
+    openChat: (computerId, chatId, title) => {
+      if (currentSlotFor(computerId)) openStudioChatTab(chatId, title);
+    },
     showInFiles: (computerId, path) => {
       requestFilesLocation({ computerId, path });
       options.openFiles();

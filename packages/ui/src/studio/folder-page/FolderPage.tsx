@@ -6,6 +6,7 @@ import { AgentMark } from "../primitives/AgentMark.js";
 import type { AgentMarkKind } from "../primitives/primitive-model.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { Status } from "../primitives/Status.js";
+import type { FolderChatState } from "./use-folder-chat.js";
 
 import "./folder-page.css";
 
@@ -51,6 +52,7 @@ export interface FolderPageProps {
   onShowInFiles?(): void;
   onStartAgent?(): void;
   onNewChat?(): void;
+  newChatStatus?: FolderChatState;
   /** The host's Share… control (100.1), last in the header actions. */
   share?: ReactNode;
 }
@@ -78,7 +80,7 @@ function LiveIcon({ item }: { item: FolderLiveItem }) {
   return item.kind === "terminal" ? <Terminal aria-hidden /> : <MessageSquare aria-hidden />;
 }
 
-function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, onNewChat }: Pick<FolderPageProps, "hasMetadata" | "onOpenTerminal" | "onStartAgent" | "onNewChat"> & { name: string }) {
+function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, onNewChat, newChatStatus }: Pick<FolderPageProps, "hasMetadata" | "onOpenTerminal" | "onStartAgent" | "onNewChat" | "newChatStatus"> & { name: string }) {
   return (
     <>
       <section className="st-folder-empty" aria-label={`${name} is empty`}>
@@ -88,8 +90,9 @@ function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, onNewCha
         <div className="st-folder-empty-actions">
           {onOpenTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onOpenTerminal}><Terminal aria-hidden />Open terminal here</Button> : null}
           {onStartAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onStartAgent}><Bot aria-hidden />Start an agent</Button> : null}
-          {onNewChat ? <Button tone="studio" variant="outline" size="sm" onClick={onNewChat}><MessageSquare aria-hidden />New chat</Button> : null}
+          {onNewChat ? <Button tone="studio" variant="outline" size="sm" onClick={onNewChat} disabled={newChatStatus === "pending"} aria-busy={newChatStatus === "pending" || undefined}><MessageSquare aria-hidden />New chat</Button> : null}
         </div>
+        {onNewChat && newChatStatus === "error" ? <p className="st-folder-empty-desc" role="alert">Couldn’t open a chat in this folder. Try again.</p> : null}
         <p className="st-folder-empty-drop">or drop files here</p>
       </section>
       {hasMetadata ? null : (

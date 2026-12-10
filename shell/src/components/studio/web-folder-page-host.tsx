@@ -106,8 +106,7 @@ const NO_LIVE: readonly FolderLiveItem[] = [];
 
 /**
  * Web Studio's StudioFolderPageContext value. Create it once (useMemo with stable callbacks): `readFolder` is a stable
- * function, so the page reloads metadata only when its folder changes. Web has no folder-scoped agent or chat start yet,
- * so those empty-state actions are left out.
+ * function, so the page reloads metadata only when its folder changes.
  */
 export function createWebFolderPageHost(options: {
   thisComputerId: string;
@@ -116,8 +115,9 @@ export function createWebFolderPageHost(options: {
   open(name: string, path: string): void;
   /** The sidebar's inline New row at this folder. */
   openNew(computerId: string, path: string): void;
+  openChat?(chatId: string): void;
 }): StudioFolderPageHost {
-  const { thisComputerId, thisComputerName } = options;
+  const { thisComputerId, thisComputerName, openChat } = options;
   function useWebFolderLive(computerId: string, path: string): readonly FolderLiveItem[] {
     const { sessions } = useWebStudioTerminals();
     return computerId === thisComputerId ? folderLiveItems(sessions, path) : NO_LIVE;
@@ -137,6 +137,7 @@ export function createWebFolderPageHost(options: {
       if (computerId === thisComputerId) void openWebTerminalInFolder(path, folderName(path));
     },
     openNew: options.openNew,
+    ...(openChat ? { openChat: (computerId, chatId) => { if (computerId === thisComputerId) openChat(chatId); } } : {}),
     showInFiles: (computerId, path) => {
       requestFilesLocation({ computerId, path });
       options.open("Files", "__file-browser__");

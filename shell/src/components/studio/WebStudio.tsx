@@ -545,7 +545,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const folderHost = useMemo(() => createWebFolderPageHost({
     thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
     openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
-  }), [open]);
+    openChat: chat ? openChatRow : undefined,
+  }), [open, chat, openChatRow]);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
