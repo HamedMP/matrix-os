@@ -2,19 +2,13 @@
 
 import { z } from "zod/v4";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount } from "@matrix-os/ui/files-explorer";
-import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
-import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
-import { CollaborationOrganization, useShellCollaborationApi } from "@/lib/collaboration-organization";
-import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
-import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
+import { folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
-import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
 import { webPanelComputer } from "@/components/studio/web-right-panel";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
-const SHARE_LAYERS = { popover: SHELL_Z_INDEX.popover };
 const FolderMetadataSchema = z.object({ hasMetadata: z.boolean(), tabs: z.array(z.string().max(64)).max(32) });
 
 function folderName(path: string): string {
@@ -62,25 +56,6 @@ export async function registerWebShareFolder(
 }
 
 /** Share… on a folder page: this computer only (Web reaches only its own gateway), when the account has an organization. */
-function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered, shareRequest }: {
-  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number;
-}) {
-  const platformHost = useBrowserOrigin();
-  const { status } = useCollaborationOrganization();
-  const enabled = status !== "none" && computerId === thisComputerId;
-  const api = useShellCollaborationApi(platformHost, enabled);
-  const runtimeId = useWebCollaborationRuntimeId(enabled);
-  if (!enabled || !api) return null;
-  return (
-    <CollaborationOrganization>
-      {(organizationId, organizationName) => (
-        <FolderShareButton api={api} runtimeId={runtimeId} organizationId={organizationId} organizationName={organizationName}
-          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
-      )}
-    </CollaborationOrganization>
-  );
-}
-
 function WebFolderFilesTab({ computerId, path }: { computerId: string; path: string }) {
   const computer = webPanelComputer(computerId);
   return computer ? <FolderFilesTab computer={computer} path={path} /> : <p className="st-folder-card-text">This folder's files aren't reachable from the web.</p>;
@@ -125,6 +100,6 @@ export function createWebFolderPageHost(options: {
       requestFilesLocation({ computerId, path });
       options.open("Files", "__file-browser__");
     },
-    ShareButton: (props) => <WebFolderShare thisComputerId={thisComputerId} {...props} />,
+    // ENG-767: mount ShareButton when the picker can publish exact-root grants.
   };
 }

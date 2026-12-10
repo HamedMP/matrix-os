@@ -55,6 +55,11 @@ describe("registerWebShareFolder", () => {
 });
 
 describe("createWebFolderPageHost", () => {
+  it("keeps folder sharing unmounted while publication would grant organization-wide access", () => {
+    const host = createWebFolderPageHost({ thisComputerId: "computer:primary", thisComputerName: "Main computer", open: vi.fn(), openNew: vi.fn() });
+    expect(host.ShareButton).toBeUndefined();
+  });
+
   it("opens a terminal in the folder, shows it in Files, starts an inline New row there, and opens live rows", () => {
     const open = vi.fn();
     const openNew = vi.fn();

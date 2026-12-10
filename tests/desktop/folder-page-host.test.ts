@@ -54,6 +54,11 @@ describe("desktopFolderLive", () => {
 });
 
 describe("createDesktopFolderPageHost", () => {
+  it("keeps folder sharing unmounted while publication would grant organization-wide access", () => {
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    expect(host.ShareButton).toBeUndefined();
+  });
+
   it("opens a live row's terminal tab, shows the folder in Files and starts an inline New row", () => {
     const openNew = vi.fn();
     const openFiles = vi.fn();

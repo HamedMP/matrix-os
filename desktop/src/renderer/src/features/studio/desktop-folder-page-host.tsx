@@ -3,20 +3,17 @@ import { toast } from "sonner";
 import { z } from "zod/v4";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount, type FilesComputer } from "@matrix-os/ui/files-explorer";
-import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
-import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
 import { useTabs } from "../../stores/tabs";
 import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
-import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { activateStudioTab } from "./studio-actions";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
-const SHARE_LAYERS = { popover: DESKTOP_Z_INDEX.popover };
 const FolderMetadataSchema = z.object({ hasMetadata: z.boolean(), tabs: z.array(z.string().max(64)).max(32) });
 
 /** The current Matrix computer's runtime slot when `computerId` names it, else null (This computer, SSH, another one). */
@@ -55,18 +52,6 @@ export async function registerDesktopShareFolder(computerId: string, path: strin
     if (error instanceof AppError) return folderRegistrationFromResponse(error.httpStatus ?? 503, { error: { code: error.detail ?? "unavailable" } });
     throw error;
   }
-}
-
-/** Share… on a folder page: the current Matrix computer only, when the account has an organization. */
-function DesktopFolderShare({ computerId, path, name, onRegistered, shareRequest }: { computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }) {
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const current = computerId === studioComputerIdForSlot(runtimeSlot ?? "primary");
-  const sharing = useDesktopProjectSharingContext(current);
-  if (!current || !sharing) return null;
-  return (
-    <FolderShareButton api={sharing.api} runtimeId={sharing.runtimeId} organizationId={sharing.organizationId} path={path} folderName={name}
-      register={(signal) => registerDesktopShareFolder(computerId, path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
-  );
 }
 
 /** The current computer's terminals and agents in `path` (Electron sessions belong to the current Matrix computer). Pure. */
@@ -133,6 +118,6 @@ export function createDesktopFolderPageHost(options: {
       requestFilesLocation({ computerId, path });
       options.openFiles();
     },
-    ShareButton: DesktopFolderShare,
+    // ENG-767: mount ShareButton when the picker can publish exact-root grants.
   };
 }
