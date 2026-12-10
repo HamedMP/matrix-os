@@ -20,10 +20,12 @@ import { ChevronDown, Ellipsis, Plus } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "../RadioGroup.js";
 
 type LimitPolicy = AccountPool["onLimit"];
-const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string }> = [
+const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string; comingSoon?: boolean }> = [
   { value: "ask", label: "Ask me", description: "Pause the agent and show the switch dialog." },
-  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below." },
-  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff." },
+  // ui-review P2: the gateway records only asked/exhausted at a limit today (switch-events onLimitSignal), so these
+  // two can't take effect mid-task yet.
+  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below.", comingSoon: true },
+  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff.", comingSoon: true },
 ];
 
 /**
@@ -36,22 +38,35 @@ function LimitChoice({ value, onChange }: { value: LimitPolicy; onChange(value: 
     <div className="mx-limit-choice">
       <div className="mx-limit-choice__head">
         <span id={titleId}>When a limit is hit mid-task</span>
-        <a href="#account-pool-order">Fallback order</a>
+        {/* Scrolls within Settings instead of a hash link, which would change the shell's URL. */}
+        <button type="button" className="mx-limit-choice__link"
+          onClick={() => document.getElementById(POOL_ORDER_ID)?.scrollIntoView({ block: "start", behavior: "smooth" })}>
+          Fallback order
+        </button>
       </div>
       <RadioGroup aria-labelledby={titleId} value={value} onValueChange={(next) => onChange(next as LimitPolicy)}>
         {LIMIT_CHOICES.map((choice) => {
           const id = `${titleId}-${choice.value}`;
           return (
-            <label key={choice.value} htmlFor={id} className="mx-limit-choice__option">
-              <RadioGroupItem tone="studio" id={id} value={choice.value} aria-label={`${choice.label}. ${choice.description}`} />
-              <span><strong>{choice.label}</strong><small>{choice.description}</small></span>
-            </label>
+            <div key={choice.value} className="mx-limit-choice__option" data-disabled={choice.comingSoon ? "" : undefined}>
+              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={choice.comingSoon}
+                aria-labelledby={`${id}-label`} aria-describedby={`${id}-description`} />
+              <label htmlFor={id}>
+                <strong id={`${id}-label`}>{choice.label}</strong>
+                <small id={`${id}-description`}>{choice.description}</small>
+              </label>
+              {choice.comingSoon ? (
+                <InfoTip label={`About ${choice.label} (coming soon)`}>Coming soon. Today a limit pauses the run and offers to resume on another account.</InfoTip>
+              ) : null}
+            </div>
           );
         })}
       </RadioGroup>
     </div>
   );
 }
+
+const POOL_ORDER_ID = "account-pool-order";
 
 export const POOL_UNDO_MS = 5_000;
 
@@ -96,6 +111,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
   const [candidates, setCandidates] = useState<PoolCandidate[]>([]);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; label: string } | null>(null);
   const removalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const behaviorId = useId();
@@ -126,6 +142,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     if (!base) return;
     setLocal(members);
     setPool({ ...base, ...patch });
+    setSaveFailed(false);
     try {
       const saved = await client.update(toUpdate(base, members, patch));
       setPool(saved);
@@ -134,7 +151,10 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     } catch (failure: unknown) {
       if (failure instanceof PoolConflictError) { setConflict(true); return; }
       console.warn("[ai-accounts] pool save failed", failure instanceof Error ? failure.name : typeof failure);
-      setError(true);
+      // ui-review P2: roll back to the saved value and say the save failed (not "didn't load").
+      setPool(base);
+      setLocal(base.members);
+      setSaveFailed(true);
     }
   };
 
@@ -227,7 +247,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
       {!provider && pool ? <LimitChoice value={pool.onLimit} onChange={(onLimit) => void save(members, { onLimit })} /> : null}
       {/* Figma 34.11 (revised 3148:94294, Hamed 15:10): an order for new runs; a running session never switches. */}
-      <div className="mx-pool__section" id="account-pool-order">
+      <div className="mx-pool__section" id={POOL_ORDER_ID}>
       <header className="mx-pool__rules-head">
         <div>
           {/* Orchestrator 34.11: Figma's "Account pool · Claude"; the harness name is a compact picker, not a tab row. */}
@@ -246,6 +266,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       </header>
       {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
+      {saveFailed ? <p className="mx-pool__error" role="alert">Couldn't save. Try again.</p> : null}
       {failedResetLabel && <p className="mx-pool__error" role="alert">Couldn't reset {failedResetLabel}. Try again.</p>}
       {pool ? <PoolFallbackOrder members={members} observations={observations ?? liveObservations} now={provider?.now}
         onReorder={next => void save(next)} onRemove={removeMember}

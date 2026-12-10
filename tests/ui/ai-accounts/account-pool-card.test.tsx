@@ -183,15 +183,34 @@ describe("AccountPoolCard", () => {
   // t14m 5.5 vs 34.11: the Accounts card carries Figma 5.5's 'When a limit is hit mid-task' choice, wired to the pool's
   // onLimit (auto-switch stays opt-in: Ask me is the default); the pool list below is the fallback order.
   // Fault: a choice that doesn't save, or one out of step with the Behavior card's auto-switch.
-  it("chooses what happens at a limit and saves it as the pool's onLimit", async () => {
+  // ui-review 99bb91202a P2: the gateway records only asked/exhausted at a limit today, so the two switching choices are
+  // shown but disabled with a Coming soon tip until it honours them; Ask me stays the working default.
+  it("shows the limit choice with Ask me working and the switching choices coming soon", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
     const group = await screen.findByRole("radiogroup", { name: "When a limit is hit mid-task" });
-    expect(within(group).getByRole("radio", { name: /Ask me/ }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(group).getByRole("radio", { name: /Switch agent with a handoff/ }));
-    await vi.waitFor(() => expect(api.updates.at(-1)).toMatchObject({ onLimit: "handoff", baseRevision: 3 }));
-    expect(screen.getByRole("switch", { name: "Auto-switch for new runs" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("link", { name: "Fallback order" }).getAttribute("href")).toBe("#account-pool-order");
+    expect(within(group).getByRole("radio", { name: "Ask me" }).getAttribute("aria-checked")).toBe("true");
+    for (const name of ["Switch account, same model", "Switch agent with a handoff"]) {
+      expect(within(group).getByRole("radio", { name }).hasAttribute("disabled")).toBe(true);
+    }
+    expect(screen.getAllByRole("button", { name: /About .* \(coming soon\)/ })).toHaveLength(2);
+    fireEvent.click(within(group).getByRole("radio", { name: "Switch agent with a handoff" }));
+    await act(async () => undefined);
+    expect(api.updates).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Fallback order" })).toBeTruthy();
+  });
+
+  // ui-review 99bb91202a P2: a failed save rolls back to the saved value and says so, instead of keeping the optimistic
+  // choice under a misleading "didn't load".
+  it("rolls back a failed save and says it couldn't save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const api = client({ update: vi.fn(async () => { throw new Error("down"); }) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Auto-switch for new runs" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(/didn't load/)).toBeNull();
   });
 
   // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
