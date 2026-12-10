@@ -29,6 +29,7 @@ import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
+import { openWebSharedWindow } from "./web-shared-window";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { closeStudioFocusedPane } from "@/components/terminal/studio-client-panes";
@@ -414,6 +415,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
+      // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
+      else if (ref.kind === "shared") openWebSharedWindow(ref, options?.title ?? "Shared item", open);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
     },

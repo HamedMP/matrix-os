@@ -6,16 +6,18 @@
 // provider leaving the tab without a host.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useContext } from "react";
 
 const request = vi.fn();
 vi.mock("../../shell/src/lib/collaboration-organization", () => ({
   useShellCollaborationApi: () => ({ direct: { request } }),
 }));
 
-import { studioSharedRef, StudioSharedSurface } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, StudioSharedContext, studioSharedPath, studioSharedRef, StudioSharedSurface, type StudioSharedHost } from "@matrix-os/ui/studio";
 import { OrganizationStateProvider } from "../../shell/src/lib/collaboration-organization-state";
+import { useWindowManager } from "../../shell/src/hooks/useWindowManager";
 import { readShellSharedScope, WebStudioSharedProvider } from "../../shell/src/lib/studio-shared-host";
 
 afterEach(() => { cleanup(); request.mockReset(); });
@@ -66,5 +68,21 @@ describe("Web Studio shared-item host", () => {
     );
     await waitFor(() => expect(screen.getByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument());
     expect(request).not.toHaveBeenCalled();
+  });
+
+  // ENG-570. Fault: a terminal view's bound incarnation never reaching the window's saved path (a reload would
+  // re-attach blind).
+  it("a bound terminal incarnation is written into that window's saved path", () => {
+    const ref = studioSharedRef({ ...LOCATOR, kind: "terminal" })!;
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Shared item", path: studioSharedPath(ref)!, x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }] });
+    let host: StudioSharedHost | null = null;
+    function Probe() { host = useContext(StudioSharedContext); return null; }
+    render(
+      <OrganizationStateProvider value={{ status: "member", organizationId: "org_alpha" }}>
+        <WebStudioSharedProvider close={vi.fn()}><Probe /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    act(() => { host!.bindTerminalIncarnation!("w1", "inc_9b2c"); });
+    expect(parseStudioSharedPath(useWindowManager.getState().windows[0]!.path)).toEqual({ ...ref, terminalIncarnation: "inc_9b2c" });
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-// Host adapter (spec 2789 §19, ENG-767): Web Studio's shared-item host. A `__shared__` tab re-authorizes with the exact
+// Host adapter (spec 2789 §19, ENG-767): Web Studio's shared-item host. A shared tab re-authorizes with the exact
 // scope-bound owner read through the shell's direct collaboration client: the platform (same origin) issues a ticket for
 // the scope and routes to the scope's registered owner runtime; the read itself goes to that runtime. Kept outside the
 // Studio view dirs so the view-import ratchet holds.
@@ -10,6 +10,7 @@ import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
+import { bindWebSharedTerminal } from "@/components/studio/web-shared-window";
 
 /** `GET /api/collaboration/scopes/:scopeId` on the scope's owner runtime, abortable by the caller. */
 export function readShellSharedScope(api: Pick<CollaborationDirectApi, "direct">) {
@@ -28,6 +29,7 @@ export function WebStudioSharedProvider({ close, children }: { close: (tabId: st
     organizationId: status === "member" ? organizationId : null,
     organizationReady: status !== "loading",
     close,
+    bindTerminalIncarnation: bindWebSharedTerminal,
     renderShared: renderStudioSharedPlaceholder,
   });
   return <StudioSharedContext.Provider value={host}>{children}</StudioSharedContext.Provider>;

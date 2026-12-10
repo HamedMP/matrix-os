@@ -37,6 +37,6 @@ export function registerStudioBuiltins(): void {
   registerStudioScopePageSurfaces();
   // Folder page (Figma 99.1, `__folder__` with params.path): its data comes from StudioFolderPageContext.
   registerFolderPageSurface();
-  // Spec 2789 §19: a shared item (`__shared__`, Team rail); hosts re-authorize it through StudioSharedContext.
+  // Spec 2789 §19: a shared item (`{ kind: "shared" }`, Team rail); hosts re-authorize it through StudioSharedContext.
   registerStudioSharedSurface();
 }
