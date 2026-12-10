@@ -86,7 +86,7 @@ describe("Chat Share… with the team adapter", () => {
     fireEvent.click(within(picker).getByRole("checkbox", { name: "Ana" }));
     fireEvent.click(within(picker).getByRole("checkbox", { name: "Bo" }));
     fireEvent.click(within(picker).getByRole("radio", { name: "Editor" }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Share with 2 people" }));
 
     expect(await within(picker).findByRole("button", { name: "Shared" })).toBeDisabled();
     expect(teamShareWrites(collaboration)).toEqual([
@@ -102,7 +102,7 @@ describe("Chat Share… with the team adapter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     const picker = await screen.findByRole("region", { name: "Share Release notes" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Everyone in Matrix Team" }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Share with everyone in Matrix Team" }));
     await within(picker).findByRole("button", { name: "Shared" });
     expect(collaboration.post).toHaveBeenLastCalledWith(`/api/collaboration/scopes/${scopeId}/grants`,
       { clientRequestId: expect.any(String), expectedRevision: "1", audience: { kind: "organization" }, preset: "viewer" });
@@ -115,7 +115,7 @@ describe("Chat Share… with the team adapter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     const picker = await screen.findByRole("region", { name: "Share Release notes" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Everyone in Matrix Team" }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Share with everyone in Matrix Team" }));
 
     expect(await within(picker).findByRole("alert")).toHaveTextContent("Couldn’t share this resource. Review the audience and try again.");
     expect(screen.getByRole("region", { name: "Share Release notes" })).toBeVisible();
@@ -136,7 +136,7 @@ describe("Chat Share… with the team adapter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     const picker = await screen.findByRole("region", { name: "Share Release notes" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Everyone in Matrix Team" }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Share with everyone in Matrix Team" }));
     expect(await screen.findByText("This Chat changed. Review the audience and share again.")).toBeVisible();
     expect(screen.getByRole("region", { name: "Share Release notes" })).toBeVisible();
     warn.mockRestore();

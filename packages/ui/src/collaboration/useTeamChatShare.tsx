@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TeamSharePicker, type TeamShareSelection } from "../team/TeamSharePicker.js";
 import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 import { chatShareEligibility, publishStandaloneChatShare, type ChatShareEligibility } from "./chat-share-eligibility.js";
-import { loadFolderShareMembers, type FolderShareMember } from "./folder-share-members.js";
+import { loadFolderShareMembers, type FolderShareMember } from "./folder-share-preparation.js";
 import { useProjectSharing } from "./useProjectSharing.js";
 
 /**

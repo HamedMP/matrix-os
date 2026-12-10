@@ -551,8 +551,9 @@ describe("collaboration gateway routes", () => {
     });
 
     it("keeps every other standalone kind unavailable", async () => {
-      for (const kind of ["terminal", "file", "folder", "app"]) {
-        const created = await createChat({ kind, resourceId: kind === "terminal" ? terminalId : "70000000-0000-4000-8000-0000000000a1",
+      // Team terminals are creatable under the separate spec 2710 exception; see the terminal tests.
+      for (const kind of ["file", "folder", "app"]) {
+        const created = await createChat({ kind, resourceId: "70000000-0000-4000-8000-0000000000a1",
           expectedRevision: "0", confirmationToken: "d".repeat(64) });
         expect(created.status, kind).toBe(403);
       }

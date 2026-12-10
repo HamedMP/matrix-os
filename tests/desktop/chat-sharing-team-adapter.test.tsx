@@ -115,7 +115,7 @@ describe("Electron Desktop Chat Share… team adapter", () => {
 
     fireEvent.click(within(picker).getByRole("checkbox", { name: "Ana" }));
     fireEvent.click(within(picker).getByRole("radio", { name: "Editor" }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Share with 1 person" }));
     await within(picker).findByRole("button", { name: "Shared" });
     expect(teamShareWrites(transport.collaboration!)).toEqual([
       [TEAM_SHARE_SCOPES, { kind: "chat", resourceId: "chat_one", organizationId: "org_team", clientRequestId: expect.any(String), expectedRevision: "7", confirmationToken: TEAM_SHARE_TOKEN }],
@@ -131,7 +131,7 @@ describe("Electron Desktop Chat Share… team adapter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     const picker = await screen.findByRole("region", { name: "Share Release notes" });
     fireEvent.click(within(picker).getByRole("radio", { name: /Everyone in/ }));
-    fireEvent.click(within(picker).getByRole("button", { name: "Share" }));
+    fireEvent.click(within(picker).getByRole("button", { name: /^Share with everyone in / }));
     expect(await within(picker).findByRole("alert")).toHaveTextContent("Couldn’t share this resource.");
     expect(screen.getByRole("region", { name: "Share Release notes" })).toBeVisible();
     expect(transport.collaboration!.post.mock.calls.some(([path]) => path === TEAM_SHARE_GRANTS)).toBe(false);
