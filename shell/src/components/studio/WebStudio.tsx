@@ -17,6 +17,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
+  renameComputerFromSidebar, useNamedSidebarSources,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -172,7 +173,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
-  const sidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
+  const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
   const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
@@ -515,6 +518,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
+            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message) }); }}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
               "new-folder": () => openInline(computerId, "folder", project),
               "open-folder-git-url": () => openInline(computerId, "git-url", project),

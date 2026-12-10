@@ -90,6 +90,7 @@ export * from "./model/next-needing-you.js";
 export * from "./shell/StudioInbox.js";
 export * from "./shell/inline-create.js";
 export * from "./shell/sidebar-computer-rename.js";
+export * from "./model/computer-names.js";
 export * from "./shell/SidebarInlineCreate.js";
 export * from "./shell/inline-create-modes.js";
 export * from "./shell/git-url.js";
