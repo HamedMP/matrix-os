@@ -311,6 +311,8 @@ export function initializeShellPostHog(
       maskAllInputs: true,
       maskTextSelector: "[data-ph-mask]",
       blockSelector: ".ph-no-capture",
+      // API payloads can contain private workspace metadata outside the masked DOM.
+      recordBody: false,
     },
     // Console output stays out of shell replays: the terminal and agent
     // surfaces can log tokens or session ids, and DOM blocking does not
