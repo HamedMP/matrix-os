@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { approveShortcutAria, isApproveShortcut } from "../chat/chat-approval-dock.js";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
@@ -88,21 +89,6 @@ export function ApprovalCard({ client, approvalId, device, onSettled, autoFocus 
       setPhase({ kind: "error" });
     }
   }
-  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (phase.kind !== "ready" || !phase.approval.options.some(option => option.decision === "allow_once")) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      void decide("allow_once");
-    }
-  });
-
-  useEffect(() => {
-    if (!autoFocus) return;
-    const onKey = (event: KeyboardEvent) => handleShortcut(event);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [autoFocus]);
-
   return <ApprovalPhaseView shortcutEnabled={autoFocus} phase={phase} now={now} onDecide={(decision) => { void decide(decision); }} />;
 }
 
@@ -134,14 +120,26 @@ function ApprovalPhaseView({ phase, now, shortcutEnabled, onDecide }: { shortcut
     </p>;
   }
   const deciding = phase.kind === "deciding";
-  return <div className="flex flex-col gap-2" data-testid="approval-card">
+  const shortcut = shortcutEnabled ? approveShortcutAria() : undefined;
+  const canApproveOnce = !deciding && approval.options.some(option => option.decision === "allow_once");
+  function approveFromCard(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    // Suppress the focused button’s native activation for modified Enter.
+    event.preventDefault();
+    if (!canApproveOnce || event.repeat || event.nativeEvent.isComposing || !isApproveShortcut(event)) return;
+    event.stopPropagation();
+    onDecide("allow_once");
+  }
+  return <div role="group" aria-label="Approval" className="flex flex-col gap-2" data-testid="approval-card"
+    onKeyDown={shortcutEnabled ? approveFromCard : undefined}>
     <p className="whitespace-pre-wrap rounded-lg p-2 font-mono text-xs" style={PILL_STYLE.needs_you}>{approval.actionSummary}</p>
     <div className="flex flex-wrap gap-1.5">
       {approval.options.map((option, index) => <button key={option.decision} type="button" disabled={deciding}
         onClick={() => onDecide(option.decision)}
+        aria-keyshortcuts={!deciding && option.decision === "allow_once" ? shortcut : undefined}
         className="rounded-md border px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-60"
         style={index === 0 ? { background: "var(--studio-action-primary, var(--primary))", color: "var(--studio-action-primary-fg, var(--primary-foreground))", borderColor: "transparent" } : border}>
-        {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{shortcutEnabled && option.decision === "allow_once" ? <span className="ml-1.5 opacity-70" aria-hidden="true">{formatShortcut("Mod+Enter")}</span> : null}
+        {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{shortcut && option.decision === "allow_once" ? <span className="ml-1.5 opacity-70" aria-hidden="true">{formatShortcut(shortcut)}</span> : null}
       </button>)}
     </div>
     {/* The binding ids stay one hover away for checking; the card itself shows a plain expiry. */}

@@ -27,6 +27,7 @@ import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, 
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
+import { approvalShortcutHint } from "@matrix-os/ui/agents";
 import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { desktopStudioConnectorsSource } from "./desktop-studio-connectors";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
@@ -764,7 +765,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} hostShortcuts={hostShortcuts} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}
+        hostShortcuts={agentsOn || masterChatOn ? [...hostShortcuts, approvalShortcutHint()] : hostShortcuts}
+        onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
       {chatDeleteDialog}
     </div>
   );

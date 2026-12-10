@@ -5,12 +5,14 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { createAgentsFixtureStore, FIXTURE_COMPUTERS } from "../../../packages/ui/src/agents/agents-fixture";
-import { registerRunningCommands } from "../../../packages/ui/src/agents/running-commands";
-import { NEW_AGENT_SESSION_SHORTCUT, studioCommandForEvent } from "../../../packages/ui/src/studio/model/shortcuts";
+import { approvalShortcutHint, registerRunningCommands } from "../../../packages/ui/src/agents/running-commands";
+import { NEW_AGENT_SESSION_SHORTCUT, shortcutEntries, studioCommandForEvent } from "../../../packages/ui/src/studio/model/shortcuts";
 import { formatShortcut } from "../../../packages/ui/src/studio/primitives/primitive-model";
 import { createActions, studioCommands } from "../../../packages/ui/src/studio/registry/registries";
 import { useNewMenuSections } from "../../../packages/ui/src/studio/shell/NewMenu";
+import { ShortcutSheet } from "../../../packages/ui/src/studio/shell/ShortcutSheet";
 import { TabBar } from "../../../packages/ui/src/studio/shell/TabBar";
+import { useStudioChordKeys } from "../../../packages/ui/src/studio/shell/use-studio-chord-keys";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -67,4 +69,45 @@ it("opens the task picker from the first New menu group or the registered shortc
     expect(newChat).not.toHaveBeenCalled();
     expect(newTerminal).not.toHaveBeenCalled();
   } finally { store.stop(); }
+});
+
+it.each([
+  { mac: true, ctrlKey: false, altKey: false, metaKey: true, shortcut: "Mod+Shift+I" },
+  { mac: false, ctrlKey: true, altKey: true, metaKey: false, shortcut: "Ctrl+Alt+Shift+I" },
+])("opens all Agents Activity through the Attention shortcut on mac=$mac", async ({ mac, ctrlKey, altKey, metaKey, shortcut }) => {
+  const store = createAgentsFixtureStore();
+  const opened = vi.fn();
+  const event = { key: "I", code: "KeyI", ctrlKey, altKey, metaKey, shiftKey: true };
+  const isFlagOn = (flag: string) => flag === "studio_v2_agents";
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(mac ? "MacIntel" : "Linux x86_64");
+  function HostKeys() {
+    useStudioChordKeys({ isFlagOn, sidebar: vi.fn(), rightPanel: vi.fn(), view: vi.fn() });
+    return null;
+  }
+  try {
+    registerRunningCommands(() => store, opened);
+    expect(studioCommandForEvent(event, studioCommands.list(), () => false, mac)).toBeNull();
+    const command = studioCommandForEvent(event, studioCommands.list(), isFlagOn, mac);
+    expect(command?.id).toBe("agents.activity");
+    expect(shortcutEntries(studioCommands.list(), "", [], mac)).toContainEqual({
+      id: "agents.activity", title: "Activity", group: "Attention", shortcut,
+    });
+    const host = render(<HostKeys />);
+    fireEvent.keyDown(document.body, event);
+    expect(opened).toHaveBeenCalledOnce();
+    host.rerender(<><HostKeys /><AgentsPage store={store} device="test" onOpen={vi.fn()} onBack={vi.fn()} /></>);
+    expect(await screen.findByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+    expect(store.runningCommand?.current()).toBeNull();
+    act(() => store.runningCommand?.select("needs-you"));
+    expect(screen.getByRole("button", { name: "Clear filter" })).toBeVisible();
+    fireEvent.keyDown(document.body, event);
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+    const approvalEvent = { key: "Enter", code: "Enter", ctrlKey: !mac, altKey: false, metaKey: mac, shiftKey: false };
+    expect(studioCommandForEvent(approvalEvent, studioCommands.list(), isFlagOn, mac)).toBeNull();
+    host.rerender(<ShortcutSheet open onClose={vi.fn()} isFlagOn={isFlagOn} hostShortcuts={[approvalShortcutHint()]} />);
+    const attention = within(screen.getByRole("region", { name: "Attention" }));
+    expect(attention.getByText("Activity")).toBeVisible();
+    expect([...attention.getByText("Approve").closest(".st-shortcut-row")!.querySelectorAll("kbd")].map(key => key.textContent))
+      .toEqual(mac ? ["⌘", "↵"] : ["Ctrl", "Enter"]);
+  } finally { platform.mockRestore(); store.stop(); }
 });
