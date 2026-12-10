@@ -13,6 +13,7 @@ const ACTION_CONFLICT = "That changed somewhere else first. Check it and try aga
 
 function autonomyTargetUnchanged(change: RabbitAutonomyChange, before: RabbitProfile, after: RabbitProfile): boolean {
   if (change.kind === "level") return before.autonomy === after.autonomy;
+  if (change.rule === null && before.autonomy !== after.autonomy) return false;
   const previous = before.actionOverrides[change.action];
   const current = after.actionOverrides[change.action];
   return previous?.rule === current?.rule && previous?.thresholdMicroUsd === current?.thresholdMicroUsd;
