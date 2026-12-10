@@ -222,7 +222,13 @@ interface SidebarRowMenuItemBase extends Flagged {
   group: RowMenuGroup;
   label: string;
   icon?: LucideIcon;
+  /** The key hint the menu shows, through `formatShortcut` ("Enter" → ↵ on macOS). */
   shortcut?: string;
+  /**
+   * Keys that run this entry while its menu is open (L10.1 Delete: ⌫), matched with `matchesShortcut`. Enter needs
+   * none: it runs the focused entry.
+   */
+  keys?: readonly string[];
   /** Hide for some rows (e.g. archive on a project without a server). */
   when?: (ctx: RowMenuContext) => boolean;
   /** Shown but greyed for some rows (e.g. busy). */

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import {
-  chatReadAction, chatRowFailureReason, chatRowStudioStatus, isChatUnread, mergeChatNavigationRecord, mergeChatReadState, registerStudioChatRowMenu, requestChatAction,
-  setStudioChatRowHost, useChatDeleteConfirmation, type ChatMenuHandlers, type ChatNavigationRecord,
+  chatRowFailureReason, chatRowStudioStatus, mergeChatNavigationRecord, registerStudioChatRowMenu, requestChatAction,
+  setStudioChatRowHost, useChatDeleteConfirmation, type ChatNavigationRecord, type StudioChatRowHandlers,
 } from "@matrix-os/ui";
 import { relativeAge, type SidebarChatSource } from "@matrix-os/ui/studio";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
@@ -47,7 +47,7 @@ type StudioChatInputs = {
 
 /**
  * Figma 3b.2 + L10.1 on Electron Studio: this computer's chats for the sidebar, from the same navigation store the
- * Chat rail reads, and their row menu with the Chat rail's actions (pin, move, read, fork, archive, delete with its
+ * Chat rail reads, and their row menu with the Chat rail's actions (pin, move, fork, archive, delete with its
  * confirmation). Rename and Share… open the chat and hand the action to its header. Returns the Delete confirmation,
  * which the Studio root renders.
  */
@@ -110,16 +110,6 @@ export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGenera
         toast.error("Chat pin could not be updated.");
       }
     });
-    const toggleRead = (record: ChatNavigationRecord) => once(`read:${record.chat.id}`, async () => {
-      if (!client) return;
-      try {
-        const updated = await client.updateReadState(record.chat.id, chatReadAction(record));
-        setRecords((current) => current.map((item) => mergeChatReadState(item, updated)));
-      } catch (error: unknown) {
-        console.warn("[studio] Chat read state update failed:", error instanceof Error ? error.name : "UnknownError");
-        toast.error("The Chat could not be updated. Try again.");
-      }
-    });
     const archive = (record: ChatNavigationRecord) => once(`archive:${record.chat.id}`, async () => {
       if (!client || record.activeRun) return;
       try {
@@ -136,7 +126,7 @@ export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGenera
     };
     return {
       computerId,
-      handlers(chatId: string): ChatMenuHandlers | null {
+      handlers(chatId: string): StudioChatRowHandlers | null {
         if (masterChatIds.has(chatId)) return null;
         const record = records.find((candidate) => candidate.chat.id === chatId);
         if (!client || !record) return null;
@@ -146,8 +136,6 @@ export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGenera
           onRename: handoff(record, "rename"),
           onPin: () => pin(record),
           moveItems: moves.moveItems(record),
-          readLabel: isChatUnread(record) ? "Mark as read" : "Mark as unread",
-          onToggleRead: () => toggleRead(record),
           ...(fork.fork ? { onFork: () => fork.fork?.(record) } : {}),
           onShare: handoff(record, "share"),
           onArchive: () => archive(record),

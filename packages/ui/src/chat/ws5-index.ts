@@ -33,7 +33,7 @@ export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
-export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHost } from "./studio-chat-row-menu.js";
+export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHandlers, type StudioChatRowHost } from "./studio-chat-row-menu.js";
 export { requestChatAction, takeChatActionRequest, useChatActionRequest, type ChatActionRequestKind } from "./chat-action-request.js";
 export { useChatDeleteConfirmation } from "./use-chat-delete-confirmation.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";

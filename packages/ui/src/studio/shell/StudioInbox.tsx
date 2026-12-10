@@ -6,6 +6,8 @@ import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import { STUDIO_KIND_ICONS, STUDIO_STATUS_ICONS } from "../icon-map.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { PageTabs } from "../primitives/PageTab.js";
+import { Pill } from "../primitives/Pill.js";
+import type { PillTone } from "../primitives/primitive-model.js";
 import { platformShortcut } from "../model/shortcuts.js";
 import { snoozePresets } from "../model/attention-snooze.js";
 import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS, type InboxItem, type InboxModel, type InboxSection, type InboxSectionId, type InboxTabId } from "../model/inbox-model.js";
@@ -142,25 +144,50 @@ export function StudioInboxActionButtons({ actions }: { actions: readonly InboxA
   );
 }
 
-interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"]; detailFor?: StudioInboxProps["detailFor"]; attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] } }
+export interface StudioInboxRowProps {
+  item: InboxItem;
+  onOpen: (item: InboxItem) => void;
+  actionsFor?: StudioInboxProps["actionsFor"];
+  detailFor?: StudioInboxProps["detailFor"];
+  attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] };
+  /** A queue page's card (Figma 97.6): a status pill ("Needs you", "Failed") by the chip, and the actions underneath. */
+  card?: { pill: string; tone: PillTone };
+}
 
-function InboxRow({ item, onOpen, actionsFor, detailFor, attention }: RowProps) {
+type RowProps = StudioInboxRowProps;
+
+/** The host's actions for a row, else Open (nothing for an inert row). */
+function rowActions(item: InboxItem, onOpen: RowProps["onOpen"], actionsFor: RowProps["actionsFor"]): readonly InboxAction[] {
   const hosted = actionsFor?.(item) ?? [];
-  const actions: readonly InboxAction[] = hosted.length > 0 ? hosted : item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
-  const shelf: ReactNode = attention && item.attentionRef ? <StudioAttentionActions place={attention.place} onAction={(action) => attention.onAction(item, action)} /> : null;
-  // A host detail (a pending approval's summary), else context or a failure reason; never the age (it stays on the right).
-  const detail = detailFor?.(item) ?? null;
+  if (hosted.length > 0) return hosted;
+  return item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
+}
+
+const rowName = (item: InboxItem) => [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");
+
+/** The title (a button unless inert) and the subline: a host detail (an approval's summary), else context or a failure reason. */
+function RowBody({ item, onOpen, detail }: { item: InboxItem; onOpen: RowProps["onOpen"]; detail: string | null }) {
   const sub = detail ?? inboxItemSubline(item).text;
-  const name = [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");
   return (
-    <li className="st-inbox-item" aria-label={name} data-failed={item.failed ? "true" : undefined}>
+    <div className="st-inbox-item-body">
+      {item.inert ? <span className="st-inbox-item-title">{item.title}</span>
+        : <button type="button" className="st-inbox-item-title" onClick={() => onOpen(item)}>{item.title}</button>}
+      {sub ? <span className="st-inbox-item-sub" data-tone={item.failed && !detail ? "failed" : undefined}>{sub}</span> : null}
+    </div>
+  );
+}
+
+/** One Inbox row (a `<li>`): the Inbox's sections and history, and a queue page's cards. */
+export function StudioInboxRow({ item, onOpen, actionsFor, detailFor, attention, card }: RowProps) {
+  const actions = rowActions(item, onOpen, actionsFor);
+  const shelf: ReactNode = attention && item.attentionRef ? <StudioAttentionActions place={attention.place} onAction={(action) => attention.onAction(item, action)} /> : null;
+  // Never the age in the subline (it stays on the right).
+  return (
+    <li className="st-inbox-item" aria-label={rowName(item)} data-failed={item.failed ? "true" : undefined} data-variant={card ? "card" : undefined}>
       <ItemIcon item={item} />
-      <div className="st-inbox-item-body">
-        {item.inert ? <span className="st-inbox-item-title">{item.title}</span>
-          : <button type="button" className="st-inbox-item-title" onClick={() => onOpen(item)}>{item.title}</button>}
-        {sub ? <span className="st-inbox-item-sub" data-tone={item.failed && !detail ? "failed" : undefined}>{sub}</span> : null}
-      </div>
+      <RowBody item={item} onOpen={onOpen} detail={detailFor?.(item) ?? null} />
       {item.computerChip ? <span className="st-inbox-item-chip">{item.computerChip}</span> : null}
+      {card ? <Pill tone={card.tone}>{card.pill}</Pill> : null}
       {actions.length > 0 || shelf ? (
         <div className="st-inbox-item-actions">
           <StudioInboxActionButtons actions={actions} />
@@ -188,7 +215,7 @@ function SectionBlock({ section, onOpen, actionsFor, detailFor, onShowMore, onAc
         <span className="st-inbox-section-count">{section.total}</span>
       </h2>
       <ul className="st-inbox-list">
-        {section.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} attention={attention} />)}
+        {section.items.map((item) => <StudioInboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} attention={attention} />)}
       </ul>
       {hidden > 0 && onShowMore ? (
         <Button tone="studio" variant="ghost" size="sm" className="st-inbox-more" onClick={onShowMore}>Show {hidden} more</Button>
@@ -212,7 +239,7 @@ function HistoryPanel({ tab, view, attention, onOpen, actionsFor }: {
     // Titles carry prompt text and project names: keep them out of session replay.
     <div className="st-inbox-card ph-no-capture">
       <ul className="st-inbox-list" aria-label={tab === "settled" ? "Settled today" : "Archive"}>
-        {view.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={row} />)}
+        {view.items.map((item) => <StudioInboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={row} />)}
       </ul>
       {view.failed ? <p className="st-inbox-quiet" role="status">Couldn't load more. Try again.</p> : null}
       {view.hasMore ? (

@@ -1,0 +1,15 @@
+.st-shared-offline .st-empty { max-width: 608px; padding-block-start: clamp(32px, 13vh, 132px); }
+.st-shared-offline .st-empty-desc { max-width: 510px; }
+.st-shared-offline .st-empty-glyph { width: 56px; height: 56px; border-radius: var(--studio-radius-lg); }
+.st-shared-offline .st-empty-glyph svg { width: 22px; height: 22px; }
+.st-shared-offline .st-empty-actions { justify-content: center; }
+.st-shared-offline-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-shared-offline-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.st-shared-offline-list { width: min(100%, 560px); text-align: start; border-top: 1px solid var(--studio-border-default); }
+.st-shared-offline-list header, .st-shared-offline-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; }
+.st-shared-offline-list h3 { margin: 0; font: var(--studio-text-small-medium); }
+.st-shared-offline-list header span, .st-shared-offline-list small { color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-shared-offline-list ul { margin: 0; padding: 0; list-style: none; }
+.st-shared-offline-list li { color: var(--studio-text-muted); font: var(--studio-text-body); }
+.st-shared-offline-list li small { margin-inline-start: 8px; }
+.st-shared-offline-list li span:first-child { display: flex; gap: 8px; align-items: center; }

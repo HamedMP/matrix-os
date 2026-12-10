@@ -1142,7 +1142,7 @@ function CanonicalChatWorkspaceContent({
           return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
         midRun={activeRun && !editingQueuedTurn && !projectSetup.active ? { steerAvailable: !botIdentityUnknown && canSteerActiveRun } : undefined}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
@@ -1455,6 +1455,8 @@ function CanonicalChatWorkspaceContent({
         )}
         </>}
       </SharedChatSurface>
+      {/* Figma 5.12: /btw and Fork side chat dock as a full-height right panel beside the chat surface. */}
+      {controller.detail && globalView === "conversation" && !inspectorExclusive ? branchingActions.side?.panel((text) => setDraft(text)) : null}
       {renderInspector ? (controller.detail ? renderInspector(controller.detail) : null) : inspector}
       {projectId === null ? (
         <DeleteConversationDialog

@@ -97,6 +97,7 @@ function ConnectedAgentsProvidersAdapter({
   identityKey,
   platformHost,
   runtimeSlot,
+  selection,
   automaticCreditRefreshEnabled,
 }: {
   binding?: ComputerBinding;
@@ -108,6 +109,8 @@ function ConnectedAgentsProvidersAdapter({
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
+  /** The Studio selection (#14d): a dependency, so a change rebuilds the scoped clients and re-reads capabilities. */
+  selection: string;
   automaticCreditRefreshEnabled: boolean;
 }) {
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
@@ -139,11 +142,19 @@ function ConnectedAgentsProvidersAdapter({
   }, [identityKey]);
 
   const isIdentityCurrent = useCallback(
-    () => checkoutLifetime.current !== null
-      && !binding?.signal.aborted
-      && desktopProviderIdentityKey(useConnection.getState()) === identityKey
-      && (!studioRoutes || usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot)),
-    [binding, identityKey, studioRoutes, runtimeSlot],
+    () => {
+      // #14d: the first false term, by name only (and this instance's runtime slot), so a dropped reply is explained.
+      const failed = checkoutLifetime.current === null ? "lifetime"
+        : binding?.signal.aborted ? "binding-aborted"
+        : desktopProviderIdentityKey(useConnection.getState()) !== identityKey ? "identity-key"
+        : studioRoutes && !usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot) ? "selection"
+        : null;
+      if (failed) console.warn("[provider-settings] identity check failed:", failed, runtimeSlot);
+      return failed === null;
+    },
+    // `selection` (#14d): a reply dropped while the selection still named the pre-switch computer is re-read once the
+    // selection catches up, because the clients built on this check are rebuilt.
+    [binding, identityKey, studioRoutes, runtimeSlot, selection],
   );
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
@@ -331,6 +342,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
       identityKey={identityKey}
       platformHost={platformHost}
       runtimeSlot={runtimeSlot}
+      selection={selection}
       automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
     />
   );

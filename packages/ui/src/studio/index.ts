@@ -99,6 +99,7 @@ export * from "./shell/scope-page-surfaces.js";
 export * from "./shell/scope-page-open.js";
 export * from "./shell/sidebar-selected-folder.js";
 export * from "./shell/scope-page-register.js";
+export * from "./shell/StudioQueuePage.js";
 export * from "./shell/studio-attention.js";
 // Spec 2789 §19 (ENG-767): the shared-item tab (`{ kind: "shared" }`), its opener, saved path and the re-authorization contract.
 export * from "./shell/shared-open.js";

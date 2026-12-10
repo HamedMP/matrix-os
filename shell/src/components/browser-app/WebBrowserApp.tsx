@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { BrowserApp, createBrowserAgentTabsClient, FollowedRunGate, useBrowserTabRuns, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
-import { boundBrowserRunsClient, useBrowserRunsClient, useBrowserViewConnector } from "@matrix-os/ui/browser-runs";
+import { boundBrowserRunsClient, dismissBrowserNotice, useBrowserNotice, useBrowserRunsClient, useBrowserViewConnector } from "@matrix-os/ui/browser-runs";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { REMOTE_BROWSER_PATHS } from "@matrix-os/contracts";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useSocket } from "@/hooks/useSocket";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { RemoteBrowserView } from "../RemoteBrowserView";
+import { ShellNotificationCard } from "../ShellNotificationCard";
+import { ShellNotificationPortal } from "../ShellNotificationPortal";
 import type { BuiltinSurfaceProps } from "../desktop/ws9-builtins";
 
 const STORAGE_PREFIX = "matrix.ws9.browser.tabs.v1:";
@@ -33,6 +35,27 @@ function storageFor(gatewayUrl: string): BrowserAppPersistence {
       }
     },
   };
+}
+
+const NOTICE_MS = 8_000;
+
+/** The Browser's notices (an Open in Browser page that couldn't open) in the shared shell notification stack, 8 s each. */
+function BrowserNoticeToast() {
+  const notice = useBrowserNotice();
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => dismissBrowserNotice(notice.seq), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  if (!notice) return null;
+  return (
+    <ShellNotificationPortal>
+      <ShellNotificationCard role="status" aria-label={notice.message}
+        className="flex !w-auto items-center rounded-xl border bg-popover px-4 py-2 text-sm text-popover-foreground shadow-lg">
+        {notice.message}
+      </ShellNotificationCard>
+    </ShellNotificationPortal>
+  );
 }
 
 /**
@@ -77,6 +100,8 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
     <FollowedRunGate client={runsClient} openStream={openStream} connect={viewConnector}>{(covered) => !flags?.studio_v2_ws9
       ? <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={props.active && !covered} onOpenCloudDesktop={openCloudDesktop} />
       : (
+    <>
+    <BrowserNoticeToast />
     <BrowserApp
       platform="web"
       computers={computers}
@@ -88,6 +113,7 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
         <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={active} onOpenCloudDesktop={openCloudDesktop} />
       )}
     />
+    </>
       )}</FollowedRunGate>
   );
 }
