@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { FolderGit2, MessageSquare, Terminal } from "lucide-react";
-import { AgentsSwarm } from "../icon-map.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { createActions, visibleEntries, type CreateAction } from "../registry/registries.js";
 import type { MenuEntry, MenuSection } from "./Menu.js";
@@ -9,11 +8,14 @@ import { platformShortcut } from "../model/shortcuts.js";
 /** A host-owned New… item. `shortcut` only when the host really binds it (Web can't use ⌘T/⌘N). */
 export interface NewMenuHostAction { run: () => void; shortcut?: string }
 
+/**
+ * The host's own New… items. New agent session is not one: WS-4 registers it (createAction group "start"), so a host
+ * slot could only duplicate its row and id.
+ */
 export interface NewMenuHostActions {
   isFlagOn: (flag: string) => boolean;
   newChat?: NewMenuHostAction;
   newTerminal?: NewMenuHostAction;
-  newAgentSession?: NewMenuHostAction;
   newProject?: NewMenuHostAction;
 }
 
@@ -27,10 +29,11 @@ function registeredEntry(action: CreateAction): MenuEntry {
 }
 
 /**
- * Figma L7.1 New… menu (3184:125248): start work (chat, terminal, agent session), make things (project plus
- * owners' create actions) and files. Only items with a real action appear; empty sections are dropped.
+ * Figma L7.1 New… menu (3184:125248): start work (chat, terminal, then registered start actions such as New agent
+ * session), make things (project plus owners' create actions) and files. Only items with a real action appear; empty
+ * sections are dropped.
  */
-export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newAgentSession, newProject }: NewMenuHostActions): MenuSection[] {
+export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newProject }: NewMenuHostActions): MenuSection[] {
   const registered = useRegistry(createActions);
   return useMemo(() => {
     const visible = visibleEntries(registered, isFlagOn);
@@ -38,7 +41,6 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newAgentSes
       { id: "start", items: [
         ...hostEntry("new-chat", "New chat", MessageSquare, newChat),
         ...hostEntry("new-terminal", "New terminal", Terminal, newTerminal),
-        ...hostEntry("new-agent-session", "New agent session", AgentsSwarm, newAgentSession),
         ...visible.filter((action) => action.group === "start").map(registeredEntry),
       ] },
       { id: "create", items: [
@@ -48,7 +50,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newAgentSes
       { id: "file", items: visible.filter((action) => action.group === "file").map(registeredEntry) },
     ];
     return sections.filter((section) => section.items.length > 0);
-  }, [registered, isFlagOn, newChat, newTerminal, newAgentSession, newProject]);
+  }, [registered, isFlagOn, newChat, newTerminal, newProject]);
 }
 
 /** The New… menu for one place (a sidebar computer's "+"): the named items run the place's own handler instead. */
