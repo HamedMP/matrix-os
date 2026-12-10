@@ -9,22 +9,29 @@ import { createShellMatrixAgentPort, overlayTranscript } from "./shell-matrix-ag
 import { useShellMatrixAgentFeed } from "./shell-matrix-agent-feed";
 import { useShellMatrixAgentEnabled } from "./use-shell-matrix-agent-enabled";
 
-/** Web Mobile Matrix agent (A4): rabbit button, half-height sheet, press and hold to talk. */
-export function ShellMobileMatrixAgent({ chat, openChat, bottomClearancePx }: { chat?: ChatState | null; openChat: () => void; bottomClearancePx?: number }) {
-  const enabled = useShellMatrixAgentEnabled();
-  return enabled ? <EnabledMobileAgent chat={chat ?? undefined} openChat={openChat} bottomClearancePx={bottomClearancePx} /> : null;
+interface MobileAgentProps {
+  chat?: ChatState | null;
+  openChat: () => void;
+  bottomClearancePx?: number;
+  showFloatingRabbit?: boolean;
 }
 
-function EnabledMobileAgent({ chat, openChat, bottomClearancePx }: { chat?: ChatState; openChat: () => void; bottomClearancePx?: number }) {
+/** Web Mobile agent sheet and the classic launcher's hold-to-talk entry. */
+export function ShellMobileMatrixAgent(props: MobileAgentProps) {
+  const enabled = useShellMatrixAgentEnabled();
+  return enabled ? <EnabledMobileAgent {...props} /> : null;
+}
+
+function EnabledMobileAgent({ chat, openChat, bottomClearancePx, showFloatingRabbit = true }: MobileAgentProps) {
   useShellMatrixAgentFeed();
   const port = useMemo(() => (chat ? createShellMatrixAgentPort(chat, openChat) : null), [chat, openChat]);
   const messages = chat?.messages;
   const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);
   const talk = useActiveTalkController();
   return <>
-    <MobileRabbitFab zIndex={SHELL_Z_INDEX.matrixAgent} bottomClearancePx={bottomClearancePx}
+    {showFloatingRabbit && <MobileRabbitFab zIndex={SHELL_Z_INDEX.matrixAgent} bottomClearancePx={bottomClearancePx}
       onHoldStart={talk ? () => { void talk.hold(); } : undefined}
-      onHoldEnd={talk ? () => talk.release() : undefined} />
+      onHoldEnd={talk ? () => talk.release() : undefined} />}
     {port ? <AgentSheet port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} /> : null}
   </>;
 }
