@@ -1,12 +1,21 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { sessionMenu } from "../../../packages/ui/src/agents/session-menu";
 import { SpaceTree } from "../../../packages/ui/src/agents/SpaceTree";
 import { treeRows } from "../../../packages/ui/src/agents/nodes-model";
+import { SidebarAgentArchive } from "../../../packages/ui/src/agents/SidebarAgentArchive";
+import { emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
+import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { sidebarRowMenus } from "../../../packages/ui/src/studio/registry/registries";
+import { rowMenuContext } from "../../../packages/ui/src/studio/shell/menu-model";
+import { webStudioComputer, webTerminalSessions } from "../../../shell/src/components/studio/web-studio-terminals";
+
+HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute("open", ""); };
+HTMLDialogElement.prototype.close ??= function () { this.removeAttribute("open"); };
 
 const NOW = Date.parse("2026-12-08T05:00:00Z");
 function node(id: string, overrides: Partial<AgentNode> = {}): AgentNode {
@@ -20,8 +29,46 @@ function node(id: string, overrides: Partial<AgentNode> = {}): AgentNode {
 describe("agent-session menu (L10.2) and space tree (80.7)", () => {
   afterEach(cleanup);
 
+  it("archives the observed terminal on its own slot after confirmation and refuses a replaced session", async () => {
+    const incarnation = "ti_" + "a".repeat(32);
+    const sessions = webTerminalSessions({ workspaces: [{ id: "ws", tabs: [{ id: "tab", name: "Worker", status: "active", incarnation }] }] });
+    const computer = webStudioComputer({ id: "computer:primary", label: "QA Laptop", connected: true, sessions, projects: [], now: NOW });
+    const ctx = rowMenuContext({ type: "session", key: "row", depth: 2, computerId: computer.id, projectId: "__loose__", session: computer.projects[0]!.sessions[0]! })!;
+    const worker = node("host:ws:tab:" + incarnation, { computerId: "host", workspaceId: "ws", tabId: "tab", name: "Worker" });
+    const snapshot = { ...emptyComputerInbox("preview", "QA Laptop"), nodesStatus: "ready" as const, nodes: { [worker.id]: worker } };
+    const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({ node: { ...worker, archived: true } })));
+    const client = createAgentsClient({ request, socketUrl: () => "" });
+    const store = { subscribe: () => () => undefined, getSnapshot: () => [snapshot], clientFor: (slot: string) => slot === "preview" ? client : null };
+    render(<SidebarAgentArchive store={store} rowComputerId={computer.id} runtimeSlot="preview" />);
+    const action = sidebarRowMenus.get("agents.session.archive")!;
+    expect(action.when?.(ctx)).toBe(true);
+    expect(action.when?.({ ...ctx, incarnation: undefined })).toBe(false);
+    expect(action.when?.({ ...ctx, computerId: "computer:other" })).toBe(false);
+    act(() => action.run?.(ctx));
+    expect(request).not.toHaveBeenCalled();
+    delete snapshot.nodes[worker.id];
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("This session changed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    snapshot.nodes[worker.id] = worker;
+    act(() => action.run?.(ctx));
+    snapshot.nodes[worker.id] = { ...worker, state: "finished" };
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("This session changed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    snapshot.nodes[worker.id] = worker;
+    act(() => action.run?.(ctx));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(request).toHaveBeenCalledExactlyOnceWith(`/api/agents/sessions/${encodeURIComponent(worker.id)}/archive`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmStop: true }) }));
+  });
+
   it("orders the menu like L10.2, hides absent interfaces, and drops Stop for a finished session", () => {
     const labels = (items: ReturnType<typeof sessionMenu>) => items.map((group) => group.map((item) => item.label));
+    expect(sessionMenu(node("a")).flat().filter(item => item.destructive).map(item => item.action)).toEqual(["delete"]);
     expect(labels(sessionMenu(node("a")))).toEqual([["Open in new tab", "Open to the side", "Rename", "Pin"], ["Stop agent", "Archive", "Delete"]]);
     expect(labels(sessionMenu(node("a", { agentStatus: "blocked", pinned: true }), { fork: true, share: true }))).toEqual([
       ["Open (needs you)", "Open to the side", "Rename", "Unpin", "Fork session", "Share read-only link…"], ["Stop agent", "Archive", "Delete"],

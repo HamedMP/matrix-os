@@ -9,6 +9,7 @@ export type ShellSessionPlacement = "active" | "background";
 export type ShellVisualStatus = "running" | "waiting" | "finished" | "idle";
 
 export interface ShellSessionSummary {
+  incarnation?: string;
   name: string;
   workspaceId: string;
   tabId: string;
@@ -117,6 +118,7 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
     name: `${workspace.id}:${record.id}`,
     workspaceId: workspace.id,
     tabId: record.id,
+    incarnation: typeof record.incarnation === "string" && /^ti_[a-f0-9]{32}$/.test(record.incarnation) ? record.incarnation : undefined,
     revision: typeof record.revision === "number" ? record.revision : 0,
     workspaceRevision: workspace.revision,
     ...(workspace.projectId ? { projectId: workspace.projectId } : {}),

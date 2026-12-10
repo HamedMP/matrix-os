@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { AgentToastCard, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts, type InboxRowModel } from "@matrix-os/ui/agents";
+import { AgentToastCard, SidebarAgentArchive, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts, type InboxRowModel } from "@matrix-os/ui/agents";
 import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { openAgentTerminal } from "./open-agent-terminal";
@@ -41,7 +41,8 @@ function Toasts() {
   useEffect(() => () => {
     for (const id of shown.current) toast.dismiss(`agents:${id}`);
   }, []);
-  return null;
+  const runtimeSlot = useConnection(state => state.runtimeSlot);
+  return <SidebarAgentArchive store={store} rowComputerId={`computer:${runtimeSlot}`} runtimeSlot={runtimeSlot} />;
 }
 
 export default function AgentNotificationHost() {

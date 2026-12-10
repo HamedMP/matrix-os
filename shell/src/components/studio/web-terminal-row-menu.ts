@@ -1,7 +1,8 @@
 "use client";
 
 import { Columns2, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
-import { registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike } from "@matrix-os/ui/studio";
+import { toast } from "sonner";
+import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
 import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
@@ -28,12 +29,12 @@ let liveAgentOf: (name: string) => string | null = () => null;
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
 const running = (session: SessionSummaryLike | undefined) => Boolean(session && ["working", "needs-you"].includes(sessionStatus(session)));
 
-async function tabRequest(terminalRef: string, suffix: string, method: "POST" | "DELETE"): Promise<boolean> {
+async function tabRequest(terminalRef: string, suffix: string, method: "POST" | "DELETE" | "PATCH", body?: object): Promise<boolean> {
   const [workspaceId, tabId] = terminalRef.split(":");
   if (!workspaceId || !tabId) return false;
   try {
     const response = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`, {
-      method, headers: { "Content-Type": "application/json" }, body: method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
     return response.ok;
   } catch (error: unknown) {
@@ -52,6 +53,12 @@ export function registerWebTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "web.session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalBeside(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { openWebTerminalRef(ctx.id); window.setTimeout(() => window.dispatchEvent(new CustomEvent(WEB_TERMINAL_RENAME_EVENT, { detail: { terminalRef: ctx.id } })), 250); } });
+  registerTerminalPinMenu("web.session", sessionOf, (ctx, pinned, baseRevision) => {
+    void tabRequest(ctx.id, "/ui-state", "PATCH", { pinned, baseRevision }).then(ok => {
+      if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");
+      onChanged();
+    });
+  });
   registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
     run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(() => onChanged()); } });
   // A running terminal opens and asks "End X?" in its own pane (parity with Electron); an idle one goes at once.

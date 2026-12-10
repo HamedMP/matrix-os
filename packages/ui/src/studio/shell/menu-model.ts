@@ -29,7 +29,7 @@ export function rowMenuContext(row: SidebarRow): RowMenuContext | null {
     case "computer": return { rowKind: "computer", id: row.computer.id, computerId: row.computer.id };
     case "project": return { rowKind: "project", id: row.project.id, computerId: row.computerId, projectId: row.project.id };
     case "workspace": return { rowKind: "workspace", id: row.workspace.id, computerId: row.computerId, projectId: row.projectId };
-    case "session": return { rowKind: "session", id: row.session.id, computerId: row.computerId, projectId: row.projectId, ref: row.session.ref };
+    case "session": return { rowKind: "session", incarnation: row.session.incarnation, id: row.session.id, computerId: row.computerId, projectId: row.projectId, ref: row.session.ref };
     case "chat": return { rowKind: "chat", id: row.chat.id, ref: row.chat.ref, pinned: row.pinned };
     default: return null;
   }
