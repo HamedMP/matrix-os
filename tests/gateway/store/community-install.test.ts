@@ -492,7 +492,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] };
     const app = build(signed(GOOD));
     const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
-    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
+    // The refusal names the release the gate judged (r9 P2-2: org-approval.test.ts).
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"], versionId: expect.any(String) });
     const refused = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
     expect(refused.status).toBe(423);
     expect(await refused.json()).toEqual({ error: "approval_required" });
