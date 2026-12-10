@@ -28,7 +28,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { presenceBadge, terminalPresence } from "./terminal-presence";
+import { presenceBadge, terminalPresence, withLocalPresence } from "./terminal-presence";
 import { useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -333,8 +333,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         // This Computer's terminals: their current folder from the native facts, by address (never an SSH machine's).
         const source = withNativeFolders(sidebarComputerFromTree(tree), localFacts);
         const deviceName = tree.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : tree.label;
-        // This computer / SSH rows: the live process from herdr-core's facts.
+        // This computer / SSH rows: the live process and the agent's reply time from herdr-core's facts (by `local:<address>`).
+        const native = tree.id === STUDIO_LOCAL_COMPUTER_ID || tree.id.startsWith("ssh:");
         return { ...source, deviceName, machineId: tree.id, terminals: source.terminals.map((terminal) => {
+          if (native) return withLocalPresence(terminal, presenceOf);
           const presence = presenceOf(terminal.id);
           return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
         }) };

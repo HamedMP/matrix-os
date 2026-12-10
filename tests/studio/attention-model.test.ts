@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig } from "../../packages/ui/src/studio/model/sidebar-config";
-import { buildSidebarModel, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildSidebarModel, sidebarComputerSource, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import { buildInboxModel, inboxHistoryItems } from "../../packages/ui/src/studio/model/inbox-model";
 import { attentionEntries, withAttention, ATTENTION_ITEMS_CAP } from "../../packages/ui/src/studio/model/attention-items";
 import { snoozePresets } from "../../packages/ui/src/studio/model/attention-snooze";
@@ -119,6 +119,27 @@ describe("sidebar model with real attention state", () => {
     expect(liveTitles(withAttention(SOURCES, entries, quiet))).not.toContain("alpha");
     const replied = statesOf(state(refOf("alpha"), { snoozedAt: ago(20), snooze: "until-reply" }));
     expect(liveTitles(withAttention(SOURCES, entries, replied))).toContain("alpha");
+  });
+
+  it("a terminal with presence wakes an until-reply snooze on its real reply time, not on newer activity", () => {
+    const withReply = (lastReplyAt: string | null): SidebarSources => ({
+      ...SOURCES, computers: [{ ...MAIN, terminals: MAIN.terminals.map((t) => (t.title === "alpha" ? { ...t, lastReplyAt } : t)) }],
+    });
+    const snoozed = statesOf(state(refOf("alpha"), { snoozedAt: ago(20), snooze: "until-reply" }));
+    // Activity (5m ago) is newer than the snooze, but presence says the agent has not replied: it stays snoozed.
+    const quiet = withReply(null);
+    expect(liveTitles(withAttention(quiet, attentionEntries(quiet), snoozed))).not.toContain("alpha");
+    const stale = withReply(ago(30));
+    expect(liveTitles(withAttention(stale, attentionEntries(stale), snoozed))).not.toContain("alpha");
+    const replied = withReply(ago(10));
+    expect(liveTitles(withAttention(replied, attentionEntries(replied), snoozed))).toContain("alpha");
+  });
+
+  it("sidebarComputerSource carries presence's lastReplyAt on each terminal", () => {
+    const source = sidebarComputerSource({ id: "computer:main", label: "Main", kind: "matrix", connection: "connected", projects: [], now: NOW,
+      sessions: [{ name: tid("a"), title: "alpha" }, { name: tid("b"), title: "bravo" }, { name: tid("c"), title: "charlie" }] },
+    (name) => (name === tid("a") ? { agent: "claude", lastReplyAt: ago(4) } : name === tid("b") ? { agent: "codex", lastReplyAt: null } : null));
+    expect(source.terminals.map((t) => t.lastReplyAt)).toEqual([ago(4), null, undefined]);
   });
 
   it("a stored settle hides a done item until newer activity brings it back", () => {

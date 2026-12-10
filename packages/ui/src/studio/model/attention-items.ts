@@ -80,7 +80,11 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
       const ref = terminalAttentionRef(computer.id, terminal.id, terminal.incarnation);
       if (!ref) continue;
       const space = terminal.spaceIds?.[0] ?? terminal.spaceId ?? null;
-      out.push({ sidebarKey, ref, key: attentionItemKey(ref), scopes: scopeTags(computer.id, terminal.projectId, space), status: terminal.status, activityAt: terminal.updatedAt ?? null });
+      out.push({
+        sidebarKey, ref, key: attentionItemKey(ref), scopes: scopeTags(computer.id, terminal.projectId, space), status: terminal.status, activityAt: terminal.updatedAt ?? null,
+        // Presence's real reply time replaces the activity heuristic for terminals that have presence.
+        ...(terminal.lastReplyAt !== undefined ? { lastReplyAt: terminal.lastReplyAt } : {}),
+      });
     }
   }
   for (const agent of sources.agents ?? []) {

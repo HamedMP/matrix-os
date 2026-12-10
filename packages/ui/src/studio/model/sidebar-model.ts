@@ -61,6 +61,11 @@ export interface SidebarTerminalSource {
   /** Snooze and settle facts (Inbox); no source sends them yet. */
   lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
+  /**
+   * When its agent last replied (ISO), from presence (`terminalAgentReplyAt`); null: presence says no reply yet. Absent:
+   * no presence, so attention falls back to its activity while its status reads as a reply.
+   */
+  lastReplyAt?: string | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
   agent?: string | null;
@@ -358,7 +363,7 @@ function derivedSettles(ctx: Ctx, items: readonly Item[]): SidebarSettleRequest[
 }
 
 /** Live process for a terminal (both hosts' presence): the agent running in it and the foreground program. */
-export type SidebarLiveProcess = (sessionName: string) => { agent?: string | null; program?: { name: string } | null } | null | undefined;
+export type SidebarLiveProcess = (sessionName: string) => { agent?: string | null; program?: { name: string } | null; lastReplyAt?: string | null } | null | undefined;
 
 /** The connected computer from the host's terminal-session and project stores (the same inputs as buildCurrentComputer). */
 export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLabel">, live?: SidebarLiveProcess): SidebarComputerSource {
@@ -383,6 +388,7 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
     return {
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
+      ...(presence && presence.lastReplyAt !== undefined ? { lastReplyAt: presence.lastReplyAt } : {}),
       ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),
       ...(meta ? { meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     };
