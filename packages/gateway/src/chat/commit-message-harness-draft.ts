@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { generateToolFreeText, ToolUseRefusedError } from "@matrix-os/kernel";
 import { NATIVE_CODEX_SUBSCRIPTION_ARGS } from "../coding-agents/native-codex-launch-policy.js";
 import { createBoundedCliLines } from "./bounded-cli-lines.js";
-import { claudeChatLaunchEnvironment } from "./claude-chat-launch.js";
 import { runCanonicalCli, type CanonicalCliSpawn } from "./cli-process.js";
 
 /**
@@ -22,15 +21,34 @@ const CODEX_MAX_STDOUT_BYTES = 512 * 1024;
 const CODEX_MAX_FRAME_BYTES = 128 * 1024;
 const CODEX_MODEL = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/;
 
-/** Claude Code on the owner's own credentials, exactly as the Chat instance resolves them. */
+/**
+ * The only variables the hidden Claude child receives: where to find itself and the owner's home (PATH, HOME), the
+ * credential the Chat resolver sets (the owner's own Anthropic key, or the Claude login under HOME / CLAUDE_CONFIG_DIR),
+ * locale and temp, and proxy settings when the Chat resolver passes them. Everything else is dropped, so gateway or
+ * platform secrets in the resolver's environment never reach this run, whatever their names.
+ */
+export const CLAUDE_DRAFT_ENV_ALLOWLIST: readonly string[] = [
+  "PATH", "HOME", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+  "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+];
+
+export function claudeDraftEnvironment(credentialEnv: Record<string, string | undefined>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of CLAUDE_DRAFT_ENV_ALLOWLIST) {
+    const value = credentialEnv[name];
+    if (typeof value === "string") env[name] = value;
+  }
+  return env;
+}
+
+/** Claude Code on the owner's own credentials, as the Chat instance resolves them, with an allowlisted environment. */
 export async function runClaudeCommitDraft(input: {
   credentialEnv: Record<string, string | undefined>;
   model: string;
   prompt: string;
   signal: AbortSignal;
 }): Promise<string> {
-  // The Chat launch scrubber: no gateway, relay or shared-browser capability reaches the child.
-  const env = claudeChatLaunchEnvironment({ command: "claude", args: [], cwd: tmpdir(), env: {} }, input.credentialEnv);
+  const env = claudeDraftEnvironment(input.credentialEnv);
   const { text } = await generateToolFreeText({
     prompt: input.prompt, systemPrompt: COMMIT_DRAFT_SYSTEM_PROMPT, model: input.model, env, signal: input.signal,
   });
@@ -38,19 +56,23 @@ export async function runClaudeCommitDraft(input: {
 }
 
 /**
- * Codex `exec` with every tool path closed: shell and unified exec disabled, apps, plugins, hooks, memories and browser
- * off, no MCP servers, no web search, no user config or rules, read-only sandbox (network off), approval never, an
- * empty private working folder, an ephemeral session. The JSONL stream is checked line by line: any item other than
- * the agent's message or reasoning stops the process and rejects with {@link ToolUseRefusedError}.
+ * Codex `exec` with every tool path closed: shell and unified exec disabled; image viewing and image generation (tools
+ * that may not surface as a JSONL item before they run) disabled; apps, plugins, hooks, memories and browser off; no
+ * MCP servers, no web search, no user config or rules; read-only sandbox (network off), approval never; an empty
+ * private working folder; an ephemeral session. `--strict-config` makes any `-c` key this Codex does not know a launch
+ * error, and an unknown `--disable` feature already is one, so a renamed key fails closed instead of being ignored.
+ * The JSONL stream is checked line by line: any item other than the agent's message or reasoning stops the process and
+ * rejects with {@link ToolUseRefusedError}.
  */
 export function codexCommitDraftArgs(cwd: string, model: string): string[] {
   return [
     ...NATIVE_CODEX_SUBSCRIPTION_ARGS,
     "--ask-for-approval", "never", "--sandbox", "read-only",
-    "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json",
+    "exec", "--strict-config", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json",
     "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "-c", "mcp_servers={}", "-c", 'web_search="disabled"',
-    "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins",
-    "--disable", "hooks", "--disable", "memories", "--disable", "browser_use", "--disable", "in_app_browser",
+    "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image", "--disable", "image_generation",
+    "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "memories",
+    "--disable", "browser_use", "--disable", "in_app_browser",
     "-C", cwd, "-m", model, "-",
   ];
 }
