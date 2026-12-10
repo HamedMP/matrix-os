@@ -202,19 +202,62 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     }
   }
 
+  const retryLoad = () => { setState({ status: "loading" }); load("initial"); };
+  /** Figma 3g.8 header: "Your computers", one quiet overflow menu and the outline Add computer. */
+  const head = ({ atLimit, owned }: { atLimit: boolean; owned: OwnedComputerSummary[] | null }) => (
+    <div className="mx-computers__head">
+      <div className="min-w-0">
+        <h3>Your computers</h3>
+      </div>
+      <div className="mx-computers__actions">
+        {/* Choosing a host needs the owned list; without it the menu only refreshes. */}
+        <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
+          sections={[{ id: "more", items: [
+            ...(owned ? [{ id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) }] : []),
+            { id: "refresh", label: "Refresh", onSelect: () => (owned ? load("background") : retryLoad()) },
+          ] }]} />
+        {onPairNode ? (
+          // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
+          <Menu label="Add computer" align="end" trigger={
+            <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
+          } sections={[{ id: "add", items: [
+            { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
+            { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
+          ] }]} />
+        ) : (owned?.length ?? 0) > 0 || trailingRows.length > 0 || leadingRow ? (
+          <Button
+            tone="studio"
+            variant="outline"
+            size="sm"
+            disabled={atLimit}
+            aria-describedby={atLimit ? "owned-computers-limit" : undefined}
+            onClick={() => setShowInstall((value) => !value)}
+          >
+            <Plus aria-hidden size={12} />Add computer
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+
   if (state.status === "loading") {
     return <section aria-label="Your own computers" aria-busy="true" className="py-4 text-sm opacity-70">Loading your computers…</section>;
   }
   if (state.status === "error") {
     return (
-      // Same layout as the loaded page (heading, full-width list of the host's rows); the failure sits under it.
+      // Lead 3g.8 (QA 78d7d1c4ae): the loaded layout stays (header with its actions, full-width card of the host's
+      // rows); the failure is a row inside the card.
       <section aria-label="Your own computers" className="mx-computers">
-        <div className="mx-computers__head"><div className="min-w-0"><h3>Your computers</h3></div></div>
-        {hostRows}
-        <div className="mx-computers__load-failure">
-          <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
-          <Button tone="studio" variant="outline" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
-        </div>
+        {head({ atLimit: false, owned: null })}
+        {showInstall ? <InstallSteps /> : null}
+        <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">
+          {leadingRow}
+          {trailingRows}
+          <li className="mx-computers__row mx-computers__load-failure">
+            <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
+            <Button tone="studio" variant="outline" size="sm" onClick={retryLoad}>Try again</Button>
+          </li>
+        </ul>
       </section>
     );
   }
@@ -259,39 +302,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   return (
     // Figma 3g.8 `3049:12637`: one "Your computers" card of compact rows; Add is the one outline action.
     <section aria-label="Your own computers" className="mx-computers">
-      <div className="mx-computers__head">
-        <div className="min-w-0">
-          <h3>Your computers</h3>
-        </div>
-        <div className="mx-computers__actions">
-          {/* Figma 3g.8's header has only Add computer; host choice and refresh share one overflow menu. */}
-          <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
-            sections={[{ id: "more", items: [
-              { id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) },
-              { id: "refresh", label: "Refresh", onSelect: () => load("background") },
-            ] }]} />
-          {onPairNode ? (
-            // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
-            <Menu label="Add computer" align="end" trigger={
-              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
-            } sections={[{ id: "add", items: [
-              { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
-              { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
-            ] }]} />
-          ) : list.computers.length > 0 || trailingRows.length > 0 || leadingRow ? (
-            <Button
-              tone="studio"
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              aria-describedby={atLimit ? "owned-computers-limit" : undefined}
-              onClick={() => setShowInstall((value) => !value)}
-            >
-              <Plus aria-hidden size={12} />Add computer
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      {head({ atLimit, owned: list.computers })}
       {atLimit ? (
         <p id="owned-computers-limit" className="text-xs opacity-70">
           You can connect up to {list.limit} of your own computers. Remove one to add another.

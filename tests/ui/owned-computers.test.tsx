@@ -500,11 +500,14 @@ describe("OwnedComputersPanel trailing rows", () => {
     render(<OwnedComputersPanel scope="t4" transport={failing} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
     const list = screen.getByRole("list", { name: "Connected computers" });
-    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
-    // QA 78d7d1c4ae: in this state the Main row shrank to a narrow card. The page keeps its normal layout (heading,
-    // full-width list) and adds the error under it.
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.slice(0, 2).map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    // Lead 3g.8 (QA 78d7d1c4ae): the header and its actions stay, the list stays full width, and the failure is a
+    // row inside the card. Fault: header gone and the Main row shrunk to a narrow card above a bare error.
     expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
-    expect(list.closest("section")?.classList.contains("mx-computers")).toBe(true);
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More computer actions" })).toBeTruthy();
+    expect(within(rows[2]!).getByRole("alert").textContent).toContain("could not be loaded");
+    expect(within(rows[2]!).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });
