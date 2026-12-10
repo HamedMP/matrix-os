@@ -264,11 +264,20 @@ describe("Greptile #4207 store and route fixes", () => {
     }
   });
 
-  it("a retried Looks right succeeds after a stale first attempt", async () => {
+  it("confirms only after the owner reaches review and retries with the current revision", async () => {
     const h = await createBrainHarness();
     try {
       const repo = new BrainEntityRepository(h.db, null);
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const { session: started } = await (await h.request("/onboarding/start", { method: "POST" })).json();
+      const early = await h.request("/onboarding/learned/confirm", {
+        method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision }),
+      });
+      expect(early.status).toBe(409);
+      expect((await (await h.request("/onboarding")).json()).session).toMatchObject({
+        stage: "hello", revision: started.revision,
+      });
+      expect((await repo.list(OWNER))[0]!.status).toBe("candidate");
       const learned = await toLearned(h);
       const stale = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision - 1 }) });
       expect(stale.status).toBe(409);
