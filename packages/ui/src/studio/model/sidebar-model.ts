@@ -10,6 +10,8 @@ import {
   builder, filterItem, isIdle, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, pushList, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
+import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
+import type { SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, many chats 97.7):
@@ -46,8 +48,15 @@ export interface SidebarTerminalSource {
   incarnation?: string;
   ref?: StudioTabRef;
   projectId?: string | null;
-  /** Launch folder (relative to home; "" or null is home). Grouping uses it; a live cwd never moves an item. */
+  /** Launch folder (relative to home; "" is home; null or absent is unknown). Kept for recovery and as the fallback. */
   cwd?: string | null;
+  /**
+   * Where it is now (WS-1 live cwd), already matched by the host (incarnation on gateways, native address on This
+   * Computer); null or absent = unknown. Folder grouping and folder names prefer it; display only.
+   */
+  currentFolder?: string | null;
+  /** Its pull request, when known (an open one puts it on Review). No source sends it yet. */
+  pr?: SidebarPrFact | null;
   updatedAt?: string | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
@@ -68,7 +77,11 @@ export interface SidebarTerminalSource {
   checkout?: string | null;
 }
 
-export interface SidebarProjectSource { id: string; name: string; branch?: string; repo?: string }
+export interface SidebarProjectSource {
+  id: string; name: string; branch?: string; repo?: string;
+  /** Its root folder on this computer (home-relative, "" = home), when known: the Project lens groups folders under it. */
+  folder?: string | null;
+}
 export interface SidebarUserSpaceSource { id: string; name: string; color?: ComputerColor; repo?: string }
 
 export interface SidebarComputerSource {
@@ -97,6 +110,7 @@ export interface SidebarChatSource extends TreeChat {
   updatedAt?: string | null;
   /** A delegated or sub chat's parent (agent node or chat). No chat source sends it yet, so nothing nests. */
   parentId?: string | null;
+  pr?: SidebarPrFact | null;
 }
 
 export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource } from "./sidebar-forest.js";
@@ -296,11 +310,13 @@ export type SidebarLiveProcess = (sessionName: string) => { agent?: string | nul
 export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLabel">, live?: SidebarLiveProcess): SidebarComputerSource {
   const projectKeys = new Map<string, string>();
   const projects: SidebarProjectSource[] = [];
+  const folders = projectHomeFolders(input.projects, input.sessions);
   for (const project of input.projects) {
     if (project.archivedAt) continue;
     projectKeys.set(project.slug, project.slug);
     if (project.id) projectKeys.set(project.id, project.slug);
-    projects.push({ id: project.slug, name: project.name, ...(project.defaultBranch ? { branch: project.defaultBranch } : {}) });
+    const folder = folders.get(project.slug);
+    projects.push({ id: project.slug, name: project.name, ...(project.defaultBranch ? { branch: project.defaultBranch } : {}), ...(folder !== undefined ? { folder } : {}) });
   }
   const terminals = input.sessions.map((session): SidebarTerminalSource => {
     const status = sessionStatus(session);
@@ -309,10 +325,11 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
     const presence = live?.(session.name);
     const agent = presence?.agent ?? session.agent ?? null;
     const program = presence?.program?.name ?? null;
+    const currentFolder = sidebarLiveFolder(session.incarnation, session.currentFolder);
     return {
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
-      ...(program ? { process: program } : {}),
+      ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),
       ...(meta ? { meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     };
   });

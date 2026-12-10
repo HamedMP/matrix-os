@@ -3,10 +3,11 @@ import { relativeAge } from "./current-computer.js";
 import type { SidebarGroupKind, SidebarRow, SidebarScope, TreeComputer } from "./session-tree.js";
 import { SIDEBAR_STATUS_SHELVES, type SidebarStatusShelf } from "./sidebar-shelves.js";
 import {
-  expandedFor, filterItem, herdrPlace, herdrRank, herdrSessionLabel, herdrSpaceLabel, itemComputers, itemShelf, matches, pushBody, pushHerdrGroups, pushHerdrTabs,
-  type Builder, type Ctx, type Item, type PushOptions,
+  expandedFor, filterItem, herdrPlace, herdrRank, herdrSessionLabel, herdrSpaceLabel, itemComputers, itemFolder, itemShelf, matches, pushBody, pushHerdrGroups, pushHerdrTabs,
+  sidebarFolderLabel, type Builder, type Ctx, type Item, type PushOptions,
 } from "./sidebar-items.js";
 import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
+import { sidebarLens } from "./sidebar-config.js";
 
 /**
  * Sidebar slice 1b lenses (requests/sidebar-option-a.md "MODEL v2"; Figma 97.2): the Live zone's groups for Group by
@@ -16,10 +17,12 @@ import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
  * - Space: user spaces, then Herdr spaces (per computer, Herdr's order), then repo-bound spaces (one per project name,
  *   across computers), then Unsorted. An item goes to its first space (user, Herdr, project) and carries "+N" for the
  *   rest. Chats go to their project's space, else Unsorted.
- * - Project: one group per project name across computers, Herdr session groups, then Unsorted (chats included).
+ * - Project (Hamed 14:4x: projects are folders; the config's `folder` is its alias): one group per project name across
+ *   computers, then one group per other folder (named by the folder), Herdr session groups, then Unsorted (folder-less
+ *   items and chats with no project). The live folder wins over the launch folder.
  * - Computer: one group per computer (an offline one stays, dimmed, with no shelves), its Herdr groups inside, then a
  *   "Chats" group: chats have no computer (Figma 97.2).
- * - Status: the shelves are the groups. Folder: by launch folder (display only), Herdr groups, then Chats.
+ * - Status: the shelves are the groups (Then by is off there).
  * - A project group (or repo-bound space) splits a computer's items into worktree sub-groups when that computer runs
  *   2+ checkouts of the project; the main checkout's items stay direct.
  * - Herdr spaces and groups keep Herdr's native tabs and get no status shelves (read-only inventory).
@@ -65,13 +68,7 @@ function hash(value: string): number {
 
 const spaceColor = (spaceId: string): ComputerColor => COMPUTER_COLORS[hash(spaceId) % COMPUTER_COLORS.length]!;
 
-/** "~", "~/projects/x", or an absolute path as-is. */
-export function sidebarFolderLabel(cwd: string | null | undefined): string {
-  const trimmed = (cwd ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed || trimmed === "~") return "~";
-  if (trimmed.startsWith("/") || trimmed.startsWith("~/")) return trimmed;
-  return `~/${trimmed.replace(/^\.\//, "")}`;
-}
+export { sidebarFolderLabel };
 
 const spec = (key: string, group: SidebarGroupKind, label: string, scope: SidebarScope, extra: Partial<GroupSpec> = {}): GroupSpec =>
   ({ key, group, label, scope, items: [], shelves: true, chatTotal: 0, ...extra });
@@ -154,6 +151,24 @@ function spaceLens(sources: SidebarSources, live: readonly Item[], allChats: rea
   return { groups, herdr: [], unsorted };
 }
 
+/** The project whose root folder holds `folder` on that computer (the deepest root wins), by its group id. */
+function containingProject(computer: SidebarComputerSource, folder: string): string | undefined {
+  let best: { id: string; depth: number } | undefined;
+  for (const project of computer.projects) {
+    const root = project.folder;
+    if (root == null) continue;
+    const inside = root === "" || folder === root || folder.startsWith(`${root}/`);
+    const depth = root === "" ? 0 : root.split("/").length;
+    if (inside && (!best || depth > best.depth)) best = { id: project.name.toLowerCase(), depth };
+  }
+  return best?.id;
+}
+
+/**
+ * Project lens (Hamed 14:4x: a project is its folder). An item goes to the project whose root holds its folder; with no
+ * live folder it keeps its project; otherwise its folder forms a group named by the folder (~/code/x). Unsorted holds
+ * only items with no folder and no project. The live folder wins over the launch folder (display only).
+ */
 function projectLens(sources: SidebarSources, live: readonly Item[], allChats: readonly Item[]): LensGroups {
   const groups = new Map<string, GroupSpec>();
   for (const computer of sources.computers) {
@@ -164,13 +179,26 @@ function projectLens(sources: SidebarSources, live: readonly Item[], allChats: r
   }
   const unsorted = unsortedSpec();
   groups.set("\u0000unsorted", unsorted);
+  const folderGroup = (folder: string): string => {
+    const label = sidebarFolderLabel(folder);
+    const id = `\u0001folder:${label}`;
+    if (!groups.has(id)) groups.set(id, spec(`g:folder:${label}`, "folder", label, { kind: "folder", id: label }));
+    return id;
+  };
   const herdr: Item[] = [];
   const liveSet = new Set(live);
   for (const item of live) {
     if (item.kind === "chat") continue;
     if (herdrPlace(item)) { herdr.push(item); continue; }
-    const name = projectName(sources, item.computer.id, item.node.anchor?.projectId);
-    place(groups, name ? name.toLowerCase() : "\u0000unsorted", item, true);
+    const anchor = item.node.anchor;
+    const name = projectName(sources, item.computer.id, anchor?.projectId);
+    const folder = itemFolder(item);
+    let id: string;
+    if (anchor?.currentFolder != null) id = containingProject(item.computer, anchor.currentFolder) ?? folderGroup(anchor.currentFolder);
+    else if (name) id = name.toLowerCase();
+    else if (folder !== null) id = containingProject(item.computer, folder) ?? folderGroup(folder);
+    else id = "\u0000unsorted";
+    place(groups, id, item, true);
   }
   for (const chat of allChats) {
     const name = projectName(sources, chatComputer(sources, chat), chat.kind === "chat" ? chat.chat.projectId : undefined);
@@ -210,32 +238,11 @@ function statusLens(ctx: Ctx, live: readonly Item[], allChats: readonly Item[]):
   return { groups: [...groups.values()], herdr: [], unsorted: null };
 }
 
-function folderLens(live: readonly Item[], allChats: readonly Item[]): LensGroups {
-  const groups = new Map<string, GroupSpec>();
-  const herdr: Item[] = [];
-  for (const item of live) {
-    if (item.kind === "chat") continue;
-    if (herdrPlace(item)) { herdr.push(item); continue; }
-    const label = sidebarFolderLabel(item.node.anchor?.cwd);
-    if (!groups.has(label)) groups.set(label, spec(`g:folder:${label}`, "folder", label, { kind: "folder", id: label }));
-    groups.get(label)!.items.push(item);
-  }
-  const chats = chatsSpec();
-  delete chats.meta;
-  const liveSet = new Set(live);
-  for (const chat of allChats) {
-    if (liveSet.has(chat)) chats.items.push(chat);
-    chats.chatTotal += 1;
-  }
-  return { groups: [...groups.values(), chats], herdr, unsorted: null };
-}
-
 export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Item[], allChats: readonly Item[]): LensGroups {
-  switch (ctx.config.groupBy) {
+  switch (sidebarLens(ctx.config.groupBy)) {
     case "project": return projectLens(sources, live, allChats);
     case "computer": return computerLens(sources, live, allChats);
     case "status": return statusLens(ctx, live, allChats);
-    case "folder": return folderLens(live, allChats);
     default: return spaceLens(sources, live, allChats);
   }
 }
@@ -276,16 +283,16 @@ function worktreeSplit(items: readonly Item[]): { direct: Item[]; worktrees: Arr
 }
 
 function pushGroupBody(ctx: Ctx, b: Builder, group: GroupSpec, items: readonly Item[], options: PushOptions): boolean {
-  const shelves = ctx.config.thenBy === "status" && group.shelves;
-  if (!group.worktrees) return pushBody(ctx, b, items, 1, group.key, { ...options, shelves });
+  const then = group.shelves ? ctx.config.thenBy : "none";
+  if (!group.worktrees) return pushBody(ctx, b, items, 1, group.key, { ...options, then });
   const { direct, worktrees } = worktreeSplit(items);
-  if (!pushBody(ctx, b, direct, 1, group.key, { ...options, shelves })) return false;
+  if (!pushBody(ctx, b, direct, 1, group.key, { ...options, then })) return false;
   for (const worktree of worktrees) {
     const key = `${group.key}|wt:${worktree.computerId}:${worktree.checkout}`;
     const expanded = expandedFor(ctx, key, false);
     const meta = options.chips ? ctx.labels.get(worktree.computerId) : undefined;
     if (!b.push({ type: "group", key, depth: 1, group: "worktree", label: worktree.checkout, count: worktree.items.length, collapsible: true, expanded, computerId: worktree.computerId, ...(meta ? { meta } : {}) })) return false;
-    if (expanded && !pushBody(ctx, b, worktree.items, 2, key, { ...options, shelves })) return false;
+    if (expanded && !pushBody(ctx, b, worktree.items, 2, key, { ...options, then })) return false;
   }
   return true;
 }

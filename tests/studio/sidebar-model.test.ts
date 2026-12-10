@@ -7,7 +7,7 @@
 // computer's group disappearing; failed rows not surfacing in Needs you; old chats flooding the sidebar or the preview
 // cap not holding; pinned items duplicated in Live; the idle zone open by default; the 10,000-row cap not holding.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SIDEBAR_CONFIG, sidebarZones, type SidebarConfig } from "../../packages/ui/src/studio/model/sidebar-config";
+import { DEFAULT_SIDEBAR_CONFIG, sidebarZones, type SidebarConfig, type SidebarModelConfig } from "../../packages/ui/src/studio/model/sidebar-config";
 import {
   buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, type SidebarChatSource, type SidebarComputerSource, type SidebarSources,
 } from "../../packages/ui/src/studio/model/sidebar-model";
@@ -45,7 +45,7 @@ const CHATS: SidebarChatSource[] = [
 ];
 const SOURCES: SidebarSources = { computers: [MAIN, BUILD], chats: CHATS, now: NOW };
 
-const config = (patch: Partial<SidebarConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch });
+const config = (patch: Partial<SidebarModelConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch } as SidebarConfig);
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {
@@ -74,7 +74,7 @@ describe("lenses with Then by: Status", () => {
     expect(lines(DEFAULT_SIDEBAR_CONFIG)).toEqual([
       "zone Live",
       "group factory",
-      "  shelf Running 2",
+      "  shelf Working 2",
       "    terminal factory",
       "    terminal gateway",
       "  shelf Idle 1",
@@ -85,10 +85,10 @@ describe("lenses with Then by: Status", () => {
       "group deploy",
       "  shelf Needs you 1",
       "    terminal deploy (failed)",
-      "  shelf Running 1",
+      "  shelf Working 1",
       "    terminal vercel-deploy",
       "group Unsorted",
-      "  shelf Running 1",
+      "  shelf Working 1",
       "    chat Plan launch week",
       "  shelf Done 1",
       "    chat Research: OSC status",
@@ -104,7 +104,7 @@ describe("lenses with Then by: Status", () => {
 
   it("Project: projects across computers, then Unsorted; Then by none lists items flat", () => {
     const rows = lines(config({ groupBy: "project" }));
-    expect(rows.slice(0, 4)).toEqual(["zone Live", "group factory", "  shelf Running 2", "    terminal factory"]);
+    expect(rows.slice(0, 4)).toEqual(["zone Live", "group factory", "  shelf Working 2", "    terminal factory"]);
     expect(rows.indexOf("group Unsorted")).toBeGreaterThan(rows.indexOf("group deploy"));
     expect(lines(config({ groupBy: "project", thenBy: "none" })).slice(-7)).toEqual([
       "group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)", "group Unsorted", "  chat Plan launch week", "  chat Research: OSC status", "zone Idle 3d+ (collapsed)",
@@ -115,7 +115,7 @@ describe("lenses with Then by: Status", () => {
     expect(lines(config({ groupBy: "computer" }))).toEqual([
       "zone Live",
       "computer Main",
-      "  shelf Running 2",
+      "  shelf Working 2",
       "    terminal factory",
       "    terminal gateway",
       "  shelf Idle 2",
@@ -124,10 +124,10 @@ describe("lenses with Then by: Status", () => {
       "computer build",
       "  shelf Needs you 1",
       "    terminal deploy (failed)",
-      "  shelf Running 1",
+      "  shelf Working 1",
       "    terminal vercel-deploy",
       "group Chats · no computer",
-      "  shelf Running 1",
+      "  shelf Working 1",
       "    chat Plan launch week",
       "  shelf Done 1",
       "    chat Research: OSC status",
@@ -142,7 +142,7 @@ describe("lenses with Then by: Status", () => {
       "zone Live",
       "group Needs you",
       "  terminal deploy (failed)",
-      "group Running",
+      "group Working",
       "  terminal factory [Main]",
       "  terminal gateway [Main]",
       "  terminal vercel-deploy [build]",
@@ -156,19 +156,16 @@ describe("lenses with Then by: Status", () => {
     ]);
     // thenBy has no effect in the Status lens.
     expect(lines(config({ groupBy: "status", thenBy: "none" }))).toEqual(lines(config({ groupBy: "status" })));
-    expect(SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label)).toEqual(["Needs you", "Running", "Idle", "Done"]);
+    expect(SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label)).toEqual(["Needs you", "Review", "Working", "Idle", "Done"]);
   });
 
-  it("Folder: by launch folder, display only, then Chats", () => {
-    const rows = lines(config({ groupBy: "folder", thenBy: "none" }));
-    expect(rows.slice(0, 5)).toEqual(["zone Live", "group ~/matrix-os", "  terminal factory", "  terminal matrix-os-2", "  terminal matrix-os"]);
-    expect(rows).toContain("group ~/matrix-os/packages/gateway");
-    expect(rows.slice(-4)).toEqual(["group Chats", "  chat Plan launch week", "  chat Research: OSC status", "zone Idle 3d+ (collapsed)"]);
+  it("Folder (config alias, Hamed 14:4x): reads as the Project lens", () => {
+    expect(lines(config({ groupBy: "folder", thenBy: "none" }))).toEqual(lines(config({ groupBy: "project", thenBy: "none" })));
   });
 
   it("every lens lists each item once, with unique keys, and group headers carry no count and a ↗ scope", () => {
     for (const groupBy of ["space", "project", "computer", "status", "folder"] as const) {
-      for (const thenBy of ["status", "none"] as const) {
+      for (const thenBy of ["status", "folder", "none"] as const) {
         const rows = rowsOf(config({ groupBy, thenBy }), SOURCES, { collapsed: { "z:idle": true } });
         expect(new Set(rows.map((row) => row.key)).size, `${groupBy}/${thenBy}`).toBe(rows.length);
         const items = rows.filter((row) => row.type === "session" || row.type === "chat").map((row) => row.key);
@@ -186,7 +183,7 @@ describe("lenses with Then by: Status", () => {
   it("maps statuses to shelves with one function: failed folds into Needs you with a flag", () => {
     expect(sidebarStatusShelf("failed")).toEqual({ shelf: "needs-you", failed: true });
     expect(sidebarStatusShelf("needs-you")).toEqual({ shelf: "needs-you", failed: false });
-    expect(sidebarStatusShelf("working").shelf).toBe("running");
+    expect(sidebarStatusShelf("working").shelf).toBe("working");
     expect(sidebarStatusShelf("offline").shelf).toBe("idle");
     expect(sidebarStatusShelf("done").shelf).toBe("done");
     const deploy = rowsOf(DEFAULT_SIDEBAR_CONFIG).find((row) => row.key === "t:computer:build:tws_d:t2");
@@ -224,7 +221,7 @@ describe("zones", () => {
 
   it("an idle item that still runs or needs you never goes to the Idle zone", () => {
     const stale: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working", projectId: "factory", updatedAt: ago(10 * DAY) }] };
-    expect(lines(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Running 1", "    terminal busy"]);
+    expect(lines(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Working 1", "    terminal busy"]);
   });
 
   it("search keeps groups whose name matches and filters items elsewhere", () => {
@@ -320,7 +317,7 @@ describe("many chats", () => {
     const rows = lines(DEFAULT_SIDEBAR_CONFIG, sources(list));
     expect(rows).toEqual([
       "zone Live", "group factory",
-      "  shelf Running 2", "    chat w0", "    chat w1",
+      "  shelf Working 2", "    chat w0", "    chat w1",
       "  shelf Done 9", "    chat c0", "    chat c1", "    chat c2", "    chat c3", "    chat c4", "    chat c5", "    more +3",
     ]);
     const more = rowsOf(DEFAULT_SIDEBAR_CONFIG, sources(list)).find((row) => row.type === "more")!;

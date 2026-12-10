@@ -1,5 +1,5 @@
 import type { StudioStatusKind } from "../icon-map.js";
-import type { SidebarModelConfig } from "./sidebar-config.js";
+import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import { SIDEBAR_STATUS_SHELVES, sidebarStatusShelf, urgentShelf, type SidebarStatusShelf } from "./sidebar-shelves.js";
@@ -74,9 +74,20 @@ export function filterItem(ctx: Ctx, item: Item): Item | null {
 }
 
 function forestShelf(node: ForestItem): SidebarStatusShelf {
-  let shelf = sidebarStatusShelf(node.status).shelf;
+  let shelf = sidebarStatusShelf(node.status, node.node?.pr ?? node.terminal?.pr).shelf;
   for (const child of node.children) shelf = urgentShelf(shelf, forestShelf(child));
   return shelf;
+}
+
+/**
+ * The folder an item is in, for folder grouping and names: the live folder when known, else the launch folder;
+ * null when it has none (chats, agents with no terminal). Home-relative; "" is home.
+ */
+export function itemFolder(item: Item): string | null {
+  if (item.kind !== "node") return null;
+  const anchor = item.node.anchor;
+  if (anchor?.currentFolder != null) return anchor.currentFolder;
+  return typeof anchor?.cwd === "string" ? anchor.cwd : null;
 }
 
 /**
@@ -86,7 +97,7 @@ function forestShelf(node: ForestItem): SidebarStatusShelf {
 export function itemShelf(ctx: Ctx, item: Item): SidebarStatusShelf {
   const hit = ctx.shelves.get(item);
   if (hit) return hit;
-  const shelf = item.kind === "chat" ? sidebarStatusShelf(item.status).shelf : forestShelf(item.node);
+  const shelf = item.kind === "chat" ? sidebarStatusShelf(item.status, item.chat.pr).shelf : forestShelf(item.node);
   ctx.shelves.set(item, shelf);
   return shelf;
 }
@@ -191,9 +202,39 @@ export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: nu
   return true;
 }
 
-/** A group's items: under status shelves (Then by: Status; empty shelves skipped), or as one list. */
-export function pushBody(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions & { shelves: boolean }): boolean {
-  if (!options.shelves) return pushList(ctx, b, items, depth, groupKey, options);
+/** Then by: Folder: one sub-group per folder (first-seen order); items with no folder follow directly. */
+function pushFolders(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions): boolean {
+  const folders = new Map<string, Item[]>();
+  const loose: Item[] = [];
+  for (const item of items) {
+    const folder = itemFolder(item);
+    if (folder === null) { loose.push(item); continue; }
+    const label = sidebarFolderLabel(folder);
+    const list = folders.get(label) ?? [];
+    list.push(item);
+    folders.set(label, list);
+  }
+  for (const [label, on] of folders) {
+    const key = `${groupKey}|f:${label}`;
+    const expanded = expandedFor(ctx, key, false);
+    if (!b.push({ type: "group", key, depth, group: "folder", label, count: on.length, collapsible: true, expanded })) return false;
+    if (expanded && !pushList(ctx, b, on, depth + 1, key, options)) return false;
+  }
+  return pushList(ctx, b, loose, depth, `${groupKey}|f:`, options);
+}
+
+/** "~", "~/projects/x", or an absolute path as-is. */
+export function sidebarFolderLabel(cwd: string | null | undefined): string {
+  const trimmed = (cwd ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "~") return "~";
+  if (trimmed.startsWith("/") || trimmed.startsWith("~/")) return trimmed;
+  return `~/${trimmed.replace(/^\.\//, "")}`;
+}
+
+/** A group's items: under status shelves (Then by: Status; empty shelves skipped), folders (Then by: Folder), or one list. */
+export function pushBody(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions & { then: SidebarThenBy }): boolean {
+  if (options.then === "folder") return pushFolders(ctx, b, items, depth, groupKey, options);
+  if (options.then !== "status") return pushList(ctx, b, items, depth, groupKey, options);
   for (const { id, label } of SIDEBAR_STATUS_SHELVES) {
     const on = items.filter((item) => itemShelf(ctx, item) === id);
     if (on.length === 0) continue;

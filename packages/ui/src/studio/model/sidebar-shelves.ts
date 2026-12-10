@@ -1,28 +1,34 @@
 import type { StudioStatusKind } from "../icon-map.js";
 
 /**
- * Then by: Status (slice 1b, Figma 97.2): the subheaders inside each group, in this order. One constant so the set can
- * be swapped in one place (pending: Needs you · Review · Working · Idle · Done, research/ux-organization-synthesis.md).
- * The Status lens uses the same shelves as its groups. Empty shelves are not rendered.
+ * Then by: Status (Figma 97.2; UX research CONFIRMED by Hamed 14:3x): the inbox shelves inside each group, in this
+ * order. Review holds items with an open PR; failed folds into Needs you with a red mark; snoozed items are hidden
+ * until they wake (no shelf). The Status lens uses the same shelves as its groups. Empty shelves are not rendered.
  */
 export const SIDEBAR_STATUS_SHELVES = [
   { id: "needs-you", label: "Needs you" },
-  { id: "running", label: "Running" },
+  { id: "review", label: "Review" },
+  { id: "working", label: "Working" },
   { id: "idle", label: "Idle" },
   { id: "done", label: "Done" },
 ] as const;
 
 export type SidebarStatusShelf = (typeof SIDEBAR_STATUS_SHELVES)[number]["id"];
 
-/** The shelf a status sits on. Failed folds into Needs you, flagged so the row gets a red mark. */
-export function sidebarStatusShelf(status: StudioStatusKind): { shelf: SidebarStatusShelf; failed: boolean } {
-  switch (status) {
-    case "needs-you": return { shelf: "needs-you", failed: false };
-    case "failed": return { shelf: "needs-you", failed: true };
-    case "working": return { shelf: "running", failed: false };
-    case "done": return { shelf: "done", failed: false };
-    default: return { shelf: "idle", failed: false };
-  }
+/** An item's pull request, when one is known. No source fills it yet (typed until one exists). */
+export interface SidebarPrFact { state: "open" | "merged" | "closed" }
+
+/**
+ * The shelf a status sits on. Failed folds into Needs you, flagged so the row gets a red mark. An open PR puts the item
+ * on Review unless it needs you.
+ */
+export function sidebarStatusShelf(status: StudioStatusKind, pr?: SidebarPrFact | null): { shelf: SidebarStatusShelf; failed: boolean } {
+  if (status === "needs-you") return { shelf: "needs-you", failed: false };
+  if (status === "failed") return { shelf: "needs-you", failed: true };
+  if (pr?.state === "open") return { shelf: "review", failed: false };
+  if (status === "working") return { shelf: "working", failed: false };
+  if (status === "done") return { shelf: "done", failed: false };
+  return { shelf: "idle", failed: false };
 }
 
 const RANK: Record<SidebarStatusShelf, number> = Object.fromEntries(SIDEBAR_STATUS_SHELVES.map((shelf, index) => [shelf.id, index])) as Record<SidebarStatusShelf, number>;

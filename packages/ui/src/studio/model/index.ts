@@ -15,5 +15,6 @@ export * from "./sidebar-collapsed.js";
 export * from "./sidebar-config.js";
 export * from "./sidebar-model.js";
 export * from "./sidebar-shelves.js";
+export * from "./sidebar-live-folder.js";
 export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDiscovered } from "./sidebar-forest.js";
 export * from "./sidebar-sources.js";

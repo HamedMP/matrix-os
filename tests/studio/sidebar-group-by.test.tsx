@@ -65,26 +65,38 @@ function openSwitcher(current: string) {
 }
 
 describe("Group by switcher", () => {
-  it("offers Space, Project, Computer, Status and Folder with the current one checked, and reports a change", () => {
+  // Hamed 14:4x: projects are folders, so Folder leaves the switcher (the config keeps it as Project's alias).
+  it("offers Space, Project, Computer and Status with the current one checked, and reports a change", () => {
     const h = renderSidebar();
     const menu = openSwitcher("Space");
-    const items = within(menu).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.textContent)).toEqual(["Space", "Project", "Computer", "Status", "Folder"]);
+    const lenses = within(menu).getByRole("group", { name: "Group by" });
+    const items = within(lenses).getAllByRole("menuitemradio");
+    expect(items.map((item) => item.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
     expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
-    expect(within(menu).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Status" }));
+    expect(within(lenses).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(lenses).getByRole("menuitemradio", { name: "Status" }));
     expect(h.onGroupByChange).toHaveBeenCalledWith("status");
   });
 
-  it("'Then by: Status' is a checkbox item that toggles thenBy, disabled in the Status lens", () => {
+  it("a persisted `folder` lens reads as Project, checked, without crashing", () => {
+    renderSidebar({ groupBy: "folder" });
+    const menu = openSwitcher("Project");
+    expect(within(menu).getByRole("menuitemradio", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  // Figma 97.2: Then by is a choice of Status · Folder · Nothing.
+  it("Then by offers Status, Folder and Nothing as one choice, reports a change, and is disabled in the Status lens", () => {
     const h = renderSidebar();
-    const box = within(openSwitcher("Space")).getByRole("menuitemcheckbox", { name: "Then by: Status" });
-    expect(box).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(box);
-    expect(h.onThenByChange).toHaveBeenCalledWith("none");
+    const menu = openSwitcher("Space");
+    const thenBy = within(menu).getByRole("group", { name: "Then by" });
+    expect(within(thenBy).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Status", "Folder", "Nothing"]);
+    expect(within(thenBy).getByRole("menuitemradio", { name: "Status" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(thenBy).getByRole("menuitemradio", { name: "Folder" }));
+    expect(h.onThenByChange).toHaveBeenCalledWith("folder");
     cleanup();
     renderSidebar({ groupBy: "status" });
-    expect(within(openSwitcher("Status")).getByRole("menuitemcheckbox", { name: "Then by: Status" })).toHaveAttribute("aria-disabled", "true");
+    const off = within(openSwitcher("Status")).getByRole("group", { name: "Then by" });
+    for (const item of within(off).getAllByRole("menuitemradio")) expect(item).toHaveAttribute("aria-disabled", "true");
   });
 });
 
@@ -108,7 +120,7 @@ describe("one list: zones, groups and shelves", () => {
     expect(group).toHaveAttribute("aria-level", "1");
     expect(group).toHaveAttribute("aria-expanded", "true");
     expect(group.querySelector(".st-group-count")).toBeNull();
-    const shelf = within(screen.getByRole("tree")).getAllByRole("treeitem", { name: "Running, 1" })[0]!;
+    const shelf = within(screen.getByRole("tree")).getAllByRole("treeitem", { name: "Working, 1" })[0]!;
     expect(shelf).toHaveAttribute("aria-level", "2");
     expect(shelf).toHaveAttribute("aria-expanded", "true");
     expect(itemRow("factory")).toHaveAttribute("aria-level", "3");
@@ -118,8 +130,8 @@ describe("one list: zones, groups and shelves", () => {
     const h = renderSidebar();
     fireEvent.click(screen.getByRole("treeitem", { name: "Live" }));
     fireEvent.click(screen.getByRole("treeitem", { name: "deploy" }));
-    fireEvent.click(within(screen.getByRole("tree")).getAllByRole("treeitem", { name: "Running, 1" })[0]!);
-    expect(h.onToggle.mock.calls.map(([key]) => key)).toEqual(["z:live", "g:space:proj:deploy", "g:space:proj:factory|running"]);
+    fireEvent.click(within(screen.getByRole("tree")).getAllByRole("treeitem", { name: "Working, 1" })[0]!);
+    expect(h.onToggle.mock.calls.map(([key]) => key)).toEqual(["z:live", "g:space:proj:deploy", "g:space:proj:factory|working"]);
     fireEvent.click(screen.getByRole("button", { name: "Open deploy" }));
     expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "space", id: "proj:deploy" });
     expect(h.onToggle).toHaveBeenCalledTimes(3);

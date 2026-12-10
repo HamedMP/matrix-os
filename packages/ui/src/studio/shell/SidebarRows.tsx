@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowUpRight, ChevronDown, Columns2, Folder, GitBranch, Inbox, MessageSquare, Monitor, Plus, Square, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Columns2, Folder, GitBranch, GitPullRequest, Inbox, MessageSquare, Monitor, Plus, Square, type LucideIcon } from "lucide-react";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
@@ -322,7 +322,7 @@ export interface GroupRowProps extends RowBase {
   newMenu?: readonly MenuSection[];
 }
 
-const SHELF_STATUS: Record<SidebarStatusShelf, StudioStatusKind> = { "needs-you": "needs-you", running: "working", idle: "idle", done: "done" };
+const SHELF_STATUS: Record<Exclude<SidebarStatusShelf, "review">, StudioStatusKind> = { "needs-you": "needs-you", working: "working", idle: "idle", done: "done" };
 
 /**
  * A group head (95.1b, 97.2): chevron, glyph (space square, status, project/folder/chats), label, then a count only for
@@ -334,6 +334,8 @@ export function GroupRow({ group, label, count, meta, indent = 0, color, shelf, 
     <div {...rowProps(base, count === undefined ? label : `${label}, ${count}`)} data-group={group} data-dim={dimmed ? "true" : undefined} style={{ ...base.style, paddingLeft: 6 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
       {color ? <span className="st-space-square" data-color={color} aria-hidden />
+        // Review (an open PR) leads with the pull-request glyph (Figma 97.2).
+        : shelf === "review" ? <GitPullRequest className="st-shelf-review" aria-hidden strokeWidth={1.75} />
         : shelf ? <Status status={SHELF_STATUS[shelf]} />
         : Icon ? <Icon aria-hidden strokeWidth={1.75} /> : null}
       <span className="st-row-label" data-weight={group === "shelf" ? undefined : "medium"}>{label}</span>
