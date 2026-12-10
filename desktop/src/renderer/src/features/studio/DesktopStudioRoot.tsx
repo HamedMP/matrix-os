@@ -85,8 +85,8 @@ const desktopIdentityClient = (): ComputerIdentityClient | null => {
 
 const DEVICE_KEY_STORAGE = "matrix.studio.deviceKey";
 /**
- * This Mac's identity key on this install (`device:<uuid>`), so each Mac or PC keeps its own icon and color. Kept in
- * renderer storage; if storage is cleared or unavailable, This Mac shows its default and is not editable.
+ * This computer's identity key on this install (`device:<uuid>`), so each Mac or PC keeps its own icon and color. Kept in
+ * renderer storage; if storage is cleared or unavailable, This computer shows its default and is not editable.
  */
 function desktopDeviceKey(): string | undefined {
   try {
@@ -153,7 +153,7 @@ function useCurrentComputerData() {
   return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
 }
 
-/** This Mac and SSH terminals run in the local engine; renaming them goes through the Terminal window for now. */
+/** This computer and SSH terminals run in the local engine; renaming them goes through the Terminal window for now. */
 function isLocalSessionName(name: string | undefined): boolean {
   return !name || name.startsWith("local:") || name.startsWith("ssh:") || name.startsWith("herdr:");
 }
@@ -191,7 +191,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
-  // This Mac and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
+  // This computer and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
   const local = useLocalTerminals();
   const ssh = useSshMachines();
   const localFacts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
@@ -303,7 +303,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       ...computers.slice(1).map((tree) => {
         // This Computer's terminals: their current folder from the native facts, by address (never an SSH machine's).
         const source = withNativeFolders(sidebarComputerFromTree(tree), localFacts);
-        // This Mac / SSH rows: the live process from herdr-core's facts.
+        // This computer / SSH rows: the live process from herdr-core's facts.
         return { ...source, terminals: source.terminals.map((terminal) => {
           const presence = presenceOf(terminal.id);
           return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
