@@ -13,7 +13,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -33,6 +33,8 @@ const SHUTDOWN_MS = 5_000;
 /** Saved work that waits for an answer (a commit's result, the install switch) asks again after this long, doubling up to the cap. */
 const RETRY_MS = 1_000;
 const MAX_RETRY_MS = 60_000;
+/** Apps without a job whose publication is asked about again in the background (the checkpoint reader's own cap). */
+const MAX_UNDECIDED_APPS = 50;
 
 const JobEntrySchema = z.strictObject({
   job: StoreInstallJobSchema,
@@ -347,6 +349,45 @@ export function createStoreInstallJobs(options: {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = options.timing?.retryMs ?? RETRY_MS;
   let retrying: Promise<void> | null = null;
+  /**
+   * Apps whose publication waits for its commit result with no job to settle it: an update (it
+   * runs inside its request, which has answered by then). They are asked about again with the
+   * waiting jobs. An app leaves once its checkpoint is decided; there is one checkpoint an app,
+   * and past the cap an app is left to its next request or the next start.
+   */
+  const undecidedApps = new Set<string>();
+
+  /** Asks for the decision of one such app. True once nothing of it waits here any more. */
+  async function decideUndecidedApp(slug: string): Promise<boolean> {
+    if (!home) return true;
+    const decide = async (): Promise<boolean> => {
+      // Gone, or not one this build can decide (an unreadable journal waits for a build that can).
+      if (!(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return true;
+      // A job waits for this checkpoint: it settles it, and reports the install.
+      if ([...jobs.values()].some(entry => entry.slug === slug && entry.awaitingCommit && !terminal(entry.job))) return true;
+      await options.decideCommit!(slug);
+      return !(await readInstallCheckpoint(home, slug))?.checkpoint?.commit;
+    };
+    try { return await (options.mutateApp ? options.mutateApp(slug, decide) : decide()); }
+    catch (error) {
+      // Busy with another change of this app, or the files could not be read: asked again later.
+      console.warn("[store] pending publication not decided yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }
+
+  /** Starts asking again for this app when its checkpoint waits for a commit result. It never rejects. */
+  async function watchUndecidedApp(slug: string): Promise<void> {
+    try {
+      if (closed || !home || !options.decideCommit || undecidedApps.has(slug) || undecidedApps.size >= MAX_UNDECIDED_APPS) return;
+      if (!(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return;
+      undecidedApps.add(slug);
+      retryDelay = options.timing?.retryMs ?? RETRY_MS;
+      scheduleRetry();
+    } catch (error) {
+      console.warn("[store] pending publication not watched", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 
   function scheduleRetry(): void {
     if (closed || retryTimer) return;
@@ -362,6 +403,11 @@ export function createStoreInstallJobs(options: {
       for (const entry of [...jobs.values()]) {
         if (closed) return;
         if (entry.awaitingCommit && !terminal(entry.job) && !await settleAwaitingCommit(entry, true)) waiting = true;
+      }
+      for (const slug of [...undecidedApps]) {
+        if (closed) return;
+        if (await decideUndecidedApp(slug)) undecidedApps.delete(slug);
+        else waiting = true;
       }
       if (!closed && deferred.size > 0 && !await resumeSaved([...deferred])) waiting = true;
       if (waiting) scheduleRetry();
@@ -472,7 +518,19 @@ export function createStoreInstallJobs(options: {
       console.warn("[store] install progress recovery failed", error instanceof Error ? error.name : "UnknownError");
     }
   }
-  const ready = recover();
+  /**
+   * After the saved jobs, whatever they were: a checkpoint the start could not decide (the owner
+   * database was away) and that no job waits for is an update's. It is asked about again from
+   * here on.
+   */
+  async function watchUndecidedCheckpoints(): Promise<void> {
+    try {
+      if (home && !closed) for (const { slug } of await readInstallCheckpoints(home)) await watchUndecidedApp(slug);
+    } catch (error) {
+      console.warn("[store] pending publications not read", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+  const ready = recover().then(watchUndecidedCheckpoints);
   const sweeper = setInterval(() => {
     void ready.then(() => save(() => undefined)).catch((error: unknown) => {
       console.warn("[store] install progress sweep failed", error instanceof Error ? error.name : "UnknownError");
@@ -835,6 +893,15 @@ export function createStoreInstallJobs(options: {
       } catch (error) {
         console.warn("[store] pending publication not decided", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
       }
+    },
+    /**
+     * For a publication that ran outside a job (an update): when it left a checkpoint that waits
+     * for its commit result, the app is asked about again in the background until it is decided.
+     * Nothing happens for an app without such a checkpoint. It never rejects.
+     */
+    async watchPending(slug: string): Promise<void> {
+      await ready;
+      await watchUndecidedApp(slug);
     },
     close(): Promise<void> {
       if (closing) return closing;

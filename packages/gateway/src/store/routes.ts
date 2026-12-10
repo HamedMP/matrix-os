@@ -388,7 +388,13 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       // `busy` while the database still cannot say (createStoreUpdates).
       await jobs.decidePending(slug.data);
       // The platform gates the download too: its `paused` means this computer's allow is out of date.
-      return c.json(await mutateApp(slug.data, () => notingPause(switches, "install", () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess))));
+      try {
+        return c.json(await mutateApp(slug.data, () => notingPause(switches, "install", () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess))));
+      } finally {
+        // An update has no job. One that ended with its commit result unknown is asked about
+        // again in the background from here, not only at the next request for this app.
+        await jobs.watchPending(slug.data);
+      }
     } catch (error) { return mapStoreError(c, error); }
   });
 
