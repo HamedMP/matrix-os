@@ -19,19 +19,19 @@ const MAX_SESSIONS = 16;
 
 type Call = (method: string, params: { terminal: string; labels: Record<string, string> }) => Promise<unknown>;
 
-export function createHerdrAdoptionService(options: {
+export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = ZellijRuntimeAdapter>(options: {
   store: TerminalWorkspaceStore;
   /** The owner session's live terminals, as the phase 1 import list reads them. */
   list: (session: string) => Promise<readonly HerdrImportTerminal[]>;
   /** A `terminal.label` caller on that session's core. */
   call: (session: string) => Call;
   /** The runtime adapter on that session's core (unmanaged: never started by Matrix). */
-  makeAdapter: (session: string) => ZellijRuntimeAdapter;
+  makeAdapter: (session: string) => A;
 }) {
-  const bySession = new Map<string, ZellijRuntimeAdapter>();
-  const byWorkspaceSession = new Map<string, ZellijRuntimeAdapter>();
+  const bySession = new Map<string, A>();
+  const byWorkspaceSession = new Map<string, A>();
 
-  const adapterFor = (session: string): ZellijRuntimeAdapter => {
+  const adapterFor = (session: string): A => {
     let adapter = bySession.get(session);
     if (!adapter) {
       if (bySession.size >= MAX_SESSIONS) throw new TerminalRuntimeError("capacity");
@@ -50,7 +50,7 @@ export function createHerdrAdoptionService(options: {
 
   return {
     /** For the engine router: the adapter of an adopted workspace's own core. */
-    herdrFor(workspaceSessionName: string): ZellijRuntimeAdapter | undefined {
+    herdrFor(workspaceSessionName: string): A | undefined {
       return byWorkspaceSession.get(workspaceSessionName);
     },
 

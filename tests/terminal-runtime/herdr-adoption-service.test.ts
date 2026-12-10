@@ -81,3 +81,53 @@ describe("Herdr adoption service", () => {
     expect((await h.store.listWorkspaces()).find((entry) => entry.id === workspace.id)!.tabs.map((tab) => tab.id)).toEqual([tabs[1]!.id]);
   });
 });
+
+describe("status of adopted terminals", () => {
+  it("reads each core separately, so the same pane id on two cores never mixes up facts", async () => {
+    const { createTerminalAgentStatusIndex } = await import("../../packages/terminal-runtime/src/agent-status.js");
+    const h = await harness([terminal("t5")]);
+    const main = await h.store.ensureWorkspace();
+    const local = await h.store.createTab(main.id, { name: "local", cwd: "" });
+    await h.store.activateTab({ workspaceId: main.id, tabId: local.id }, { tabId: 5, paneId: "terminal_5" } as never);
+    const { workspace, tabs } = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] });
+    const runtimeAdopted = await h.store.getRuntimeWorkspace(workspace.id);
+    const facts = (state: string) => ({
+      statuses: async () => new Map([["terminal_5", { status: state, reportedAt: null }]]),
+      agentFacts: async () => new Map([["terminal_5", { facts: { observedAtMs: 1, report: { state, app: "claude-code", atMs: null } } }]]),
+    });
+    const runtimeCore = facts("working");
+    const ownerCore = facts("blocked");
+    const index = createTerminalAgentStatusIndex({
+      homePath: h.homePath, store: h.store, herdr: runtimeCore as never,
+      herdrFor: (session) => (session === runtimeAdopted!.zellijSessionName ? ownerCore as never : undefined),
+    });
+    const byTab = Object.fromEntries((await index.agentFacts()).map((entry) => [entry.ref.tabId, entry.facts.report?.state]));
+    expect(byTab).toEqual({ [local.id]: "working", [tabs[0]!.id]: "blocked" });
+    const words = Object.fromEntries((await index.list()).map((entry) => [entry.ref.tabId, entry.status]));
+    expect(words).toEqual({ [local.id]: "working", [tabs[0]!.id]: "blocked" });
+  });
+});
+
+describe("Adopt/UnadoptHerdrTerminals over the runtime socket", () => {
+  it("adopts and un-adopts when wired, and answers null when the import is off", async () => {
+    const { TerminalRuntimeSocketServer } = await import("../../packages/terminal-runtime/src/socket-server.js");
+    const { TerminalRuntimeSocketClient } = await import("../../packages/terminal-runtime/src/socket-client.js");
+    const h = await harness([terminal("t1")]);
+    const on = new TerminalRuntimeSocketServer({ socketPath: join(h.homePath, "on.sock"), runtime: {} as never, herdrAdoption: h.service });
+    const off = new TerminalRuntimeSocketServer({ socketPath: join(h.homePath, "off.sock"), runtime: {} as never });
+    await on.start();
+    await off.start();
+    try {
+      const client = new TerminalRuntimeSocketClient({ socketPath: join(h.homePath, "on.sock") });
+      const adopted = await client.adoptHerdrTerminals({ session: "default", spaceId: SPACE, exclude: [] });
+      expect(adopted).toMatchObject({ workspace: { scope: "herdr" }, tabs: [{ name: "title t1", status: "running" }], skipped: [] });
+      expect(await client.unadoptHerdrTerminals({ workspaceId: adopted!.workspace.id })).toEqual({ released: [adopted!.tabs[0]!.id], failed: [] });
+      const disabled = new TerminalRuntimeSocketClient({ socketPath: join(h.homePath, "off.sock") });
+      expect(await disabled.adoptHerdrTerminals({ session: "default", spaceId: SPACE, exclude: [] })).toBeNull();
+      await expect(client.adoptHerdrTerminals({ session: "../x", spaceId: SPACE, exclude: [] })).rejects.toThrow();
+    } finally {
+      await on.close();
+      await off.close();
+    }
+  });
+});

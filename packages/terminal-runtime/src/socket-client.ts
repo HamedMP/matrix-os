@@ -100,6 +100,23 @@ export class TerminalRuntimeSocketClient {
     }));
   }
 
+  /** Adopts a Herdr space minus `exclude` (spec 2772 herdr-import 3c); null when the import is off. */
+  async adoptHerdrTerminals(input: { session: string; spaceId: string; exclude: string[] }): Promise<{
+    workspace: TerminalWorkspace; tabs: TerminalTab[]; skipped: Array<{ address: string; reason: "excluded" | "adopted" }>;
+  } | null> {
+    return z.object({
+      workspace: TerminalWorkspaceSchema,
+      tabs: z.array(TerminalTabSchema).max(256),
+      skipped: z.array(z.object({ address: z.string().max(16), reason: z.enum(["excluded", "adopted"]) }).strict()).max(512),
+    }).strict().nullable().parse(await this.call("AdoptHerdrTerminals", input));
+  }
+
+  /** Removes Matrix's labels and tab records; the programs keep running in Herdr. Null when the import is off. */
+  async unadoptHerdrTerminals(input: { workspaceId: string; tabIds?: string[] }): Promise<{ released: string[]; failed: string[] } | null> {
+    return z.object({ released: z.array(z.string()).max(256), failed: z.array(z.string()).max(256) }).strict()
+      .nullable().parse(await this.call("UnadoptHerdrTerminals", input));
+  }
+
   /** The owner's own Herdr sessions, read only (spec 2772 herdr-import); null when the runtime has the import off. */
   async listHerdrImport(): Promise<HerdrImportSession[] | null> {
     return HerdrImportListSchema.nullable().parse(await this.call("ListHerdrImport", {}));

@@ -36,6 +36,16 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListHerdrImport"), input: z.object({}).strict() }).strict(),
+  // Herdr import phase 3c (spec 2772): adopt a Herdr space minus a checklist; un-adopt never kills.
+  z.object({ ...RequestBase, operation: z.literal("AdoptHerdrTerminals"), input: z.object({
+    session: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    spaceId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    exclude: z.array(z.string().regex(/^t[0-9a-z]{1,10}$/)).max(256),
+  }).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("UnadoptHerdrTerminals"), input: z.object({
+    workspaceId: TerminalWorkspaceIdSchema,
+    tabIds: z.array(TerminalTabIdSchema).max(256).optional(),
+  }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("EngineMigration"), input: z.object({
     action: z.enum(["request", "migrate", "rollback"]),
   }).strict() }).strict(),

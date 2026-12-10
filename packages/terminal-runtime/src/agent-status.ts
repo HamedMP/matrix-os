@@ -220,10 +220,21 @@ async function zellijStatus(homePath: string, session: string, tab: StatusIndexT
   return latest;
 }
 
-export function createTerminalAgentStatusIndex(options: { homePath: string; store: StatusIndexStore; herdr?: HerdrStatusSource }) {
+export function createTerminalAgentStatusIndex(options: {
+  homePath: string;
+  store: StatusIndexStore;
+  herdr?: HerdrStatusSource;
+  /**
+   * Herdr import (spec 2772 phase 3c): an adopted workspace's terminals live on the owner's own
+   * core. Pane ids are only unique per core, so facts are read and looked up per source.
+   */
+  herdrFor?: (sessionName: string) => HerdrStatusSource | undefined;
+}) {
   // A failed read (timeout, core restart) keeps the last facts, so a blocked
   // agent does not look idle for a moment. Ended tabs still drop out below.
-  let lastHerdrFacts: ReadonlyMap<string, HerdrStatusFact> = new Map();
+  // One entry per core (the runtime's and at most 16 owner sessions).
+  const lastHerdrFacts = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrStatusFact>>();
+  const sourceOf = (sessionName: string): HerdrStatusSource | undefined => options.herdrFor?.(sessionName) ?? options.herdr;
   return {
     /** The live tab whose primary pane is `ZELLIJ_PANE_ID` `paneId` in `sessionName`. */
     async resolvePane(sessionName: string, paneId: string): Promise<TerminalRef | undefined> {
@@ -250,27 +261,36 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
      * none; their status still comes from `list`.
      */
     async agentFacts(): Promise<TerminalAgentFactsEntry[]> {
-      const read = options.herdr?.agentFacts?.bind(options.herdr);
-      if (!read) return [];
-      const tabs: Array<{ ref: TerminalRef; paneId: string }> = [];
-      const sessions = new Set<string>();
+      const tabs: Array<{ ref: TerminalRef; paneId: string; source: HerdrStatusSource }> = [];
+      const sessionsBySource = new Map<HerdrStatusSource, Set<string>>();
       for (const workspace of await options.store.listRuntimeWorkspaces()) {
         for (const [tabId, tab] of Object.entries(workspace.tabs)) {
           const session = tabSessionName(workspace, tab);
           if (!HERDR_SESSION.test(session) || tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;
+          const source = sourceOf(session);
+          if (!source?.agentFacts) continue;
+          let sessions = sessionsBySource.get(source);
+          if (!sessions) { sessions = new Set(); sessionsBySource.set(source, sessions); }
           sessions.add(session);
-          tabs.push({ ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId });
+          tabs.push({ ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId, source });
         }
       }
       if (tabs.length === 0) return [];
-      const facts = await read([...sessions]);
-      const keyByPane = new Map(tabs.map(({ ref, paneId }) => [paneId, `${ref.workspaceId}:${ref.tabId}`]));
+      const factsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>>();
+      for (const [source, sessions] of sessionsBySource) factsBySource.set(source, await source.agentFacts!([...sessions]));
+      // Parents are terminals on the same core: pane ids are looked up per source.
+      const keyByPane = new Map<HerdrStatusSource, Map<string, string>>();
+      for (const { ref, paneId, source } of tabs) {
+        let panes = keyByPane.get(source);
+        if (!panes) { panes = new Map(); keyByPane.set(source, panes); }
+        panes.set(paneId, `${ref.workspaceId}:${ref.tabId}`);
+      }
       const entries: TerminalAgentFactsEntry[] = [];
-      for (const { ref, paneId } of tabs) {
+      for (const { ref, paneId, source } of tabs) {
         if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) break;
-        const fact = facts.get(paneId);
+        const fact = factsBySource.get(source)?.get(paneId);
         if (!fact) continue;
-        const parentKey = fact.parentPaneId ? keyByPane.get(fact.parentPaneId) : undefined;
+        const parentKey = fact.parentPaneId ? keyByPane.get(source)?.get(fact.parentPaneId) : undefined;
         entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) } });
       }
       return entries;
@@ -279,7 +299,7 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
     async list(): Promise<TerminalAgentStatusEntry[]> {
       const entries: TerminalAgentStatusEntry[] = [];
       // herdr reports status as facts: one bounded list call per herdr workspace, no status files.
-      let herdrFacts: ReadonlyMap<string, HerdrStatusFact> | null = null;
+      const herdrFactsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrStatusFact>>();
       const workspaces = (await options.store.listRuntimeWorkspaces()).flatMap((workspace) => {
         const tabs = Object.entries(workspace.tabs);
         const groups = Map.groupBy(tabs, ([, tab]) => tabSessionName(workspace, tab));
@@ -289,19 +309,26 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
       });
       const herdrSessions = workspaces.map((workspace) => workspace.zellijSessionName)
         .filter((sessionName) => HERDR_SESSION.test(sessionName));
+      const factsFor = async (source: HerdrStatusSource): Promise<ReadonlyMap<string, HerdrStatusFact>> => {
+        const known = herdrFactsBySource.get(source);
+        if (known) return known;
+        let facts: ReadonlyMap<string, HerdrStatusFact>;
+        try {
+          facts = await source.statuses(herdrSessions.filter((sessionName) => sourceOf(sessionName) === source));
+          lastHerdrFacts.set(source, facts);
+        } catch (error: unknown) {
+          console.warn("[terminal-runtime] herdr status unavailable", error instanceof Error ? error.name : "unknown_error");
+          facts = lastHerdrFacts.get(source) ?? new Map();
+        }
+        herdrFactsBySource.set(source, facts);
+        return facts;
+      };
       for (const workspace of workspaces) {
         const workspaceId = workspace.id;
         if (HERDR_SESSION.test(workspace.zellijSessionName)) {
-          if (!options.herdr) continue;
-          if (!herdrFacts) {
-            try {
-              herdrFacts = await options.herdr.statuses(herdrSessions);
-              lastHerdrFacts = herdrFacts;
-            } catch (error: unknown) {
-              console.warn("[terminal-runtime] herdr status unavailable", error instanceof Error ? error.name : "unknown_error");
-              herdrFacts = lastHerdrFacts;
-            }
-          }
+          const source = sourceOf(workspace.zellijSessionName);
+          if (!source) continue;
+          const herdrFacts = await factsFor(source);
           for (const [tabId, tab] of Object.entries(workspace.tabs)) {
             if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) return entries;
             if (tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;

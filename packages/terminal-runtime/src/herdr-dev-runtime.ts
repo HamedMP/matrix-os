@@ -22,6 +22,7 @@ import { createTerminalAgentStatusIndex } from "./agent-status.js";
 import { createTerminalDirectory } from "./terminal-directory.js";
 import { createTerminalSearch } from "./terminal-search.js";
 import { herdrImportFromEnv } from "./herdr-import.js";
+import { herdrAdoptionFromEnv } from "./herdr-import-wiring.js";
 import { homedir } from "node:os";
 
 /** Herdr import (phase 1) for the dev runtime, behind MATRIX_HERDR_IMPORT=1. */
@@ -77,16 +78,22 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
   await mkdir(join(options.homePath, "system"), { recursive: true });
   const herdr = new HerdrCoreRuntimeAdapter({ socketPath: herdrSocket, homePath: options.homePath, mode });
   const store = new TerminalWorkspaceStore({ homePath: options.homePath, newWorkspaceEngine: "herdr" });
+  // Herdr import (spec 2772 phase 3c): adopted spaces run on the owner's own cores.
+  const adoption = herdrAdoptionFromEnv(options.env, { store, homePath: options.homePath });
+  await adoption?.restore();
   const exits = new TerminalExitRecorder({ directory: join(options.homePath, "system", "terminal-workspaces", "exits") });
   await exits.prepareForStartup();
   const runtime = new TerminalRuntime({
     store,
     exits,
-    zellij: createEngineRoutingAdapter({ herdr }),
+    zellij: createEngineRoutingAdapter({ herdr, ...(adoption ? { herdrFor: (session: string) => adoption.herdrFor(session) } : {}) }),
     ...resolveTerminalRuntimeLimits(options.env),
   });
   await runtime.restoreAll();
-  const agentStatus = createTerminalAgentStatusIndex({ homePath: options.homePath, store, herdr });
+  const agentStatus = createTerminalAgentStatusIndex({
+    homePath: options.homePath, store, herdr,
+    ...(adoption ? { herdrFor: (session: string) => adoption.herdrFor(session) } : {}),
+  });
   const directory = createTerminalDirectory({ store, agentStatus });
   const search = createTerminalSearch({
     directory,
@@ -104,6 +111,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
     search,
     engineStatus: createEngineStatusReporter({ engine: "herdr", probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
     ...withHerdrImport(options.env),
+    ...(adoption ? { herdrAdoption: adoption } : {}),
   });
   await server.start();
   console.info("[terminal-runtime] dev runtime ready on herdr-core", { socket: options.socketPath });
