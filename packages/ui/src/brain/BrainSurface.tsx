@@ -185,7 +185,7 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, on
     const date = state.dailyDate;
     const editor = state.openPath === `Daily/${date}.md` ? <EditorFor store={store} state={state} nowMs={nowMs} /> : null;
     return (
-      <DailyNote client={store.client} date={date} today={localStamp().localDate} changeSeq={state.changeSeq} editor={editor}
+      <DailyNote client={store.client} date={date} today={localStamp().localDate} changeSeq={state.changeSeq} editor={editor} toolbarActions={toolbarActions}
         onOpened={(path) => void store.openNote(path, "daily")} onOpenNote={(path) => void store.openNote(path)}
         onChangeDate={(next) => store.showDaily(next)} onCapture={onCapture} />
     );
@@ -304,7 +304,8 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       onRetry={(dir) => void store.loadFolder(dir)}
     />
   );
-  const viewHasToolbar = state.view === "search" || state.view === "ask" || state.view === "graph" || (state.view === "note" && state.note && state.openPath);
+  const viewHasToolbar = state.view === "search" || state.view === "ask" || state.view === "graph"
+    || (state.view === "daily" && state.dailyDate) || (state.view === "note" && state.note && state.openPath);
   const showActionsInView = Boolean(sidebarTarget && viewHasToolbar);
   const brainActions = (
     <>

@@ -67,6 +67,9 @@ export const BrainDailyResponseSchema = z.object({
   note: BrainNoteSchema.nullable(),
   captured: z.array(z.object({ id: z.string().uuid(), text: z.string(), createdAt: z.iso.datetime(), channel: BrainCaptureChannelSchema })).max(200),
   onThisDay: z.array(z.object({ path: BrainNotePathSchema, date: BrainDateSchema, excerpt: z.string().max(300) })).max(10),
+  calendar: z.array(z.object({ id: z.string().max(128), title: z.string().max(240), startsAt: z.iso.datetime() })).max(100).optional(),
+  tasks: z.array(z.object({ id: z.string().max(128), title: z.string().max(240), done: z.boolean(), sourceLabel: z.string().max(80) })).max(100).optional(),
+  brief: z.object({ title: z.string().max(120), text: z.string().max(2_000), sourceLabel: z.string().max(80) }).optional(),
   /** Panels whose producers are not connected yet; the UI hides them rather than showing empty success. */
   unavailablePanels: z.array(z.enum(["calendar", "tasks", "brief"])),
 });

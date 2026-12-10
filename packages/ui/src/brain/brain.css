@@ -381,16 +381,28 @@
 .mxb-daily__weekday { color: var(--mxb-muted); font-size: 12px; }
 .mxb-daily__bar .mxb-button { display: inline-flex; align-items: center; gap: 6px; }
 .mxb-daily__body { display: flex; flex: 1; min-height: 0; }
-.mxb-daily__note { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.mxb-daily__title { margin: 0; padding: 32px max(24px, calc((100% - 720px) / 2)) 4px; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.mxb-daily__note { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 32px 24px 24px; }
+.mxb-daily__note > * { width: 100%; max-width: 720px; margin-inline: auto; }
+.mxb-daily__title { margin-block: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.mxb-daily__editor { display: flex; flex: 1 0 auto; min-height: 220px; }
+.mxb-daily__editor .mxb-note__bar { height: auto; min-height: 40px; padding: 6px 0; flex-wrap: wrap; }
 .mxb-daily__side {
   width: 260px; flex: none; overflow-y: auto; padding: 14px 12px;
   display: flex; flex-direction: column; gap: 10px; border-left: 1px solid var(--mxb-border);
 }
 .mxb-daily__panel { padding: 12px; border: 1px solid var(--mxb-border); border-radius: 10px; background: var(--mxb-raised); }
-.mxb-daily__heading { margin: 0 0 8px; color: var(--mxb-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
+.mxb-daily__heading { margin: 0 0 8px; color: var(--mxb-muted); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
 .mxb-daily__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.mxb-daily__capture { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 8px; background: var(--mxb-sunken); }
+.mxb-daily__capture { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 58px; padding: 8px 14px; border-radius: 8px; background: var(--mxb-sunken); overflow-wrap: anywhere; }
+.mxb-daily__events { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.mxb-daily__events li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mxb-daily__events time { font-family: var(--studio-font-mono, monospace); color: var(--mxb-muted); font-size: 12px; }
+.mxb-daily__events svg { color: var(--mxb-link, var(--mxb-muted)); flex: none; }
+.mxb-daily__events .mxb-daily__meta { margin-left: auto; }
+.mxb-daily__brief-head { display: flex; align-items: center; gap: 10px; }
+.mxb-daily__brief-head svg { color: var(--mxb-link, var(--mxb-accent)); flex: none; }
+.mxb-daily__brief-head span { display: flex; flex-direction: column; gap: 2px; }
+.mxb-daily__brief-text { margin: 10px 0 0; overflow-wrap: anywhere; }
 .mxb-daily__meta { color: var(--mxb-muted); font-size: 11px; }
 .mxb-daily__empty { margin: 0; color: var(--mxb-muted); font-size: 12px; }
 .mxb-daily__memory {
@@ -398,6 +410,17 @@
   background: transparent; color: var(--mxb-text); font: inherit; text-align: left; cursor: pointer;
 }
 .mxb-daily__memory + .mxb-daily__memory { margin-top: 8px; }
+
+[data-studio-v2] .mxb-root--studio .mxb-daily { container: brain-daily / inline-size; }
+[data-studio-v2] .mxb-root--studio .mxb-daily__bar { height: auto; min-height: 48px; padding: 8px 20px; flex-wrap: wrap; }
+[data-studio-v2] .mxb-root--studio .mxb-daily__bar .mxb-button { height: 24px; padding: 0 8px; }
+[data-studio-v2] .mxb-root--studio .mxb-daily__side { width: 320px; background: var(--mxb-sunken); padding: 14px; }
+[data-studio-v2] .mxb-root--studio .mxb-daily__panel { background: var(--mxb-surface); }
+@container brain-daily (width < 680px) {
+  [data-studio-v2] .mxb-root--studio .mxb-daily__body { flex-direction: column; overflow-y: auto; }
+  [data-studio-v2] .mxb-root--studio .mxb-daily__note { flex: 1 0 auto; overflow: visible; }
+  [data-studio-v2] .mxb-root--studio .mxb-daily__side { width: 100%; border-left: 0; border-top: 1px solid var(--mxb-border); }
+}
 
 /* ── Ask (A5) ───────────────────────────────────────────────────────── */
 .mxb-ask { display: flex; flex-direction: column; flex: 1; min-height: 0; }

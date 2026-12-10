@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BrainDailyResponse } from "../../../packages/contracts/src/brain/index";
+import { BrainDailyResponseSchema, type BrainDailyResponse } from "../../../packages/contracts/src/brain/index";
 import { DailyNote } from "../../../packages/ui/src/brain/DailyNote";
 import { shiftDate } from "../../../packages/ui/src/brain/brain-format";
 
@@ -17,13 +17,13 @@ const daily: BrainDailyResponse = {
   unavailablePanels: ["calendar", "tasks", "brief"],
 };
 
-function setup(response = daily) {
+function setup(response = daily, toolbarActions?: React.ReactNode) {
   const client = {
     daily: { open: vi.fn(async () => response), get: vi.fn(async () => response) },
     vault: { tree: vi.fn(async () => ({ dir: "Daily", entries: [], nextCursor: null })) },
   };
   const props = { onOpened: vi.fn(), onOpenNote: vi.fn(), onChangeDate: vi.fn(), onCapture: vi.fn() };
-  render(<DailyNote client={client} date="2026-12-08" today="2026-12-08" changeSeq={0} editor={<p>editor</p>} {...props} />);
+  render(<DailyNote client={client} date="2026-12-08" today="2026-12-08" changeSeq={0} editor={<p>editor</p>} toolbarActions={toolbarActions} {...props} />);
   return { client, ...props };
 }
 
@@ -60,5 +60,38 @@ describe("Brain DailyNote", () => {
     expect(h.onChangeDate).toHaveBeenCalledWith("2026-12-07");
     expect(shiftDate("2026-12-31", 1)).toBe("2027-01-01");
     expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+  });
+
+  it("puts captures and supplied calendar and task data alongside the note in Studio", async () => {
+    const response = {
+      ...daily,
+      unavailablePanels: [],
+      calendar: [{ id: "event", title: "Dentist check-up", startsAt: "2026-12-08T10:00:00.000Z" }],
+      tasks: [{ id: "task", title: "Take the bins out", done: false, sourceLabel: "Chores" }],
+      brief: { title: "Morning brief", text: "Lunch with Sam at noon.", sourceLabel: "Routine · Pip" },
+    };
+    setup(BrainDailyResponseSchema.parse(response), <button type="button">Capture</button>);
+    const entries = screen.getByRole("region", { name: "Day’s entries" });
+    expect(await within(entries).findByText("Dentist check-up")).toBeInTheDocument();
+    expect(within(entries).getByText("Book the ramen place Leo mentioned")).toBeInTheDocument();
+    expect(within(entries).getByText("Take the bins out")).toBeInTheDocument();
+    expect(within(entries).getByText("editor")).toBeInTheDocument();
+    expect(within(screen.getByRole("complementary", { name: "Daily context" })).getByText("Lunch with Sam at noon.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Capture", exact: true })).toHaveLength(1);
+  });
+
+  it("does not show a previous date’s request error while opening another day", async () => {
+    const client = {
+      daily: { open: vi.fn().mockRejectedValueOnce(new Error("request failed")).mockImplementationOnce(() => new Promise(() => {})), get: vi.fn() },
+      vault: { tree: vi.fn() },
+    };
+    const props = { client, today: "2026-12-08", changeSeq: 0, editor: null, onOpened: vi.fn(), onOpenNote: vi.fn(), onChangeDate: vi.fn(), onCapture: vi.fn() };
+    const { rerender } = render(<DailyNote date="2026-12-08" {...props} />);
+    await screen.findByRole("alert");
+
+    rerender(<DailyNote date="2026-12-09" {...props} />);
+
+    expect(screen.getByRole("region", { name: "Daily note 2026-12-09" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
