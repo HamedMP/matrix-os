@@ -345,11 +345,40 @@ A11 implementation notes (ENG-453):
 - C1 adds `push_devices` and `/api/push/devices`. Each Expo device also stores the SHA-256 of the phone's private push identity, the same identity the app has sent to each computer since A5.
 - C2 makes the app register with the gateway and the platform, sending that identity to both. It ships as an EAS Update, so phones on app builds older than A3 never get it. Registering with the platform never turns on pushes from a computer.
 - C3 adds the relay, receipts and rate windows. Each relay call names the phones whose switch is on for that computer and that it has seen in the last 30 days (`phones`, as identity hashes). The platform sends only to the owner's active devices in that list, and answers with the listed hashes it has no device for (`unmatched`). A phone switched off for a computer, or never switched on there, gets nothing from it.
-- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`. Until C5, the gateway sends directly to `unmatched` phones, and to every listed phone on a relay 5xx, so a phone that has not registered with the platform yet keeps its pushes.
+- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`. Until C5, the gateway sends directly to `unmatched` phones, and to every listed phone when the relay still fails after retries (5xx, timeout or network error), so a phone that has not registered with the platform yet keeps its pushes. A 401 or 403 (bad bearer, or no running machine record yet, such as during a start or update) skips the retries and sends directly to every listed phone. A 429 sends nothing directly: the push waits for `Retry-After` and stays retryable. Any other 4xx means the gateway built a bad request and fails the push.
 - C5 enables Expo enhanced push security and removes the direct transport and the gateway's delivery tokens (`notification_push_tokens`). Each computer keeps its per-phone switches (`notification_push_consents`), and `/api/push/register` then carries only the switch, never a delivery token. C5 starts only when both hold:
   - Every machine that isn't deleted runs C4 or later, by the installed version it reports, and stopped or suspended machines are listed. A machine still below C4 cannot reach phones once Expo requires the token, so C5 also needs a way to update such a machine when it starts again.
   - At least 30 days have passed since C4 reached every machine, and the fleet-wide `unmatched` count has been reviewed. Because the gateway lists only phones seen in the last 30 days, every listed phone that ran the C2 update has registered by then. Phones still unmatched run app builds that cannot get C2 over the air, and they lose pushes at C5 until the app is updated from the store.
 - Each step is safe to stop at.
+
+#### C1–C4 implementation notes (ENG-453)
+
+- **C1 (#4286):**
+  - Tables and migration: `push_devices` and `push_rate_windows` live in their own migration scope, `push-devices`, so the core schema generation does not move.
+  - Auth and limits: the routes accept only Clerk bearer tokens, and cookie sessions get 401. Bodies over the limit get `400 invalid_request`. A rejected registration still counts toward the hourly limit.
+  - Sweep and erase: the hourly sweep disables and deletes devices and prunes rate windows. Account erasure also removes the owner's `register:` window.
+  - Token rotation: after a phone gets a new token, its old row can stay active, so senders pick one device per identity hash.
+  - Not done yet: account data export does not include `push_devices`.
+- **C2 (#4287):**
+  - When it registers: the app registers with the platform when push turns on for a Matrix Cloud computer and whenever its registration is refreshed. It unregisters when push is off on its last computer and on sign-out, before the Clerk tokens are cleared.
+  - What it sends: the label is always "Mobile app". Self-hosted (Basic auth) computers never call the platform.
+  - Failures: these log a warning without the token and are retried on the next foreground.
+  - Dev setting: dev builds may set `EXPO_PUBLIC_MATRIX_DEV_PLATFORM_ORIGIN` to a loopback platform.
+- **C3 (#4288):**
+  - Rate windows: minute windows use the scopes `push:<handle>:minute` and `dismiss:<handle>:minute`. Every 429 carries `Retry-After`.
+  - Expired events: the relay answers `202 {accepted:0, unmatched:[]}` and sends nothing.
+  - Expo failures: rows for messages Expo never got are deleted, and the relay answers 503 so the gateway retries. A ticket error or an unreadable 2xx is final and never resent.
+  - Dismiss: messages carry at most 20 ids each, which is the phone schema's limit.
+  - Guard: requests come in with the handle-wide bearer or an owned machine's epoch bearer, and the handle must have a running machine record.
+  - Disabling devices: `DeviceNotRegistered` disables a device only if it has not registered again since the send.
+  - Erasure: also deletes the owner's `push_sends`.
+  - Dev setting: dev builds may set `MATRIX_DEV_EXPO_PUSH_BASE_URL` to a loopback fake Expo.
+- **C4 (#4290):**
+  - Transport switch: `MATRIX_NOTIFICATIONS_TRANSPORT=relay` is env only and defaults to `direct`. Relay mode without `PLATFORM_INTERNAL_URL`, `UPGRADE_TOKEN` and `MATRIX_HANDLE` stops startup.
+  - Fallback: follows the rules in the C4 bullet above. Each relay try has a 10 s timeout, and an unreadable 2xx is retried with no direct send.
+  - Phones: `phones` lists at most 16 hashes; with none listed there is no call. Phones the relay matched are journaled as `sha256(token)`, like direct sends, so a retry or a transport switch never sends twice.
+  - Dismiss and badge: a dismissal lists the union of its event ids for every phone. The badge is capped at 9999 on both paths.
+  - Still direct until C5: the legacy coding-agent bridge, the `push.send` tool, and everything while the router is off.
 
 **C6 · Act from the notification**: an `approval` category with Approve (`isAuthenticationRequired: true`) and Deny (`isDestructive`), and a `question` category with a text Reply for single free-text prompts. Actions call the existing approval and input routes with the same Platform proof as the in-app card (628). `risk: "high"` approvals have no Approve action. Evidence: Native Mobile.
 
@@ -638,6 +667,13 @@ CREATE TABLE push_devices (
 );
 CREATE INDEX push_devices_user ON push_devices (clerk_user_id) WHERE disabled_at IS NULL;
 
+CREATE TABLE push_rate_windows (
+  scope        text NOT NULL,              -- 'register:<clerkUserId>' (C1), 'push:<handle>', 'dismiss:<handle>' (C3)
+  window_start timestamptz NOT NULL,
+  count        integer NOT NULL,
+  PRIMARY KEY (scope, window_start)
+);
+
 -- C3
 CREATE TABLE push_sends (
   id            uuid PRIMARY KEY,
@@ -649,13 +685,6 @@ CREATE TABLE push_sends (
   status        text NOT NULL CHECK (status IN ('queued','accepted','error','receipt_ok','receipt_error')),
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (event_id, device_id)
-);
-
-CREATE TABLE push_rate_windows (
-  scope        text NOT NULL,              -- 'push:<handle>', 'dismiss:<handle>', 'register:<clerkUserId>'
-  window_start timestamptz NOT NULL,
-  count        integer NOT NULL,
-  PRIMARY KEY (scope, window_start)
 );
 ```
 
@@ -689,7 +718,9 @@ There are no inbound webhooks. Expo receipts are polled.
 | `POST /internal/containers/:handle/notifications/push` and `/dismiss` (platform) | C3 | VPS gateway | Bearer `HMAC(platformSecret, handle)` through the existing internal guard | `SAFE_SLUG` handle; strict body; 60 pushes per hour and 10 per minute per handle; `eventIds` ≤ 50; `phones` 1–16 SHA-256 hex hashes; returns `202 {accepted, unmatched}` |
 | Expo Push API (outbound) | A2 direct from the VPS; C4 from the platform | Gateway, then platform | None until C5; `EXPO_ACCESS_TOKEN` from C5 | `AbortSignal.timeout(10_000)`, chunks of 100, receipts ≤ 1,000 per call |
 
-- **Relay body (strict):** `{ eventId: uuid, kind, title ≤ 80, body? ≤ 180, target, collapseKey ≤ 64, urgency, badge 0–9999, expiresAt, phones: sha256[1..16] }`.
+- **Relay push body (strict):** `{ eventId: uuid, kind, title ≤ 80, body? ≤ 180, target, collapseKey ≤ 64, urgency, sound: boolean, badge 0–9999, expiresAt, runtimeSlot?, phones: sha256[1..16] }`. `urgency: "high"` means "deliver as Time Sensitive": the gateway sets it only after applying the owner's Time Sensitive switch, so it is not the event's `urgency` column. `runtimeSlot` uses the gateway's slot pattern.
+- **Relay dismiss body (strict):** `{ eventIds: uuid[1..50], badge 0–9999, runtimeSlot?, phones: sha256[1..16] }`.
+- **Collapse key:** APNs caps the collapse id at 64 bytes. A key longer than 64 characters is sent as its lowercase SHA-256 hex on both the relay and the direct path. The app never reads the collapse id as a chat id, so hashing changes nothing it shows.
 - **Relay auth:** the bearer is checked with the existing `timingSafeEqual` comparison in `platform-token.ts`. The platform maps the handle to its owner through the machine record and ignores any device, token or identity header in the request, including `x-platform-user-id`. A VPS reaches only its own owner's devices, and only the active Expo devices whose identity hash is in `phones`. `unmatched` echoes only hashes from the request, so a forged hash reveals nothing about another owner.
 - **Before C5:** sends to Expo carry no access token. Anyone holding a device's Expo token could push to it. Tokens are stored only on the owner's VPS and are never returned by an API. Track C closes this gap.
 
@@ -765,11 +796,11 @@ Shutdown:
 | Setting | Source | Consumer | Release |
 | --- | --- | --- | --- |
 | `MATRIX_NOTIFICATIONS_ROUTER` (`on`/`off`, default `on`) | `host.env` | Router kill switch | A6 to A10 |
-| `MATRIX_NOTIFICATIONS_TRANSPORT` (`direct`/`relay`) | `host.env`, shipped default | Transport selection | C4 |
+| `MATRIX_NOTIFICATIONS_TRANSPORT` (`direct`/`relay`, default `direct`) | `host.env`, shipped default | Transport selection. Env only for now: the gateway has no server-side PostHog flag client yet, so a flag joins this capability when it gets one. | C4 |
 | `PLATFORM_INTERNAL_URL`, `UPGRADE_TOKEN`, `MATRIX_HANDLE` | `host.env` (existing) | Relay transport | C4 |
 | `EXPO_ACCESS_TOKEN` | Platform secret manager | Relay | C5 |
 | `WEB_PUSH_VAPID_PUBLIC_KEY` / `_PRIVATE_KEY` | Platform secret manager; public key served to the shell | Relay, shell | C7 |
-| Firebase `google-services.json` | Repo or EAS file variable (OQ-9) | Android FCM | A3 |
+| Firebase `google-services.json` | EAS file variable `GOOGLE_SERVICES_JSON`, read by `apps/mobile/app.config.ts` (OQ-9) | Android FCM | A3 |
 
 ## Failure modes
 
@@ -813,7 +844,7 @@ Shutdown:
 | Ack waiters | One per in-flight `show`, at most 64, each with a 5 s timer cleared on every exit path | B2 |
 | Electron | Notification Map capped at 50; one `powerMonitor` poll (15 s) and one heartbeat (25 s), cleared on close, sign-out, runtime switch and quit | B2 |
 | Web client | In-memory throttles only; all listeners and timers removed on unmount | B3 |
-| Platform tables | `push_sends` kept 7 days; rate windows 2 h; devices disabled for 30 days are deleted; devices unseen for 120 days are disabled | C1, C3 |
+| Platform tables | `push_sends` kept 7 days (C3 receipt job); rate windows 2 h, devices disabled for 30 days deleted, devices unseen for 120 days disabled (C1 hourly sweep) | C1, C3 |
 | Copy and frames | Title ≤ 80, body ≤ 180, `data` < 1 KiB, push < 4 KiB, frames ≤ 4 KiB, 10 frames/s, 5 s `hello` deadline | A6, B1 |
 
 No temp files are created. Every timer is cleared on every exit path and on shutdown.
@@ -894,7 +925,7 @@ No temp files are created. Every timer is cleared on every exit path and on shut
 | OQ-6 | Should the A6 and A8 interim waits be 15 s and 60 s? | Yes. Shorter waits push owners who are reading at their desk. Longer waits make the phone feel late. |
 | OQ-7 | Should pending approvals and questions count toward the Dock and phone badges? | No, to keep `chat-dock-badge.md` parity. Revisit with design. |
 | OQ-8 | Do approvals and questions in muted chats still notify? | Yes, because the run is blocked on the owner. Replies and failures stay muted. |
-| OQ-9 | Is `google-services.json` committed or provided as an EAS file variable? | Decide in A3. |
+| OQ-9 | Is `google-services.json` committed or provided as an EAS file variable? | Decided in A3: EAS file variable `GOOGLE_SERVICES_JSON`. An Android EAS build without it fails. |
 | OQ-10 | Should the default reply wait stay 60 s after Track B? | Yes. It costs little for replies and covers the web blind spot. Owners can choose 0. |
 | OQ-11 | How long after a displayed banner does an approval or question go to the phone? | 2 min, or half the time left before it expires if that is shorter. A fixed constant in v1. |
 
