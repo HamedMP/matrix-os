@@ -6,8 +6,9 @@
 // for a ref without a path, the empty start shown while the item count is unknown, git state or live rows missing.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { StudioSourceControlGatewayError } from "@matrix-os/client";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
 import {
   FOLDER_PAGE_PATH, FolderPageSurface, isFolderPageRef, openFolderPage, StudioFolderPageContext, type StudioFolderPageHost,
@@ -102,6 +103,51 @@ const shareOn = { useFlagLookup: () => (flag: string) => flag === "studio_v2_fol
 const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
 
 describe("FolderPageSurface", () => {
+  it("opens Source control only on explicit selection and reuses the folder's port on return", async () => {
+    const port = {
+      getStatus: vi.fn(async () => ({ branch: "folder-branch", base: null, ahead: 0, behind: 0, files: [] })),
+      getDiff: vi.fn(), commit: vi.fn(),
+    };
+    const openSourceControl = vi.fn(async () => port);
+    const h = host({ openSourceControl, useFlagLookup: () => (flag) => flag === "studio_v2_chat" });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    const sourceControl = await screen.findByRole("tab", { name: "Source control" });
+    expect(openSourceControl).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: /Work/ }));
+    expect(openSourceControl).not.toHaveBeenCalled();
+    fireEvent.click(sourceControl);
+    await screen.findByText("folder-branch");
+    expect(openSourceControl).toHaveBeenCalledExactlyOnceWith("computer:primary", "code/kiki-tools", expect.any(AbortSignal));
+    expect(screen.queryByRole("region", { name: "Live in this folder" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /Files/ }));
+    expect(screen.getByRole("region", { name: "Live in this folder" })).toBeInTheDocument();
+    fireEvent.click(sourceControl);
+    await screen.findByText("folder-branch");
+    expect(openSourceControl).toHaveBeenCalledOnce();
+  });
+
+  it("shows fixed quota copy and retries opening Source control only when asked", async () => {
+    const openSourceControl = vi.fn()
+      .mockRejectedValueOnce(new StudioSourceControlGatewayError(409, "folder_project_limit"))
+      .mockRejectedValueOnce(new Error("untrusted reply"));
+    const h = host({ openSourceControl, useFlagLookup: () => () => true });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    fireEvent.click(await screen.findByRole("tab", { name: "Source control" }));
+    expect(await screen.findByText("This computer has reached the folder project limit. Remove a folder project and retry.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Couldn't open Source control for this folder")).toBeInTheDocument();
+    expect(screen.queryByText("untrusted reply")).toBeNull();
+    expect(openSourceControl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not offer Source control while its flag is off", async () => {
+    const openSourceControl = vi.fn();
+    render(<StudioFolderPageContext.Provider value={host({ openSourceControl })}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await screen.findByText(/git repo/);
+    expect(screen.queryByRole("tab", { name: "Source control" })).toBeNull();
+    expect(openSourceControl).not.toHaveBeenCalled();
+  });
+
   it("renders the folder page from the host: metadata, Files tab, count and live rows", async () => {
     const h = host();
     render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);

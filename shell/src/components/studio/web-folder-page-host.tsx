@@ -13,6 +13,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
 import { webPanelComputer } from "@/components/studio/web-right-panel";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
+import { openWebFolderSourceControl } from "@/components/source-control/register-source-control-studio";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -124,6 +125,10 @@ export function createWebFolderPageHost(options: {
   return {
     computerName: (computerId) => (computerId === thisComputerId ? thisComputerName : "another computer"),
     readFolder: (computerId, path, signal) => readWebFolderInfo(computerId, path, signal, { thisComputerId }),
+    openSourceControl: async (computerId, path, signal) => {
+      if (computerId !== thisComputerId) throw new Error("Source control is only available on this computer");
+      return openWebFolderSourceControl(path, signal);
+    },
     FilesTab: WebFolderFilesTab,
     useFolderItemCount: useWebFolderItemCount,
     useFolderLive: useWebFolderLive,

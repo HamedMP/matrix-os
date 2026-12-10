@@ -1,10 +1,13 @@
 import { z } from "zod/v4";
 import { createStudioSourceControlGateway, type StudioRequest } from "@matrix-os/client";
-import { createGatewaySourceControlPort, registerPortsStatusSegment, registerSourceControlStudio } from "@matrix-os/ui";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import { createGatewaySourceControlPort, openFolderSourceControlPort, registerPortsStatusSegment, registerSourceControlStudio } from "@matrix-os/ui";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
 import { desktopAgentsInbox } from "../agents/shared";
+import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useBrowserNavigation } from "../../stores/browser-navigation";
 import { useTabs } from "../../stores/tabs";
 
@@ -17,8 +20,7 @@ const ProjectsSchema = z.object({
 }).passthrough();
 
 /** The selected computer's gateway (its session-bound client), as a fetch-style answer for the shared client. */
-const request: StudioRequest = async (path, init) => {
-  const api = useConnection.getState().api;
+async function requestOn(api: ApiClient | null, path: string, init?: RequestInit): Promise<Response> {
   if (!api) return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
   try {
     const body = init?.method === "POST"
@@ -30,9 +32,24 @@ const request: StudioRequest = async (path, init) => {
     if (error instanceof AppError) return new Response(JSON.stringify({ error: error.detail ?? "unavailable" }), { status: error.httpStatus ?? 503 });
     throw error;
   }
-};
+}
 
+const request: StudioRequest = (path, init) => requestOn(useConnection.getState().api, path, init);
 const gateway = createStudioSourceControlGateway(request);
+
+export async function openDesktopFolderSourceControl(computerId: string, path: string, signal: AbortSignal) {
+  const { api, runtimeSlot } = useConnection.getState();
+  const slot = runtimeSlot ?? "primary";
+  if (!api || computerId !== studioComputerIdForSlot(slot)) throw new Error("Source control is only available on the current Matrix computer");
+  const generation = captureRuntimeGeneration();
+  const scopedApi = api.forRuntime(slot);
+  const folderGateway = createStudioSourceControlGateway((route, init) => {
+    const current = useConnection.getState();
+    const stillCurrent = current.api && (current.runtimeSlot ?? "primary") === slot && isCurrentRuntimeGeneration(generation);
+    return requestOn(stillCurrent ? scopedApi : null, route, init);
+  });
+  return openFolderSourceControlPort(folderGateway, path, signal);
+}
 
 /** The selected computer's id as Studio names it. */
 const selectedComputer = () => `computer:${useConnection.getState().runtimeSlot}`;

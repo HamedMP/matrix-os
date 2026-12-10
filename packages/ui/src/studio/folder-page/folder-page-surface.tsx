@@ -4,7 +4,9 @@ import { isHomeRelativeFolderPath, STUDIO_V2_FOLDER_SHARE_FLAG, type StudioTabRe
 import { registerTabSurface, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { EmptyState } from "../shell/EmptyState.js";
-import { FolderPage, type FolderLiveItem } from "./FolderPage.js";
+import { useFolderSourceControl, type OpenFolderSourceControl } from "../../source-control/FolderSourceControl.js";
+import { SOURCE_CONTROL_FLAG } from "../../source-control/register-source-control-studio.js";
+import { FOLDER_SOURCE_CONTROL_TAB, FolderPage, type FolderLiveItem } from "./FolderPage.js";
 import { requestFolderShare, takeFolderShareRequest, useFolderShareRequestVersion } from "./folder-share-request.js";
 
 /** The folder page's builtin tab path (Figma 99.1; Hamed 14:4x: a project is a folder with metadata). */
@@ -26,6 +28,8 @@ export interface StudioFolderPageHost {
   readFolder(computerId: string, path: string, signal: AbortSignal): Promise<FolderPageInfo>;
   /** WS-9's FolderFilesTab bound to the host's Files computer. */
   FilesTab: ComponentType<{ computerId: string; path: string }>;
+  /** First use registers the folder and opens Source control using that computer's project. */
+  openSourceControl?: OpenFolderSourceControl;
   /** WS-9's useFolderItemCount: null while loading or when the folder can't be listed. */
   useFolderItemCount(computerId: string, path: string): number | null;
   /** Agents, terminals and chats whose folder is this one or inside it. */
@@ -101,6 +105,8 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   const shareRequests = useFolderShareRequestVersion();
   const isFlagOn = host.useFlagLookup();
   const { readFolder, FilesTab, ShareButton } = host;
+  const openSourceControl = path && info?.git && isFlagOn(SOURCE_CONTROL_FLAG) ? host.openSourceControl : undefined;
+  const sourceControl = useFolderSourceControl(openSourceControl, computerId, path);
   // ENG-767: hidden until the common picker replaces the legacy org-wide confirmation (studio_v2_folder_share).
   const shareable = ShareButton !== undefined && path !== "" && isFlagOn(STUDIO_V2_FOLDER_SHARE_FLAG);
   // A sidebar Share… for this folder (openFolderPage share: true), on mount or while this page is already open.
@@ -116,11 +122,6 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
     return () => controller.abort();
   }, [readFolder, computerId, path, reads]);
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
-  const onNew = at(host.openNew);
-  const onOpenTerminal = at(host.openTerminal);
-  const onShowInFiles = at(host.showInFiles);
-  const onStartAgent = at(host.startAgent);
-  const onNewChat = at(host.newChat);
   return (
     <FolderPage
       computerName={host.computerName(computerId)}
@@ -131,17 +132,21 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       tabs={[
         { id: "files", label: "Files", ...(itemCount !== null ? { count: itemCount } : {}), content: <FilesTab computerId={computerId} path={path} /> },
         { id: "work", label: "Work", count: live.length, content: <FolderWorkList live={live} onOpen={host.openLive} /> },
+        ...(openSourceControl ? [{ id: FOLDER_SOURCE_CONTROL_TAB, label: "Source control", content: sourceControl.content }] : []),
       ]}
       activeTab={tab}
-      onTabChange={setTab}
+      onTabChange={(next) => {
+        if (next === FOLDER_SOURCE_CONTROL_TAB) sourceControl.select();
+        setTab(next);
+      }}
       live={live}
       onOpenLive={host.openLive}
       onOpenWork={() => setTab("work")}
-      {...(onOpenTerminal ? { onOpenTerminal } : {})}
-      {...(onNew ? { onNew } : {})}
-      {...(onShowInFiles ? { onShowInFiles } : {})}
-      {...(onStartAgent ? { onStartAgent } : {})}
-      {...(onNewChat ? { onNewChat } : {})}
+      onOpenTerminal={at(host.openTerminal)}
+      onNew={at(host.openNew)}
+      onShowInFiles={at(host.showInFiles)}
+      onStartAgent={at(host.startAgent)}
+      onNewChat={at(host.newChat)}
       {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} computerName={host.computerName(computerId)} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
     />
   );

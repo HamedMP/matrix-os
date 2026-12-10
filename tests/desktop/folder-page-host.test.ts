@@ -54,6 +54,29 @@ describe("desktopFolderLive", () => {
 });
 
 describe("createDesktopFolderPageHost", () => {
+  it("binds Source control to the folder's runtime and rejects calls after a computer switch", async () => {
+    const post = vi.fn(async () => ({ path: "code/kiki-tools", projectId: "p1", projectSlug: "folder-ab" }));
+    const get = vi.fn(async (url: string) => url.includes("/pull-request")
+      ? { pullRequest: null, canOpen: false }
+      : { branch: "main", base: null, ahead: 0, behind: 0, hasRemote: false, truncated: false, files: [] });
+    const forRuntime = vi.fn(() => ({ post, get }));
+    useConnection.setState({ api: { forRuntime } as never, runtimeSlot: "primary" } as never);
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    const signal = new AbortController().signal;
+    const port = await host.openSourceControl!("computer:primary", "code/kiki-tools", signal);
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/projects/folder-target", { path: "code/kiki-tools" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(await port.getStatus()).toMatchObject({ branch: "main" });
+    expect(get).toHaveBeenCalledWith("/api/studio/source-control/status?slug=folder-ab", expect.anything());
+    expect(forRuntime.mock.calls).toEqual([["primary"]]);
+    useConnection.setState({ api: { forRuntime } as never });
+    expect(await port.getStatus()).toMatchObject({ branch: "main" });
+    useConnection.setState({ runtimeSlot: "owned-1a2b3c4d" } as never);
+    await expect(port.commit("Fix")).rejects.toThrow();
+    expect(post).toHaveBeenCalledTimes(1);
+    post.mockRejectedValueOnce(new AppError("server", { detail: "folder_project_limit", httpStatus: 409 }));
+    await expect(host.openSourceControl!("computer:owned-1a2b3c4d", "code/kiki-tools", signal)).rejects.toMatchObject({ status: 409, code: "folder_project_limit" });
+  });
+
   it("opens a live row's terminal tab, shows the folder in Files and starts an inline New row", () => {
     const openNew = vi.fn();
     const openFiles = vi.fn();

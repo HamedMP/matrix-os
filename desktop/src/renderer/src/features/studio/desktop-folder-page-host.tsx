@@ -13,6 +13,7 @@ import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
+import { openDesktopFolderSourceControl } from "../source-control/register-source-control-studio";
 import { activateStudioTab } from "./studio-actions";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
@@ -135,6 +136,7 @@ export function createDesktopFolderPageHost(options: {
   return {
     computerName: options.computerName,
     readFolder: readDesktopFolderInfo,
+    openSourceControl: openDesktopFolderSourceControl,
     FilesTab: DesktopFolderFilesTab,
     useFolderItemCount: useDesktopFolderItemCount,
     useFolderLive: useDesktopFolderLive,
