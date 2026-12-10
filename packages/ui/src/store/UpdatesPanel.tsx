@@ -35,7 +35,8 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
     try { await client.updateApp(update.slug, allow, update.toVersion, allow ? update.newAccess : undefined); setConfirming(null); setAsking(null); onUpdated(); }
     catch (failure) {
       const code = failure instanceof StoreRequestError ? failure.code : "unknown";
-      if (code === "approval_required") { setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }
+      // The org's part is done (or never applied): the owner's own consent replaces any ask form.
+      if (code === "approval_required") { setAsking(null); setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }
       else if (code === "org_approval_required" && failure instanceof StoreRequestError && failure.block) setAsking({ slug: update.slug, toVersion: update.toVersion, block: failure.block });
       // The release changed since this list was read: the refreshed row says what it needs.
       else if (code === "incompatible") { setError(storeErrorCopy(code)); onRefresh(); }

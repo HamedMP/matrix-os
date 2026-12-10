@@ -430,4 +430,26 @@ describe("an update the organization has not approved", () => {
     expect(screen.queryByRole("group", { name: /Ask Acme Studio/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
   });
+
+  // Codex r9 (r8 P1-5 partial). Fault: once the org approved, a release that also adds personal access
+  // answered approval_required, but the ask form stayed and hid Allow and update.
+  it("after the org approves, Check again moves to the owner's own consent when the release adds access", async () => {
+    let answer: "org" | "consent" = "org";
+    const client = {
+      updateApp: async () => { throw answer === "org" ? new StoreRequestError("org_approval_required", block) : new StoreRequestError("approval_required"); },
+      orgAction: async () => ({ id: "6a1b2c3d-1111-4222-8333-444455556666", created: true, versionId: block.versionId, version: "1.1.0", supersededRequestId: null }),
+    } as unknown as Parameters<typeof UpdatesPanel>[0]["client"];
+    const stale = [{ slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }];
+    const { rerender } = render(<UpdatesPanel client={client} updates={stale} onUpdated={() => undefined} onRefresh={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    const ask = await screen.findByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Ask Acme Studio" }));
+    await screen.findByText(/Request sent/);
+    answer = "consent";
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: /Ask Acme Studio/ })).toBeNull());
+    // The refreshed list names the access the server will ask for; Allow and update is offered for it.
+    rerender(<UpdatesPanel client={client} updates={[{ ...stale[0]!, newAccess: ["gmail.read"] }]} onUpdated={() => undefined} onRefresh={() => undefined} />);
+    expect(screen.getByRole("button", { name: "Allow and update" })).toBeTruthy();
+  });
 });
