@@ -39,6 +39,17 @@ it("labels an installed harness whose path discovery didn't verify", () => {
   expect(within(row).getByText("Installed 1.19.6 · path unverified")).toBeInTheDocument();
 });
 
+// WS-15 safety opt-in: an installed executable the trust check rejected reads 'Blocked · unsafe folder', and offers
+// Set path like a missing one (only where the computer allows it).
+it("labels a blocked harness and offers Set path for it", () => {
+  const onSetPath = vi.fn();
+  render(<HarnessCatalogTable onSetPath={onSetPath} rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  const row = screen.getByRole("row", { name: /OpenCode/ });
+  expect(within(row).getByText("Blocked · unsafe folder")).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "Set path for OpenCode" })).toBeInTheDocument();
+});
+
 it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   const onSetPath = vi.fn();
   render(<HarnessCatalogTable rows={rows} onSetPath={onSetPath} />);
