@@ -18,14 +18,14 @@ const profile = RabbitProfileSchema.parse({
 
 describe("portable RabbitTemplateV1 (34.8)", () => {
   it("exports character preferences and inactive trigger definitions without carrying workspace authority", () => {
-    const exported = exportRabbitTemplate(profile, [{ kind: "schedule", name: "Daily check", cron: "0 9 * * *", timeZone: "Europe/Berlin" }], homePath);
+    const exported = exportRabbitTemplate(profile, [{ kind: "schedule", name: "Daily check", schedule: { kind: "cron", expr: "0 9 * * *", tz: "Europe/Berlin" } }], homePath);
     expect(RabbitTemplateV1Schema.parse(exported.template)).toEqual(exported.template);
     expect(exported.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(exported.template.approvalRules).toEqual({ merge_pr: "ask" });
     expect(exported.template.triggers).toMatchObject([{ kind: "schedule", enabled: false }]);
     const wire = JSON.stringify(exported.template);
     expect(wire).not.toMatch(/build-server|pixel@example|fixture-credential|\/home\/matrix|push_code|private\/\*\*/);
-    expect(rabbitTemplateDraftPayload(exported.template)).toEqual({ ...exported.template.character, autonomy: "ask_risky" });
+    expect(rabbitTemplateDraftPayload(exported.template, homePath)).toEqual({ ...exported.template.character, autonomy: "ask_risky" });
   });
 
   it("rejects extra authority fields, aliases, and over-limit files before returning a draft payload", () => {

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { parseDocument } from "yaml";
 import {
-  RABBIT_ACTION_CLASSES, RABBIT_TEMPLATE_MAX_BYTES, RabbitTemplateV1Schema, RabbitTemplateVersionSchema,
+  canonicalRabbitTemplateJson, HatchDraftPayloadSchema, RABBIT_ACTION_CLASSES, RABBIT_TEMPLATE_MAX_BYTES, RabbitTemplateV1Schema, RabbitTemplateVersionSchema,
   type HatchDraftPayload, type RabbitProfile, type RabbitTemplateTrigger, type RabbitTemplateV1, type RabbitTemplateVersion,
 } from "@matrix-os/contracts/rabbits";
-import { canonicalJson } from "../bots/repositories/serialization.js";
 import { redactSharedAssistantText, safePublishedText } from "../chat/safe-activity-projection.js";
 import { RabbitError } from "./errors.js";
 
 function templateHash(template: RabbitTemplateV1): string {
-  return createHash("sha256").update(canonicalJson(template), "utf8").digest("hex");
+  const json = canonicalRabbitTemplateJson(template);
+  if (Buffer.byteLength(json, "utf8") > RABBIT_TEMPLATE_MAX_BYTES) throw new RabbitError("invalid_request");
+  return createHash("sha256").update(json, "utf8").digest("hex");
 }
 
 type TriggerInput<T> = T extends RabbitTemplateTrigger ? Omit<T, "enabled"> : never;
@@ -40,7 +41,7 @@ export function exportRabbitTemplate(profile: RabbitProfile, triggers: readonly 
     approvalRules,
     triggers: triggers.map((trigger) => ({
       kind: trigger.kind, name: scrub(trigger.name), enabled: false,
-      ...(trigger.kind === "schedule" ? { cron: trigger.cron, timeZone: trigger.timeZone } : {}),
+      ...(trigger.kind === "schedule" ? { schedule: trigger.schedule } : {}),
     })),
   });
   if (!result.success) throw new RabbitError("invalid_request");
@@ -67,12 +68,17 @@ export function parseRabbitTemplateFile(document: string): RabbitTemplateV1 {
     throw error;
   }
   const result = RabbitTemplateV1Schema.safeParse(value);
-  if (!result.success) throw new RabbitError("invalid_request");
-  return result.data;
+  return result.success ? result.data : verifyRabbitTemplateVersion(value);
 }
 
 /** Owner-tuned policy and trigger settings are outside this first draft write. */
-export function rabbitTemplateDraftPayload(template: RabbitTemplateV1): HatchDraftPayload {
+export function rabbitTemplateDraftPayload(template: RabbitTemplateV1, homePath: string): HatchDraftPayload {
   const { name, career, purpose, aspirations, look, traitChips, sliders } = template.character;
-  return { name, career, purpose, aspirations, look, traitChips, sliders, autonomy: template.autonomyPreference };
+  const scrub = (value: string) => portableText(value, homePath);
+  const parsed = HatchDraftPayloadSchema.safeParse({
+    name: scrub(name), career: scrub(career), purpose: scrub(purpose), aspirations: aspirations.map(scrub),
+    look, traitChips: traitChips.map(scrub), sliders, autonomy: template.autonomyPreference,
+  });
+  if (!parsed.success) throw new RabbitError("invalid_request");
+  return parsed.data;
 }

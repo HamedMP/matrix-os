@@ -39,6 +39,7 @@ export async function createRabbitHarness(options: {
   const hatcher = createRabbitHatcher(instantiation);
   const rabbits = await startRabbits({
     ownerDb: database.db as never,
+    homePath: home,
     agents,
     hatcher: options.wrapHatcher ? options.wrapHatcher(hatcher) : hatcher,
     env: options.env ?? FLAGS_ON,

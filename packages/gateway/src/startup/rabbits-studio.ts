@@ -38,6 +38,7 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
   }
   const runtime = await startRabbits({
     ownerDb: ctx.chatKysely,
+    homePath: ctx.homePath,
     agents: new ChatAgentStore({ homePath: ctx.homePath, db: ctx.chatKysely }),
     ...(ctx.botServices ? { bots: ctx.botServices } : {}),
     getPrincipal: (context) => ctx.requirePrincipal(context),

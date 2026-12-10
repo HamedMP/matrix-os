@@ -28,6 +28,7 @@ export interface RabbitsRuntime {
 
 export interface StartRabbitsOptions {
   ownerDb: Kysely<ChatDatabase>;
+  homePath?: string;
   agents: RabbitAgentSource & Pick<ChatAgentStore, "get" | "update">;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
@@ -158,6 +159,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     profiles,
     hatching,
     db,
+    ...(options.homePath ? { homePath: options.homePath } : {}),
     warrens,
     relationships: new RabbitRelationshipService(db, lockOwner),
     gate: requestGate,

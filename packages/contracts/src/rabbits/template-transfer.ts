@@ -1,24 +1,23 @@
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
+import { BotRoutineScheduleSchema } from "#bots/routines";
 import { RABBIT_ACTION_CLASSES } from "#rabbits/autonomy";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitAspirationSchema, RabbitPurposeSchema } from "#rabbits/patch";
-import { parseCron, RabbitRoutineDayQuerySchema } from "#rabbits/routine";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
 
 export const RABBIT_TEMPLATE_MAX_BYTES = 64 * 1024;
+export const RABBIT_TEMPLATE_MAX_TRIGGERS = 16;
 export const RabbitTemplateSlugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/);
 
-const TriggerFields = { name: canonicalSafeLabel(80, 320), enabled: z.literal(false) };
+const TriggerFields = { name: canonicalSafeLabel(120, 480), enabled: z.literal(false) };
 const RabbitTemplateTriggerSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("schedule"), ...TriggerFields,
-    cron: z.string().trim().min(1).max(120).refine((value) => parseCron(value) !== null),
-    timeZone: RabbitRoutineDayQuerySchema.shape.tz }),
+  z.strictObject({ kind: z.literal("schedule"), ...TriggerFields, schedule: BotRoutineScheduleSchema }),
   z.strictObject({ kind: z.enum(["github_check_failed", "linear_label", "slack_mention", "gmail_filter", "webhook"]), ...TriggerFields }),
 ]);
 export type RabbitTemplateTrigger = z.infer<typeof RabbitTemplateTriggerSchema>;
 
-/** Portable character data only. Destination accounts, grants, schedules and organization are bound separately. */
+/** Portable character and inactive trigger definitions. Authority is bound separately. */
 export const RabbitTemplateV1Schema = z.strictObject({
   schemaVersion: z.literal(1),
   character: z.strictObject({
@@ -32,9 +31,18 @@ export const RabbitTemplateV1Schema = z.strictObject({
   }),
   autonomyPreference: z.enum(["ask_all", "ask_risky"]),
   approvalRules: z.partialRecord(z.enum(RABBIT_ACTION_CLASSES), z.enum(["ask", "deny"])),
-  triggers: z.array(RabbitTemplateTriggerSchema).max(16),
+  triggers: z.array(RabbitTemplateTriggerSchema).max(RABBIT_TEMPLATE_MAX_TRIGGERS),
 });
 export type RabbitTemplateV1 = z.infer<typeof RabbitTemplateV1Schema>;
+
+/** UTF-8 bytes of this JSON identify exactly one portable template version. */
+export function canonicalRabbitTemplateJson(template: RabbitTemplateV1): string {
+  return JSON.stringify(template, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
+  });
+}
 
 export const RabbitTemplateVersionSchema = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
