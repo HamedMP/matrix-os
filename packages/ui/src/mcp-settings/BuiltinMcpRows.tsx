@@ -1,25 +1,19 @@
 "use client";
 
 import { useRef, useState } from "react";
+import type { z } from "zod/v4";
+import type { McpBuiltinSummarySchema } from "@matrix-os/contracts/public-api/mcp";
 import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Switch } from "../studio/primitives/Switch.js";
 
 /** A built-in Matrix MCP server on the selected computer (WS-2 `GET /api/studio/mcp/builtins`, Figma 3g.19). */
-export interface McpBuiltin {
-  id: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  /** Null while unavailable. */
-  toolCount: number | null;
-  status: "ready" | "disabled" | "unavailable";
-}
+export type McpBuiltin = z.infer<typeof McpBuiltinSummarySchema>;
 
 export interface McpBuiltinsControl {
   items: readonly McpBuiltin[];
   /** Idempotent set for the selected computer; resolves with the saved server. */
-  onToggle(serverId: string, enabled: boolean): Promise<McpBuiltin>;
+  onToggle(serverId: McpBuiltin["id"], enabled: boolean): Promise<McpBuiltin>;
 }
 
 /** The built-in rows of the Matrix MCP card, each with an on/off switch. A failed set rolls back and says so. */
