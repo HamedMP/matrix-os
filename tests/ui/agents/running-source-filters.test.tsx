@@ -11,6 +11,23 @@ import { bindBrowserRunsClient, createBrowserRunsFixtureClient } from "../../../
 
 afterEach(cleanup);
 
+it("opens the active browser counted on a later page when the first page contains only finished runs", async () => {
+  const browser = createBrowserRunsFixtureClient();
+  const { runs } = await browser.list({ limit: 100 });
+  const done = runs.find(row => row.state === "done")!;
+  const active = runs.find(row => row.state === "browsing")!;
+  const unbind = bindBrowserRunsClient({ ...browser, list: async input => input.cursor
+    ? { runs: [active], nextCursor: null }
+    : { runs: [done], nextCursor: "next" } });
+  const store = createAgentsInboxStore({ computers: [] });
+  try {
+    render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} runningSources />);
+    fireEvent.click(await screen.findByRole("button", { name: "Browsers 1" }));
+    fireEvent.click(await screen.findByTestId("browser-live-tile"));
+    expect(await screen.findByRole("heading", { name: "Steps" })).toBeVisible();
+  } finally { cleanup(); unbind(); store.stop(); }
+});
+
 it("switches between terminal cards, running chats and the real browser tiles without leaving Running", async () => {
   const browser = createBrowserRunsFixtureClient();
   const unbind = bindBrowserRunsClient(browser);
