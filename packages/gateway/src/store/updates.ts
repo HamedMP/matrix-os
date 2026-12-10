@@ -145,7 +145,12 @@ export function createStoreUpdates(options: {
   }
 
   return {
-    async list(): Promise<StoreUpdatesPage> {
+    /**
+     * `pendingWithoutRelease` (the default): an app whose update is not settled keeps its
+     * `pending` row when the catalog gave no release for it. Rows of that kind did not exist for
+     * the first client shape, which is asked for with `false` (client-shape.ts).
+     */
+    async list({ pendingWithoutRelease = true }: { pendingWithoutRelease?: boolean } = {}): Promise<StoreUpdatesPage> {
       const { homePath, platform } = options;
       const controller = new AbortController();
       const { signal } = controller;
@@ -174,20 +179,48 @@ export function createStoreUpdates(options: {
       }
 
       async function checkBatch(lookup: NonNullable<StorePlatformClient["lookup"]>, apps: CommunityInstall[]): Promise<{ updates: StoreUpdate[]; unchecked: number }> {
-        const found = await liveReleases(lookup, apps);
+        // null: the platform did not answer for this batch. Its apps are counted as unchecked, and
+        // only what this computer knows by itself is reported for them (undecidedWithoutRelease).
+        const releases = await liveReleases(lookup, apps);
         signal.throwIfAborted();
-        if (!found) return { updates: [], unchecked: apps.length };
-        // Bound once so the narrowing survives inside the worker closure.
-        const releases = found;
+        if (!releases && !pendingWithoutRelease) return { updates: [], unchecked: apps.length };
         const updates: Array<StoreUpdate | undefined> = new Array(apps.length);
         let cursor = 0;
+        /**
+         * The row of an app the catalog gave no release for (not live and public any more, or the
+         * lookup failed) whose update on this computer is not settled. That update already
+         * happened here, so the row does not depend on what the catalog says now: it is built
+         * from the checkpoint and the install record alone, and stays until the checkpoint is
+         * decided. undefined: nothing undecided, so no row (there is no release to offer).
+         */
+        async function undecidedWithoutRelease(app: CommunityInstall): Promise<StoreUpdate | undefined> {
+          const saved = await readInstallCheckpoint(homePath, app.slug);
+          signal.throwIfAborted();
+          // The same rule as below: an update's checkpoint, or one this build cannot read.
+          if (saved === null || (saved.checkpoint && !saved.checkpoint.replacing)) return undefined;
+          const record = await readRecord(homePath, app.slug);
+          signal.throwIfAborted();
+          if (!record) return undefined;
+          return {
+            // The version the update put (or was putting) in place, and the one it replaced.
+            slug: app.slug, name: app.name, toVersion: record.version,
+            fromVersion: (saved.checkpoint ? recordedVersionNumber(saved.checkpoint.previousRecord) : null) ?? record.version,
+            edited: await isEdited(homePath, app.slug, record, signal),
+            // Without the release nobody knows what it declares; nothing can be started from this row.
+            newAccess: [],
+            pending: true,
+          };
+        }
         async function worker(): Promise<void> {
           while (!signal.aborted && cursor < apps.length) {
             const index = cursor++;
             const app = apps[index]!;
             // No entry: the listing is not live and public any more, so there is no release to offer.
-            const release = releases.get(app.listingId);
-            if (!release) continue;
+            const release = releases?.get(app.listingId);
+            if (!release) {
+              if (pendingWithoutRelease) updates[index] = await undecidedWithoutRelease(app);
+              continue;
+            }
             const record = await readRecord(homePath, app.slug);
             signal.throwIfAborted();
             if (!record) continue;
@@ -213,7 +246,7 @@ export function createStoreUpdates(options: {
         }
         await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, worker));
         signal.throwIfAborted();
-        return { updates: updates.filter(item => item !== undefined), unchecked: 0 };
+        return { updates: updates.filter(item => item !== undefined), unchecked: releases ? 0 : apps.length };
       }
 
       async function checkAll(): Promise<StoreUpdatesPage> {

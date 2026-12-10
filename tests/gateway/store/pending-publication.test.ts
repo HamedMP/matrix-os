@@ -35,8 +35,11 @@ let artifactRequests: number;
 let installSwitch: boolean;
 /** The release the platform serves as the listing's artifact. */
 let served: { versionId: string; version: string };
+/** What the platform answers an update check: the live release, no entry (not live any more), or a failure. */
+let catalog: "live" | "delisted" | "down";
 
 beforeEach(async () => {
+  catalog = "live";
   served = { versionId: V1, version: "1.0.0" };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-pending-"));
   homePath = join(root, "home");
@@ -89,7 +92,10 @@ function gateway(retryMs = 20): Hono {
       if (path.endsWith("/store/switches")) return Response.json({ install: installSwitch, publish: true });
       if (path.endsWith("/artifact")) { artifactRequests += 1; return Response.json(signedArtifact()); }
       if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(listing);
-      if (path.endsWith("/store/listings/lookup")) return Response.json({ items: [{ id: LISTING_ID, version: served.version, worksWith: [CALENDAR] }] });
+      if (path.endsWith("/store/listings/lookup")) {
+        if (catalog === "down") return Response.json({ error: "unavailable" }, { status: 503 });
+        return Response.json({ items: catalog === "delisted" ? [] : [{ id: LISTING_ID, version: served.version, worksWith: [CALENDAR] }] });
+      }
       if (path.endsWith("/store/installs")) { installReports.push("installed"); return Response.json({ recorded: true }); }
       if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push("uninstalled"); return Response.json({ removed: true }); }
       if (path.endsWith("/store/orgs")) return Response.json({ items: [] });
@@ -296,6 +302,36 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
 
     answer.committed = true;
     expect((await update(app)).status).toBe(200);
+    expect(await updates(app)).toEqual({ items: [] });
+  });
+
+  // Outcome: the owner keeps seeing that an update is waiting when the catalog cannot be asked
+  // about the app, or no longer lists it: the update already happened on this computer, and what
+  // the catalog says now does not settle it.
+  // Fault (Codex r11, round-10 P2-1 partial): the row was built from the catalog's answer, and an
+  // app without one was skipped before its checkpoint was read.
+  it.each([
+    ["the catalog no longer lists the app", "delisted", {}],
+    ["the catalog cannot be asked", "down", { unchecked: 1 }],
+  ] as const)("stays in the list of updates when %s", async (_case, state, rest) => {
+    const app = await updatedWithoutAnAnswer();
+    catalog = state;
+
+    expect(await updates(app)).toEqual({ items: [{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], pending: true }], ...rest });
+    // A client from before the mark gets what it got then: no row for an app the catalog did not answer for.
+    expect(FirstUpdatesPageSchema.parse(await (await app.request("/api/store/updates")).json())).toEqual({ items: [], ...rest });
+
+    // Decided: with no release to offer, there is no row any more.
+    answer.committed = true;
+    await vi.waitFor(async () => expect(await checkpoints()).toEqual([]), { timeout: 3000 });
+    expect(await updates(app)).toEqual({ items: [], ...rest });
+  });
+
+  it("lists no update for a settled app the catalog no longer lists", async () => {
+    await release(V1, committing, false);
+    catalog = "delisted";
+    const app = gateway();
+    await runtime!.ready;
     expect(await updates(app)).toEqual({ items: [] });
   });
 
