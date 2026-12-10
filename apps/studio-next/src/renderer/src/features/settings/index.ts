@@ -5,6 +5,7 @@ import { SettingsSidebar } from "./SettingsSidebar";
 import { ShortcutOverrides } from "./ShortcutOverrides";
 import { useUsage } from "./data/usage-store";
 import { openSettings } from "./store";
+import { useSpendItem } from "./usage-status";
 
 /**
  * Settings (Figma 53 · Settings `3102:57488`): a takeover of the main card with its own nav.
@@ -17,6 +18,7 @@ export default defineFeature({
   home: SettingsHome,
   takeover: true,
   overlays: [ShortcutOverrides],
+  statusItems: [{ id: "settings.spend", side: "right", order: 40, useItem: useSpendItem }],
   commands: [
     { id: "settings.open", title: "Open Settings", keys: "mod+,", group: "Settings", run: () => openSettings() },
     { id: "settings.agents", title: "Settings · Agents & providers", group: "Settings", run: () => openSettings("agents-providers") },

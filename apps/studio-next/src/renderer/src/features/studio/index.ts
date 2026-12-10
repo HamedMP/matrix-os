@@ -1,6 +1,8 @@
 import { Bell, FolderPlus, Gauge, GitBranch, Layers, Plug } from "lucide-react";
 import { createElement } from "react";
-import { defineFeature } from "@/platform/feature";
+import { defineFeature, type ShellContext } from "@/platform/feature";
+import { registry } from "@/platform/registry";
+import { runCommand } from "@/shell/commands";
 import { fixtureActive } from "@/platform/launch";
 import { Icon, Spinner } from "@matrix-os/studio-ui";
 import { FIXTURE_STATUS, useFixtureRows } from "./fixtures";
@@ -16,6 +18,12 @@ import { useComputerFilter } from "@/shell/computer-filter";
  * terminals and chat features fill through their `sessions` sources, and the empty state.
  */
 const icon = (glyph: typeof Bell, className: string) => createElement(Icon, { icon: glyph, size: 12, className });
+
+/** "4 working" / "2 need you" open Agents · Running, where every one of them is a card. */
+function openRunning(ctx: ShellContext): void {
+  const command = registry.commands.find((candidate) => candidate.id === "agents.running");
+  if (command) runCommand(command, ctx);
+}
 
 export default defineFeature({
   id: "studio",
@@ -41,7 +49,7 @@ export default defineFeature({
       useItem: () => {
         const rows = useAllSessionRows();
         const working = fixtureActive("figma") ? FIXTURE_STATUS.working : countStatuses(rows).working;
-        return working ? { icon: createElement(Spinner, { size: 12 }), label: `${working} working` } : null;
+        return working ? { icon: createElement(Spinner, { size: 12 }), label: `${working} working`, title: "Open Agents · Running", onClick: openRunning } : null;
       },
     },
     {
@@ -49,7 +57,7 @@ export default defineFeature({
       useItem: () => {
         const rows = useAllSessionRows();
         const needsYou = fixtureActive("figma") ? FIXTURE_STATUS.needsYou : countStatuses(rows).needsYou;
-        return needsYou ? { icon: icon(Bell, "text-status-needs-you"), label: `${needsYou} need you` } : null;
+        return needsYou ? { icon: icon(Bell, "text-status-needs-you"), label: `${needsYou} need you`, title: "Open Agents · Running", onClick: openRunning } : null;
       },
     },
     { id: "studio.ports", side: "right", order: 30, useItem: () => (fixtureActive("figma") ? { icon: icon(Plug, "text-text-muted"), label: FIXTURE_STATUS.ports } : null) },

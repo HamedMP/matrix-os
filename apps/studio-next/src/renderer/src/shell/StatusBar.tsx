@@ -40,15 +40,27 @@ export function StatusBar() {
       {left.map((item) => <FeatureStatus key={item.id} definition={item} />)}
       <div className="min-w-px flex-1" />
       {right.map((item) => <FeatureStatus key={item.id} definition={item} />)}
-      <StatusButton icon={<Icon icon={Command} size={12} className="text-text-muted" />} label={formatKeys("mod+k", IS_MAC)} title="All commands" onClick={() => openPalette(true)} />
+      {/* Figma draws "⌘ ⌘K"; off macOS the ⌘ mark would be wrong, so only "Ctrl+K" shows. */}
+      <StatusButton icon={IS_MAC ? <Icon icon={Command} size={12} className="text-text-muted" /> : undefined} label={formatKeys("mod+k", IS_MAC)} title="All commands" onClick={() => openPalette(true)} />
     </footer>
   );
 }
 
 function FeatureStatus({ definition }: { definition: StatusItemDefinition }) {
   const client = useClient();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const item: StatusItem | null = definition.useItem();
   if (!item) return null;
+  const Popover = item.popover;
+  if (Popover) {
+    return (
+      <>
+        <StatusButton ref={anchor} icon={item.icon} label={item.label} title={item.title} onClick={() => setOpen((value) => !value)} />
+        <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} />
+      </>
+    );
+  }
   return <StatusButton icon={item.icon} label={item.label} title={item.title} onClick={item.onClick ? () => item.onClick!(shellContext(client)) : undefined} />;
 }
 

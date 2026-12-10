@@ -104,7 +104,9 @@ export interface SessionRow {
 
 export interface SessionSource { id: string; useRows(): readonly SessionRow[] }
 
-export interface StatusItem { icon?: ReactNode; label: string; title?: string; onClick?(ctx: ShellContext): void }
+/** A popover a status item opens above itself (17.3 Ports, 11.2 usage); the shell owns open/close. */
+export type StatusPopover = ComponentType<{ anchor: { readonly current: HTMLElement | null }; open: boolean; onClose(): void }>;
+export interface StatusItem { icon?: ReactNode; label: string; title?: string; onClick?(ctx: ShellContext): void; popover?: StatusPopover }
 export interface StatusItemDefinition { id: string; side: "left" | "right"; order: number; useItem(): StatusItem | null }
 
 /**

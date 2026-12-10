@@ -7,16 +7,10 @@ import { notify } from "@/platform/notifications";
 import { useComputers } from "@/platform/use-computers";
 import { useBrowserPartition, WebView, type WebViewHandle } from "@/platform/web-view";
 import { useWorkspace } from "@/platform/workspace";
-import { useComputerFilter } from "@/shell/computer-filter";
 import { displayUrl, isSecure, normalizeAddress, sandboxFor } from "@/features/files/browser-model";
 import { isDevServer, usePreview } from "./model";
-
-/** The computer the panel previews: the active tab's, else the sidebar's, else Main. */
-function usePreviewComputer(): string {
-  const tabComputer = useWorkspace((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.computer ?? null);
-  const filtered = useComputerFilter((state) => state.slot);
-  return tabComputer ?? filtered ?? "primary";
-}
+import { PortRow } from "./PortsPopover";
+import { useComputerPorts, usePreviewComputer } from "./ports";
 
 /**
  * Right panel · Preview (Figma 3b.15 `3097:51391`, 480 px): back, reload, the address with its
@@ -29,6 +23,7 @@ export function PreviewPanel() {
   const { computers } = useComputers();
   const label = computer === "this-mac" ? "This Mac" : computers.find((candidate) => candidate.slot === computer)?.label ?? "this computer";
   const url = usePreview((state) => state.urls[computer] ?? "");
+  const ports = useComputerPorts(computer)?.ports ?? [];
   const setUrl = usePreview((state) => state.setUrl);
   const { partition, error: routeError } = useBrowserPartition(host ? computer : null);
   const [draft, setDraft] = useState<string | null>(null);
@@ -100,7 +95,17 @@ export function PreviewPanel() {
       </div>
 
       <div className="relative min-h-0 flex-1 bg-surface-base">
-        {!url ? (
+        {!url && ports.length > 0 ? (
+          <div className="absolute inset-0 overflow-y-auto p-2" aria-label={`Dev servers on ${label}`}>
+            <div className="type-caption-medium flex items-center gap-1 px-2 pt-1 pb-1.5 text-text-muted">
+              Dev servers on {label}
+              <InfoTip label="Ports">Programs listening on {label}. Pick one to preview it, or type any address above.</InfoTip>
+            </div>
+            {ports.map((port) => (
+              <PortRow key={port.port} port={port} computerLabel={label} onPreview={() => { setLoadError(null); setUrl(computer, port.url); }} />
+            ))}
+          </div>
+        ) : !url ? (
           <EmptyState
             className="absolute inset-0 m-auto h-fit"
             icon={Globe}
