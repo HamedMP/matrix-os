@@ -279,7 +279,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     () => rightPanelContextFor({ computerId: scope.computerId, projectId: scope.projectId, activeTab: scope.activeTab }, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)),
     [scope.computerId, scope.projectId, scope.activeTab, projectPathOf],
   );
-  useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId }); }, [scope.computerId, scope.projectId, activeTabId]);
+  // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
+  const activeProject = panelContext.project ?? null;
+  useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {

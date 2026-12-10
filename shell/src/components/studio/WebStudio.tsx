@@ -192,7 +192,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
-  useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const activeWindow = windows.find((w) => w.id === activeId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
@@ -239,6 +238,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     () => (panelScope ? rightPanelContextFor(panelScope, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)) : null),
     [panelScope, projectPathOf],
   );
+  // The active context carries the active tab's project too (the right panel's identity), for actions outside the
+  // panel such as L7.1 New folder (WS-9).
+  const activeProject = panelContext?.project ?? null;
+  useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId, project: activeProject }); }, [activeId, activeProject]);
   // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
   const health = fleetHealth([
     { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection },
