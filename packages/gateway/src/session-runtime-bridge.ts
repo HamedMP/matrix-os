@@ -13,6 +13,14 @@ import type { WorkspaceSession } from "./agent-session-manager.js";
 
 type BridgeMode = "owner" | "observe";
 
+/** A completed access check refused this request. A failed dependency can be retried. */
+export class TerminalAttachmentRefusal extends Error {
+  constructor(readonly closeCode: 4403 | 4404, message: string) {
+    super(message);
+    this.name = "TerminalAttachmentRefusal";
+  }
+}
+
 interface SessionRuntimeBridgeOptions {
   now?: () => number;
   createAttachmentToken?: () => string;
@@ -218,11 +226,14 @@ export async function resolveTerminalAttachmentMode(
       ownerId: input.ownerId,
       terminalRef: input.terminalRef,
     });
-    if (!attachment.ok) throw new Error("Terminal attachment capability rejected");
+    if (!attachment.ok) {
+      if (attachment.status === 403) throw new TerminalAttachmentRefusal(4403, "Terminal attachment capability rejected");
+      throw new Error("Terminal attachment capability unavailable");
+    }
     return attachment.mode;
   }
   if (await dependencies.requiresAttachmentToken(input.terminalRef)) {
-    throw new Error("Terminal attachment capability required");
+    throw new TerminalAttachmentRefusal(4403, "Terminal attachment capability required");
   }
   return "owner";
 }
