@@ -83,7 +83,7 @@ describe("profile Work section (M6.10 parity)", () => {
     const profile = RabbitProfileSchema.parse({
       rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Frontend engineer", isMatrixRabbit: false, scope: "personal",
       look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "idle", asOf: at },
-      home: { computerId: null, label: "This Mac", kind: "local" }, today: { kind: "unknown" }, revision: 3, createdAt: at, updatedAt: at,
+      home: { computerId: null, label: "This computer", kind: "local" }, today: { kind: "unknown" }, revision: 3, createdAt: at, updatedAt: at,
       pronouns: null, purpose: null, aspirations: [], traitChips: [], autonomy: "act_report", actionOverrides: {}, pausedUntil: null,
       sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 },
       workHours: { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", tz }, reportsTo: { kind: "person", ref: "Hamed" },

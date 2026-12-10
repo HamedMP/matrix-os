@@ -12,7 +12,7 @@ const at = new Date().toISOString();
 const profile = (revision: number, overrides: Partial<RabbitProfile> = {}) => RabbitProfileSchema.parse({
   rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Frontend engineer", isMatrixRabbit: false, scope: "personal",
   look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "working", asOf: at },
-  home: { computerId: null, label: "This Mac", kind: "matrix" }, today: { kind: "unknown" }, revision, createdAt: at, updatedAt: at,
+  home: { computerId: null, label: "This computer", kind: "matrix" }, today: { kind: "unknown" }, revision, createdAt: at, updatedAt: at,
   pronouns: "they/them", purpose: null, aspirations: ["Ship the landing page"], traitChips: ["Tidy"], autonomy: "act_report", actionOverrides: {}, pausedUntil: null,
   sliders: { careful_bold: 30, concise_thorough: 70, asks_does: 60, formal_casual: 80 }, ...overrides,
 });
@@ -71,10 +71,10 @@ describe("RabbitProfileView (R.2)", () => {
     await screen.findByRole("heading", { name: /Pixel/ });
     // A plain plush head: status reads from the chip, not a marker on the avatar.
     expect(document.querySelector(".matrix-rabbit-profile-head .matrix-rabbit-avatar-dot")).toBeNull();
-    expect(screen.getByText("Working on This Mac")).toBeTruthy();
+    expect(screen.getByText("Working on This computer")).toBeTruthy();
     // Inventory: where it runs and the work identities it acts with, as tiles. Spend lives on the card, not here.
     const inventory = screen.getByRole("list", { name: "Inventory" });
-    expect(within(inventory).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["This Mac", "pixel@", "@pixel"]);
+    expect(within(inventory).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["This computer", "pixel@", "@pixel"]);
     expect(inventory.textContent).not.toContain("Today");
   });
 

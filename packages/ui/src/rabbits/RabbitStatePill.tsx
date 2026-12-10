@@ -3,7 +3,7 @@ import type { RabbitStatus } from "@matrix-os/contracts/rabbits";
 import { RABBIT_STATE_LABEL, rabbitStatusDetail } from "./rabbit-format.js";
 import { rabbitStatusTone } from "./rabbit-presentation.js";
 
-/** `where` names the computer a working rabbit runs on (R.2 "Working on This Mac"); other states read alone. */
+/** `where` names the computer a working rabbit runs on (R.2 "Working on This computer"); other states read alone. */
 export function RabbitStatePill({ status, now, where }: { status: RabbitStatus; now: Date; where?: string }) {
   const tone = rabbitStatusTone(status.state);
   const detail = rabbitStatusDetail(status, now);

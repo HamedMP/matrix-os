@@ -16,7 +16,7 @@ const row = (id: string, name: string, state: RabbitSummary["status"]["state"], 
   today: { kind: "unknown" }, revision: 1, createdAt: at, updatedAt: at,
 });
 const main = { computerId: "main", label: "Main computer", kind: "matrix" as const };
-const mac = { computerId: null, label: "This Mac", kind: "local" as const };
+const mac = { computerId: null, label: "This computer", kind: "local" as const };
 const kiki = { computerId: "kiki-staging", label: "kiki-staging", kind: "matrix" as const };
 const rabbits = [
   row("bot_aaaaaaaaaaaaaaaa", "Quill", "working", main), row("bot_bbbbbbbbbbbbbbbb", "Scout", "idle", main),
@@ -27,7 +27,7 @@ describe("WorldView (R.9)", () => {
   it("draws one place per computer with the rabbits living there and what each is doing", () => {
     render(<WorldView rabbits={rabbits} onOpen={() => undefined} onBack={() => undefined} />);
     const places = screen.getAllByRole("region");
-    expect(places.map((place) => place.getAttribute("aria-label"))).toEqual(["Main computer", "This Mac", "kiki-staging"]);
+    expect(places.map((place) => place.getAttribute("aria-label"))).toEqual(["Main computer", "This computer", "kiki-staging"]);
     const mainPlace = within(places[0]!);
     expect(mainPlace.getByText("Cloud · always on")).toBeTruthy();
     expect(mainPlace.getAllByRole("button").map((button) => button.textContent)).toEqual(["Quillworking", "Scoutidle"]);
