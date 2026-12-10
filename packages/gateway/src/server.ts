@@ -418,6 +418,8 @@ export async function createGateway(config: GatewayConfig) {
   const workspaceProviderRuntime = resolveWorkspaceProviderRuntime(process.env);
   const codingAgentWorkspaceAgents = workspaceProviderRuntime.agents;
   const codexExecutable = workspaceProviderRuntime.codexExecutable;
+  // One bounded `agy models` probe feeds Antigravity's driver, catalog, readiness and turn admission.
+  const antigravityProbe = createAntigravityCliProbe({ homePath });
   const agentCredentialLauncher = createAgentLauncher({
     cwd: homePath,
     runtimeHome: homePath,
@@ -534,7 +536,7 @@ export async function createGateway(config: GatewayConfig) {
     sessionRuntimeBridge: workspaceSessionRuntimeBridge,
     eventPublisher: workspaceEventPublisher,
   });
-  if (codingAgentWorkspaceAgents.length > 0) {
+  if (codingAgentWorkspaceAgents.length > 0 || workspaceProviderRuntime.antigravity) {
     codexEventBridge = codexExecutable
       ? createCodexEventBridge({
         homePath,
@@ -550,7 +552,9 @@ export async function createGateway(config: GatewayConfig) {
       })
       : undefined;
     const providerSet = createWorkspaceCodingAgentProviderSet({
-      agents: codingAgentWorkspaceAgents,
+      agents: workspaceProviderRuntime.antigravity ? [...codingAgentWorkspaceAgents, "antigravity"] : codingAgentWorkspaceAgents,
+      // Registered only when configured; turns run `agy acp` inside bubblewrap with a read-only workspace.
+      antigravity: { probe: antigravityProbe },
       runtime: codingAgentWorkspaceRuntime,
       homePath,
       codexEvents: codexEventBridge,
@@ -1385,8 +1389,6 @@ export async function createGateway(config: GatewayConfig) {
     openClawRpc,
   });
   await agentRuntimeServices.controller.reconcile();
-  // One bounded `agy models` probe feeds Antigravity's driver, catalog and readiness.
-  const antigravityProbe = createAntigravityCliProbe({ homePath });
   const genericHarnessModelCatalog = createGenericHarnessModelCatalogReader({
     homePath,
     enabledHarnesses: codingAgentWorkspaceAgents.filter(

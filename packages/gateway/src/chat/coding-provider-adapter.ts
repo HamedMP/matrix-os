@@ -55,11 +55,14 @@ type CodingThreads = Pick<
 
 type CodingState = CodingChatState;
 
-function driverKind(providerId: string): "codex" | "claude_code" | "opencode" | "pi" {
+type CodingProviderId = "codex" | "claude" | "opencode" | "pi" | "antigravity";
+
+function driverKind(providerId: string): "codex" | "claude_code" | "opencode" | "pi" | "antigravity" {
   if (providerId === "codex") return "codex";
   if (providerId === "claude") return "claude_code";
   if (providerId === "opencode") return "opencode";
   if (providerId === "pi") return "pi";
+  if (providerId === "antigravity") return "antigravity";
   throw new Error("Unsupported canonical coding Provider");
 }
 
@@ -78,13 +81,14 @@ function principal(ownerId: string) {
 
 function permissions(
   permissionMode: string,
-  providerId: "codex" | "claude" | "opencode" | "pi",
+  providerId: CodingProviderId,
   setupDraft = false,
 ): Pick<CreateAgentThreadRequest, "approvalPolicy" | "sandboxMode"> {
   if (setupDraft) return { approvalPolicy: "never", sandboxMode: "read_only" };
-  if (providerId === "pi" || providerId === "opencode") {
+  if (providerId === "pi" || providerId === "opencode" || providerId === "antigravity") {
     if (permissionMode !== "supervised") {
-      throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
+      const name = providerId === "pi" ? "Pi" : providerId === "opencode" ? "OpenCode" : "Antigravity";
+      throw new Error(`Unsupported ${name} permission mode`);
     }
     return { approvalPolicy: "on_request", sandboxMode: "read_only" };
   }
@@ -134,7 +138,7 @@ function failedActivitySummary(kind: CanonicalChatAgentActivityKind): string {
 function normalizeEvent(
   event: AgentThreadEvent,
   toolActivities: Map<string, ToolActivity>,
-  providerId: "codex" | "claude" | "opencode" | "pi",
+  providerId: CodingProviderId,
   toolOutputKey?: Buffer,
 ): CanonicalProviderRunEvent[] {
   // External supervision can terminate a run after its runner died before publishing tool completion.
@@ -321,7 +325,7 @@ function attachments(input: CanonicalProviderRunInput) {
 async function* normalizedEvents(
   initial: AgentThreadEvent[],
   inbox: ThreadEventInbox,
-  providerId: "codex" | "claude" | "opencode" | "pi",
+  providerId: CodingProviderId,
   toolOutputKey?: Buffer,
 ): AsyncGenerator<CanonicalProviderRunEvent> {
   const recentEventIds = new Set<string>();
@@ -437,7 +441,7 @@ function eventsForAcceptedRun(snapshot: AgentThreadSnapshot, requestId: string):
 }
 
 export function createCanonicalCodingChatProviderAdapter(options: {
-  providerId: "codex" | "claude" | "opencode" | "pi";
+  providerId: CodingProviderId;
   threads: CodingThreads;
   homePath?: string;
   toolOutputKey?: Buffer;
@@ -447,7 +451,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
   routineCli?: NativeRoutineCliPort;
 }): CanonicalChatProviderAdapter<CodingState> {
   const kind = driverKind(options.providerId);
-  const routineSources = options.providerId === "opencode"
+  // Antigravity has no routine bridge; it must never fall through to the Codex source.
+  const routineSources = options.providerId === "antigravity" ? { open: () => undefined }
+    : options.providerId === "opencode"
     ? createOpenCodeRoutineSources(options.routineCli, options.homePath ?? "/home/matrix/home")
     : options.providerId === "pi" ? createPiRoutineSources(options.routineCli, options.homePath ?? "/home/matrix/home")
     : createCodexRoutineSources(options.providerId === "codex" ? options.routineCli : undefined, options.homePath ?? "/home/matrix/home");

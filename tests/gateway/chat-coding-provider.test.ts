@@ -351,6 +351,7 @@ describe("canonical coding Chat Provider adapter", () => {
   it.each([
     ["pi", "pi_default", "pi"],
     ["opencode", "opencode_default", "opencode"],
+    ["antigravity", "antigravity_default", "antigravity"],
   ] as const)(
     "routes %s through the shared coding seam with its exact model and enforceable sandbox",
     async (providerId, instanceId, driverKind) => {
@@ -387,6 +388,27 @@ describe("canonical coding Chat Provider adapter", () => {
         sandboxMode: "read_only",
       }),
     );
+    },
+  );
+
+  it.each(["auto", "auto_accept_edits", "full_access"])(
+    "never starts Antigravity outside the read-only supervised mode (%s)",
+    async (permissionMode) => {
+      const createThread = vi.fn();
+      const store = {
+        createThread, acceptTurn: vi.fn(), getThread: vi.fn(), abortThread: vi.fn(), submitApproval: vi.fn(),
+        registerEventSink: vi.fn(() => ({ dispose: vi.fn() })),
+      } as unknown as CodingAgentThreadStore & CodingAgentTurnStore;
+      const adapter = createCanonicalCodingChatProviderAdapter({ providerId: "antigravity", threads: store });
+
+      await expect((async () => {
+        for await (const _event of adapter.start(input({
+          permissionMode, selection: { instanceId: "antigravity_default", model: "antigravity:gemini-4-neon-high" },
+        }))) {
+          // Consume the refused Run.
+        }
+      })()).rejects.toThrow("Unsupported Antigravity permission mode");
+      expect(createThread).not.toHaveBeenCalled();
     },
   );
 
