@@ -180,6 +180,22 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
     expect(result.report!.checks.find((check) => check.id === "gateway.workspace_providers")!.names).toEqual(["pi"]);
   }, 90_000);
 
+  // qa-env: the V3 Claude usage reader calls api.anthropic.com when the runtime home holds a Claude OAuth credential
+  // file, so the fixture window must have none. Existence only; the file content is never read or printed.
+  it("fails closed when the runtime home holds a Claude credentials file, and passes without one", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const clean = preflight(await standInGateway(qaGatewayEnv(fakes)));
+    expect(clean.report!.checks.find((check) => check.id === "gateway.claude_oauth_credentials_absent")!.ok).toBe(true);
+    gateway?.kill();
+    await mkdir(join(fakes.home, ".claude"), { recursive: true });
+    await writeFile(join(fakes.home, ".claude", ".credentials.json"), "{\"claudeAiOauth\":{\"accessToken\":\"never-printed\"}}");
+    const dirty = preflight(await standInGateway(qaGatewayEnv(fakes)));
+    expect(dirty.status).toBe(1);
+    expect(dirty.report!.checks.find((check) => check.id === "gateway.claude_oauth_credentials_absent"))
+      .toMatchObject({ ok: false, reason: "claude_credentials_file_present" });
+    expect(JSON.stringify(dirty.report)).not.toContain("never-printed");
+  }, 90_000);
+
   it("fails closed when an installed fake was modified", async () => {
     fakes = await installQaFakeHarness();
     await appendFile(join(fakes.prefix, "lib", "matrix-qa-fake-harness", "pi.mjs"), "\n// changed\n");

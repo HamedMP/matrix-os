@@ -118,6 +118,12 @@ export async function runPreflight(pid: number, source: Source = "codex"): Promi
   const credentials = [...env.keys()].filter((name) => CREDENTIAL_NAME.test(name)).sort();
   checks.push({ id: "gateway.credentials", ok: credentials.length === 0, names: credentials,
     ...(credentials.length ? { reason: "provider_credential_variables_present" } : {}) });
+  // The Provider V3 Claude usage reader calls api.anthropic.com when a Claude OAuth credential file exists; the
+  // fixture window must never have one in the runtime home (qa-env). Existence only: the file is never opened or read.
+  // Harness launches and usage probes run with HOME set to the runtime home (MATRIX_HOME), not the gateway's own HOME.
+  const claudeCredentialFiles = home ? [join(home, ".claude", ".credentials.json")].filter((path) => existsSync(path)) : [];
+  checks.push({ id: "gateway.claude_oauth_credentials_absent", ok: claudeCredentialFiles.length === 0,
+    ...(claudeCredentialFiles.length ? { names: claudeCredentialFiles, reason: "claude_credentials_file_present" } : {}) });
   const fundedOn = FUNDED_OFF.filter((name) => env.get(name) !== "false");
   checks.push({ id: "gateway.funded_ai", ok: fundedOn.length === 0, names: fundedOn,
     ...(fundedOn.length ? { reason: "must_be_exactly_false" } : {}) });
