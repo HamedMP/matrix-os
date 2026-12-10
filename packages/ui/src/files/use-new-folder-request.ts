@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FilesComputer, FilesProjectRef } from "./files-provider";
 import type { FilesListingState } from "./use-files-listing";
 
@@ -17,7 +17,7 @@ export interface FilesExplorerRequest {
 
 type Pending =
   | { phase: "resolving"; request: FilesExplorerRequest }
-  | { phase: "navigating" | "loading"; target: Location };
+  | { phase: "go" | "navigating" | "loading" | "create"; target: Location };
 
 const same = (a: Location, b: Location) => a.computerId === b.computerId && a.path === b.path;
 
@@ -49,11 +49,7 @@ export function useNewFolderRequest(options: {
       }
     }
     if (signal.aborted) return;
-    const target = { computerId: request.location.computerId, path: root ?? request.location.path };
-    // Already here: reload, so this folder's listing passes through loading like any move.
-    if (same(target, location)) options.refresh();
-    else options.go(target);
-    setPending({ phase: "navigating", target });
+    setPending({ phase: "go", target: { computerId: request.location.computerId, path: root ?? request.location.path } });
   });
   const create = useEffectEvent(() => options.newFolder?.());
 
@@ -64,19 +60,29 @@ export function useNewFolderRequest(options: {
     return () => controller.abort();
   }, [pending]);
 
-  // This folder's listing started over (adjusting state while rendering, not in an effect).
-  if (pending?.phase === "navigating" && same(pending.target, location) && listing === "loading") {
-    setPending({ phase: "loading", target: pending.target });
+  // Move there while rendering (go and refresh are this component's own state). Already here: reload, so this
+  // folder's listing passes through loading like any move.
+  if (pending?.phase === "go") {
+    if (same(pending.target, location)) options.refresh();
+    else options.go(pending.target);
+    setPending({ phase: "navigating", target: pending.target });
   }
 
+  // Follow this folder's listing (adjusting state while rendering, not in an effect): it starts over after
+  // the move, then is ready (create the folder) or failed (drop the request).
+  if (pending && pending.phase !== "resolving" && same(pending.target, location)) {
+    if (pending.phase === "navigating" && listing === "loading") setPending({ phase: "loading", target: pending.target });
+    else if (pending.phase === "loading" && listing === "ready") setPending({ phase: "create", target: pending.target });
+    else if (pending.phase === "loading" && listing === "error") setPending(null);
+  }
+
+  // The mkdir itself is a side effect: once per request.
+  const created = useRef<Pending | null>(null);
   useEffect(() => {
-    if (pending?.phase !== "loading" || !same(pending.target, location)) return;
-    if (listing === "error") setPending(null);
-    else if (listing === "ready") {
-      setPending(null);
-      create();
-    }
-  }, [pending, location, listing]);
+    if (pending?.phase !== "create" || created.current === pending) return;
+    created.current = pending;
+    create();
+  }, [pending]);
 
   return (request) => setPending({ phase: "resolving", request });
 }
