@@ -16,7 +16,11 @@ export interface ComputerIdentityClient {
   } };
 }
 
-export type ComputerIdentitySaveResult = { ok: true } | { ok: false; reason: "conflict" | "failed" | "invalid" | "unsupported" };
+/** `stale`: the store moved to another account while the save was in flight; nothing changed on screen. */
+export type ComputerIdentitySaveResult = { ok: true } | { ok: false; reason: "conflict" | "failed" | "invalid" | "unsupported" | "stale" };
+
+/** Answers that mean the platform has no named operations (it predates computer names), not a passing failure. */
+const MISSING_OPERATION = new Set(["not_found", "update_required"]);
 /** What a save changes: the icon and color (null = Auto), the name (null = the default label), or both. */
 export interface ComputerIdentityChange { identity?: ComputerIdentityChoice | null; name?: string | null }
 
@@ -143,7 +147,9 @@ function createComputerIdentityStore() {
       try {
         return { items: ComputerIdentityNamedListOutputSchema.parse(await client.computers.identity.named.list({})).items, named: true };
       } catch (err: unknown) {
-        console.warn("[studio] named computer identities unavailable; reading icons only", errorCode(err) ?? (err instanceof Error ? err.name : "unknown"));
+        // A passing failure (timeout, unavailable) keeps what is shown; only a missing operation turns names off.
+        if (!MISSING_OPERATION.has(errorCode(err) ?? "")) throw err;
+        console.warn("[studio] named computer identities missing; reading icons only", errorCode(err));
       }
     }
     const legacy = ComputerIdentityListOutputSchema.parse(await client.computers.identity.list({}));
@@ -172,16 +178,20 @@ function createComputerIdentityStore() {
     const baseRevision = current?.revision ?? 0;
     const namedOps = state.namesSupported === false ? undefined : client.computers.identity.named;
     if (!namedOps && change.name !== undefined) return { ok: false, reason: "unsupported" };
+    const at = generation;
     try {
       const committed = namedOps
         ? ComputerIdentityNamedSetOutputSchema.parse(await namedOps.set({ computerId: key, ...change, baseRevision }))
         : { ...ComputerIdentitySetOutputSchema.parse(await client.computers.identity.set({ computerId: key, identity: change.identity ?? null, baseRevision })), name: current?.name ?? null };
+      // Rebound to another account while this was in flight: its result belongs to the previous owner.
+      if (at !== generation) return { ok: false, reason: "stale" };
       const entries = new Map(state.entries);
       if (committed.revision === 0) entries.delete(key);
       else entries.set(key, { identity: toIdentity(committed.identity), name: committed.name, revision: committed.revision });
       publish({ ...state, entries });
       return { ok: true };
     } catch (err: unknown) {
+      if (at !== generation) return { ok: false, reason: "stale" };
       if (errorCode(err) === "conflict") { await refresh(); return { ok: false, reason: "conflict" }; }
       console.warn("[studio] computer identity write failed", errorCode(err) ?? (err instanceof Error ? err.name : "unknown"));
       return { ok: false, reason: "failed" };

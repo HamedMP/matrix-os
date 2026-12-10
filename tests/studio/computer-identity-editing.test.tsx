@@ -291,3 +291,38 @@ describe("against a platform from before computer names", () => {
     expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "cyan", emoji: "🦊" });
   });
 });
+
+// WS-15 review of 63e9e5d38b: a save that completes after the store moved to another account must not land in the
+// new account's view, and only an explicit missing-operation answer turns names off.
+describe("store fences and capability", () => {
+  it("drops a save that completes after the store was rebound to another account", async () => {
+    const alice = fakeClient([{ computerId: "computer:primary", identity: null, name: null, revision: 4 }]);
+    let release!: () => void;
+    alice.client.computers.identity.named!.set = vi.fn(() => new Promise((resolve) => { release = () => resolve({ computerId: "computer:primary", identity: null, name: "Alice's box", revision: 5 }); })) as never;
+    computerIdentityStore.bind(() => alice.client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    const pending = setComputerName("computer:primary", "Alice's box");
+    const bob = fakeClient([{ computerId: "computer:primary", identity: null, name: "Bob's box", revision: 8 }]);
+    computerIdentityStore.bind(() => bob.client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    act(() => { computerIdentityStore.open("computer:primary"); });
+    release();
+    expect(await pending).toEqual({ ok: false, reason: "stale" });
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Bob's box");
+    expect(computerIdentityStore.getSnapshot().entries.get("computer:primary")?.revision).toBe(8);
+    expect(computerIdentityStore.getSnapshot().editing).toEqual({ computerId: "computer:primary" });
+  });
+
+  it("keeps names and rename when the named list times out, and turns them off only for a missing operation", async () => {
+    const { client } = fakeClient([{ computerId: "computer:primary", identity: null, name: "Build box", revision: 2 }]);
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    client.computers.identity.named!.list.mockRejectedValueOnce(Object.assign(new Error("timeout"), { code: "timeout" }));
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Build box");
+    expect(computerIdentityStore.getSnapshot().namesSupported).toBe(true);
+    client.computers.identity.named!.list.mockRejectedValueOnce(Object.assign(new Error("update_required"), { code: "update_required" }));
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.getSnapshot().namesSupported).toBe(false);
+  });
+});

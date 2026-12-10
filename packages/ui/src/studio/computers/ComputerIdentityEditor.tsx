@@ -28,6 +28,8 @@ export function ComputerIdentityEditor() {
       const name = snapshot.namesSupported === false || trimmed === shownName ? undefined : trimmed === defaultLabel ? null : trimmed;
       const result = await computerIdentityStore.save(editing.computerId, { identity: choice, ...(name !== undefined ? { name } : {}) });
       if (result.ok) computerIdentityStore.close();
+      // Another account took over meanwhile: leave whatever picker is open now as it is.
+      else if (result.reason === "stale") return;
       else setError(result.reason === "conflict" ? "Changed on another device. Shown as it is now; try again." : "Couldn't save. Try again.");
     } finally {
       setBusy(false);
