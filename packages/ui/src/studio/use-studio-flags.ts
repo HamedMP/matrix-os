@@ -102,6 +102,17 @@ function applyHolders(root: HTMLElement): void {
 }
 
 let activeViews = 0;
+let pointerFocusHolders = 0;
+
+const POINTER_FOCUS = "data-studio-pointer-focus";
+
+function markPointerFocus(): void {
+  document.documentElement.setAttribute(POINTER_FOCUS, "");
+}
+
+function markKeyboardNavigation(event: KeyboardEvent): void {
+  if (event.key === "Tab") document.documentElement.removeAttribute(POINTER_FOCUS);
+}
 
 /**
  * `data-studio-active` on the document root while a Studio view itself is mounted. `data-studio-v2` only
@@ -141,6 +152,24 @@ export function useStudioRootAttributes(enabled: boolean, theme?: StudioThemePre
       applyHolders(root);
     };
   }, [enabled, resolved, material]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !enabled) return;
+    // Text fields can match :focus-visible after a pointer click. Track pointer focus so
+    // invalid fields can keep their error border and show the extra outline on keyboard navigation.
+    pointerFocusHolders += 1;
+    if (pointerFocusHolders === 1) {
+      document.addEventListener("pointerdown", markPointerFocus, true);
+      document.addEventListener("keydown", markKeyboardNavigation, true);
+    }
+    return () => {
+      pointerFocusHolders -= 1;
+      if (pointerFocusHolders === 0) {
+        document.removeEventListener("pointerdown", markPointerFocus, true);
+        document.removeEventListener("keydown", markKeyboardNavigation, true);
+        document.documentElement.removeAttribute(POINTER_FOCUS);
+      }
+    };
+  }, [enabled]);
   // Settings › Appearance › Layout (Density, Text size), for every view that holds the Studio attributes.
   const [density] = useStudioDensity();
   const [textSize] = useStudioTextSize();
