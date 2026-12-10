@@ -103,7 +103,7 @@ export function QuickTerminalSearch(props: {
   }
 
   return (
-    <div role="dialog" aria-label="Find terminal" className="matrix-quick-terminal-search">
+    <div role="dialog" aria-label="Find terminal" className="matrix-quick-terminal-search ph-no-capture">
       <div className="matrix-quick-terminal-search__query">
         <Search size={16} aria-hidden="true" />
         <input

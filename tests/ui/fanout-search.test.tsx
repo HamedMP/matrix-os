@@ -112,6 +112,7 @@ describe("QuickTerminalSearch", () => {
     fireEvent.change(screen.getByLabelText("Find terminal", { selector: "input" }), { target: { value: "FAIL" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     expect(screen.getByText("2 matches · 2 computers")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Find terminal" }).classList.contains("ph-no-capture")).toBe(true);
     expect(screen.getByRole("group", { name: "Main computer" })).toBeTruthy();
     expect(screen.getByText("main:main/3")).toBeTruthy();
     const input = screen.getByLabelText("Find terminal", { selector: "input" });
