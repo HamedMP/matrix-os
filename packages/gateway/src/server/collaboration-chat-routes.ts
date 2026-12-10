@@ -37,6 +37,7 @@ import { createChatProviderRoutes } from "../chat/provider-routes.js";
 import { createGatewayChatProviderCatalog } from "../chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "../chat/runtime.js";
 import { createCanonicalChatRoutes } from "../chat/routes.js";
+import { registerChatOperations } from "../chat/operations.js";
 import { createChatUsageRoutes, type ChatUsageRuntime } from "../chat-usage-routes.js";
 import { withChatUsageDeletion } from "../chat-usage-deletion.js";
 import { createCanonicalChatService, createUnavailableCanonicalChatService } from "../chat/service.js";
@@ -154,10 +155,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
             : {}),
         })
       : createUnavailableCanonicalChatService();
-  app.route("/", createCanonicalChatRoutes({
-    service: options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService,
-    getPrincipal: (c) => requireRequestPrincipal(c),
-  }));
+  const routeService = options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService;
+  app.route("/", createCanonicalChatRoutes({ service: routeService, getPrincipal: (c) => requireRequestPrincipal(c) }));
+  // chats.list/search/get on the public API and App OS, over the same service (spec 2783).
+  const releaseChatOperations = registerChatOperations({ service: routeService });
   registerRoutineOriginHttp({ app, bots: botServices, repository: chatRepository, orchestrator: canonicalChatOrchestrator });
   app.route("/", createRoutineActionOwnerRoutes({ actions: botServices?.routineCli ?? null, getPrincipal: requireRequestPrincipal }));
   app.route("/", createRoutineCliExecutionRoutes({ requests: { execute: input => {
@@ -214,5 +215,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
-  return localImports;
+  return {
+    async close() {
+      releaseChatOperations();
+      await localImports.close();
+    },
+  };
 }
