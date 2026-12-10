@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { ActivityInboxItemSchema } from "@matrix-os/contracts/agents-orchestration";
+import { AgentToastCard } from "@matrix-os/ui/agents";
 import {
   ShellNotificationStack,
 } from "../../shell/src/components/ShellNotificationStack.js";
 import { ShellNotificationCard } from "../../shell/src/components/ShellNotificationCard.js";
+import { ShellNotificationPortal } from "../../shell/src/components/ShellNotificationPortal.js";
+import { Toaster } from "../../shell/src/components/ui/sonner.js";
 import { SHELL_Z_INDEX } from "../../shell/src/lib/shell-layering.js";
 import {
   getShellNotificationHostSnapshot,
@@ -14,6 +20,41 @@ import {
 } from "../../shell/src/components/shell-notification-host.js";
 
 describe("ShellNotificationStack", () => {
+  it("puts agent and generic notifications in the same live host and keeps both actions usable", async () => {
+    const open = vi.fn();
+    const undo = vi.fn();
+    const item = ActivityInboxItemSchema.parse({
+      id: "00000000-0000-4000-8000-000000000001", computerId: "main", source: "watchdog", sourceRef: "qa-fixture",
+      kind: "stalled", state: "open", revision: 1, title: "Build review", preview: "Waiting for confirmation", harness: null,
+      target: { kind: "terminal", workspaceId: "w", tabId: "t" }, actions: [], suggestedReplies: [],
+      readAt: null, readDevice: null, snoozedUntil: null, seq: 1,
+      createdAt: "2026-12-10T18:00:00Z", updatedAt: "2026-12-10T18:00:00Z",
+    });
+    document.documentElement.setAttribute("data-studio-active", "");
+    const view = render(<>
+      <Toaster />
+      <ShellNotificationPortal>
+        <AgentToastCard row={{ item, computerId: "main", computerName: "Main computer" }} needsYou={1}
+          onOpen={open} onOpenInbox={vi.fn()} onDismiss={vi.fn()} />
+      </ShellNotificationPortal>
+    </>);
+    try {
+      act(() => { toast.success("Folder renamed", { duration: Infinity, action: { label: "Undo", onClick: undo } }); });
+      const notice = await screen.findByText("Folder renamed");
+      const stack = screen.getByTestId("shell-notification-stack");
+      expect(stack).toContainElement(notice);
+      expect(stack).toContainElement(screen.getByTestId("agent-toast"));
+      fireEvent.click(within(stack).getByRole("button", { name: "Review" }));
+      fireEvent.click(within(stack).getByRole("button", { name: "Undo" }));
+      expect(open).toHaveBeenCalledOnce();
+      expect(undo).toHaveBeenCalledOnce();
+    } finally {
+      act(() => { toast.dismiss(); });
+      view.unmount();
+      document.documentElement.removeAttribute("data-studio-active");
+    }
+  });
+
   it("anchors shell overlays in a shared top-right viewport stack", () => {
     render(
       <ShellNotificationStack>
