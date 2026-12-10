@@ -4,6 +4,7 @@ import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
+import { recentOpenAppSlugs, useAppRecency } from "./electron-app-recency";
 import { withoutLegacyGallery } from "./store-desktop-app";
 
 /** The Apps pane's list on Electron: the same apps query the Studio launcher uses, without App Gallery. */
@@ -26,16 +27,13 @@ function useElectronApps(): AppsPaneList {
   };
 }
 
-/** Recently used on Electron: the open app tabs, the active one first, then the newest. */
+/** Recently used on Electron: the open app tabs, the active one first, then the ones focused last. */
 function useElectronRecent(): AppsPaneList {
   const apps = useElectronApps();
   const tabs = useTabs(state => state.tabs);
   const activeTabId = useTabs(state => state.activeTabId);
-  const openSlugs = useMemo(() => {
-    const appTabs = tabs.filter(tab => tab.kind === "app");
-    const active = appTabs.find(tab => tab.id === activeTabId);
-    return [...(active ? [active] : []), ...appTabs.filter(tab => tab !== active).reverse()].map(tab => tab.slug ?? "");
-  }, [tabs, activeTabId]);
+  const remembered = useAppRecency(state => state.slugs);
+  const openSlugs = useMemo(() => recentOpenAppSlugs(remembered, tabs.filter(tab => tab.kind === "app"), activeTabId), [remembered, tabs, activeTabId]);
   return useMemo(() => recentAppsPaneList(apps, openSlugs, "id"), [apps, openSlugs]);
 }
 
