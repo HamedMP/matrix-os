@@ -207,10 +207,14 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   }
   if (state.status === "error") {
     return (
-      <section aria-label="Your own computers" className="flex flex-col items-start gap-3 py-4">
+      // Same layout as the loaded page (heading, full-width list of the host's rows); the failure sits under it.
+      <section aria-label="Your own computers" className="mx-computers">
+        <div className="mx-computers__head"><div className="min-w-0"><h3>Your computers</h3></div></div>
         {hostRows}
-        <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
-        <Button variant="secondary" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
+        <div className="mx-computers__load-failure">
+          <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
+          <Button tone="studio" variant="outline" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
+        </div>
       </section>
     );
   }

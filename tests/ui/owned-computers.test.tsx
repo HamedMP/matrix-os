@@ -501,5 +501,10 @@ describe("OwnedComputersPanel trailing rows", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     const list = screen.getByRole("list", { name: "Connected computers" });
     expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    // QA 78d7d1c4ae: in this state the Main row shrank to a narrow card. The page keeps its normal layout (heading,
+    // full-width list) and adds the error under it.
+    expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
+    expect(list.closest("section")?.classList.contains("mx-computers")).toBe(true);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });
