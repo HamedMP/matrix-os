@@ -100,6 +100,8 @@ export interface ForestTerminal {
   pr?: SidebarPrFact | null;
   lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
+  /** WS-1: the program's exit code once it ended (null: ended without one). */
+  exitCode?: number | null;
   agent?: string | null;
   process?: string | null;
   herdrSession?: string | null;
