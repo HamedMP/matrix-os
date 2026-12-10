@@ -30,11 +30,11 @@ const STATUS: Record<Attempt["status"], string> = {
   pending: "Mac verification pending…",
   skipped: "Mac verification skipped because the requested worktree run did not finish as expected.",
   returned: "Mac verification returned to this Chat.",
-  declined: "Mac verification declined on this Mac.",
+  declined: "Mac verification declined on this computer.",
   unavailable: "Mac verification is unavailable for this worktree.",
   failed: "Mac verification failed.",
-  busy: "This Mac is already handling a verification.",
-  "already-handled": "This Mac verification was already handled.",
+  busy: "This computer is already handling a verification.",
+  "already-handled": "This computer verification was already handled.",
   incompatible: MATCHING_MAC_BUILD,
 };
 
