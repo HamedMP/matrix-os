@@ -106,6 +106,26 @@ describe("herdr agent facts", () => {
     }
   });
 
+  it("reads the limit screen of an agent behind the exit-recorder wrapper, named by its own 7501 report", async () => {
+    // agents/run, templates and every command launch run under `/bin/sh -c <recorder> … cmd`,
+    // so herdr sees `sh` in front while Claude reports itself as claude-code.
+    const limited = "  ⎿  You've hit your 5-hour limit · resets 1:50pm (Europe/Berlin)\n\n╭────╮\n│ > │\n╰────╯";
+    const list = [{
+      address: herdrTabIdToAddress(9), state: "live", labels: matrixTabLabels(WS, "tab-9"), reported: true, title: "",
+      status: { state: "idle", app: "claude-code" }, foreground: { pid: 90, name: "sh", argv: ["/bin/sh", "-c", "…"], cwd: "/home/u" },
+    }];
+    const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/nonexistent/hc.sock", homePath: "/nonexistent", mode: { managed: false } } as never);
+    adapters.push(adapter);
+    vi.spyOn(adapter as unknown as { call: (method: string) => Promise<unknown> }, "call")
+      .mockImplementation(async (method) => (method === "terminal.read" ? { text: limited } : { terminals: list }));
+    vi.stubEnv("MATRIX_TERMINAL_SCREEN_DETECTION", "1");
+    try {
+      expect((await adapter.agentFacts([WS])).get("terminal_9")!.facts.limit).toMatchObject({ agent: "claude", window: "5h" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("the status index maps panes to tab refs and the parent to its tab key", async () => {
     const workspaceId = `tws_${"1".repeat(32)}`;
     const store = {
