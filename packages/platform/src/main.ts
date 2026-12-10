@@ -605,6 +605,7 @@ export function createApp(deps: {
   const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
+    workerChannel: { substrates, fetchDispatcher: customerVpsProxyDispatcher },
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {

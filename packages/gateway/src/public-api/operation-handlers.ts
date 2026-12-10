@@ -51,10 +51,11 @@ export function registerOperationHandler<N extends AppOsCallName>(
 export function createOperationHandlerLookup(context: Pick<OperationContext, "isEnabled">): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
   return (operation) => {
     const handler = registry.get(operation);
-    return handler && ((principal, input, app, signal, readPermittedPlacements) => handler(principal, input, {
+    return handler && ((principal, input, app, signal, readPermittedPlacements, readMissionGoalWorkers) => handler(principal, input, {
       ...context,
       caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity, binding: app.binding },
       signal,
+      ...(readMissionGoalWorkers ? { readMissionGoalWorkers } : {}),
       ...(readPermittedPlacements ? { readPermittedPlacements } : {}),
     }));
   };

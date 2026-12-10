@@ -1,3 +1,4 @@
+import { MISSION_WORKER_SOURCE_HEADER, MISSION_WORKER_HEADER } from "@matrix-os/contracts/mission-worker-grant";
 import { PLACEMENT_TICKET_HEADER } from '@matrix-os/contracts/mission-placements';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
@@ -17,6 +18,8 @@ const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = 'x-matrix-verified-human-device';
 
 const SENSITIVE_PROXY_HEADERS = new Set([
   PLACEMENT_TICKET_HEADER,
+  MISSION_WORKER_SOURCE_HEADER,
+  MISSION_WORKER_HEADER,
   'authorization',
   'x-platform-user-id',
   'x-platform-verified',
