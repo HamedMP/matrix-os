@@ -60,4 +60,27 @@ assert.equal((await post(query)).status, 403);
 assert.equal(reads, 1);
 assert.equal(await issueMissionWorkerGrant(keys, { ...admitted, targetSlot: "other" }, query, now), null);
 assert.equal(await issueMissionWorkerGrant(keys, { ...admitted, expiresAt: now }, query, now), null);
+const controller = new AbortController();
+const started = Promise.withResolvers();
+const pending = Promise.withResolvers();
+const slow = createMissionWorkerTargetRoutes({
+  now: () => now,
+  local: () => ({ ownerId: user, runtimeSlot: "preview", machineId }),
+  verificationKey: async () => publicKey, isEnabled: async () => true, isTokenRevoked: () => false,
+  read: async () => { started.resolve(); return pending.promise; },
+});
+const fresh = await issueMissionWorkerGrant(keys, admitted, query, now);
+const slowResponse = slow.request("/", { method: "POST", headers: { "content-type": "application/json",
+  "x-matrix-mission-worker-grant": fresh }, body: JSON.stringify(query), signal: controller.signal });
+await started.promise;
+controller.abort();
+let timer;
+try {
+  assert.equal((await Promise.race([slowResponse, new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("worker query held an aborted HTTP request")), 150);
+  })])).status, 503);
+} finally {
+  clearTimeout(timer);
+  pending.resolve({ status: "unavailable" });
+}
 console.log("Passed signed target read, selector binding, target identity, key, gate and expiry checks");

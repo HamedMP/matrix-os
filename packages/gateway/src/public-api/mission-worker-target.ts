@@ -47,7 +47,17 @@ export function createMissionWorkerTargetRoutes(options: TargetOptions) {
       if (remaining <= 0) return denied();
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(Math.min(4000, remaining * 1000))]);
       signal.throwIfAborted();
-      const result = parseMissionGoalWorkersReply(query.data, await options.read(grant.sub, query.data, signal));
+      const aborted = Promise.withResolvers<MissionGoalWorkersReply>();
+      const onAbort = () => aborted.resolve({ status: "unavailable" });
+      signal.addEventListener("abort", onAbort, { once: true });
+      let result: MissionGoalWorkersReply;
+      try {
+        result = parseMissionGoalWorkersReply(query.data, await Promise.race([
+          options.read(grant.sub, query.data, signal), aborted.promise,
+        ]));
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
       if (signal.aborted || clock() >= grant.exp) return unavailable();
       if (result.status === "denied") return denied();
       return result.status === "ok" ? c.json(result) : unavailable();
