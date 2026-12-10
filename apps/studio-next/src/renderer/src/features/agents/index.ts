@@ -6,6 +6,7 @@ import { fixtureActive } from "@/platform/launch";
 import { SwarmIcon } from "@matrix-os/studio-ui";
 import { AgentsPage } from "./AgentsPage";
 import { NewAgentDialog } from "./NewAgentDialog";
+import { useAgentRows } from "./sessions";
 import { useAgentsView, type AgentsTab } from "./store";
 import { SwarmSurface } from "./SwarmSurface";
 
@@ -51,6 +52,7 @@ export default defineFeature({
   rail: { label: "Agents", icon: SwarmIcon, order: 20, useBadge: useNeedsYou },
   home: AgentsPage,
   takeover: true,
+  sessions: { id: "agents", useRows: useAgentRows },
   surfaces: { swarm: { icon: Activity, component: SwarmSurface } },
   overlays: [NewAgentDialog],
   commands: [

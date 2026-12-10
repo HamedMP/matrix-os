@@ -1,14 +1,15 @@
 import { Terminal } from "lucide-react";
+import { useMemo } from "react";
 import type { SessionRow } from "@/platform/feature";
-import { registry } from "@/platform/registry";
+import { useSessionRows, useSessionRowsBySource } from "@/platform/session-rows";
 import type { SessionKind } from "./tree";
 
 /**
- * Every registered session source's rows, in feature order. The registry is fixed at
- * build time, so calling each source's hook in a loop keeps a stable hook order.
+ * Every registered session source's rows, in feature order, as the shell gathered them ONCE
+ * (`<SessionRowsHost/>`). Never call a source's `useRows()` here: each call repeats its loads.
  */
 export function useAllSessionRows(): readonly SessionRow[] {
-  return useKindedRows().map((entry) => entry.row);
+  return useSessionRows();
 }
 
 const KIND_BY_SOURCE: Record<string, SessionKind> = { terminals: "terminals", chat: "chats", agents: "agents", swarm: "agents" };
@@ -22,7 +23,6 @@ export function kindOf(sourceId: string, row: SessionRow): SessionKind {
 export interface KindedRow { row: SessionRow; kind: SessionKind }
 
 export function useKindedRows(): readonly KindedRow[] {
-  const all: KindedRow[] = [];
-  for (const source of registry.sessionSources) for (const row of source.useRows()) all.push({ row, kind: kindOf(source.id, row) });
-  return all;
+  const bySource = useSessionRowsBySource();
+  return useMemo(() => bySource.flatMap(({ sourceId, rows }) => rows.map((row) => ({ row, kind: kindOf(sourceId, row) }))), [bySource]);
 }
