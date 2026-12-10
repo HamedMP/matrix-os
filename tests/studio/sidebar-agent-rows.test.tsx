@@ -37,7 +37,8 @@ const AGENTS = [
   agent("dev", "w:t4", 4),
   agent("ghost", "w:none", 9, { parentNodeId: "factory" }),
 ];
-const rows = (collapsed: Record<string, boolean> = {}) => buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [MAIN], agents: AGENTS, now: Date.now() }, { collapsed }).rows;
+// Slice 1b: these check row visuals at a fixed depth, so Then by: Status (shelves) is off.
+const rows = (collapsed: Record<string, boolean> = {}) => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, { computers: [MAIN], agents: AGENTS, now: Date.now() }, { collapsed }).rows;
 const row = (name: RegExp) => screen.getByRole("treeitem", { name });
 
 describe("slice 2 rows", () => {

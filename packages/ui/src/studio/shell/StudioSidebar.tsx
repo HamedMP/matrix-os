@@ -14,7 +14,7 @@ import { SectionHeader } from "./SectionHeader.js";
 import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
 import { GroupBySwitcher } from "./GroupBySwitcher.js";
-import type { SidebarGroupBy } from "../model/sidebar-config.js";
+import type { SidebarGroupBy, SidebarThenBy } from "../model/sidebar-config.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
 export const TOP_PANE_MAX_ROWS = 6;
@@ -39,59 +39,35 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
   /**
-   * Sidebar option A (Figma 95.1 / 95.1b): with a grouping, the sidebar shows the Group by switcher under search and
-   * renders `rows` from buildSidebarModel; Space adds the Spaces pane (`spaceRows`) above the selected space's list.
-   * Without it, the older Computers pane + session tree layout is kept (signed-out Electron, gallery).
+   * Sidebar slice 1b (Figma 97.2): with a lens, the sidebar shows the Group by switcher under search and renders `rows`
+   * from buildSidebarModel as ONE list (Pinned, Live by lens, Idle Nd+). Without it, the older Computers pane + session
+   * tree layout is kept.
    */
   groupBy?: SidebarGroupBy;
   onGroupByChange?: (groupBy: SidebarGroupBy) => void;
-  spaceRows?: readonly SidebarRow[];
-  /** A space row was picked; the sidebar also targets its computer through `onSelect`. */
-  onSelectSpace?: (key: string, computerId: string) => void;
+  thenBy?: SidebarThenBy;
+  onThenByChange?: (thenBy: SidebarThenBy) => void;
 }
 
 type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
 
-/** Sidebar option A: search, Group by, then Spaces › In <space> (Space) or one grouped list (Computer/Project/Folder). */
+/** Sidebar slice 1b: search, Group by, then one list of zones. */
 function GroupedSidebar(props: OptionAProps) {
-  const { rows, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onSignIn, onNew, notice, groupBy, onGroupByChange, spaceRows = [], onSelectSpace, onSelect,
+  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange,
+    split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
     computers: _computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
-  const container = useRef<HTMLDivElement | null>(null);
-  const [preview, setPreview] = useState<number | null>(null);
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
-  const list = <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} />;
-  const selectedSpace = spaceRows.find((row) => row.type === "space" && row.selected)?.key ?? null;
   return (
-    <div className="st-sidebar ph-no-capture" ref={container} data-group-by={groupBy}>
+    <div className="st-sidebar ph-no-capture" data-group-by={groupBy}>
       <SidebarSearch value={search} onChange={onSearch} />
-      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} />
-      {groupBy === "space" ? (
-        <>
-          <div className="st-sidebar-top st-sidebar-spaces" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
-            <SectionHeader label="Spaces" actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
-            <SidebarTree
-              rows={spaceRows}
-              {...tree}
-              label="Spaces"
-              selectedKey={selectedSpace}
-              initialHeight={Math.max(1, spaceRows.length) * SIDEBAR_ROW_HEIGHT}
-              onNewInComputer={onNewInComputer}
-              onOpen={(row) => {
-                if (row.type !== "space") return;
-                onSelectSpace?.(row.key, row.computerId);
-                onSelect(row.computerId);
-              }}
-            />
-            {signedIn ? null : (
-              <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
-            )}
-          </div>
-          <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
-          <div className="st-sidebar-bottom">{notice}{list}</div>
-        </>
-      ) : (
-        <div className="st-sidebar-bottom">{notice}{list}</div>
-      )}
+      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} thenBy={thenBy} onThenByChange={onThenByChange} />
+      <div className="st-sidebar-bottom">
+        {notice}
+        <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} />
+        {signedIn ? null : (
+          <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
+        )}
+      </div>
     </div>
   );
 }

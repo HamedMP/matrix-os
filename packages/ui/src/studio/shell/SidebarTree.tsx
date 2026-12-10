@@ -2,9 +2,9 @@ import { useEffect, useState, type CSSProperties, type KeyboardEvent, type React
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
-import type { SidebarRow, TreeProject } from "../model/session-tree.js";
+import type { SidebarChatScope, SidebarRow, SidebarScope, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
-import { ComputerRow, GroupRow, ProjectRow, SessionRow, SpaceRow } from "./SidebarRows.js";
+import { ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShowAllRow, ZoneRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
 
@@ -71,19 +71,23 @@ export interface SidebarTreeProps {
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
   initialHeight?: number;
+  /** A group header's ↗ or a pinned scope row: open the scope's page (slice 5). Without it, no ↗ is shown. */
+  onOpenScope?: (scope: SidebarScope) => void;
+  /** "N chats · Show all": open the scope's Chats page. Without it, the row is plain text. */
+  onShowAllChats?: (scope: SidebarChatScope) => void;
 }
 
 function isExpandable(row: SidebarRow): row is Extract<SidebarRow, { expanded: boolean }> {
   return row.type === "computer" || row.type === "project" || row.type === "workspace" || (row.type === "group" && row.collapsible)
-    || (row.type === "session" && row.expanded !== undefined);
+    || row.type === "zone" || (row.type === "session" && row.expanded !== undefined);
 }
 
 /**
- * Computer headers and group heads collapse on click (sidebar option A: a computer click never filters). An agent or
- * split row opens its terminal (its chevron toggles); one with nothing to open (inert) toggles instead.
+ * Computer headers, zones, group heads and "Show more" toggle on click (a computer click never filters; ↗ is the page).
+ * An agent or split row opens its terminal (its chevron toggles); one with nothing to open (inert) toggles instead.
  */
 function togglesOnClick(row: SidebarRow): boolean {
-  return row.type === "computer" || row.type === "workspace" || (row.type === "group" && row.collapsible)
+  return row.type === "computer" || row.type === "workspace" || (row.type === "group" && row.collapsible) || row.type === "zone" || row.type === "more"
     || (row.type === "session" && row.inert === true && row.expanded !== undefined);
 }
 
@@ -115,7 +119,13 @@ function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
+export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats }: SidebarTreeProps) {
+  /** What a non-toggle row does on click or Enter: a pinned scope opens its page, Show all its Chats page. */
+  const activate = (row: SidebarRow) => {
+    if (row.type === "scope") onOpenScope?.(row.scope);
+    else if (row.type === "show-all") onShowAllChats?.(row.scope);
+    else if (!(row.type === "session" && row.inert)) onOpen(row);
+  };
   const [focusIndex, setFocusIndex] = useState(0);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   // The row menu's Rename asks by terminal id; only this tree's row for it starts editing.
@@ -162,7 +172,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         event.preventDefault();
         if (!isFocusable(row)) break;
         if (togglesOnClick(row) && row.type !== "workspace") onToggle(row.key);
-        else if (!(row.type === "session" && row.inert)) onOpen(row);
+        else activate(row);
         break;
       case "F2": {
         // The row that has the key (the focused row) is the one to rename.
@@ -186,13 +196,26 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       onClick: () => {
         setFocusIndex(index);
         if (togglesOnClick(row)) onToggle(row.key);
-        else if (!(row.type === "session" && row.inert)) onOpen(row);
+        else activate(row);
       },
     };
+    const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope ? () => onOpenScope(scope) : undefined);
     let element: RowElement;
     switch (row.type) {
       case "computer":
-        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} />;
+        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)} />;
+        break;
+      case "zone":
+        element = <ZoneRow {...common} level={1} expanded={row.expanded} label={row.label} count={row.count} showCount={row.zone !== "live"} />;
+        break;
+      case "scope":
+        element = <ScopeRow {...common} level={row.depth + 1} label={row.label} kindLabel={row.kindLabel} indent={(row.depth - 1) * 14} />;
+        break;
+      case "more":
+        element = <MoreRow {...common} level={row.depth + 1} expanded={row.expanded} hidden={row.hidden} indent={(row.depth - 1) * 14} />;
+        break;
+      case "show-all":
+        element = <ShowAllRow {...common} level={row.depth + 1} total={row.total} interactive={Boolean(onShowAllChats)} indent={(row.depth - 1) * 14} />;
         break;
       case "project":
         element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} newMenu={row.project.loose ? undefined : newMenuFor?.(row.computerId, row.project)} />;
@@ -204,7 +227,8 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         const sessionRow = row;
         const renamable = Boolean(onRenameSession) && !row.inert;
         const editing = editingKey === row.key && renamable;
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline"}
+        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
+          computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           expanded={row.expanded}
@@ -223,16 +247,18 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={row.depth + 1} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} />;
+        element = <SessionRow {...common} level={row.depth + 1} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} />;
         break;
-      case "space":
-        element = <SpaceRow {...common} level={2} name={row.space.name} color={row.space.color} meta={row.space.meta} indent={14} />;
-        break;
-      case "group":
-        // "In <space>" heads the scoped list like a section header (Figma 95.1); the others are collapsible heads.
+      case "group": {
         if (!row.collapsible) return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.group} /></div>;
-        element = <GroupRow {...common} level={row.depth + 1} expanded={row.expanded} group={row.group} label={row.label} count={row.count} meta={row.meta} indent={row.depth * 14} />;
+        // A lens group on one computer gets that place's New… "+" (the Computer lens has it on the computer row).
+        const newMenu = row.depth === 0 && row.computerId && !row.group.startsWith("herdr")
+          ? newMenuFor?.(row.computerId, row.projectId ? { id: row.projectId, name: row.label, sessions: [] } : undefined)
+          : undefined;
+        element = <GroupRow {...common} level={row.depth + 1} expanded={row.expanded} group={row.group} label={row.label} count={row.count} meta={row.meta} indent={row.depth * 14}
+          color={row.color} shelf={row.shelf} dimmed={row.dimmed} onOpenScope={openScope(row.scope)} newMenu={newMenu} />;
         break;
+      }
       case "section":
         return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;
       case "cap":
