@@ -1,0 +1,24 @@
+{
+  "name": "Free Capacity",
+  "description": "Operator monitor for free computers on Matrix metal hosts",
+  "runtime": "vite",
+  "category": "utility",
+  "icon": "chart",
+  "author": "system",
+  "version": "1.0.0",
+  "slug": "free-capacity",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts"
+    ]
+  }
+}

@@ -101,6 +101,8 @@ import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
 import { createLegacyContainerRoutes } from './legacy-container-routes.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
+import { registerFreeCapacityMonitorRoutes } from './free-tier/capacity-monitor.js';
+import { createMetalHostsRepository } from './substrates/metal-hosts-repository.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
@@ -730,6 +732,10 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  registerFreeCapacityMonitorRoutes(app, {
+    db, token: appEnv.MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN, config: deps.freeTier?.config,
+    hosts: createMetalHostsRepository(db.kysely),
+  });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

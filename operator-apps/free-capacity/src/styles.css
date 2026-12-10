@@ -1,0 +1,118 @@
+:root {
+  --cap-bg: #f7f7f5;
+  --cap-surface: #ffffff;
+  --cap-text: #1d1d1b;
+  --cap-muted: #6b6b66;
+  --cap-border: #e3e3de;
+  --cap-ok: #2f8f5b;
+  --cap-watch: #c28a12;
+  --cap-alert: #c2412d;
+  --cap-alert-bg: #fdecea;
+  --cap-track: #ecece7;
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cap-bg: #141413;
+    --cap-surface: #1e1e1c;
+    --cap-text: #ededea;
+    --cap-muted: #a3a39c;
+    --cap-border: #33332f;
+    --cap-track: #2a2a27;
+    --cap-alert-bg: #3a1d18;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--cap-bg);
+  color: var(--cap-text);
+}
+
+.capacity {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 16px 32px;
+  display: grid;
+  gap: 16px;
+}
+
+.capacity-header h1 { margin: 0; font-size: 22px; }
+.capacity-header p, .capacity-muted { margin: 4px 0 0; color: var(--cap-muted); font-size: 13px; }
+
+.capacity-card, .capacity-warning {
+  background: var(--cap-surface);
+  border: 1px solid var(--cap-border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.capacity-card h2, .capacity-warning h2 { margin: 0 0 12px; font-size: 15px; }
+
+.capacity-warning {
+  border-color: var(--cap-alert);
+  background: var(--cap-alert-bg);
+}
+.capacity-warning h2 { color: var(--cap-alert); }
+.capacity-warning p { margin: 0; }
+
+.capacity-error { margin: 0; color: var(--cap-alert); }
+
+.capacity-gauge {
+  position: relative;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--cap-track);
+  overflow: hidden;
+}
+.capacity-gauge-fill { height: 100%; background: var(--cap-ok); }
+.capacity-gauge-watch .capacity-gauge-fill { background: var(--cap-watch); }
+.capacity-gauge-add_host .capacity-gauge-fill { background: var(--cap-alert); }
+.capacity-gauge-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--cap-text);
+}
+
+.capacity-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.capacity-stat {
+  background: var(--cap-surface);
+  border: 1px solid var(--cap-border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: grid;
+  gap: 4px;
+}
+.capacity-stat-label { color: var(--cap-muted); font-size: 12px; }
+.capacity-stat-value { font-size: 22px; font-variant-numeric: tabular-nums; }
+
+.capacity-hosts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.capacity-hosts th, .capacity-hosts td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--cap-border);
+  font-variant-numeric: tabular-nums;
+}
+.capacity-hosts th { color: var(--cap-muted); font-weight: 500; }
+
+code { font-size: 12px; overflow-wrap: anywhere; }
+
+/* The native meter carries the value for assistive technology; the gauge above draws it with the 70% line. */
+.capacity-meter {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
