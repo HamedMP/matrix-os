@@ -92,6 +92,21 @@ describe("tab surface registration", () => {
 });
 
 describe("studio host", () => {
+  it("keeps the requested account pool when the host binds after a terminal action", async () => {
+    const { createStudioHost, openSettings } = await import("@matrix-os/ui/studio");
+    const { host, bind } = createStudioHost();
+    const opened = vi.fn();
+    host.openSettings("agents-providers", { pool: "codex" });
+    const unbind = bind({ openTab: () => undefined, openSettings: opened });
+    expect(opened).toHaveBeenLastCalledWith("agents-providers", { pool: "codex" });
+    host.openSettings("agents-providers", { pool: "pi" });
+    expect(opened).toHaveBeenLastCalledWith("agents-providers", { pool: "pi" });
+    host.openSettings("shortcuts");
+    expect(opened).toHaveBeenLastCalledWith("shortcuts");
+    unbind();
+    expect(typeof openSettings).toBe("function");
+  });
+
   it("queues calls until the shell binds, then runs them in order; bounded", async () => {
     const { createStudioHost } = await import("@matrix-os/ui/studio");
     const handle = createStudioHost();

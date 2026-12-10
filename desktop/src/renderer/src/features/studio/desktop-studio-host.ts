@@ -33,8 +33,8 @@ export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string
       useFilesNavigation.getState().navigate(path);
       useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
     },
-    openSettings(pageId) {
-      if (isSettingsSectionId(pageId)) useUi.getState().requestSettingsSection(pageId);
+    openSettings(pageId, options) {
+      if (isSettingsSectionId(pageId)) useUi.getState().requestSettingsSection(pageId, options);
       useTabs.getState().openTab({ kind: "settings", title: "Settings" });
     },
   });

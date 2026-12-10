@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 import type { SettingsSectionId } from "@/components/Settings";
 
 const DEFAULT_SECTION: SettingsSectionId = "agents-providers";
 
-type NavigationState = { open: boolean; section: SettingsSectionId; requestId: number; explicit: boolean };
+type NavigationState = { open: boolean; section: SettingsSectionId; requestId: number; explicit: boolean; options?: StudioSettingsOptions };
 
 /**
  * Explicit links choose a section; generic Settings openings always start at agent setup. `explicit` tells Settings a
@@ -13,10 +14,11 @@ type NavigationState = { open: boolean; section: SettingsSectionId; requestId: n
  */
 export function useSettingsNavigation() {
   const [state, setState] = useState<NavigationState>({ open: false, section: DEFAULT_SECTION, requestId: 0, explicit: false });
-  const openSettings = useCallback((section?: SettingsSectionId) => {
+  const openSettings = useCallback((section?: SettingsSectionId, options?: StudioSettingsOptions) => {
     // Handlers sometimes pass a click event here; only a named section counts as explicit.
     const named = typeof section === "string";
-    setState(previous => ({ open: true, section: named ? section : DEFAULT_SECTION, requestId: previous.requestId + 1, explicit: named }));
+    setState(previous => ({ open: true, section: named ? section : DEFAULT_SECTION,
+      requestId: previous.requestId + 1, explicit: named, options }));
   }, []);
   const toggleSettings = useCallback(() => {
     setState((previous) => ({
@@ -27,7 +29,10 @@ export function useSettingsNavigation() {
     }));
   }, []);
   const setSettingsOpen = useCallback((open: boolean) => {
-    setState((previous) => ({ ...previous, open }));
+    setState((previous) => ({ ...previous, open, options: open ? previous.options : undefined }));
+  }, []);
+  const consumeSettingsOptions = useCallback((options: StudioSettingsOptions) => {
+    setState(previous => previous.options === options ? { ...previous, options: undefined } : previous);
   }, []);
 
   return {
@@ -35,6 +40,8 @@ export function useSettingsNavigation() {
     settingsDefaultSection: state.section,
     settingsSectionExplicit: state.explicit,
     settingsNavigationRequestId: state.requestId,
+    settingsOptions: state.options,
+    consumeSettingsOptions,
     openSettings,
     toggleSettings,
     setSettingsOpen,
