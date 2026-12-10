@@ -9,7 +9,7 @@ import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -188,7 +188,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
   const activeRail = activeMeta.railId;
-  useFollowTabRail(activeId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
+  const homeRailOffRail = useFollowTabRail(activeId, activeRail, railPane.select, useRailItemOnRail(shellFlagLookup, railCustomize?.prefs), railPane.activeId);
   // Leaving a rail-bound tab (Apps) for a tab with no rail hands the sidebar back to Studio, unless the owner
   // has since picked another rail.
   const leftRail = useRef<string | null>(null);
@@ -417,7 +418,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
