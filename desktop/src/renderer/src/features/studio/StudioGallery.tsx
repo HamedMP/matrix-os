@@ -5,6 +5,7 @@ import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matr
 import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery, WatchdogGallery } from "@matrix-os/ui/agents";
 import { ImportInsightsGallery, ReferralGallery } from "@matrix-os/ui/growth";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { MessagingConversationGallery } from "@matrix-os/ui/messaging-conversation-gallery";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon";
 import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
@@ -27,6 +28,7 @@ function DesktopStudioGalleryOverlay() {
     <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}>
       <StudioGallery showTerminalFixtures={isFlagOn("studio_v2_terminals")} showAgentFixtures={isFlagOn("studio_v2_agents")}>
         {isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery bundledIconForPath={bundledDesktopIconForPath} /><OrgAppCatalogGallery /></>}
+        {import.meta.env.DEV && isFlagOn("studio_v2_messaging") && <MessagingConversationGallery />}
         <AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery />
         {isFlagOn("studio_v2_growth") && <><ImportInsightsGallery /><ReferralGallery /></>}
       </StudioGallery>

@@ -23,6 +23,7 @@
     "./feature-flags": "./src/feature-flags.ts",
     "./view-picker": "./src/view-picker/index.ts",
     "./views-plugins": "./src/views-plugins/index.ts",
+    "./messaging-conversation-gallery": "./src/messaging/MessagingConversationGallery.tsx",
     "./theme-gallery": "./src/theme-gallery/index.ts",
     "./connect-agent": "./src/connect-agent/index.ts",
     "./mcp-settings": "./src/mcp-settings/index.ts",
