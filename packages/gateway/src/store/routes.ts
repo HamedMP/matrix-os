@@ -22,7 +22,7 @@ import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterrupt
 import { createStoreStagingSweeper } from "./staging.js";
 import { starterRelease } from "./scope-digest.js";
 import { storeComputerName } from "./computer-name.js";
-import { installPlanForClient, installedPageForClient, storeClientShape, updatesPageForClient } from "./client-shape.js";
+import { catalogPageForClient, homeForClient, installPlanForClient, installedPageForClient, listingForClient, searchPageForClient, storeClientShape, updatesPageForClient } from "./client-shape.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -142,7 +142,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   app.get("/api/store/catalog/home", async c => {
-    try { return c.json(await catalog.home()); }
+    try { return c.json(homeForClient(await catalog.home(), storeClientShape(c))); }
     catch (error) { return mapStoreError(c, error); }
   });
 
@@ -150,7 +150,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const query = StoreCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError("invalid_request");
-      return c.json(await catalog.list(query.data));
+      return c.json(catalogPageForClient(await catalog.list(query.data), storeClientShape(c)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -158,7 +158,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const query = StoreSearchQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError("invalid_request");
-      return c.json(await catalog.search(query.data));
+      return c.json(searchPageForClient(await catalog.search(query.data), storeClientShape(c)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -188,7 +188,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
       if (!id.success) throw new StoreError("invalid_request");
-      const { minMatrixVersion, ...listing } = await catalog.listing(id.data, true);
+      const { minMatrixVersion, ...found } = await catalog.listing(id.data, true);
+      const listing = listingForClient(found, storeClientShape(c));
       const incompatible = storeIncompatibility(computer, minMatrixVersion);
       return c.json(incompatible ? { ...listing, incompatible } : listing);
     } catch (error) { return mapStoreError(c, error); }

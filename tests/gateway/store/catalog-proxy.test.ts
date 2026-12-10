@@ -129,14 +129,16 @@ describe("gateway store catalog: home", () => {
     const bundled = firstPartyListingFromGalleryApp(gallery.apps.find(app => app.id === "folio")!, "2026-12-01T00:00:00.000Z");
     let platformCopy: StoreListing = { ...bundled, releasedAt: "2026-12-03T10:00:00.000Z" };
     const app = build({ fetchImpl: async url => new URL(String(url)).pathname.includes("/listings/") ? Response.json(platformCopy) : Response.json(page([platformCopy])) });
-    expect(await (await app.request("/api/store/listings/matrix:folio")).json()).toMatchObject({ id: "matrix:folio", version: bundled.version, releasedAt: "2026-12-03T10:00:00.000Z" });
-    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home")).json());
+    // Asked as a client that reads release dates (shape 2); the first shape has none.
+    const headers = { "x-matrix-store-client-shape": "2" };
+    expect(await (await app.request("/api/store/listings/matrix:folio", { headers })).json()).toMatchObject({ id: "matrix:folio", version: bundled.version, releasedAt: "2026-12-03T10:00:00.000Z" });
+    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home", { headers })).json());
     if (home.sections.madeByMatrix.status !== "ok" || home.sections.topApps.status !== "ok") throw new Error("unreachable");
     expect(home.sections.topApps.items.find(item => item.id === "matrix:folio")).toMatchObject({ releasedAt: "2026-12-03T10:00:00.000Z" });
 
     // The platform's live release is not the one this computer bundles: its date says nothing about ours.
     platformCopy = { ...bundled, version: "9.9.9", releasedAt: "2027-01-01T00:00:00.000Z" };
-    const other = await (await app.request("/api/store/listings/matrix:folio")).json() as Record<string, unknown>;
+    const other = await (await app.request("/api/store/listings/matrix:folio", { headers })).json() as Record<string, unknown>;
     expect(other).toMatchObject({ id: "matrix:folio", version: bundled.version });
     expect(other).not.toHaveProperty("releasedAt");
   });

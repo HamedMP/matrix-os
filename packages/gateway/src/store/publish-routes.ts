@@ -2,6 +2,7 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
 import { StoreAnalyticsDaysSchema, StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreListingIdSchema, StoreSlugSchema } from "@matrix-os/contracts/store";
+import { listingAnalyticsForClient, storeClientShape } from "./client-shape.js";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
 import { notingPause, type StoreSwitches } from "./feature-gate.js";
 import type { ListingAnalyticsReader } from "./listing-analytics.js";
@@ -107,7 +108,7 @@ export function registerStorePublishRoutes(app: Hono, deps: {
       const days = StoreAnalyticsDaysSchema.optional().safeParse(asked[0]);
       if (!id.success || asked.length > 1 || !days.success) throw new StoreError("invalid_request");
       if (!deps.listingAnalytics) throw new StoreError("unavailable");
-      return c.json(await deps.listingAnalytics(id.data, days.data, c.req.raw.signal));
+      return c.json(listingAnalyticsForClient(await deps.listingAnalytics(id.data, days.data, c.req.raw.signal), storeClientShape(c)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
