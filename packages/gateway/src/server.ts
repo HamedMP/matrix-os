@@ -470,7 +470,9 @@ export async function createGateway(config: GatewayConfig) {
     : process.env.NODE_ENV === "production" ? [] : ["default"];
   const toolOutputKey = await tryLoadToolOutputKey(homePath);
   const projectOwnerToolOutput = createOwnerToolOutputProjection(toolOutputKey, terminalRuntimeOwnerIds);
-  const codingAgentProjectManager = createProjectManager({ homePath });
+  const codingAgentProjectManager = createProjectManager({
+    homePath, ownerDatabase: () => kyselyInstance, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT?.trim() || "primary",
+  });
   const conversationContextResolver = createConversationContextResolver(codingAgentProjectManager);
   const codingAgentWorktreeManager = createWorktreeManager({ homePath });
   const { codingAgentFileStore, filePreviewService } = createCodingAgentFilePreviewWiring({
@@ -1718,6 +1720,7 @@ export async function createGateway(config: GatewayConfig) {
     app, shellRoutes: createShellRoutes(shellRouteDeps), chatRepository,
     orchestrator: canonicalChatOrchestrator, collaboration: gatewayCollaboration,
     workspace: {
+      projectManager: codingAgentProjectManager, folderRuntimeOwnerId: terminalRuntimeOwnerId,
       agentSessionManager: codingAgentSessionManager,
       sessionOrchestrator: codingAgentWorkspaceRuntime,
       startSession: nativeCodexRuntime.startSession,

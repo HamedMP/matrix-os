@@ -5,6 +5,9 @@ import { access, lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/pro
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
+import type { Kysely } from "kysely";
+import { createProjectFolderLock } from "./project-folder-lock.js";
+import { createFolderProjectMetadata } from "./project-folder-metadata.js";
 import { atomicWriteJson, readJsonFile, withProjectLock, type OwnerScope } from "./state-ops.js";
 import { containsDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
 import { isMatrixManagedProjectSource } from "./project-registry-layout.js";
@@ -29,6 +32,7 @@ export interface ProjectConfig {
   worktreePerTask?: boolean;
   slug: string;
   kind: ProjectKind;
+  folderRuntimeSlot?: string;
   remote?: string;
   localPath: string;
   defaultBranch?: string;
@@ -388,6 +392,8 @@ export function createProjectManager(options: {
   homePath: string;
   runCommand?: CommandRunner;
   now?: () => string;
+  ownerDatabase?: () => Kysely<any> | null | undefined;
+  runtimeSlot?: string;
 }) {
   const homePath = resolve(options.homePath);
   const commandRunner = options.runCommand ?? defaultRunCommand;
@@ -398,7 +404,44 @@ export function createProjectManager(options: {
   });
   const registry = createProjectRegistry({ homePath });
 
+  async function cloneInto(url: string, destination: string, cwd: string, branch?: string): Promise<void> {
+    await runCommand(
+      "git",
+      ["clone", ...(branch ? ["--branch", branch] : []), "--", url, destination],
+      {
+        cwd,
+        timeout: CLONE_TIMEOUT_MS,
+        env: {
+          ...env,
+          // Owner Git URL rewrites must not bypass the account and host checked above.
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_ALLOW_PROTOCOL: "ssh",
+          GIT_SSH_COMMAND: githubDeveloperSshCommand(homePath),
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      },
+    );
+  }
+
+  const folderProjects = createFolderProjectMetadata({
+    homePath, runtimeSlot: options.runtimeSlot ?? "primary", now: options.now,
+    lock: createProjectFolderLock(options.ownerDatabase ?? (() => null)),
+    readProject: slug => readProjectConfig(homePath, slug),
+    isManagedContainer: path => isManagedProjectContainer(homePath, path),
+  });
+
   return {
+    ...folderProjects,
+    async cloneRepositoryToFolder(url: string, destination: string, parent: string): Promise<void> {
+      const repository = validateGitHubUrl(url);
+      if (!repository.ok) throw new Error("Invalid repository");
+      const github = await getGithubDeveloperStatus({ homePath, runCommand });
+      if (!github.authenticated || github.gitProtocol !== "ssh" || github.sshStatus !== "verified") {
+        throw new Error("GitHub Developer connection unavailable");
+      }
+      await cloneInto(repository.cloneUrl, destination, parent);
+    },
     async createProject(input: {
       url?: string;
       slug?: string;
@@ -629,23 +672,7 @@ export function createProjectManager(options: {
         await mkdir(stagingRoot, { recursive: true });
 
         try {
-          await runCommand(
-            "git",
-            ["clone", ...(input.branch ? ["--branch", input.branch] : []), "--", github.cloneUrl, stagingPath],
-            {
-              cwd: stagingRoot,
-              timeout: CLONE_TIMEOUT_MS,
-              env: {
-                ...env,
-                // Clone only the canonical SSH URL. Owner Git URL rewrites
-                // must not bypass the account and host checked above.
-                GIT_CONFIG_GLOBAL: "/dev/null",
-                GIT_ALLOW_PROTOCOL: "ssh",
-                GIT_SSH_COMMAND: githubDeveloperSshCommand(homePath),
-                GIT_TERMINAL_PROMPT: "0",
-              },
-            },
-          );
+          await cloneInto(github.cloneUrl, stagingPath, stagingRoot, input.branch);
           if (!await pathExists(stagingPath)) {
             await mkdir(stagingPath, { recursive: true });
           }

@@ -1,5 +1,6 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
 import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
+import { registerProjectFolderRoutes } from "./project-folder-routes.js";
 import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
@@ -242,6 +243,7 @@ export function createWorkspaceRoutes(options: {
   deleteProjectChats?: ProjectChatCleanup;
   codingAgentThreadStore?: Pick<CodingAgentThreadStore, "getProjectLifecycleState" | "deleteProjectThreads">;
   getOwnerScope?: (c: Context) => OwnerScope;
+  folderRuntimeOwnerId?: string;
   listChatBoundSessionIds?: (
     ownerScope: OwnerScope,
     terminalSessionIds: readonly string[],
@@ -382,6 +384,9 @@ export function createWorkspaceRoutes(options: {
     }
   }
 
+  registerProjectFolderRoutes(app, {
+    manager: projectManager, folders: projectFolders, getOwnerScope, principalError, runtimeOwnerId: options.folderRuntimeOwnerId,
+  });
   registerProjectMetadataRoutes(app, {
     filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager }),
     update: createProjectMetadataService({ homePath: options.homePath, projectManager }),
