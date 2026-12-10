@@ -25,6 +25,7 @@ import { CollaborationChatAdapter } from "./chat-adapter.js";
 import { CollaborationChatScopeService } from "./chat-scope.js";
 import { bootstrapCollaborationDatabase, type OwnerCollaborationDatabase } from "./database.js";
 import { CollaborationDirectoryOutbox } from "./directory-outbox.js";
+import { createGrantRevocationDirectoryReader } from "./capability-directory-access.js";
 import {
   createCollaborativeAppPresentationResolver,
   type CollaborativeAppPresentation,
@@ -342,6 +343,7 @@ async function createPreparedGatewayCollaboration(options: {
     platformBaseUrl: options.config.platformBaseUrl,
     runtimeId: options.config.runtimeId,
     serviceToken: options.config.serviceToken,
+    readGrantRevocationRecipient: createGrantRevocationDirectoryReader({ authority, repository, grants: capabilities }),
     ...(options.outboxFetch ? { fetchImpl: options.outboxFetch } : {}),
     startTimer: options.startTimers,
     resolveAppPresentation: async (appId) => resolveAppPresentation ? resolveAppPresentation(appId) : null,

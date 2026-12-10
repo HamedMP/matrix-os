@@ -13,6 +13,9 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   COLLABORATION_DIRECT_PROTOCOL_VERSION,
+  COLLABORATION_CLIENT_REQUEST_ID_HEADER,
+  COLLABORATION_EXPECTED_MEMBER_REVISION_HEADER,
+  COLLABORATION_EXPECTED_REVISION_HEADER,
   CollaborationDiscoveryResponseSchema,
   CollaborationGrantSchema,
 } from "@matrix-os/contracts";
@@ -21,6 +24,8 @@ import { CollaborationActorProofVerifier } from "../../packages/gateway/src/coll
 import { CollaborationAuthority } from "../../packages/gateway/src/collaboration/authority.js";
 import { CollaborationCapabilityEvaluator } from "../../packages/gateway/src/collaboration/capability-evaluator.js";
 import { CollaborationCapabilityRepository } from "../../packages/gateway/src/collaboration/capability-repository.js";
+import { CollaborationChatScopeService } from "../../packages/gateway/src/collaboration/chat-scope.js";
+import { createGrantRevocationDirectoryReader } from "../../packages/gateway/src/collaboration/capability-directory-access.js";
 import { bootstrapCollaborationDatabase } from "../../packages/gateway/src/collaboration/database.js";
 import { DirectReplayCache, DirectTicketVerifier } from "../../packages/gateway/src/collaboration/direct-auth.js";
 import { requestSigningPayload, sha256Hex } from "../../packages/gateway/src/collaboration/direct-crypto.js";
@@ -28,6 +33,7 @@ import { DirectSessionService } from "../../packages/gateway/src/collaboration/d
 import { CollaborationDirectoryOutbox } from "../../packages/gateway/src/collaboration/directory-outbox.js";
 import { createOrganizationPrecondition } from "../../packages/gateway/src/collaboration/organization-precondition.js";
 import { CollaborationRepository } from "../../packages/gateway/src/collaboration/repository.js";
+import { digestDeleteConditions } from "../../packages/gateway/src/collaboration/route-support.js";
 import { createCollaborationRoutes, type CollaborationRouteOptions } from "../../packages/gateway/src/collaboration/routes.js";
 import { bootstrapPlatformCollaborationDatabase } from "../../packages/platform/src/collaboration/database.js";
 import { PlatformCollaborationRepository } from "../../packages/platform/src/collaboration/repository.js";
@@ -65,8 +71,14 @@ describe("standalone member-addressed grants end to end", () => {
   let platformApp: Hono;
   let issuer: CollaborationTicketIssuer;
   let platformRepository: PlatformCollaborationRepository;
+  let membershipEpoch: string;
+  let membershipAvailable: boolean;
+  let projectionNow: Date;
 
   beforeEach(async () => {
+    membershipEpoch = "1";
+    membershipAvailable = true;
+    projectionNow = now;
     home = await createCollaborationTestDatabase();
     platform = await createPlatformCollaborationTestDatabase();
     await bootstrapChatDatabase(home.db);
@@ -111,8 +123,9 @@ describe("standalone member-addressed grants end to end", () => {
 
     const precondition = createOrganizationPrecondition({
       source: { async assertMembership({ actorId }) {
+        if (!membershipAvailable && actorId === memberId) throw new Error("Membership evidence temporarily unavailable");
         return [ownerId, memberId, bystanderId].includes(actorId)
-          ? { member: true, expiresAt: new Date(now.getTime() + 20_000).toISOString(), membershipEpoch: "1" }
+          ? { member: true, expiresAt: new Date(now.getTime() + 20_000).toISOString(), membershipEpoch, aiSubmission: "owner_only" }
           : { member: false };
       } },
       now: () => now,
@@ -127,7 +140,8 @@ describe("standalone member-addressed grants end to end", () => {
     directSessions = new DirectSessionService({ verifier, authority, repository, now: () => now, startTimers: false });
     outbox = new CollaborationDirectoryOutbox({
       db: home.db, runtimeId, platformBaseUrl: "https://platform.internal", serviceToken,
-      startTimer: false, now: () => now,
+      startTimer: false, now: () => projectionNow,
+      readGrantRevocationRecipient: createGrantRevocationDirectoryReader({ authority, repository, grants: capabilities, now: () => now }),
       // The real platform directory route, so the published event is parsed by the platform's own schema.
       fetchImpl: async (url, init) => platformApp.request(new URL(String(url)).pathname, init),
     });
@@ -136,6 +150,7 @@ describe("standalone member-addressed grants end to end", () => {
       runtimeId, repository, authority, directSessions,
       verifier: new CollaborationActorProofVerifier({ runtimeId, keys: { "legacy-1": "x".repeat(32) }, now: () => now, authority }),
       capabilities,
+      chatScope: new CollaborationChatScopeService(home.db, { runtimeId, preflightSecret: "s".repeat(32), now: () => now }),
       capabilityEvaluator: new CollaborationCapabilityEvaluator({ db: home.db, grants: capabilities, organizationPrecondition: precondition, now: () => now }),
       executionPolicies: { resolve: async () => null },
       resolveParticipant: async (actorId: string) => ({ actorId, displayName: actorId }),
@@ -160,15 +175,20 @@ describe("standalone member-addressed grants end to end", () => {
       clientRequestId: randomUUID(), signedTicket, proofPublicKey, clientOrigin,
       possession: signEd25519(key.privateKey, possessionPayload({ ticketNonce: signedTicket.ticket.nonce, purpose: "direct_session" })),
     });
-    const request = (method: "GET" | "POST" | "PATCH", path: string, body?: unknown) => {
+    const request = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, conditions?: Parameters<typeof digestDeleteConditions>[0]) => {
       const bytes = body === undefined ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(body));
       const signature = {
         protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, sessionId: session.id, method, path, query: "",
-        bodyDigest: sha256Hex(bytes), conditionalHeadersDigest: sha256Hex(new Uint8Array()),
+        bodyDigest: sha256Hex(bytes), conditionalHeadersDigest: conditions ? digestDeleteConditions(conditions) : sha256Hex(new Uint8Array()),
         nonce: randomUUID().replaceAll("-", ""), issuedAt: now.toISOString(),
       };
       return homeApp.request(path, { method, headers: {
         "content-type": "application/json", "x-matrix-collaboration-session": session.id,
+        ...(conditions ? {
+          [COLLABORATION_CLIENT_REQUEST_ID_HEADER]: conditions.clientRequestId,
+          [COLLABORATION_EXPECTED_REVISION_HEADER]: conditions.expectedRevision,
+          [COLLABORATION_EXPECTED_MEMBER_REVISION_HEADER]: conditions.expectedMemberRevision,
+        } : {}),
         "x-matrix-collaboration-request": Buffer.from(JSON.stringify({ signature,
           proof: signEd25519(key.privateKey, requestSigningPayload(signature)) })).toString("base64url"),
       }, ...(body === undefined ? {} : { body: new TextDecoder().decode(bytes) }) });
@@ -352,6 +372,66 @@ describe("standalone member-addressed grants end to end", () => {
     // The organization-wide access they still hold keeps the standalone Chat listed and openable.
     expect(await discovery(memberId, "shared")).toEqual([expect.objectContaining({ scopeId, status: "accepted" })]);
     expect((await openSession(memberId)).ticket.resource).toEqual({ scopeId, kind: "chat" });
+  });
+
+  it.each(["current organization", "stale organization", "pending named grant", "unavailable then current organization"])("reconciles %s access after the owner revokes an overlapping grant", async (remaining) => {
+    await platformRepository.applyDirectoryEvent({
+      eventId: randomUUID(), scopeId, runtimeId, ownerId, kind: "chat", organizationId,
+      authorityGeneration: 1, metadataRevision: 1, recipients: [{ actorId: ownerId, status: "accepted" }],
+    });
+    const owner = await openSession(ownerId);
+    const grantsPath = `/api/collaboration/scopes/${scopeId}/grants`;
+    const orgGrant = CollaborationGrantSchema.parse(await (await owner.request("POST", grantsPath, {
+      clientRequestId: randomUUID(), expectedRevision: "1", audience: { kind: "organization" }, preset: "viewer",
+    })).json());
+    expect(await outbox.runOnce()).toBe(1);
+    const joining = await openSession(memberId);
+    expect((await joining.request("POST", `${grantsPath}/${orgGrant.id}/accept`, {})).status).toBe(200);
+    expect(await outbox.runOnce()).toBe(1);
+    const currentRevision = async () => String((await home.db.selectFrom("collaboration_scopes").select("revision")
+      .where("id", "=", scopeId).executeTakeFirstOrThrow()).revision);
+    const memberGrant = CollaborationGrantSchema.parse(await (await owner.request("POST", grantsPath, {
+      clientRequestId: randomUUID(), expectedRevision: await currentRevision(),
+      audience: { kind: "member", actorId: memberId }, preset: "contributor",
+    })).json());
+    expect(await outbox.runOnce()).toBe(1);
+    const pending = remaining === "pending named grant";
+    if (!pending) {
+      const acceptingUpgrade = await openSession(memberId);
+      expect((await acceptingUpgrade.request("POST", `${grantsPath}/${memberGrant.id}/accept`, {})).status).toBe(200);
+      expect(await outbox.runOnce()).toBe(1);
+    }
+    const oldMemberSession = await openSession(memberId);
+    if (remaining === "stale organization") membershipEpoch = "2";
+    const grant = pending ? orgGrant : memberGrant;
+    const revoked = await owner.request("DELETE", `${grantsPath}/${grant.id}`, undefined, {
+      clientRequestId: randomUUID(), expectedRevision: await currentRevision(),
+      expectedMemberRevision: pending ? grant.revision : String(Number(grant.revision) + 1),
+    });
+    expect(revoked.status).toBe(200);
+    if (remaining === "unavailable then current organization") {
+      membershipAvailable = false;
+      expect(await outbox.runOnce()).toBe(0);
+      expect(await discovery(memberId, "shared")).toEqual([expect.objectContaining({ scopeId, status: "accepted" })]);
+      membershipAvailable = true;
+      projectionNow = new Date(now.getTime() + 3_000);
+    }
+    expect(await outbox.runOnce()).toBe(1);
+    if (remaining.endsWith("current organization")) {
+      const read = await oldMemberSession.request("GET", `/api/collaboration/scopes/${scopeId}`);
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({ role: "viewer" });
+      expect(await discovery(memberId, "shared")).toEqual([expect.objectContaining({ scopeId, status: "accepted" })]);
+      expect((await openSession(memberId)).ticket.resource).toEqual({ scopeId, kind: "chat" });
+    } else {
+      expect(await discovery(memberId, "shared")).toEqual([]);
+      if (pending) {
+        expect(await discovery(memberId, "inbox")).toEqual([expect.objectContaining({ scopeId, grantId: memberGrant.id })]);
+        expect((await openSession(memberId)).ticket.resource).toEqual({ scopeId, kind: "chat", pendingGrantId: memberGrant.id });
+      } else {
+        await expect(openSession(memberId)).rejects.toMatchObject({ code: "not_found" });
+      }
+    }
   });
 
   it("keeps a member's open invitation listed when their member grant expires", async () => {

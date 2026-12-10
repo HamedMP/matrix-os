@@ -1,6 +1,64 @@
 import { sql, type Transaction } from "kysely";
 import type { OwnerCollaborationDatabase } from "./database.js";
-import type { ScopeRow } from "./repository-shared.js";
+import type { CollaborationAuthority } from "./authority.js";
+import { CollaborationAuthorizationError } from "./authority-error.js";
+import type { CollaborationCapabilityRepository } from "./capability-repository.js";
+import type { CollaborationRepository } from "./repository.js";
+import { hasRetiredLegacyAuthority, type ScopeRow } from "./repository-shared.js";
+
+type RevocationRecipient = { actorId: string } & (
+  | { status: "accepted" | "revoked" }
+  | { status: "invited"; invitationId?: string; grantId?: string }
+);
+
+/** Resolve the aggregate directory entry after an owner revokes one source of access. */
+export function createGrantRevocationDirectoryReader(options: {
+  authority: Pick<CollaborationAuthority, "authorize" | "organizationPrecondition">;
+  repository: Pick<CollaborationRepository, "db" | "getScope" | "getMember">;
+  grants: Pick<CollaborationCapabilityRepository, "resolveActorGrants">;
+  now?: () => Date;
+}): (input: { scopeId: string; authorityGeneration: number; actorId: string }) => Promise<RevocationRecipient> {
+  const now = options.now ?? (() => new Date());
+  return async ({ scopeId, authorityGeneration, actorId }) => {
+    const revoked = { actorId, status: "revoked" } as const;
+    const scope = await options.repository.getScope(scopeId);
+    if (!scope?.organizationId || scope.membershipMode !== "direct" || scope.authorityGeneration !== authorityGeneration
+      || (scope.lifecycle !== "shared" && scope.lifecycle !== "archived")) return revoked;
+    try {
+      const current = await options.authority.authorize({ scopeId, actorId, action: "read" });
+      return current.authorityGeneration === authorityGeneration && current.organizationId === scope.organizationId
+        ? { actorId, status: "accepted" } : revoked;
+    } catch (error: unknown) {
+      if (!isAccessDenied(error)) throw error;
+    }
+    if (scope.lifecycle !== "shared") return revoked;
+    const [member, grants] = await Promise.all([
+      options.repository.getMember(scopeId, actorId), options.grants.resolveActorGrants(scopeId, actorId),
+    ]);
+    if (!grants || Number(grants.scope.auth_epoch) !== scope.authEpoch) {
+      throw new CollaborationAuthorizationError("unavailable", "Share changed during directory projection");
+    }
+    const currentTime = now().getTime();
+    const pending = grants.memberGrant;
+    const grantId = pending?.state === "pending" && pending.organization_id === scope.organizationId
+      && (pending.expires_at === null || new Date(pending.expires_at).getTime() > currentTime) ? pending.id : undefined;
+    const invitationId = member?.status === "pending" && member.invitationId && !member.dispositionedAt
+      && (!member.expiresAt || Date.parse(member.expiresAt) > currentTime)
+      && !await hasRetiredLegacyAuthority(options.repository.db, scopeId) ? member.invitationId : undefined;
+    if (!invitationId && !grantId) return revoked;
+    try {
+      await options.authority.organizationPrecondition.require({ organizationId: scope.organizationId, actorId });
+      return { actorId, status: "invited", ...(invitationId ? { invitationId } : {}), ...(grantId ? { grantId } : {}) };
+    } catch (error: unknown) {
+      if (!isAccessDenied(error)) throw error;
+      return revoked;
+    }
+  };
+}
+
+function isAccessDenied(error: unknown): boolean {
+  return error instanceof CollaborationAuthorizationError && (error.code === "not_found" || error.code === "forbidden");
+}
 
 /** Discovery preserves access from another grant after a declined invitation. */
 export async function actorRetainsGrantAccess(

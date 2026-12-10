@@ -5,6 +5,7 @@ import type { OwnerCollaborationDatabase } from "./database.js";
 import { requireSecureCollaborationPlatformBaseUrl } from "./platform-base-url.js";
 import { PROJECT_CHAT_ROUTE_EVENT } from "./project-chat-routes.js";
 import type { CollaborativeAppPresentation } from "./collaborative-app-presentation.js";
+import type { createGrantRevocationDirectoryReader } from "./capability-directory-access.js";
 
 const BATCH_SIZE = 25;
 const MAX_ATTEMPTS = 20;
@@ -30,6 +31,7 @@ interface ClaimedDirectoryEvent {
   /** `status` overrides the event's discovery state for one recipient (a pending member grant). */
   recipientEntries: Array<{ actorId: string; invitationId?: string; grantId?: string; status?: "invited" }>;
   discoveryState: "invited" | "accepted" | "revoked" | "deleted";
+  grantRevoked: boolean;
   /** S05: read inside the claim transaction so a lookup failure leaves the event unclaimed and retryable. */
   organizationId: string | null;
   /** Organization-wide grants are explicit; app shares derive discovery from current membership. */
@@ -65,6 +67,7 @@ export class CollaborationDirectoryOutbox {
     fetchImpl?: typeof fetch;
     now?: () => Date;
     startTimer?: boolean;
+    readGrantRevocationRecipient?: ReturnType<typeof createGrantRevocationDirectoryReader>;
     /**
      * ENG-490: the owner's manifest name and raster icon for a shared app, read from the same
      * files the owner launcher uses. Best-effort presentation: a failure only omits it.
@@ -115,25 +118,33 @@ export class CollaborationDirectoryOutbox {
       // S05/S06: both resolved inside the claim transaction; a failed lookup leaves the event unclaimed.
       const organizationId = event.organizationId;
       const audience = event.audience;
-      const payload = CollaborationDirectoryEventSchema.parse({
-        eventId: event.eventId,
-        scopeId: event.scopeId,
-        runtimeId: this.options.runtimeId,
-        ownerId: event.ownerId,
-        kind: event.kind,
-        ...(organizationId ? { organizationId } : {}),
-        ...(audience ? { audience } : {}),
-        ...(event.organizationGrantId ? { organizationGrantId: event.organizationGrantId } : {}),
-        ...(event.app ? { app: event.app } : {}),
-        ...(event.parentScopeId ? { parentScopeId: event.parentScopeId } : {}),
-        authorityGeneration: event.authorityGeneration,
-        metadataRevision: event.metadataRevision,
-        recipients: event.recipientEntries.map((recipient) => ({
-          ...recipient,
-          status: recipient.status ?? (event.discoveryState === "deleted" ? "revoked" : event.discoveryState),
-        })),
-      });
       try {
+        const readGrantRevocationRecipient = this.options.readGrantRevocationRecipient;
+        // The owner commit already fences access. Resolve the directory entry outside the
+        // transaction so membership outages can be retried without blocking revocation.
+        const recipients = event.grantRevoked && readGrantRevocationRecipient
+          ? await Promise.all(event.recipientEntries.map(({ actorId }) => readGrantRevocationRecipient({
+            scopeId: event.scopeId, authorityGeneration: event.authorityGeneration, actorId,
+          })))
+          : event.recipientEntries.map((recipient) => ({
+            ...recipient,
+            status: recipient.status ?? (event.discoveryState === "deleted" ? "revoked" : event.discoveryState),
+          }));
+        const payload = CollaborationDirectoryEventSchema.parse({
+          eventId: event.eventId,
+          scopeId: event.scopeId,
+          runtimeId: this.options.runtimeId,
+          ownerId: event.ownerId,
+          kind: event.kind,
+          ...(organizationId ? { organizationId } : {}),
+          ...(audience ? { audience } : {}),
+          ...(event.organizationGrantId ? { organizationGrantId: event.organizationGrantId } : {}),
+          ...(event.app ? { app: event.app } : {}),
+          ...(event.parentScopeId ? { parentScopeId: event.parentScopeId } : {}),
+          authorityGeneration: event.authorityGeneration,
+          metadataRevision: event.metadataRevision,
+          recipients,
+        });
         const presented = payload.app && payload.app.state !== "stopped"
           ? await this.presentApp(payload.app.appId)
           : {};
@@ -355,6 +366,7 @@ export class CollaborationDirectoryOutbox {
           metadataRevision: Number(row.revision),
           recipientEntries,
           discoveryState: row.discovery_state,
+          grantRevoked: row.event_type === "grant.revoked",
           organizationId: row.organization_id ?? null,
           audience: currentMembershipApp
             ? "current_membership"
