@@ -53,7 +53,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: APPS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
-const MATRIX_PATH = /^\/(?:api|vm|ws|files|apps|icons)(?:\/|$)/;
+// `/billing/*` (status, details, portal) is the door's platform, like `/api/auth`.
+const MATRIX_PATH = /^\/(?:api|vm|ws|files|apps|icons|billing)(?:\/|$)/;
 const RENDERER_DIR = join(__dirname, "../renderer");
 const DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const RENDERER_ORIGIN = DEV_URL ? new URL(DEV_URL).origin : "studio://app";
