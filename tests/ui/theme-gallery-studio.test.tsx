@@ -12,6 +12,7 @@ const themes: ThemeList = {
     { id: "matrix", name: "Matrix", source: "builtin", base: "light", has: { chrome: true, terminal: true, editor: true }, status: "ok", preview: swatch },
     { id: "paper", name: "Paper", source: "builtin", base: "light", has: { chrome: true, terminal: true, editor: true }, status: "ok", preview: swatch },
     { id: "nord", name: "Nord", source: "builtin", base: "dark", has: { chrome: true, terminal: true, editor: true }, status: "ok", preview: swatch, more: true },
+    { id: "dracula", name: "Dracula", source: "builtin", base: "dark", has: { chrome: true, terminal: true, editor: true }, status: "ok", preview: swatch, more: true },
     { id: "file:sunset", name: "Sunset", source: "file", base: "light", has: { chrome: true, terminal: false, editor: false }, status: "ok", preview: swatch },
     { id: "file:murky", name: "Murky", source: "file", base: "light", has: { chrome: false, terminal: false, editor: false }, status: "rejected", rejection: { reason: "contrast", pair: "chrome.foreground/background", ratio: 1.86 }, preview: swatch },
   ],
@@ -20,15 +21,25 @@ const active: ThemeActive = { themeId: "matrix", mode: "light", accent: null, re
 afterEach(cleanup);
 
 describe("ThemeGallery (3g.13)", () => {
-  it("shows Studio themes and files first, older ones behind More themes, and a rejected file with its pair and ratio", () => {
+  it("shows Studio and file themes without a legacy theme expander, and explains rejected files", () => {
     render(<ThemeGallery themes={themes} active={active} onApply={vi.fn()} />);
     expect(screen.getByLabelText("Theme: Matrix, applied")).toBeTruthy();
     expect(screen.getByLabelText("Theme: Sunset")).toBeTruthy();
     expect(screen.getByText("File")).toBeTruthy();
     expect(screen.queryByLabelText("Theme: Nord")).toBeNull();
-    fireEvent.click(screen.getByText("More themes (1)"));
-    expect(screen.getByLabelText("Theme: Nord")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more themes/i })).toBeNull();
     expect(screen.getByLabelText("Rejected themes").textContent).toContain("chrome.foreground/background is 1.86:1, needs 4.5:1");
+  });
+
+  it("keeps the active older built-in selected without offering other older themes", () => {
+    const onApply = vi.fn();
+    const { rerender } = render(<ThemeGallery themes={themes} active={{ ...active, themeId: "nord" }} onApply={onApply} />);
+    expect(screen.getByRole("button", { name: "Theme: Nord, applied" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Theme: Dracula" })).toBeNull();
+
+    rerender(<ThemeGallery themes={themes} active={active} onApply={onApply} />);
+    expect(screen.getByRole("button", { name: "Theme: Matrix, applied" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Theme: Nord" })).toBeNull();
   });
 
   it("applies a theme, a mode and an accent, and labels every swatch for screen readers", () => {
