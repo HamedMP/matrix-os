@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import type { OwnerBotDatabase } from "../../packages/gateway/src/bots/database.js";
-import { MATRIX_BOT_INSTANCE_ID, MATRIX_BOT_SELECTION } from "@matrix-os/contracts";
+import { MATRIX_BOT_INSTANCE_ID, MATRIX_BOT_SELECTION, type BotModelRoute } from "@matrix-os/contracts";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
@@ -19,7 +19,7 @@ import { createBotRecipeCatalog } from "../../packages/gateway/src/bots/recipe-c
 import { createBotBrokerActions } from "../../packages/gateway/src/bots/broker-actions.js";
 import { createSlackSummarySubmitter, type SlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
 import { runBotTurn } from "../../packages/bot-runtime/src/loop.js";
-import { runCommandFromSpec } from "../../packages/bot-runtime/src/worker.js";
+import { createBotWorker, runCommandFromSpec } from "../../packages/bot-runtime/src/worker.js";
 import { catalog } from "./chat-orchestrator-test-support.js";
 export const SUMMARY_REPLY = "摘要：同事请求检查更改。\n建议待办：\n- [ ] 检查更改。\n来源：#tech；仅本次 thread，覆盖不完整。";
 const sse = (text: string) => [
@@ -30,9 +30,19 @@ const sse = (text: string) => [
   ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 30 } }],
   ["message_stop", { type: "message_stop" }],
 ].map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+const chatCompletionsSse = (text: string, model: string, finishReason: "stop" | "length") => {
+  const chunk = { id: "chatcmpl_synthetic", object: "chat.completion.chunk", created: 1, model };
+  return [
+    { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] },
+    { ...chunk, choices: [], usage: { prompt_tokens: 500, completion_tokens: 30, total_tokens: 530 } },
+  ].map(value => `data: ${JSON.stringify(value)}\n\n`).join("") + "data: [DONE]\n\n";
+};
 /** Canonical queue, Bot adapter, Pi loop and broker with a fixture model route, host and SSE response. */
-export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: SlackMentionSummaries, ownerId: string, botId: string, reply = SUMMARY_REPLY,
-  savedDefinition?: Pick<Parameters<typeof createBotProcedureResolver>[0], "agents" | "customRecipes">) {
+export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: SlackMentionSummaries, ownerId: string, botId: string,
+  reply: string | ((request: Record<string, unknown>) => string) = SUMMARY_REPLY,
+  savedDefinition?: Pick<Parameters<typeof createBotProcedureResolver>[0], "agents" | "customRecipes">,
+  route: BotModelRoute = { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 8192 }, finishReason: "stop" | "length" = "stop") {
   const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
   const registry = new BotRuntimeRegistry();
   const recipes = createBotRecipeCatalog();
@@ -40,20 +50,29 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
     db, recipes, agents: savedDefinition.agents, customRecipes: savedDefinition.customRecipes,
   });
   const lifetime = new AbortController();
+  const chatCompletions = route.api === "openai-completions";
   const modelRequests: Array<Record<string, unknown>> = [];
   let tasks: ReturnType<typeof createBotTaskOrchestrator>;
   const sessions = createBotSessionsRepository(db);
   const actions = createBotBrokerActions({ db, registry, sessions, checkpoints: createBotCheckpointsRepository(db),
-    runs: { loadRunSpec: binding => tasks.runSource.loadRunSpec(binding), readImageChunk: async () => { throw new Error("No images"); } },
+    runs: { loadRunSpec: (binding, index) => tasks.runSource.loadRunSpec(binding, index),
+      saveReviewResult: (binding, result) => tasks.runSource.saveReviewResult!(binding, result),
+      readImageChunk: async () => { throw new Error("No images"); } },
     events: { publish: (binding, event) => tasks.eventSink.publish(binding, event) },
     tools: { effectClass: () => "write", dispatch: async () => { throw new Error("Unexpected tool"); } },
     inference: { homePath: "/synthetic", lifetime: lifetime.signal, revalidateBinding: async binding => {
       if (isManagedPiBinding(binding) || !await summaries.assertAuthorized(binding)) return false;
       await procedures?.revalidate(binding);
       return true;
-    }, consumeReadonlyInference: binding => summaries.consumeInference(binding),
+    }, consumeReadonlyInference: (binding, digest) => summaries.consumeInference(binding, digest),
       resolveCredentials: async () => ({ env: { ANTHROPIC_AUTH_TOKEN: "synthetic", ANTHROPIC_BASE_URL: "https://relay.invalid" } }),
-      fetchImpl: async (_url, init) => { modelRequests.push(JSON.parse(String(init?.body))); return new Response(sse(reply), { headers: { "content-type": "text/event-stream" } }); } },
+      fetchImpl: async (_url, init) => {
+        const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        modelRequests.push(payload);
+        const text = typeof reply === "function" ? reply(payload) : reply;
+        return new Response(chatCompletions ? chatCompletionsSse(text, route.modelId, finishReason) : sse(text),
+          { headers: { "content-type": "text/event-stream" } });
+      } },
   });
   let runtimeHandle = "";
   let runId = "";
@@ -63,7 +82,9 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
       const chunks: Buffer[] = [];
       for await (const chunk of request)
         chunks.push(Buffer.from(chunk));
-      const frame = { version: 1, requestId: randomUUID(), runtimeHandle, executionGeneration: "1", action: "inference.messages", method: "POST", path: request.url, headers: {}, body: Buffer.concat(chunks).toString() };
+      const frame = { version: 1, requestId: randomUUID(), runtimeHandle, executionGeneration: "1",
+        action: chatCompletions ? "inference.chat_completions" : "inference.messages",
+        method: "POST", path: request.url, headers: {}, body: Buffer.concat(chunks).toString() };
       const result = await actions.handleFrame(frame) as {
         ok: boolean;
         body?: string;
@@ -95,12 +116,27 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
   };
   tasks = createBotTaskOrchestrator({ expectedOwnerId: ownerId, slackSummaries: summaries, bindings: createBotBindingsRepository(db), transact: createBotStateTransactions(repository),
     agents: savedDefinition?.agents ?? { get: async () => ({ id: botId, name: "Personal Assistant", description: "", instructions: "Unrelated instruction", archived: false, selection: MATRIX_BOT_SELECTION, recipeRef: { recipeId: "personal-assistant", version: "2026-09-30.1" }, revision: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }) },
-    recipes, resolveProcedure: procedures?.resolve, resolveRoute: async () => ({ route: { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 8192 }, accessSourceId: "matrix_included" }), admission, registry,
+    recipes, resolveProcedure: procedures?.resolve, resolveRoute: async () => ({ route, accessSourceId: "matrix_included" }), admission, registry,
     client: { runBot: async (input) => {
         const binding = registry.lookupRun({ ...input, runId: input.command.runId })!;
         if (!binding.readonlySummary && ordinaryWait) {
           await ordinaryWait;
           return { ok: true, reply: { runId: input.command.runId, status: "completed", toolActions: 0, sessionRevision: 1 } };
+        }
+        if (binding.readonlyReviewBatched) {
+          const worker = createBotWorker({
+            bridgeOrigin: `http://127.0.0.1:${address.port}`,
+            brokerFor: () => ({
+              loadRun: reviewBatch => frame({ action: "bot.run.load", ...(reviewBatch === undefined ? {} : { reviewBatch }) }),
+              saveReviewResult: async reviewResult => { await frame({ action: "bot.review.result", reviewResult }); },
+              loadSession: async () => { throw new Error("A batch must not load session history"); },
+              saveSession: async () => { throw new Error("A batch must not save session history"); },
+              readImageChunk: async () => { throw new Error("A batch must not get images"); },
+              tool: async () => { throw new Error("A batch must not call tools"); },
+              event: async () => { throw new Error("A batch must not publish interim output"); },
+            }),
+          });
+          return { ok: true, reply: await worker.handle(input.command) };
         }
         const spec = await tasks.runSource.loadRunSpec(binding);
         const outcome = await runBotTurn({ command: runCommandFromSpec(input.command.runId, spec, []), bridgeOrigin: `http://127.0.0.1:${address.port}`, signal: input.signal,

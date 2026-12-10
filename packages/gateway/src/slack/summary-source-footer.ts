@@ -6,6 +6,7 @@ import {
 } from "@matrix-os/contracts/slack-bridge";
 import { sql, type QueryExecutorProvider } from "kysely";
 import { z } from "zod/v4";
+import type { SavedReviewBatchPlan } from "./agent-route-jobs.js";
 
 const BatchSources = z.array(SlackEnrolledEventSourceSchema).max(32);
 
@@ -39,16 +40,18 @@ export async function slackSummarySourceFooter(
 }
 
 /** Final publication fence, distinct from admission before any work is complete. */
-export async function slackReviewPublicationReady(db: QueryExecutorProvider, ownerId: string, chatId: string, requestId: string): Promise<boolean> {
-  if (!requestId.startsWith("req_slack_summary_")) return true;
-  const { rows: [job] } = await sql<{ id: string; expected: number | null }>`
-    SELECT id, (to_jsonb(job)->'review_batch_plan'->'batchPlan'->>'count')::int AS expected
+export async function lockSlackReviewPublication(db: QueryExecutorProvider, ownerId: string, chatId: string, requestId: string):
+Promise<{ batch?: { jobId: string; plan: SavedReviewBatchPlan } } | null> {
+  if (!requestId.startsWith("req_slack_summary_")) return {};
+  const { rows: [job] } = await sql<{ id: string; plan: SavedReviewBatchPlan | null }>`
+    SELECT id, to_jsonb(job)->'review_batch_plan' AS plan
     FROM slack_mention_summary_jobs job WHERE owner_id=${ownerId} AND chat_id=${chatId} AND request_id=${requestId}
     AND expires_at>now() AND state IN ('processing','accepted','completed') FOR SHARE`.execute(db);
-  if (!job) return false;
-  if (job.expected === null) return true; // The existing rule fence owns non-batch authorization.
+  if (!job) return null;
+  if (!job.plan) return {}; // The existing rule fence owns non-batch authorization.
+  const { count } = job.plan.batchPlan;
   const { rows } = await sql`SELECT 1 FROM slack_review_patch_batches WHERE job_id=${job.id}
-    HAVING count(*)=${job.expected} AND count(result)=${job.expected}
-    AND count(inference_at)=${job.expected} AND min(position)=0 AND max(position)=${job.expected - 1}`.execute(db);
-  return rows.length === 1;
+    HAVING count(*)=${count} AND count(result)=${count}
+    AND count(inference_at)=${count} AND min(position)=0 AND max(position)=${count - 1}`.execute(db);
+  return rows.length === 1 ? { batch: { jobId: job.id, plan: job.plan } } : null;
 }

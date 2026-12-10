@@ -19,6 +19,7 @@ import {
   type CanonicalOwnerScope,
 } from "@matrix-os/contracts";
 import { sql, type RawBuilder, type Selectable } from "kysely";
+import { SLACK_REVIEW_PROPOSAL_MARKER } from "./activity-persistence.js";
 import type {
   ChatLegacyImportsTable,
   ChatMigrationsTable,
@@ -305,13 +306,22 @@ export function toRun(row: Selectable<ChatRunsTable>): CanonicalChatRun {
   });
 }
 
-export function toActivity(row: Selectable<ChatRunEventsTable>): CanonicalChatRunActivity | null {
+export function toActivity(row: Selectable<ChatRunEventsTable>, includeSlackReviewProposal = false): CanonicalChatRunActivity | null {
   const storedEvent = parseJson<unknown>(row.event);
   const event = row.run_seq === null || typeof storedEvent !== "object" || storedEvent === null
     ? storedEvent
     : { ...storedEvent, sequence: Number(row.run_seq) };
   const parsed = CanonicalChatRunActivitySchema.safeParse(event);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (includeSlackReviewProposal && parsed.data.type === "agent.activity" && parsed.data.activityId === SLACK_REVIEW_PROPOSAL_MARKER
+      && row.slack_review_proposal != null) {
+      const proposal = CanonicalChatRunActivitySchema.safeParse(parseJson<unknown>(row.slack_review_proposal));
+      if (proposal.success && proposal.data.type === "bot.draft.proposed" && "slackReviewPolicy" in proposal.data.patch
+        && proposal.data.id === row.id && proposal.data.chatId === row.chat_id && proposal.data.runId === row.run_id
+        && proposal.data.sequence === parsed.data.sequence && proposal.data.occurredAt === parsed.data.occurredAt) return proposal.data;
+    }
+    return parsed.data;
+  }
   if (
     typeof event === "object"
     && event !== null
@@ -326,9 +336,11 @@ export function toActivity(row: Selectable<ChatRunEventsTable>): CanonicalChatRu
 
 export function toActivities(
   rows: readonly Selectable<ChatRunEventsTable>[],
+  record: ChatRecord,
 ): CanonicalChatRunActivity[] {
+  const includeSlackReviewProposal = record.chat.ownerScope.type === "personal" && !record.chat.collaboration && !record.projectId;
   return rows.flatMap((row) => {
-    const activity = toActivity(row);
+    const activity = toActivity(row, includeSlackReviewProposal);
     return activity ? [activity] : [];
   });
 }

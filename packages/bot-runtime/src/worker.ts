@@ -16,7 +16,7 @@ import {
 } from "@matrix-os/contracts";
 import { ScopeRuntimeBotCommandSchema } from "@matrix-os/scope-runtime";
 import { BotBrokerError, type BotWorkerBrokerClient } from "./broker-client.js";
-import { runBotTurn, type BotTurnControl, type RunBotTurnInput } from "./loop.js";
+import { completedReviewText, runBotTurn, type BotTurnControl, type RunBotTurnInput } from "./loop.js";
 import { BROKER_PLACEHOLDER_KEY, createBridgeModel } from "./providers.js";
 
 /** Enough chunk reads for the largest image, plus one for a short final chunk. */
@@ -121,7 +121,7 @@ async function runBatchedReview(input: RunBotTurnInput & {
       }
       signal.throwIfAborted();
       const context = normalizeContext({
-        systemPrompt: command.systemPrompt,
+        systemPrompt: command.systemPrompt + "\nFor a batch you may cite a supplied evidence marker such as [E1] and its exact file path instead of transcribing the excerpt. Evidence file numbers start at one. Briefly acknowledge batches with only whitespace changes.",
         messages: [{ role: "user", timestamp: input.now(), content: [
           { type: "text", text: ROUTED_REVIEW_INSTRUCTION },
           { type: "text", text: reference },
@@ -135,10 +135,9 @@ async function runBatchedReview(input: RunBotTurnInput & {
         signal, apiKey: BROKER_PLACEHOLDER_KEY, maxTokens: command.route.maxOutputTokens, maxRetries: 0,
       }).result();
       signal.throwIfAborted();
-      if (reply.stopReason !== "stop" || reply.content.some(part => part.type === "toolCall")) {
-        return { ...outcome, status: "failed", failureCode: "unavailable" };
-      }
-      const text = reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim();
+      const text = completedReviewText(reply, "batch");
+      if (!text) return { ...outcome, status: "failed",
+        failureCode: reply.stopReason === "length" ? "budget_exhausted" : "unavailable" };
       const result = BotReviewBatchResultSchema.safeParse({ index, text });
       if (!result.success) return { ...outcome, status: "failed", failureCode: "unavailable" };
       await broker.saveReviewResult(result.data, signal);

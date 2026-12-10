@@ -80,7 +80,7 @@ function fakeHostd() {
 
 const FREE = { planSlug: 'matrix_free' };
 const EARLIER = '2026-10-01T00:00:00.000Z';
-const LATER = '2026-12-01T00:00:00.000Z';
+const LATER = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 const PRICE_ENV = { STRIPE_PRICE_MATRIX_STARTER_MONTHLY: 'price_1' };
 
 function endedPaid(): BillingEntitlement {

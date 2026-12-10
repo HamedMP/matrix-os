@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { runBotTurn } from "../../../packages/bot-runtime/src/loop.js";
+import { BotBrokerError } from "../../../packages/bot-runtime/src/broker-client.js";
+import { createSlackOwnerClient } from "../../../packages/gateway/src/startup/slack-owner-client.js";
 import type { Kysely } from "kysely";
-import type { BotRunSpec, BotToolRequest } from "@matrix-os/contracts";
+import { ROUTED_REVIEW_INSTRUCTION, type BotRunSpec, type BotToolRequest } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { admitSessionRun } from "./shared-session-run-support.js";
-import { BotBrokerActionError, createBotBrokerActions, type BotToolDispatcher } from "../../../packages/gateway/src/bots/broker-actions.js";
+import { BotBrokerActionError, createBotBrokerActions, type BotRunSource, type BotToolDispatcher } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { createBotCheckpointsRepository, type BotCheckpointsRepository } from "../../../packages/gateway/src/bots/repositories/checkpoints.js";
 import type { FundedAdmissionQueue } from "../../../packages/gateway/src/funded-ai/admission-queue.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { createBotSessionsRepository } from "../../../packages/gateway/src/bots/repositories/sessions.js";
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
-import { BotRuntimeRegistry, type BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
+import { BotRuntimeRegistry, BotRuntimeRegistryError, type BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import { BOT, NOW, OWNER, createBotStateDatabase, insertChat } from "./bot-state-support.js";
 
 const RUNTIME = `runtime_${"e".repeat(32)}`;
@@ -48,6 +52,7 @@ function setup(overrides: {
   resolveCredentials?: (registry: BotRuntimeRegistry) => unknown;
   fundedAdmission?: FundedAdmissionQueue;
   publish?: () => Promise<void>;
+  runs?: Partial<BotRunSource>;
   revalidateBinding?: () => Promise<boolean>;
   authorizeGroup?: import("../../../packages/gateway/src/bots/runtime-registry.js").GroupBotAuthorizer;
 } = {}) {
@@ -70,6 +75,7 @@ function setup(overrides: {
     runs: {
       loadRunSpec: vi.fn(async () => spec),
       readImageChunk: vi.fn(async () => ({ mimeType: "image/png" as const, totalChars: 4, data: "AAAA" })),
+      ...overrides.runs,
     },
     events,
     tools,
@@ -191,6 +197,60 @@ describe("bot broker actions", () => {
       .resolves.toMatchObject({ ok: true, result: { revision: 1 } });
     await expect(actions.handleFrame(frame({ action: "bot.session.save", session: { baseRevision: 0, messages } })))
       .resolves.toMatchObject({ ok: false, code: "stale_generation" });
+  });
+
+  it("registers a batched review only with an exact readonly plan digest", () => {
+    const registry = new BotRuntimeRegistry();
+    const review = { ...binding, readonlyReviewBatched: true as const, capabilities: [],
+      route: { ...binding.route, maxOutputTokens: 2048 } };
+    expect(() => registry.bind(review)).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlySummary: true })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    expect(() => registry.bind({ ...review, readonlyReviewDigest: "a".repeat(64) })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
+    const bound = { ...review, readonlySummary: true as const, readonlyReviewDigest: "a".repeat(64) };
+    registry.bind(bound);
+    expect(registry.lookupRun(bound)).toEqual(bound);
+    registry.shutdown();
+  });
+
+  it("loads and saves only the admitted batched review and blocks ordinary transcript events", async () => {
+    const originalBinding = binding;
+    const reviewResult = { index: 1, text: "File-specific result" };
+    const load = frame({ action: "bot.run.load", reviewBatch: 1 });
+    const result = frame({ action: "bot.review.result", reviewResult });
+    const loadRunSpec = vi.fn<BotRunSource["loadRunSpec"]>();
+    const saveReviewResult = vi.fn(async () => true);
+    const overrides = { runs: { loadRunSpec, saveReviewResult }, revalidateBinding: async () => true };
+    const ordinary = setup(overrides);
+    await expect(ordinary.actions.handleFrame(load)).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(ordinary.actions.handleFrame(result)).resolves.toMatchObject({ ok: false, code: "denied" });
+    expect(loadRunSpec).not.toHaveBeenCalled();
+    expect(saveReviewResult).not.toHaveBeenCalled();
+
+    binding = { ...originalBinding, route: { ...binding.route, maxOutputTokens: 2048 }, capabilities: [],
+      readonlySummary: true, readonlyReviewDigest: "b".repeat(64), readonlyReviewBatched: true };
+    const review = setup(overrides);
+    const batchSpec: BotRunSpec = {
+      ...spec, route: binding.route, capabilities: [], limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      turn: { kind: "prompt", text: ROUTED_REVIEW_INSTRUCTION },
+      slackReviewReference: "Second patch batch", slackReviewBatch: { index: 1, count: 2 },
+    };
+    loadRunSpec.mockResolvedValueOnce({ ...batchSpec, slackReviewBatch: { index: 0, count: 2 } });
+    await expect(review.actions.handleFrame(load)).resolves.toMatchObject({ ok: false, code: "denied" });
+    loadRunSpec.mockResolvedValueOnce(batchSpec);
+    await expect(review.actions.handleFrame(load)).resolves.toMatchObject({ ok: true, result: batchSpec });
+    expect(loadRunSpec).toHaveBeenLastCalledWith(binding, 1);
+    await expect(review.actions.handleFrame(result)).resolves.toMatchObject({ ok: true, result: { accepted: true } });
+    expect(saveReviewResult).toHaveBeenCalledExactlyOnceWith(binding, reviewResult);
+    await expect(review.actions.handleFrame(frame({
+      action: "bot.event", event: { seq: 0, event: { type: "assistant_delta", text: "Unsaved partial output" } },
+    }))).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(review.actions.handleFrame(frame({ action: "bot.session.load" }))).resolves.toMatchObject({ ok: false, code: "denied" });
+    await expect(review.actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "denied" });
+    expect(review.events.publish).not.toHaveBeenCalled();
+    expect(review.tools.dispatch).not.toHaveBeenCalled();
+    review.registry.cancelInference(binding);
+    await expect(review.actions.handleFrame(result)).resolves.toMatchObject({ ok: false, code: "stale_generation" });
+    expect(saveReviewResult).toHaveBeenCalledOnce();
   });
 
   it("accepts events only in order, starting at 0 for each run", async () => {
@@ -609,4 +669,54 @@ it("keeps summary sessions ephemeral without replacing the ordinary bot session"
  expect(await actions.handleFrame(frame({action:"bot.session.save",session:{baseRevision:0,messages:[]}}))).toMatchObject({ok:true,result:{revision:1}});
  expect(await stored.load({ownerId:OWNER,botId:BOT,chatId:binding.chatId})).toEqual(before);
  expect(await actions.handleFrame(tool())).toMatchObject({ok:false,code:"denied"});
+});
+
+it.each([
+  { words: 1, release: "allowed" },
+  { words: 60, release: "allowed" },
+  { words: 60, release: "revoked" },
+  { words: 60, release: "unavailable" },
+])("checks Slack once when publishing the private review ($words words, $release)", async ({ words, release }) => {
+  binding = { ...binding, capabilities: [], readonlySummary: true, readonlyReviewDigest: "b".repeat(64),
+    route: { ...binding.route, maxOutputTokens: 2048 } };
+  let atDelivery = false;
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+    expect(new URL(String(url)).pathname).toBe("/internal/slack/thread-context/access");
+    if (atDelivery && release === "unavailable") return Response.json({ error: "Unavailable" }, { status: 503 });
+    return Response.json({ allowed: !atDelivery || release === "allowed" });
+  });
+  const slack = createSlackOwnerClient({ platformUrl: "https://slack.test", handle: "owner-dev", token: "a".repeat(64), fetchImpl });
+  const { actions, events } = setup({ revalidateBinding: async () => (await slack.readThreadContextAccess({
+    ownerId: OWNER, botId: BOT, chatId: binding.chatId, runtimeId: RUNTIME, grantId: "c".repeat(64),
+  }, new AbortController().signal)).allowed });
+  const text = "src/index.ts changes the default. " + "evidence ".repeat(words);
+  const provider = fauxProvider({ models: [{ id: binding.route.modelId }], tokenSize: { min: 8, max: 8 } });
+  provider.setResponses([fauxAssistantMessage(text)]);
+  const approvedText: string[] = [];
+  // Model each token arriving after the ordinary live preview flush interval.
+  let time = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => time);
+  const result = await runBotTurn({
+    command: { ...spec, route: binding.route, capabilities: [], limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      kind: "bot.run", version: 1, runId: binding.runId, slackReviewReference: "src/index.ts\n+const value = 1;",
+      turn: { kind: "prompt", text: ROUTED_REVIEW_INSTRUCTION } },
+    route: { provider: provider.provider, model: provider.getModel() }, bridgeOrigin: "http://127.0.0.1:41000",
+    onAgent: agent => { agent.subscribe(event => {
+      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") time += 300;
+      if (event.type === "message_end" && event.message.role === "assistant") atDelivery = true;
+    }); },
+    broker: {
+      loadSession: async () => ({ revision: 0, messages: [], needsRecompaction: false }),
+      saveSession: async () => ({ revision: 1 }), tool: async () => { throw new Error("Unexpected tool"); },
+      event: async event => {
+        const reply = await actions.handleFrame(frame({ action: "bot.event", event }));
+        if (!reply?.ok) throw new BotBrokerError("not_granted");
+        if (event.event.type === "assistant_delta") approvedText.push(event.event.text);
+      },
+    },
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(events.publish).toHaveBeenCalledTimes(release === "allowed" ? 1 : 0);
+  expect(result.status).toBe(release === "allowed" ? "completed" : "failed");
+  expect(approvedText.join("")).toBe(release === "allowed" ? text : "");
 });

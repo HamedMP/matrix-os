@@ -1,9 +1,10 @@
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import { normalizeContext, type Api, type ImageContent, type Model, type Provider } from "@earendil-works/pi-ai";
-import { SLACK_THREAD_REFERENCE_SYSTEM_RULE, type BotRunCommand, type BotRunOutcome, type BotSessionSnapshot, type BotToolErrorCode } from "@matrix-os/contracts";
+import { normalizeContext, type Api, type AssistantMessage, type ImageContent, type Model, type Provider } from "@earendil-works/pi-ai";
+import { BOT_OUTPUT_MAX_ENCODED_BYTES, SLACK_THREAD_REFERENCE_SYSTEM_RULE, botOutputEncodedBytes,
+  type BotRunCommand, type BotRunOutcome, type BotSessionSnapshot, type BotToolErrorCode } from "@matrix-os/contracts";
 import { BotBrokerError, type BotBrokerClient } from "./broker-client.js";
-import { createEventProjector } from "./events.js";
+import { createEventProjector, splitUtf8 } from "./events.js";
 import { BROKER_PLACEHOLDER_KEY, createBridgeModel } from "./providers.js";
 import {
   BotSessionError,
@@ -42,9 +43,17 @@ export interface RunBotTurnInput {
   onAgent?(agent: Agent): void;
 }
 
-function textOf(message: AgentMessage): string {
+function textOf(message: AgentMessage, separator = "\n"): string {
   if (message.role !== "assistant") return "";
-  return message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  return message.content.filter((part) => part.type === "text").map((part) => part.text).join(separator);
+}
+
+/** A private verdict must finish normally and fit without cutting its text. */
+export function completedReviewText(message: AssistantMessage, format: "single" | "batch"): string | undefined {
+  if (message.stopReason !== "stop" || message.rawStopReason === "pause_turn"
+    || message.content.some(part => part.type === "toolCall")) return;
+  const text = format === "single" ? textOf(message, "") : textOf(message).trim();
+  if (text.trim() && botOutputEncodedBytes(text) <= BOT_OUTPUT_MAX_ENCODED_BYTES) return text;
 }
 
 function outcome(
@@ -216,7 +225,7 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
     toolExecution: "sequential",
     // Already-ACKed corrections drain at the next safe boundary before a
     // question releases the worker. They do not answer or authorize it.
-    finishTurn: () => isolated || input.signal?.aborted || eventFailure || budgetExhausted
+    finishTurn: () => isolated || reviewReference || input.signal?.aborted || eventFailure || budgetExhausted
       || (tools.waitingForPerson && !agent.hasQueuedMessages()) ? { action: "end" } : undefined,
     // Fail closed: the hook cannot throw, and anything past the budget is blocked.
     beforeToolCall: async () => {
@@ -230,8 +239,11 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
   });
   input.onAgent?.(agent);
 
-  const project = createEventProjector({ send: (event) => broker.event(event), capabilityForTool: capabilityForToolName, signal: input.signal });
+  const project = createEventProjector({
+    send: event => broker.event(event), capabilityForTool: capabilityForToolName, signal: input.signal,
+  });
   const unsubscribe = agent.subscribe(async (event) => {
+    if (reviewReference) return;
     if (event.type === "tool_execution_start") toolInFlight = true;
     if (event.type === "tool_execution_end") toolInFlight = false;
     try {
@@ -288,9 +300,19 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
     unsubscribe();
     project.close();
   }
+  const reviewReply = reviewReference ? agent.state.messages.findLast(message => message.role === "assistant") : undefined;
+  const reviewText = reviewReply && completedReviewText(reviewReply, "single");
   // Text still buffered or a timed flush that failed is settled before the outcome is decided.
   try {
     await project.drain();
+    if (reviewText && !runFailed && !agent.state.errorMessage) {
+      // Private review turns project no earlier events, including tool or thinking deltas.
+      let seq = 0;
+      for (const text of splitUtf8(reviewText, 2 * 1024)) {
+        if (input.signal?.aborted) break;
+        await broker.event({ seq: seq++, event: { type: "assistant_delta", text } });
+      }
+    }
   } catch (error: unknown) {
     eventFailure ??= error instanceof BotBrokerError ? error.code : "unavailable";
     if (!(error instanceof BotBrokerError)) console.warn("[bot-runtime] event forward failed:", error instanceof Error ? error.name : "UnknownError");
@@ -302,6 +324,8 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
     if (input.signal?.aborted) return { status: tools.effectUnknown || toolInFlight ? "uncertain" as const : "cancelled" as const };
     if (budgetExhausted) return { status: "blocked" as const, blockedReason: "budget_exhausted" as const };
     if (tools.waitingForPerson) return { status: "waiting_person" as const };
+    if (reviewReference && !reviewText) return { status: "failed" as const,
+      failureCode: reviewReply?.stopReason === "length" ? "budget_exhausted" as const : "unavailable" as const };
     if (agent.state.errorMessage) return { status: "failed" as const, failureCode: "unavailable" as const };
     return { status: "completed" as const };
   })();

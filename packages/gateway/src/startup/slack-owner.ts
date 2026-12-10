@@ -39,7 +39,14 @@ export function registerOwnerSlack(options:{
         if (stopping) throw new Error("SlackServiceUnavailable");
         return options.summaries!.receiveRoutedSlack(event, signal);
       } : undefined,
-      receiveContext: context ? async envelope => !stopping && await context.receive(envelope) : undefined,
+      receiveContext: context ? async (envelope, signal) => {
+        if (stopping || !await context.receive(envelope)) return false;
+        // The original pilot commits first. A retried delivery deduplicates both independently.
+        if (options.devTarget?.agentRoutes && envelope.source && !stopping) {
+          await options.summaries?.receivePilotReview?.(envelope, signal);
+        }
+        return true;
+      } : undefined,
       async receive(envelope){
         const service=envelope.event.kind==="direct_message"?options.personal:options.company;
         if(stopping || !service)throw new Error("SlackServiceUnavailable");
@@ -57,7 +64,10 @@ export function registerOwnerSlack(options:{
   const timer=options.startDrain!==false&&services.length?setInterval(drain,5_000):undefined;
   timer?.unref();
   return {async close(){
-    stopping=true;if(timer)clearInterval(timer);await active;
+    stopping=true;if(timer)clearInterval(timer);
+    // Signal the in-flight patch read while the worker still owns its database lease.
+    options.summaries?.stop();
+    await active;
     const results=await Promise.allSettled(services.map(service=>service.close()));
     for(const result of results)if(result.status==="rejected")console.warn("[slack] shutdown unavailable",result.reason instanceof Error?result.reason.name:"UnknownError");
   }};

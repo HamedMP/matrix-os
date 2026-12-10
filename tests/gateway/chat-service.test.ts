@@ -246,6 +246,7 @@ describe("canonical Chat service", () => {
     expect(getDetailPage).toHaveBeenLastCalledWith(owner, "chat_service_test", {
       limit: 100,
       beforeSeq: 41,
+      turnLimit: 100,
     });
     await expect(service.getDetail(owner, "chat_other", {
       limit: 100,
