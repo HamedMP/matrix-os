@@ -467,6 +467,9 @@ export function createTerminalWorkspaceRoutes(options: {
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
       const input = TerminalTabUiStatePatchSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
+      if (input.themeOverrideId !== undefined && terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "write", async () => (
         c.json({ tab: await options.runtime.updateTabUiState!(ref, input) })
       ));

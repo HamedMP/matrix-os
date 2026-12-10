@@ -131,7 +131,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     ...RequestBase,
     operation: z.literal("UpdateTabUiState"),
-    input: TerminalRefSchema.extend(TerminalTabUiStatePatchSchema.shape).strict(),
+    input: TerminalTabUiStatePatchSchema.safeExtend(TerminalRefSchema.shape).strict(),
   }).strict(),
   z.object({
     ...RequestBase,

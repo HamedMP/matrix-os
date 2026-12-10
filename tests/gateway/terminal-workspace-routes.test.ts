@@ -56,6 +56,28 @@ describe("terminal workspace gateway routes", () => {
     expect(restartEndedTab).toHaveBeenCalledExactlyOnceWith(ref, input);
   });
 
+  it("only updates a pane look for its exact incarnation and the terminal owner", async () => {
+    const updateTabUiState = vi.fn(async () => ({}));
+    const runtime = { updateTabUiState } as never;
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions,
+      ...(preview ? {
+        getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }),
+        getPreviewTerminalOwner: () => "user_owner",
+      } : {}),
+    }));
+    const patch = (app: Hono, body: object) => app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const body = { themeOverrideId: "paper", baseRevision: 1 };
+    const scoped = { ...body, expectedIncarnation: `ti_${"1".repeat(32)}` };
+    expect((await patch(mount(), body)).status).toBe(400);
+    expect((await patch(mount(true), scoped)).status).toBe(404);
+    expect(updateTabUiState).not.toHaveBeenCalled();
+    expect((await patch(mount(), scoped)).status).toBe(200);
+    expect(updateTabUiState).toHaveBeenCalledOnce();
+  });
+
   it("adds the matching live folder to owner opt-in listings while preserving launch data", async () => {
     const id = "tt_0123456789abcdef0123456789abcdef";
     const incarnation = `ti_${"1".repeat(32)}`;
@@ -418,7 +440,7 @@ describe("terminal workspace gateway routes", () => {
     );
 
     for (const themeOverrideId of ["paper", null]) {
-      const changes = { themeOverrideId, baseRevision: 1 };
+      const changes = { themeOverrideId, baseRevision: 1, expectedIncarnation: `ti_${"1".repeat(32)}` };
       const response = await app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },

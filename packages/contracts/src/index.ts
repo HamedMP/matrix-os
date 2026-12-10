@@ -242,7 +242,7 @@ export const TerminalTabUiStatePatchSchema = z.strictObject({
   themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
   expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-});
+}).refine((patch) => patch.themeOverrideId === undefined || patch.expectedIncarnation !== undefined);
 export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
 
 export const TerminalTabSchema = z.object({
