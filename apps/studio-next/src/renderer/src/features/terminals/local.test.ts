@@ -38,7 +38,7 @@ describe("This Mac in the computer list", () => {
   it("is online while its runtime answers and offline when the runtime is missing", () => {
     expect(withThisMac([], true, "live")[0]).toMatchObject({ slot: "this-mac", health: "online" });
     expect(withThisMac([], true, undefined)[0]).toMatchObject({ health: "online" });
-    expect(withThisMac([], true, "error")[0]).toMatchObject({ health: "offline", meta: "not set up" });
+    expect(withThisMac([], true, "error")[0]).toMatchObject({ health: "offline", meta: "" });
     expect(withThisMac([], false, "error")).toEqual([]);
   });
 });

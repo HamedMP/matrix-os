@@ -64,7 +64,8 @@ export const LOCAL_THIS_MAC: StudioComputer = { slot: THIS_MAC, label: "This Mac
  * missing or unreachable (`local-terminal:watch` → not-installed / unavailable).
  */
 export function thisMacFor(link: ComputerLink | undefined): StudioComputer {
-  return link === "error" || link === "offline" ? { ...LOCAL_THIS_MAC, health: "offline", meta: "not set up" } : LOCAL_THIS_MAC;
+  // meta stays empty: for an offline computer it reads as "last seen …", which This Mac has none of.
+  return link === "error" || link === "offline" ? { ...LOCAL_THIS_MAC, health: "offline" } : LOCAL_THIS_MAC;
 }
 
 export function withThisMac(computers: readonly StudioComputer[], desktop: boolean = localBridge() !== null, link?: ComputerLink): readonly StudioComputer[] {
