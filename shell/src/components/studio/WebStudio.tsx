@@ -55,7 +55,6 @@ import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compu
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
-import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
@@ -768,7 +767,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       {chatDeleteDialog}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
-    <ShellNotificationStack placement="studio" />
     </WebProjectAgentContextNavigation.Provider>
   );
 }

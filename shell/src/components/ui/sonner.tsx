@@ -2,6 +2,7 @@
 
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon } from "@/lib/hugeicons";
+import { ShellNotificationStack } from "../ShellNotificationStack";
 
 /**
  * Brand-themed sonner Toaster.
@@ -17,7 +18,7 @@ function Toaster({ ...props }: ToasterProps) {
   const bottomOffset =
     "calc(env(safe-area-inset-bottom, 0px) + 5rem + var(--terminal-keyboard-height, 0px))";
 
-  return (
+  const notifications = (
     <Sonner
       className="toaster group"
       icons={{
@@ -61,6 +62,7 @@ function Toaster({ ...props }: ToasterProps) {
       {...props}
     />
   );
+  return <ShellNotificationStack adaptive>{notifications}</ShellNotificationStack>;
 }
 
 export { Toaster };
