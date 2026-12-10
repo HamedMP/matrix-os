@@ -378,10 +378,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
     },
     stream: {
       open({ cursor, includeNextRepingAt, onFrame, onOpen, onClose }) {
-        const query = new URLSearchParams();
-        if (cursor !== null) query.set("after", String(cursor));
-        if (includeNextRepingAt) query.set(INBOX_REPING_STREAM_QUERY, "1");
-        const path = `/ws/agents/stream${query.size ? `?${query}` : ""}`;
+        const path = `/ws/agents/stream${cursor === null ? "" : `?after=${cursor}`}`;
         let socket: AgentsSocket | null = null;
         let closed = false;
         const finish = () => {
@@ -389,12 +386,16 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
           closed = true;
           onClose();
         };
-        void Promise.resolve().then(() => transport.socketUrl(path)).then((url) => {
+        void Promise.resolve().then(() => transport.socketUrl(path)).then((boundUrl) => {
           if (closed) return;
-          const opened = transport.createSocket ? transport.createSocket(url) : (new WebSocket(url) as unknown as AgentsSocket);
+          // The slot transport accepts only the base path and resume cursor. Add the response
+          // capability after it binds the destination and credential.
+          const url = new URL(boundUrl);
+          if (includeNextRepingAt) url.searchParams.set(INBOX_REPING_STREAM_QUERY, "1");
+          const opened = transport.createSocket ? transport.createSocket(url.href) : (new WebSocket(url) as unknown as AgentsSocket);
           socket = opened;
           opened.addEventListener("open", () => { if (!closed) onOpen?.(); });
-          const socketOrigin = new URL(url).origin;
+          const socketOrigin = url.origin;
           opened.addEventListener("message", (event) => {
             if (closed) return;
             // Only frames from the socket we opened; an empty origin is what some runtimes report for WebSockets.
