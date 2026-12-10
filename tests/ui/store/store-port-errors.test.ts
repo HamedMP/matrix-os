@@ -23,6 +23,9 @@ describe("an org refusal read by the Store client", () => {
 
   it("reads a block on no other answer", () => {
     expect(storeRequestErrorFromBody(409, { error: "conflict", block }).block).toBeUndefined();
+    // Codex r9 (r8 P3-1 partial): an approval code on any status but 423 is not an org refusal.
+    expect(storeRequestErrorFromBody(400, { error: "approval_required", block })).toMatchObject({ code: "approval_required", block: undefined });
+    expect(storeRequestErrorFromBody(409, { error: "org_approval_required", block }).block).toBeUndefined();
     expect(storeRequestErrorFromBody(500, { block })).toMatchObject({ code: "unknown" });
     expect(storeRequestErrorFromBody(500, { block }).block).toBeUndefined();
   });

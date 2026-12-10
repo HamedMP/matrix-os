@@ -137,8 +137,8 @@ export class StoreRequestError extends Error {
 
 export function storeRequestErrorFromBody(status: number, body: unknown): StoreRequestError {
   const fields = typeof body === "object" && body !== null ? body as { error?: unknown; block?: unknown } : {};
-  // An invalid block is dropped, never shown: the code alone still stands.
-  if (isStoreErrorCode(fields.error)) return new StoreRequestError(fields.error, storeOrgApprovalBlock(fields.error, fields.block));
+  // A block counts only on an org refusal (423) and only when valid; otherwise the code alone stands.
+  if (isStoreErrorCode(fields.error)) return new StoreRequestError(fields.error, status === 423 ? storeOrgApprovalBlock(fields.error, fields.block) : undefined);
   return new StoreRequestError(status === 0 ? "offline" : "unknown");
 }
 

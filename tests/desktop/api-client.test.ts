@@ -22,7 +22,13 @@ describe("buildGatewayUrl", () => {
     const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, { ...body, debug: "internal detail" })) });
     const kept = await api.post("/api/store/installed/garden/update", {}).catch((failure: unknown) => failure as { payload?: unknown; httpStatus?: number });
     expect(kept.httpStatus).toBe(423);
-    expect(kept.payload).toEqual(body);
+    // Codex r9 (r8 P3-1 partial): only a validated block on a 423 is kept; the code travels as `detail`.
+    expect(kept.payload).toEqual({ block: body.block });
+    for (const [status, sent] of [[423, { ...body, block: { ...body.block, scopes: ["gmail.send"] } }], [423, { error: "x".repeat(5000) }], [409, body]] as const) {
+      const refused = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(status, sent)) });
+      const failure = await refused.post("/api/store/installed/garden/update", {}).catch((caught: unknown) => caught as { payload?: unknown });
+      expect(failure.payload).toBeUndefined();
+    }
     const other = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, body)) });
     const error = await other.post("/api/other", {}).catch((failure: unknown) => failure as { payload?: unknown });
     expect(error.payload).toBeUndefined();

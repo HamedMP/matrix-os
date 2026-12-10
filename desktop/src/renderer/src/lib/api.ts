@@ -3,6 +3,7 @@
 // this module never sees the credential. Every call has a timeout.
 import { AppError, classifyHttpStatus, classifyTransportError, safeErrorDetail } from "../../../shared/app-error";
 import { chatFundingVersionUrl } from "@matrix-os/contracts";
+import { storeOrgApprovalBlock } from "@matrix-os/contracts/store";
 import { isRoutineOriginPath, botCreationFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../../shared/request-session";
 
@@ -146,10 +147,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       let payload: Readonly<Record<string, unknown>> | undefined;
       try {
         const body = (await response.clone().json()) as { error?: unknown; code?: unknown };
-        // A Store refusal keeps only what the Store client reads (its code and the org block), which it validates.
-        if (/^\/api\/store\//.test(path) && response.status >= 400 && response.status < 500 && typeof body === "object" && body !== null && !Array.isArray(body)) {
+        // A Store org refusal (423) keeps only its validated block; its code travels as `detail` like any other.
+        if (/^\/api\/store\//.test(path) && response.status === 423 && typeof body === "object" && body !== null && !Array.isArray(body)) {
           const fields = body as { error?: unknown; block?: unknown };
-          payload = { ...(fields.error !== undefined ? { error: fields.error } : {}), ...(fields.block !== undefined ? { block: fields.block } : {}) };
+          const block = storeOrgApprovalBlock(fields.error, fields.block);
+          if (block) payload = { block };
         }
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
         const err = body.error ?? (botPath ? body : undefined);
