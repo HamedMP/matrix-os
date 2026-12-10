@@ -106,7 +106,11 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "system", label: "System", icon: <Cpu size={15} />, group: "Machine" },
 ];
 
-const SECTIONS_BY_GROUP = SECTIONS.reduce<Record<string, typeof SECTIONS>>((grouped, item) => {
+// Paid-beta scope, as Web's HIDDEN_SECTION_IDS (AGENTS.md "Deferred work"; lead: both hosts). The section and its
+// render branch stay, so it comes back by removing its id here.
+const HIDDEN_SECTION_IDS = new Set<SettingsSectionId>(["skills"]);
+
+const SECTIONS_BY_GROUP = SECTIONS.filter((item) => !HIDDEN_SECTION_IDS.has(item.id)).reduce<Record<string, typeof SECTIONS>>((grouped, item) => {
   (grouped[item.group] ??= []).push(item);
   return grouped;
 }, {});

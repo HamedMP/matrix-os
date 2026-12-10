@@ -67,7 +67,7 @@ const PAGES: SettingsPage[] = [
       };
     },
   },
-  { id: "skills", group: "ai", order: 3, label: "Skills", icon: icon(Sparkles), load: async () => (await import("../plugins/SkillsSection")).default },
+  // Skills isn't registered for the paid beta, as on Web (HIDDEN_SECTION_IDS rule on both hosts, lead).
   {
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: icon(Blocks), keywords: ["services"],
     load: async () => {
