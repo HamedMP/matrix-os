@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { toast } from "sonner";
 import { z } from "zod/v4";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount, type FilesComputer } from "@matrix-os/ui/files-explorer";
@@ -6,6 +7,7 @@ import { folderLiveItems, type FolderLiveItem, type FolderPageInfo, type StudioF
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
 import { useTabs } from "../../stores/tabs";
+import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import { activateStudioTab } from "./studio-actions";
 
@@ -65,9 +67,8 @@ function useDesktopFolderLive(computerId: string, path: string): readonly Folder
 }
 
 /**
- * Electron Studio's StudioFolderPageContext value; create it once (useMemo). No `openTerminal` yet: Electron's
- * new-terminal path takes no folder (the same reason the inline row has no Terminal mode), so the button hides rather
- * than open a terminal elsewhere. No folder-scoped agent or chat start either.
+ * Electron Studio's StudioFolderPageContext value; create it once (useMemo). "Open terminal here" uses fid-shell's
+ * createStudioTerminalInFolder (the window's Matrix computer only). No folder-scoped agent or chat start yet.
  */
 export function createDesktopFolderPageHost(options: {
   computerName(computerId: string): string;
@@ -75,17 +76,23 @@ export function createDesktopFolderPageHost(options: {
   /** Opens or focuses Studio's Files tab. */
   openFiles(): void;
 }): StudioFolderPageHost {
+  const openTerminalTab = (sessionName: string) => {
+    const session = useShellSessions.getState().sessions.find((entry) => entry.name === sessionName);
+    useTabs.getState().openTab({ kind: "terminal", title: session?.subtitle ?? sessionName, sessionName });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+  };
   return {
     computerName: options.computerName,
     readFolder: readDesktopFolderInfo,
     FilesTab: DesktopFolderFilesTab,
     useFolderItemCount: useDesktopFolderItemCount,
     useFolderLive: useDesktopFolderLive,
-    openLive: (id) => {
-      const session = useShellSessions.getState().sessions.find((entry) => entry.name === id);
-      useTabs.getState().openTab({ kind: "terminal", title: session?.subtitle ?? id, sessionName: id });
-      const active = useTabs.getState().activeTabId;
-      if (active) activateStudioTab(active);
+    openLive: openTerminalTab,
+    openTerminal: async (computerId, path) => {
+      const sessionName = await createStudioTerminalInFolder(computerId, path);
+      if (sessionName) openTerminalTab(sessionName);
+      else toast.error("Couldn't start a terminal in this folder. Try again.");
     },
     openNew: options.openNew,
     showInFiles: (computerId, path) => {

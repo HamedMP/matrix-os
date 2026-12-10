@@ -7,6 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 const files = vi.hoisted(() => ({ requestFilesLocation: vi.fn() }));
+const terminalHost = vi.hoisted(() => ({ createStudioTerminalInFolder: vi.fn(async () => "tws_1:t9" as string | null) }));
+const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: terminalHost.createStudioTerminalInFolder }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
 import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
@@ -60,6 +64,16 @@ describe("createDesktopFolderPageHost", () => {
     expect(openFiles).toHaveBeenCalledOnce();
     host.openNew?.("computer:primary", "code");
     expect(openNew).toHaveBeenCalledWith("computer:primary", "code");
-    expect(host.openTerminal).toBeUndefined();
+  });
+
+  // fid-shell 1b457bd221: Electron can now start a terminal in a folder on the window's Matrix computer.
+  it("Open terminal here starts a terminal in the folder and opens its tab; a refusal says so", async () => {
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    await host.openTerminal?.("computer:primary", "code/kiki-tools");
+    expect(terminalHost.createStudioTerminalInFolder).toHaveBeenCalledWith("computer:primary", "code/kiki-tools");
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "tws_1:t9")).toBe(true);
+    terminalHost.createStudioTerminalInFolder.mockResolvedValueOnce(null);
+    await host.openTerminal?.("local", "code");
+    expect(toast.error).toHaveBeenCalledWith("Couldn't start a terminal in this folder. Try again.");
   });
 });
