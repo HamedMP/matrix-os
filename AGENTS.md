@@ -587,7 +587,7 @@ matrix shell connect --project main --tab <tab-id-or-unique-name>
 ### Stack review monitor
 
 - For existing GitHub native stacks, use the `monitor-stack-reviews` skill (`.agents/skills/monitor-stack-reviews/`): `/monitor-stack-reviews <pr-or-range-or-branch>` in Claude Code.
-- That command owns the review loop for stack fixes: Greptile reviews of each new head, no unresolved human/Codex/Greptile review blockers, the PR marked ready for review only after that review state, then CI monitoring.
+- That command owns the review loop for stack fixes: request a Greptile review of each new head (best-effort), resolve every human/Codex/Greptile review blocker, mark the PR ready for review once none is open, then monitor CI. A missing Greptile review never blocks marking a PR ready or running CI: after the 15-minute wait, or right away when Greptile is unavailable, continue without it.
 - Treat missing `gh stack`/`gh` auth, running outside the intended manual worktree, and missing approval as blockers. Do not fall back to ad-hoc branch surgery or manual label churn.
 
 ### Unblock tickets
