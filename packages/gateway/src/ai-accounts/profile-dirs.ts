@@ -30,6 +30,7 @@ export type ExistingClaudePoolProfile = Readonly<{
   [resolvedClaudeProfile]: true;
   directory: string;
   runtimeHome: string;
+  memberId: string;
   assertCurrent(): Promise<void>;
 }>;
 
@@ -96,7 +97,7 @@ export async function inspectClaudePoolProfile(homePath: string, memberId: strin
     };
     const identity = await readIdentity();
     return Object.freeze({
-      [resolvedClaudeProfile]: true as const, runtimeHome, directory,
+      [resolvedClaudeProfile]: true as const, runtimeHome, directory, memberId,
       async assertCurrent() {
         if (await readIdentity() !== identity) throw new ProfilePathRefused();
       },

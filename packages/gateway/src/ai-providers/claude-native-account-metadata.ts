@@ -20,7 +20,11 @@ const StatusSchema = z.object({
 });
 const SignedOutSchema = z.object({ loggedIn: z.literal(false), authMethod: z.literal('none'), apiProvider: z.literal('firstParty'), configDirectory: z.string().min(1).max(4096) });
 type NativeStatus = z.infer<typeof StatusSchema>;
-type PoolMemberEvidence = Readonly<{ kind: 'personal_subscription' | 'team_seat' | null; principalFingerprint: string }>;
+type PoolMemberEvidence = Readonly<{
+  kind: 'personal_subscription' | 'team_seat' | null;
+  principalFingerprint: string;
+  matchesMember(memberId: string, runtimeHome: string): boolean;
+}>;
 const poolEvidence = new WeakMap<ClaudeNativeAccountMetadata, PoolMemberEvidence>();
 
 /** Private native evidence. Callers must still revalidate before publishing or launching. */
@@ -45,12 +49,15 @@ function nativeMetadata(status: NativeStatus, now: Date): ClaudeNativeAccountMet
     checkedAt: now.toISOString(), staleAfter: new Date(+now + 30_000).toISOString() };
 }
 
-function isolatedMemberEvidence(status: NativeStatus): PoolMemberEvidence {
+function isolatedMemberEvidence(status: NativeStatus, profile: ExistingClaudePoolProfile): PoolMemberEvidence {
   const login = JSON.stringify([status.email.toLowerCase(), status.orgId ?? null]);
   const principalFingerprint = createHash('sha256').update(login).digest('hex');
   const work = status.orgId?.trim() && (status.subscriptionType === 'team' || status.subscriptionType === 'enterprise');
   const personal = status.subscriptionType === 'max' || status.subscriptionType === 'pro';
-  return Object.freeze({ principalFingerprint, kind: work ? 'team_seat' : personal ? 'personal_subscription' : null });
+  return Object.freeze({
+    principalFingerprint, kind: work ? 'team_seat' : personal ? 'personal_subscription' : null,
+    matchesMember: (memberId: string, runtimeHome: string) => profile.memberId === memberId && profile.runtimeHome === resolve(runtimeHome),
+  });
 }
 export type ClaudeNativeAccountMetadataReader = ((includeUsage?: boolean) => Promise<ClaudeNativeAccountMetadata | null>) & {
   readSignedOut?: () => Promise<ClaudeNativeSignedOut | null>;
@@ -118,7 +125,7 @@ export function createClaudeNativeAccountMetadataReader(input: {
         const status = await observe();
         if (!status?.loggedIn) return null;
         const metadata = nativeMetadata(status, now());
-        if (profile) poolEvidence.set(metadata, isolatedMemberEvidence(status));
+        if (profile) poolEvidence.set(metadata, isolatedMemberEvidence(status, profile));
         const principal = JSON.stringify({ email: status.email, orgId: status.orgId ?? null });
         // The default quota reader proves HOME/.claude only. No pool profile uses it.
         const quota = includeUsage && !profile ? await readUsage() : null;

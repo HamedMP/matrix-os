@@ -1,4 +1,5 @@
 import { bootstrapMemberLimits } from "./member-limit.js";
+import { migrateClaudePoolBindings } from "./claude-pool-binding-schema.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
@@ -59,6 +60,7 @@ export class AccountPoolRepository {
           UNIQUE (harness, account_ref)
         )`.execute(tx);
       await bootstrapMemberLimits(tx);
+      await migrateClaudePoolBindings(tx);
       await sql`CREATE INDEX IF NOT EXISTS ai_account_pool_members_harness ON ai_account_pool_members (harness, position)`.execute(tx);
     });
   }
