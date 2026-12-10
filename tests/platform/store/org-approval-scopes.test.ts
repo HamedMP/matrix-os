@@ -203,7 +203,7 @@ describe('a request is for one release, and a newer release gets its own', () =>
     const stale = await ask('mail-tags', 'user_ben');
     await release('mail-tags', 2, V2);
     // The org's approval already covers the second release (as approving a request for it leaves it).
-    await db.executor.insertInto('org_store_listing_approvals').values({ org_id: 'org_acme', listing_id: 'mail-tags', enabled: true, version_id: 'mail-tags@2', scopes: JSON.stringify(['gmail.list_messages', 'gmail.send_email']) }).execute();
+    await db.executor.insertInto('org_store_listing_approvals').values({ org_id: 'org_acme', listing_id: 'mail-tags', enabled: true, version_id: 'mail-tags@2', reviewed_version_id: 'mail-tags@2', scopes: JSON.stringify(['gmail.list_messages', 'gmail.send_email']) }).execute();
     expect((await gate('mail-tags')).decision).toBe('instant');
     expect(await approve(stale.id)).toEqual({ status: 'approved', versionId: 'mail-tags@1', coversLive: true });
     expect((await gate('mail-tags')).decision).toBe('instant');

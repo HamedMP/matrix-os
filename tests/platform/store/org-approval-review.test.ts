@@ -4,6 +4,7 @@ import { StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from '../../../packages/platform/src/store/org-store.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
+import { migrateMatrixStore } from '../../../packages/platform/src/database/migrations/matrix-store.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
 let db: PlatformDB;
@@ -224,5 +225,57 @@ describe('an approval never drops access the org already approved', () => {
     expect(await approve(fifth.id)).toEqual({ status: 'approved', versionId: 'everything-app@5', coversLive: true });
     expect((await approvalRow('everything-app'))!.scopes as string[]).toHaveLength(128);
     expect((await gate('everything-app')).decision).toBe('instant');
+  });
+});
+
+// Codex r9 (round-8 P0-1, PARTIAL). Outcome: only access an admin reviewed lets a member install.
+// Fault: before approvals needed a request, the Allowed toggle wrote a row with the live release
+// and all its scopes, unseen by any admin. Such a row names a release, so the gate still honored
+// it while it was on, and the toggle could switch it back on.
+describe('an approval nobody reviewed counts for nothing', () => {
+  /** What the old toggle stored: the live release and everything it declares, with no decision behind it. */
+  const legacyRow = (listingId: string, enabled: boolean, scopes: string[]) =>
+    db.executor.insertInto('org_store_listing_approvals').values({ org_id: 'org_acme', listing_id: listingId, enabled, version_id: `${listingId}@1`, scopes: JSON.stringify(scopes) }).execute();
+
+  it('does not let a member in on a toggle-created approval that is on, and does not list it as approved', async () => {
+    await listing('mail-legacy-on', MAIL);
+    await legacyRow('mail-legacy-on', true, ['gmail.send_email']);
+    expect((await gate('mail-legacy-on')).decision).toBe('approval_required');
+    expect((await store()).approved.map(a => a.listingId)).not.toContain('mail-legacy-on');
+  });
+
+  it('does not switch a toggle-created approval back on', async () => {
+    await listing('mail-legacy-off', MAIL);
+    await legacyRow('mail-legacy-off', false, ['gmail.send_email']);
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-legacy-off', true)).rejects.toMatchObject({ code: 'conflict' });
+    expect((await approvalRow('mail-legacy-off'))?.enabled).toBe(false);
+    expect((await gate('mail-legacy-off')).decision).toBe('approval_required');
+  });
+
+  it('approving a request replaces the unreviewed access with what the admin was shown', async () => {
+    await listing('mail-legacy-wide', MAIL);
+    await legacyRow('mail-legacy-wide', true, ['gmail.send_email', 'stripe.create_refund']);
+    expect((await approve((await ask('mail-legacy-wide')).id)).coversLive).toBe(true);
+    expect(await approvalRow('mail-legacy-wide')).toMatchObject({ enabled: true, version_id: 'mail-legacy-wide@1', scopes: ['gmail.send_email'] });
+    // The scope only the old toggle stored was never reviewed: a release that uses it still waits.
+    await release('mail-legacy-wide', 2, [{ id: 'gmail', actions: ['send_email'] }, { id: 'stripe', actions: ['create_refund'] }]);
+    expect((await gate('mail-legacy-wide')).decision).toBe('approval_required');
+  });
+
+  it('the upgrade keeps an existing approval that a decided request stands behind, and no other', async () => {
+    // Reviewed before the upgrade: an approved request for the same release shows the same access.
+    await listing('mail-kept', MAIL);
+    await approve((await ask('mail-kept')).id);
+    await db.executor.updateTable('org_store_listing_approvals').set({ reviewed_version_id: null }).where('listing_id', 'in', ['mail-kept', 'mail-legacy-on']).execute();
+    // A toggle-created row whose scopes go past what its approved request showed stays unreviewed.
+    await listing('mail-wider', MAIL);
+    await approve((await ask('mail-wider')).id);
+    await db.executor.updateTable('org_store_listing_approvals').set({ reviewed_version_id: null, scopes: JSON.stringify(['gmail.send_email', 'stripe.create_refund']) }).where('listing_id', '=', 'mail-wider').execute();
+
+    await migrateMatrixStore(db.kysely as never);
+
+    expect((await gate('mail-kept')).decision).toBe('instant');
+    expect((await gate('mail-legacy-on')).decision).toBe('approval_required');
+    expect((await gate('mail-wider')).decision).toBe('approval_required');
   });
 });
