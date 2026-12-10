@@ -338,6 +338,33 @@ describe("Her saved stages and source access", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it("shows saved Brain details when no apps were added", async () => {
+    const client = fakeClient();
+    const start = vi.spyOn(client, "start");
+    await client.advance("s", 1, "suggestions");
+    await client.complete("s", 2);
+
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    expect(await screen.findByText(/Brain: 3 notes, 1 person/)).toBeVisible();
+    expect(screen.queryByText(/^Apps:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing else was set up/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "See suggestions again" })).toBeVisible();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("keeps the empty completion when there are no recorded outcomes", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "suggestions");
+    await client.complete("s", 2);
+    vi.spyOn(client, "summary").mockResolvedValue({ apps: [], notes: 0, noted: 0, people: 0 });
+
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    expect(await screen.findByText(/Nothing else was set up/)).toBeVisible();
+    expect(screen.queryByText(/^Brain:/)).not.toBeInTheDocument();
+  });
+
   it("retries a pending person note without confirming the reviewed candidates again", async () => {
     const client = fakeClient();
     const learned = await client.advance("s", 1, "learned");

@@ -12,7 +12,9 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
   onAsk(): void;
   onSeeSuggestions(): void;
 }) {
-  const nothing = summary.apps.length === 0;
+  const hasApps = summary.apps.length > 0;
+  const hasBrainDetails = summary.notes > 0 || summary.people > 0 || summary.noted > 0;
+  const nothing = !hasApps && !hasBrainDetails;
   const commands = useRegistry(studioCommands);
   const newRabbit = commands.find((command) => command.id === NEW_RABBIT_COMMAND);
   return (
@@ -29,8 +31,8 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
           <>
             <div className="her-column__label">Set up for you</div>
             <ul className="her-done__list">
-              <li><Check size={14} aria-hidden="true" /> Brain: {summary.notes.toLocaleString()} {summary.notes === 1 ? "note" : "notes"}{summary.people > 0 ? `, ${summary.people} ${summary.people === 1 ? "person" : "people"}` : ""}, {summary.noted} {summary.noted === 1 ? "thing" : "things"} noted</li>
-              <li><Check size={14} aria-hidden="true" /> Apps: {summary.apps.map((app) => app.title).join(", ")}</li>
+              {hasBrainDetails && <li><Check size={14} aria-hidden="true" /> Brain: {summary.notes.toLocaleString()} {summary.notes === 1 ? "note" : "notes"}{summary.people > 0 ? `, ${summary.people} ${summary.people === 1 ? "person" : "people"}` : ""}, {summary.noted} {summary.noted === 1 ? "thing" : "things"} noted</li>}
+              {hasApps && <li><Check size={14} aria-hidden="true" /> Apps: {summary.apps.map((app) => app.title).join(", ")}</li>}
             </ul>
           </>
         )}
@@ -39,7 +41,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
           <button type="button" className="her-button her-button--primary" onClick={onClose}>Start using Matrix</button>
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
           {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Hatch your first rabbit</button> : null}
-          {nothing ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
+          {!hasApps ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
         </div>
       </section>
     </div>
