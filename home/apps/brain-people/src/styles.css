@@ -74,6 +74,7 @@ button { font: inherit; color: inherit; }
 .people-facts dt { color: var(--app-muted-fg); }
 .people-facts dd { margin: 0; text-align: right; }
 .people-notes { white-space: pre-wrap; margin: 0 0 16px; }
+.people-merge { display: grid; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--app-border); }
 .people-actions { display: flex; gap: 8px; }
 button.people-name { border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; }
 button.people-name:hover { text-decoration: underline; }

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import icon from "../../../system/icons/brain-people.png";
-import { appDb, day, errorText, findAll, num, str, type Row } from "./db";
+import { appDb, day, errorText, findAll, num, personSnapshot, str, type Row } from "./db";
 import { initials, isOverdue, lastContactLabel, nudges, rhythmLabel, todayLocal, type Person } from "./model";
 import { birthdayLabel, PersonDetail, PersonForm, type PersonDraft } from "./PersonPanels";
 
@@ -25,14 +25,19 @@ const blank = (): PersonDraft => ({ id: null, name: "", relation: "", lastContac
 
 export default function App() {
   const today = useMemo(() => todayLocal(), []);
-  const [people, setPeople] = useState<Person[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PersonDraft | null>(null);
+  const [mergeAvailable, setMergeAvailable] = useState(false);
+  const [mergeWith, setMergeWith] = useState("");
+  const [merging, setMerging] = useState(false);
+  const [mergeError, setMergeError] = useState("");
+  const mergeInFlight = useRef(false);
 
   const reload = useCallback(async () => {
     try {
-      setPeople((await findAll(TABLE, { name: "asc" })).map(toPerson).filter((p): p is Person => p !== null));
+      setRows(await findAll(TABLE, { name: "asc" }));
       setState("ready");
     } catch (error: unknown) {
       console.warn("[people] load failed:", errorText(error));
@@ -45,6 +50,19 @@ export default function App() {
     return () => unsubscribe?.();
   }, [reload]);
 
+  useEffect(() => {
+    const db = appDb();
+    if (!db?.mergePeople || !db.personalWritesAvailable) return;
+    let active = true;
+    void db.personalWritesAvailable().then(available => {
+      if (active) setMergeAvailable(available);
+    }).catch((failure: unknown) => {
+      console.warn("[people] merge availability check failed:", errorText(failure));
+    });
+    return () => { active = false; };
+  }, []);
+
+  const people = useMemo(() => rows.map(toPerson).filter((person): person is Person => person !== null), [rows]);
   const selected = people.find((p) => p.id === selectedId) ?? null;
   const reachOut = useMemo(() => nudges(people, today), [people, today]);
 
@@ -69,6 +87,50 @@ export default function App() {
       else setSelectedId((await db.insert(TABLE, toRow(person))).id);
       setDraft(null);
     });
+  }
+
+  async function merge() {
+    const db = appDb();
+    if (!mergeAvailable || !db?.mergePeople || mergeInFlight.current || selectedId === mergeWith) return;
+    const keepRow = rows.find(row => row.id === selectedId);
+    const duplicateRow = rows.find(row => row.id === mergeWith);
+    const keep = keepRow && personSnapshot(keepRow);
+    const duplicate = duplicateRow && personSnapshot(duplicateRow);
+    if (!keep || !duplicate) {
+      setMergeError("Couldn't review both records. Reload People and try again.");
+      return;
+    }
+    mergeInFlight.current = true;
+    setMerging(true);
+    setMergeError("");
+    try {
+      const result = await db.mergePeople({ keep, duplicate });
+      if (!result.ok && result.reason === "notes_too_long") {
+        setMergeError("The combined notes are too long. Shorten either note and try again.");
+        return;
+      }
+      setMergeWith("");
+      if (result.ok) {
+        setRows(current => current.filter(row => row.id !== result.removedId).map(row => row.id === result.person.id ? { ...row, ...result.person } : row));
+      } else {
+        setMergeError("A person changed. Review the refreshed entries before merging again.");
+      }
+      await reload();
+    } catch (failure: unknown) {
+      console.warn("[people] merge failed:", errorText(failure));
+      setMergeError("Couldn't confirm the merge. Check both entries before trying again.");
+      setMergeWith("");
+      await reload();
+    } finally {
+      mergeInFlight.current = false;
+      setMerging(false);
+    }
+  }
+
+  function choosePerson(id: string) {
+    setSelectedId(id);
+    setMergeWith("");
+    setMergeError("");
   }
 
   return (
@@ -112,7 +174,7 @@ export default function App() {
                     const overdue = isOverdue(p, today);
                     return (
                       <tr key={p.id} aria-selected={p.id === selectedId}>
-                        <td><button type="button" className="people-name" onClick={() => setSelectedId(p.id)}><span className="bp-avatar">{initials(p.name)}</span>{p.name}</button></td>
+                        <td><button type="button" className="people-name" disabled={merging} onClick={() => choosePerson(p.id)}><span className="bp-avatar">{initials(p.name)}</span>{p.name}</button></td>
                         <td className="bp-muted">{p.relation || "—"}</td>
                         <td>{overdue ? <span className="bp-chip bp-chip--warn">{lastContactLabel(p.lastContactOn, today)}</span> : lastContactLabel(p.lastContactOn, today)}</td>
                         <td className="bp-muted">{rhythmLabel(p.rhythmDays)}</td>
@@ -128,7 +190,8 @@ export default function App() {
         </main>
         <aside className="bp-aside" aria-label="Person details">
           {selected ? (
-            <PersonDetail person={selected} hasOtherPeople={people.length > 1} today={today}
+            <PersonDetail person={selected} people={people} today={today} mergeAvailable={mergeAvailable} mergeWith={mergeWith}
+              merging={merging} mergeError={mergeError} onMergeWith={setMergeWith} onMerge={() => { void merge(); }}
               onEdit={() => setDraft({ ...selected })} onDelete={() => void run(async () => { await appDb()?.delete(TABLE, selected.id); setSelectedId(null); })} />
           ) : <p className="bp-muted">Choose someone to see when you last talked, their birthday and your notes.</p>}
         </aside>
