@@ -59,10 +59,15 @@ export function jobPollDelay(baseMs: number, failures: number): number {
 /**
  * How a job the gateway no longer knows ended, from what is installed on the computer: installed
  * when its listing is there, otherwise failed (an install that did not finish leaves nothing).
+ *
+ * An app that is there but not settled (`pendingPublication`: the computer may still take it
+ * back) decides nothing: the job is returned still running, as a new object, so its follower
+ * asks again, exactly as it does for a job the gateway reports as publishing.
  */
-export function settleLostJob(job: StoreInstallJob, installed: readonly Pick<StoreInstalledApp, "listingId" | "launchPath" | "version">[]): StoreInstallJob {
+export function settleLostJob(job: StoreInstallJob, installed: readonly Pick<StoreInstalledApp, "listingId" | "launchPath" | "version" | "pendingPublication">[]): StoreInstallJob {
   const app = installed.find(item => item.listingId === job.listingId);
   if (!app) return { ...job, state: "failed", errorCode: null, failedStep: null };
+  if (app.pendingPublication) return { ...job };
   return { ...job, state: "installed", stepsDone: progressLines(job, []).length, launchPath: app.launchPath, version: app.version, errorCode: null, failedStep: null };
 }
 

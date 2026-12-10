@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { installCommunityApp, reconcileInterruptedInstalls, replaceWithTrash, StoreCommitPendingError, type StoreAppRegistry } from "../../../packages/gateway/src/store/community-installer.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
@@ -376,6 +376,45 @@ describe.skipIf(process.platform !== "linux")("a gateway that stops before it sa
     expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden", stepsDone: 5 });
     await vi.waitFor(() => expect(installReports).toEqual(["installed"]));
     expect(artifactRequests).toBe(before);
+  });
+
+  // Outcome: an install nobody could decide is still followed, and retried, however long the
+  // owner database stays away.
+  // Fault (Codex r9 P1-7): the start dropped every saved job older than 24 hours before it looked
+  // at its state, so the job and its retry disappeared while the checkpoint stayed, and the Store
+  // could then read the visible app as a finished install.
+  it("a start more than a day later keeps the undecided job, and My apps says the app is not settled", async () => {
+    const { id } = await publishedWithoutAnAnswer();
+    await runtime!.close();
+    const saved = JSON.parse(await readFile(JOBS(), "utf8")) as { job: { updatedAt: string } }[];
+    for (const entry of saved) entry.job.updatedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+    await writeFile(JOBS(), JSON.stringify(saved));
+
+    const restarted = gateway();
+    await runtime!.ready;
+    const status = await restarted.request(`/api/store/installs/${id}`);
+    expect(status.status).toBe(200);
+    expect(StoreInstallJobSchema.parse(await status.json())).toMatchObject({ state: "publishing", errorCode: null });
+    const myApps = async () => StoreInstalledPageSchema.parse(await (await restarted.request("/api/store/installed")).json()).items.map(item => ({ slug: item.slug, pendingPublication: item.pendingPublication }));
+    expect(await myApps()).toEqual([{ slug: "garden", pendingPublication: true }]);
+
+    answer.committed = true;
+    expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden" });
+    expect(await myApps()).toEqual([{ slug: "garden", pendingPublication: undefined }]);
+  });
+
+  it("a finished job older than a day is still dropped at a start", async () => {
+    const { app, id } = await publishedWithoutAnAnswer();
+    answer.committed = true;
+    await waitFor(app, id, "installed");
+    await runtime!.close();
+    const saved = JSON.parse(await readFile(JOBS(), "utf8")) as { job: { updatedAt: string } }[];
+    for (const entry of saved) entry.job.updatedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+    await writeFile(JOBS(), JSON.stringify(saved));
+
+    const restarted = gateway();
+    await runtime!.ready;
+    expect((await restarted.request(`/api/store/installs/${id}`)).status).toBe(404);
   });
 
   it("with installs switched off at the next start it still waits, and is failed only when the database says it never committed", async () => {

@@ -62,6 +62,9 @@ export function createStoreInstalled(options: {
     })];
     for (const app of installed) {
       if (killed.has(app.listingId)) app.quarantined = true;
+      // A checkpoint for the app (readable or not): its last install or update may still be
+      // taken back, so its being here is not yet an answer about that install.
+      if (await readInstallCheckpoint(options.homePath, app.slug)) app.pendingPublication = true;
       const access = app.worksWith.some(service => service.actions.length > 0)
         ? await readAppCapabilityAccess(options.homePath, app.slug)
         : null;

@@ -18,6 +18,13 @@ export const StoreInstalledAppSchema = z.strictObject({
   firstParty: z.boolean(),
   /** On the kill list: the app does not open (its data is kept) until the listing is released. */
   quarantined: z.boolean().optional(),
+  /**
+   * The app's last install or update is not settled: the computer kept a checkpoint for it (the
+   * commit of its tables is unconfirmed, or a rollback is unfinished) and may still take the app
+   * or that version back. Present only then. Nothing may read the app's presence as "installed"
+   * while this is set.
+   */
+  pendingPublication: z.literal(true).optional(),
   /** Figma 79.11 Last opened: null = never opened; absent = this computer doesn't report it. */
   lastOpenedAt: z.iso.datetime().nullable().optional(),
   /** Figma 79.11 Shared: empty = only the owner; absent = this computer doesn't report it. */

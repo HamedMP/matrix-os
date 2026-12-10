@@ -99,6 +99,28 @@ describe("install status polling: the dialog", () => {
     expect(props.onInstalled).not.toHaveBeenCalled();
   });
 
+  // Codex r9 P1-7. Outcome: "installed" is only said about an app that will stay.
+  // Fault: a lost job was read as installed from the app being on the computer, while its
+  // publication was still undecided and recovery could take the app back.
+  it("a lost job whose app is not settled yet stays in progress, and ends as whatever the computer then says", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let pending = true;
+    const h = harness(async () => { throw new StoreRequestError("not_found"); }, async () => {
+      const page = installedPage(true);
+      return pending ? { ...page, items: page.items.map(item => ({ ...item, pendingPublication: true as const })) } : page;
+    });
+    const { dialog, props } = await startInstall(h);
+    await advance(5_000);
+    expect(within(dialog).getByRole("heading", { name: "Installing Notes" })).toBeTruthy();
+    expect(within(dialog).queryByRole("heading", { name: /is installed|didn't install/ })).toBeNull();
+    expect(props.onInstalled).not.toHaveBeenCalled();
+    pending = false;
+    await advance(5_000);
+    expect(within(dialog).getByRole("heading", { name: "Notes is installed" })).toBeTruthy();
+    expect(props.onInstalled).toHaveBeenCalledTimes(1);
+  });
+
   it("backs off while the status is unavailable, stops after a bounded number of tries, and resumes on Check again", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -158,6 +180,21 @@ describe("install status polling: the page, after Hide", () => {
     act(() => hook.result.current(JOB_ID));
     await advance(10 * 60_000);
     expect(h.port.installJob).toHaveBeenCalledTimes(1);
+    expect(onInstalled).not.toHaveBeenCalled();
+  });
+
+  it("a lost job whose app is not settled yet is not reported as installed (Codex r9 P1-7)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers: (() => Promise<StoreInstallJob>)[] = [async () => running];
+    const pendingPage = installedPage(true);
+    const h = harness(() => (answers.shift() ?? (async () => { throw new StoreRequestError("not_found"); }))(),
+      async () => ({ ...pendingPage, items: pendingPage.items.map(item => ({ ...item, pendingPublication: true as const })) }));
+    const onInstalled = vi.fn();
+    const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
+    act(() => hook.result.current(JOB_ID));
+    await advance(10 * 60_000);
+    expect(h.port.installed).toHaveBeenCalledTimes(1);
     expect(onInstalled).not.toHaveBeenCalled();
   });
 

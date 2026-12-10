@@ -411,9 +411,9 @@ export function createStoreInstallJobs(options: {
       const saved = await file?.read();
       if (!saved) return;
       for (const entry of saved) jobs.set(entry.job.id, entry);
-      await save(entries => {
-        for (const [id, entry] of entries) if (now() - Date.parse(entry.job.updatedAt) >= JOB_RETENTION_MS) entries.delete(id);
-      });
+      // Only finished jobs age out (prune, inside the save). One that is not finished is still
+      // someone's question, however old: it is settled, resumed or failed below, never dropped.
+      await save(() => undefined);
       for (const entry of [...jobs.values()]) {
         // A finished job is final, except one saved as `stalled` at its publishing step: the
         // watchdog of an earlier gateway could save that while the app was being published.
