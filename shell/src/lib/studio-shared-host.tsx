@@ -39,8 +39,14 @@ export const renderShellShared: NonNullable<StudioSharedHost["renderShared"]> = 
   return <ShellSharedTerminal scopeId={locator.scopeId} team={team} {...(view ? { onIncarnation: view.onTerminalBound } : {})} />;
 };
 
-/** Provides StudioSharedContext around Web Studio's tab panels; the organization is the live verified membership. */
-export function WebStudioSharedProvider({ close, children }: { close: (tabId: string) => void; children: ReactNode }) {
+/**
+ * Provides StudioSharedContext around Web Studio's tab panels; the organization is the live verified membership.
+ * `renderInvitation` / `offlinePresentation`: the Team sharing host's (useWebStudioTeamSharing, 100.7 / 100.6).
+ */
+export function WebStudioSharedProvider({ close, renderInvitation, offlinePresentation, children }: {
+  close: (tabId: string) => void;
+  children: ReactNode;
+} & Pick<StudioSharedHost, "renderInvitation" | "offlinePresentation">) {
   const platformHost = useBrowserOrigin();
   const { status, organizationId } = useCollaborationOrganization();
   const api = useShellCollaborationApi(platformHost, status !== "none");
@@ -52,6 +58,8 @@ export function WebStudioSharedProvider({ close, children }: { close: (tabId: st
     close,
     bindTerminalIncarnation: bindWebSharedTerminal,
     renderShared: renderShellShared,
+    ...(renderInvitation ? { renderInvitation } : {}),
+    ...(offlinePresentation ? { offlinePresentation } : {}),
   });
   return <StudioSharedContext.Provider value={host}>{children}</StudioSharedContext.Provider>;
 }

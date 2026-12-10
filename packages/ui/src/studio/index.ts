@@ -109,6 +109,10 @@ export * from "./shell/shared-access.js";
 export * from "./shell/StudioShared.js";
 export * from "./shell/shared-host.js";
 export * from "./shell/shared-register.js";
+// Spec 2789 §19 journeys 100.7 and 100.6 (ENG-767): Inbox invitations and the offline view's verified presentation.
+export * from "./shell/inbox-invitations.js";
+export * from "./shell/StudioInboxInvitations.js";
+export * from "./shell/shared-offline-presentation.js";
 export * from "./shell/attention-actions.js";
 export * from "./shell/attention-row-menu.js";
 export { localMidnightIso, useInboxHistory } from "./shell/inbox-history.js";

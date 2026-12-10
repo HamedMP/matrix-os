@@ -21,6 +21,8 @@ import type { InboxTerminalOps } from "./inbox-terminal-actions.js";
 import { useInboxRowActions } from "./inbox-row-actions.js";
 import { EmptyState } from "./EmptyState.js";
 import { useInboxHistory } from "./inbox-history.js";
+import type { StudioInboxInvitationsView } from "./inbox-invitations.js";
+import { StudioInboxInvitationsPanel, StudioInboxInvitationsSection } from "./StudioInboxInvitations.js";
 import { Menu, type MenuSection } from "./Menu.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
 import type { StudioAttention } from "./studio-attention.js";
@@ -66,7 +68,12 @@ export interface StudioInboxProps {
   /** Initial tab (the whole inbox by default). */
   initialTab?: InboxTabId;
   attention?: InboxAttentionView | null;
+  /** Spec 2789 100.7: Team invitations (an Invitations tab, and a section atop the whole inbox); absent without sharing. */
+  invitations?: StudioInboxInvitationsView | null;
 }
+
+/** The Inbox's page tabs: the model's, plus Invitations while the host has a sharing source. */
+type InboxPageTabId = InboxTabId | "invitations";
 
 const SECTION_ICONS: Record<InboxSectionId, LucideIcon> = {
   "needs-you": STUDIO_STATUS_ICONS["needs-you"], review: GitPullRequest, snoozed: Clock, settled: Check,
@@ -88,10 +95,10 @@ function emptyFor(tab: InboxTabId, live: boolean, idleDays: number): { icon: Luc
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-/** "3 need you · 1 to review · across 4 computers and 3 projects". */
-export function inboxSubline(facts: InboxModel["facts"]): string {
+/** "3 need you · 2 invitations · 1 to review · across 4 computers and 3 projects" (invitations only when there are some). */
+export function inboxSubline(facts: InboxModel["facts"], invitations = 0): string {
   const where = [facts.computers > 0 ? plural(facts.computers, "computer") : "", facts.projects > 0 ? plural(facts.projects, "project") : ""].filter(Boolean).join(" and ");
-  return [`${facts.needsYou} need you`, `${facts.review} to review`, where ? `across ${where}` : ""].filter(Boolean).join(" · ");
+  return [`${facts.needsYou} need you`, invitations > 0 ? plural(invitations, "invitation") : "", `${facts.review} to review`, where ? `across ${where}` : ""].filter(Boolean).join(" · ");
 }
 
 /** The settle footer (attention-shelves spec), shown only while settle and Archive are live. */
@@ -269,18 +276,46 @@ function ComputerFilter({ model, onChange }: { model: InboxModel; onChange?: (co
   );
 }
 
-export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you", attention = null }: StudioInboxProps) {
-  const [tab, setTab] = useState<InboxTabId>(initialTab);
+type InboxPageTab = { id: InboxPageTabId; label: string; sections: readonly InboxSectionId[] };
+
+/** The page tabs and their counts. */
+function inboxPageTabs(model: InboxModel, attention: InboxAttentionView | null, invitations: StudioInboxInvitationsView | null): { tabs: readonly InboxPageTab[]; counts: Record<InboxPageTabId, number> } {
   // ui-review: show only tabs with something real behind them. Needs you and Review always; without live attention,
   // Snoozed and Settled today once they hold items and no Archive. Live attention shows every tab.
-  const tabs = attention ? INBOX_TABS : INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
-  const counts: Record<InboxTabId, number> = attention ? { ...model.counts, settled: attention.settled.items.length, archive: attention.archivedTotal } : model.counts;
+  const modelTabs = attention ? INBOX_TABS : INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
+  // Figma 100.7: Invitations follows the whole inbox while the host has a sharing source.
+  const tabs = invitations ? [modelTabs[0]!, { id: "invitations" as const, label: "Invitations", sections: [] }, ...modelTabs.slice(1)] : modelTabs;
+  const base = attention ? { ...model.counts, settled: attention.settled.items.length, archive: attention.archivedTotal } : model.counts;
+  return { tabs, counts: { ...base, invitations: invitations?.items.length ?? 0 } };
+}
+
+/** A tab's sections (the whole inbox leads with waiting invitations, Figma 100.7), or the tab's empty state. */
+function SectionsPanel({ spec, model, lead, attention, onOpen, actionsFor, detailFor, onShowMore }: {
+  spec: InboxPageTab; model: InboxModel; lead: StudioInboxInvitationsView | null; attention: InboxAttentionView | null;
+} & Pick<StudioInboxProps, "onOpen" | "actionsFor" | "detailFor" | "onShowMore">) {
+  const sections = spec.sections.map((id) => model.sections[id]).filter((section) => section.total > 0);
+  if (sections.length === 0 && !lead) {
+    const empty = emptyFor(spec.id === "invitations" ? "needs-you" : spec.id, Boolean(attention), attention?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS);
+    return <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />;
+  }
+  return (
+    // Titles carry prompt text and project names: keep them out of session replay.
+    <div className="st-inbox-card ph-no-capture">
+      {lead ? <StudioInboxInvitationsSection view={lead} /> : null}
+      {spec.id === "needs-you" && model.sections["needs-you"].total === 0 && !lead ? <p className="st-inbox-quiet">{NOTHING_NEEDS_YOU_MESSAGE}</p> : null}
+      {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} onShowMore={onShowMore} onAction={attention?.onAction} />)}
+    </div>
+  );
+}
+
+export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you", attention = null, invitations = null }: StudioInboxProps) {
+  const [tab, setTab] = useState<InboxPageTabId>(initialTab);
+  const { tabs, counts } = inboxPageTabs(model, attention, invitations);
+  const invited = counts.invitations;
   const spec = tabs.find((entry) => entry.id === tab) ?? tabs[0]!;
   // A viewed tab that empties falls back to Needs you and stays there, even if the tab comes back later.
   if (spec.id !== tab) setTab(spec.id);
   const history = attention && (spec.id === "settled" || spec.id === "archive") ? spec.id : null;
-  const sections = spec.sections.map((id) => model.sections[id]).filter((section) => section.total > 0);
-  const empty = emptyFor(spec.id, Boolean(attention), attention?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS);
   return (
     <div className="st-inbox">
       <nav className="st-inbox-crumbs" aria-label="Breadcrumb"><span>Home</span></nav>
@@ -288,7 +323,7 @@ export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedin
         <span className="st-inbox-glyph" aria-hidden><Inbox strokeWidth={1.75} /></span>
         <div className="st-inbox-heading">
           <h1 className="st-inbox-title">Inbox</h1>
-          <p className="st-inbox-subline">{inboxSubline(model.facts)}</p>
+          <p className="st-inbox-subline">{inboxSubline(model.facts, invited)}</p>
         </div>
         <div className="st-inbox-header-actions">
           <ComputerFilter model={model} onChange={onComputerChange} />
@@ -299,20 +334,13 @@ export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedin
           ) : null}
         </div>
       </header>
-      <PageTabs label="Inbox" value={spec.id} onChange={(id) => setTab(id as InboxTabId)}
+      <PageTabs label="Inbox" value={spec.id} onChange={(id) => setTab(id as InboxPageTabId)}
         items={tabs.map((entry) => ({ id: entry.id, label: entry.label, badge: <span className="st-page-tab-count">{counts[entry.id]}</span> }))} />
       <div className="st-inbox-panel" role="tabpanel" aria-label={spec.label}>
-        {history && attention ? (
-          <HistoryPanel tab={history} view={history === "settled" ? attention.settled : attention.archive} attention={attention} onOpen={onOpen} actionsFor={actionsFor} />
-        ) : sections.length === 0 ? (
-          <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />
-        ) : (
-          // Titles carry prompt text and project names: keep them out of session replay.
-          <div className="st-inbox-card ph-no-capture">
-            {spec.id === "needs-you" && model.sections["needs-you"].total === 0 ? <p className="st-inbox-quiet">{NOTHING_NEEDS_YOU_MESSAGE}</p> : null}
-            {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} onShowMore={onShowMore} onAction={attention?.onAction} />)}
-          </div>
-        )}
+        {spec.id === "invitations" && invitations ? <StudioInboxInvitationsPanel view={invitations} />
+          : history && attention ? <HistoryPanel tab={history} view={history === "settled" ? attention.settled : attention.archive} attention={attention} onOpen={onOpen} actionsFor={actionsFor} />
+          : <SectionsPanel spec={spec} model={model} lead={spec.id === "needs-you" && invited > 0 ? invitations : null} attention={attention}
+            onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} onShowMore={onShowMore} />}
         {attention ? <p className="st-inbox-quiet st-inbox-footer">{inboxSettleFooter(attention.idleShelfDays)}</p> : null}
       </div>
     </div>
@@ -347,6 +375,8 @@ export interface StudioInboxHost {
   approvals?: InboxApprovalsAdapter | null;
   /** WS-1's logs and restart routes on a computer the host reaches; null for the rest (no Open logs or Restart there). */
   terminalOps?: (computerId: string) => InboxTerminalOps | null;
+  /** Spec 2789 100.7: the host's `useStudioInboxInvitations` view (only while studio_v2_team_sharing is on, with an organization). */
+  invitations?: StudioInboxInvitationsView | null;
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -394,7 +424,7 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   return (
     <>
       <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={rowActions.actionsFor} detailFor={rowActions.detailFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
-        onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
+        onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} invitations={host.invitations ?? null} />
       {rowActions.panel}
     </>
   );
