@@ -145,6 +145,8 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           <ComputerMark identity={{ emoji: "🦊", color: "pink" }} size="lg" />
           <Avatar name="Maya Ruiz" />
           <Avatar name="Maya Ruiz" size={28} />
+          <Avatar name="Yuhan" size={40} color="violet" />
+          <Avatar name="Nima" size={28} color="cyan" />
         </Row>
       </Board>
       <Board title="Brand logos · Member tile" node="3074:25388" note="Third-party marks (logo/*) at 14px in rows. GitHub follows the text colour. People are circles in an avatar colour; AI employees are brand-accent squares (15.1).">

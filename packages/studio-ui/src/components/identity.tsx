@@ -137,12 +137,16 @@ export function MachineChip({ name, state = "connected", icon = Monitor, identit
   );
 }
 
-/** Creator / person avatar (Store 3203:6884): initials on an info tint, or a picture. */
-export function Avatar({ name, src, size = 16, className }: { name: string; src?: string; size?: 16 | 20 | 24 | 28 | 32; className?: string }) {
+/**
+ * Creator / person avatar (Store 3203:6884): initials on an info tint, or a picture.
+ * `color` fills it with a computer colour and one white initial (Settings · Account 3050:14426,
+ * Organization 3050:15940 members, Identity 3050:13691; 40px in the header cards).
+ */
+export function Avatar({ name, src, size = 16, color, className }: { name: string; src?: string; size?: 16 | 20 | 24 | 28 | 32 | 40; color?: ComputerColor | "brand"; className?: string }) {
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
-    .slice(0, 2)
+    .slice(0, color ? 1 : 2)
     .map((part) => part[0]?.toUpperCase())
     .join("");
   return src ? (
@@ -151,8 +155,8 @@ export function Avatar({ name, src, size = 16, className }: { name: string; src?
     <span
       role="img"
       aria-label={name}
-      className={cx("inline-flex shrink-0 items-center justify-center rounded-full bg-tint-info font-medium text-tint-text-info", className)}
-      style={{ width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.42)), lineHeight: 1 }}
+      className={cx("inline-flex shrink-0 items-center justify-center rounded-full font-medium", color === "brand" ? "text-brand-on-accent" : color ? "text-white" : "bg-tint-info text-tint-text-info", className)}
+      style={{ width: size, height: size, fontSize: color ? Math.max(8, Math.round(size * 0.3)) : Math.max(8, Math.round(size * 0.42)), lineHeight: 1, ...(color ? { backgroundColor: color === "brand" ? "var(--brand-accent)" : `var(--computer-${color})` } : {}) }}
     >
       {initials}
     </span>
