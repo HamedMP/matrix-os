@@ -19,7 +19,8 @@ import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } f
  *   every terminal in no other space (listed only when it has terminals).
  * - A terminal goes to its user space, else its Herdr space, else its project's space, else "Terminals".
  * - Chats: a chat with a project goes to that project's space/group; chats with no scope (all of today's chats) are
- *   listed under whichever space is selected, under the current (first) computer, in "No project", or in "Chats".
+ *   listed in their own "All chats" group after the selected space's list (Space), under the current (first) computer
+ *   (Computer), in "No project" (Project), or in "Chats" (Folder).
  * - The default space is the first space with items on the first computer that has one, else the first space.
  * - Idle shelf: items untouched for `idleShelfDays` (never working or needs-you) sit in a shelf at the end of their
  *   group. The shelf is closed by default; its key in the collapse store means OPEN (inverted), so the shared
@@ -322,13 +323,15 @@ function buildSpaces(ctx: Ctx, sources: SidebarSources, state: SidebarModelState
 
   const list = builder(cap);
   if (selected) {
-    const items = [...selected.items, ...chats];
-    const pinned = takePinned(ctx, items);
+    const pinned = takePinned(ctx, [...selected.items, ...chats]);
     pushPinned(ctx, list, pinned);
-    const rest = items.filter((item) => !pinned.includes(item));
+    const rest = selected.items.filter((item) => !pinned.includes(item));
     if (list.push({ type: "group", key: `g:in:${selected.key}`, depth: 0, group: "in-space", label: `In ${selected.bucket.space.name}`, count: rest.length, collapsible: false, expanded: true, computerId: selected.computer.id, ...(selected.bucket.space.projectId ? { projectId: selected.bucket.space.projectId } : {}) })) {
       pushItems(ctx, list, selected.key, rest);
     }
+    // ui-review: chats have no space yet, so they get their own "All chats" group instead of looking space-owned.
+    const restChats = chats.filter((item) => !pinned.includes(item));
+    if (restChats.length > 0) pushGroups(ctx, list, [{ key: "g:chats", group: "chats", label: "All chats", items: restChats, computers: new Set() }], () => undefined);
   } else if (chats.length > 0) {
     pushGroups(ctx, list, [{ key: "g:chats", group: "chats", label: "Chats", items: chats, computers: new Set() }], () => undefined);
   }

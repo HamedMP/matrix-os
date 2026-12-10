@@ -61,6 +61,8 @@ describe("Group by switcher", () => {
     const menu = openSwitcher("Space");
     const items = within(menu).getAllByRole("menuitemradio");
     expect(items.map((item) => item.textContent)).toEqual(["Space", "Computer", "Project", "Folder"]);
+    // ui-review nit: the shared Menu radio group names each item by its text (no duplicate aria-label).
+    expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
     expect(within(menu).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     expect(within(menu).getByRole("menuitemradio", { name: "Folder" })).toHaveAttribute("aria-checked", "false");
     fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Project" }));

@@ -67,13 +67,15 @@ describe("buildSidebarModel: Group by Space (default)", () => {
     ]);
     expect(model.selectedSpaceKey).toBe("sp:computer:main:proj:factory");
     expect(model.rows.map(describeRow)).toEqual([
-      "group In factory 6",
+      "group In factory 4",
       "  terminal factory",
       "  terminal matrix-os-2",
       "  terminal gateway",
+      "  group Idle 3d+ 1 (collapsed)",
+      // ui-review: unscoped chats get their own group, so they don't look space-owned.
+      "group All chats 2",
       "  chat Plan launch week",
       "  chat Research: OSC status",
-      "  group Idle 3d+ 1 (collapsed)",
     ]);
   });
 
@@ -87,15 +89,15 @@ describe("buildSidebarModel: Group by Space (default)", () => {
     expect(first).toMatchObject({ computerId: "computer:main", projectId: "factory", session: { id: "tws_f:t1", kind: "terminal", status: "working" } });
   });
 
-  it("selecting another computer's space lists only that space's terminals, still with the chats", () => {
+  it("selecting another computer's space lists only that space's terminals, with the chats in their own group", () => {
     const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:build:proj:deploy" });
-    expect(model.rows.map(describeRow)).toEqual(["group In deploy 4", "  terminal vercel-deploy", "  terminal deploy", "  chat Plan launch week", "  chat Research: OSC status"]);
+    expect(model.rows.map(describeRow)).toEqual(["group In deploy 2", "  terminal vercel-deploy", "  terminal deploy", "group All chats 2", "  chat Plan launch week", "  chat Research: OSC status"]);
     expect(terminalKeys(model.rows)).toEqual(["t:computer:build:tws_d:t1", "t:computer:build:tws_d:t2"]);
   });
 
   it("puts unspaced terminals in their computer's Terminals space and falls back from a missing selection", () => {
     const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:main:__terminals__" });
-    expect(model.rows.map(describeRow)).toEqual(["group In Terminals 3", "  chat Plan launch week", "  chat Research: OSC status", "  group Idle 3d+ 1 (collapsed)"]);
+    expect(model.rows.map(describeRow)).toEqual(["group In Terminals 1", "  group Idle 3d+ 1 (collapsed)", "group All chats 2", "  chat Plan launch week", "  chat Research: OSC status"]);
     const gone = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:gone:x" });
     expect(gone.selectedSpaceKey).toBe("sp:computer:main:proj:factory");
   });
@@ -104,7 +106,9 @@ describe("buildSidebarModel: Group by Space (default)", () => {
     const closed = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES);
     const shelf = closed.rows.find((row) => row.type === "group" && row.group === "idle")!;
     const open = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { [shelf.key]: true } });
-    expect(open.rows.map(describeRow).slice(-2)).toEqual(["  group Idle 3d+ 1", "    terminal old-factory"]);
+    const openRows = open.rows.map(describeRow);
+    const shelf = openRows.indexOf("  group Idle 3d+ 1");
+    expect(openRows.slice(shelf, shelf + 2)).toEqual(["  group Idle 3d+ 1", "    terminal old-factory"]);
     const stale = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working" as const, projectId: "factory", updatedAt: ago(10 * DAY) }] };
     const busy = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW });
     expect(busy.rows.map(describeRow)).toEqual(["group In factory 1", "  terminal busy"]);
