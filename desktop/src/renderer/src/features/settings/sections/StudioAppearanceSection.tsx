@@ -10,6 +10,8 @@ import { matrixClientFor, useDesktopStudioFlag } from "../../../lib/matrix-clien
 import { useAppearance } from "../../../stores/appearance";
 import { useConnection } from "../../../stores/connection";
 import { useStudioShell } from "../../../stores/studio/studio-shell";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../../stores/tabs";
+import { requestFilesLocation } from "@matrix-os/ui/files-explorer";
 import { useDesktopTerminalLooks } from "../../terminal/desktop-account-appearance";
 import StudioThemesBlock from "./StudioThemesBlock";
 import { ZoomCard } from "./AppearanceSection";
@@ -64,6 +66,7 @@ export default function StudioAppearanceSection() {
   const lastNonStudioView = useStudioShell((state) => state.lastNonStudioView);
   const setView = useStudioShell((state) => state.setView);
   const terminal = useDesktopTerminalLooks();
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
 
   const [views, setViews] = useState<ViewList | null>(null);
   useEffect(() => {
@@ -140,7 +143,11 @@ export default function StudioAppearanceSection() {
 
   return (
     <StudioAppearancePage
-      themes={<StudioThemesBlock>{(galleryReady) => galleryReady ? null : controls(true)}</StudioThemesBlock>}
+      themes={<StudioThemesBlock onOpenFolder={() => {
+        // WS-9 one-shot request (expires in 10 s), then Files claims it: ~/system/themes on this computer.
+        requestFilesLocation({ computerId: `computer:${runtimeSlot}`, path: "system/themes" });
+        useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
+      }}>{(galleryReady) => galleryReady ? null : controls(true)}</StudioThemesBlock>}
       skins={{ views, currentView, onSelect: (view) => setView(view as ClientViewMode), onManageViews: () => studioHost.host.openSettings("views-plugins") }}
       wallpaper={api ? { tiles, selected, onSelect: (name) => void selectWallpaper(name), onUpload: (file) => void uploadWallpaper(file), busy, error } : null}
       view={{ value: currentView, onChange: (view) => setView(view) }}

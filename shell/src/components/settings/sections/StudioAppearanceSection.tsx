@@ -13,7 +13,8 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 import { useShellTerminalLooks } from "@/components/terminal/TerminalAccountAppearance";
-import { studioHost } from "@matrix-os/ui/studio";
+import { getActiveContext, studioHost } from "@matrix-os/ui/studio";
+import { requestFilesLocation } from "@matrix-os/ui/files-explorer";
 import { ThemeSettings } from "../ThemeSettings";
 import { StudioThemesBlock } from "./StudioThemesBlock";
 import { AppearanceSection } from "./AppearanceSection";
@@ -106,7 +107,12 @@ export function StudioAppearanceSection() {
 
   return (
     <StudioAppearancePage
-      themes={<StudioThemesBlock>{(galleryReady) => galleryReady ? null : <ThemeSettings showPreview={false} />}</StudioThemesBlock>}
+      themes={<StudioThemesBlock onOpenFolder={() => {
+        // WS-9 one-shot request (expires in 10 s), then Files claims it: ~/system/themes on this computer.
+        const computerId = getActiveContext().computerId ?? "computer:primary";
+        requestFilesLocation({ computerId, path: "system/themes" });
+        studioHost.host.openTab({ kind: "builtin", computerId, path: "__file-browser__" }, { title: "Files" });
+      }}>{(galleryReady) => galleryReady ? null : <ThemeSettings showPreview={false} />}</StudioThemesBlock>}
       skins={{ views, currentView, onSelect: (view) => setView(view as ClientViewMode), onManageViews: () => studioHost.host.openSettings("views-plugins") }}
       wallpaper={{ tiles, selected: background.type === "wallpaper" ? background.name : null, onSelect: (name) => void selectWallpaper(name),
         onUpload: (file) => void uploadWallpaper(file), busy: wallpaperBusy, error: wallpaperError }}
