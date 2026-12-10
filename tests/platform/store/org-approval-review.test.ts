@@ -4,7 +4,7 @@ import { StoreOrgActionSchema, StoreOrgStoreSchema } from '../../../packages/con
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from '../../../packages/platform/src/store/org-store.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
-import { migrateMatrixStore } from '../../../packages/platform/src/database/migrations/matrix-store.js';
+import { migrateStoreSchema } from '../../../packages/platform/src/store/migration.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
 let db: PlatformDB;
@@ -311,7 +311,7 @@ describe('an approval nobody reviewed counts for nothing', () => {
     await approve((await ask('mail-wider')).id);
     await db.executor.updateTable('org_store_listing_approvals').set({ reviewed_version_id: null, scopes: JSON.stringify(['gmail.send_email', 'stripe.create_refund']) }).where('listing_id', '=', 'mail-wider').execute();
 
-    await migrateMatrixStore(db.kysely as never);
+    await migrateStoreSchema(db.kysely);
 
     expect((await gate('mail-kept')).decision).toBe('instant');
     expect((await gate('mail-legacy-on')).decision).toBe('approval_required');

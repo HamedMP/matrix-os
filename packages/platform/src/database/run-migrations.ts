@@ -26,6 +26,8 @@ import { migrateStudioAttention, STUDIO_ATTENTION_SCHEMA_REVISION } from '../stu
 import { COMPUTER_IDENTITIES_SCHEMA_REVISION, migrateComputerIdentities } from '../computer-identities/migration.js';
 import { migrateAcademy } from '../academy/migration.js';
 import { ACADEMY_SCHEMA_REVISION } from '../academy/migration-revision.js';
+import { migrateStoreSchema } from '../store/migration.js';
+import { MATRIX_STORE_SCHEMA_REVISION } from '../store/migration-revision.js';
 
 import { migratePlatformExternalActions } from '../public-api/external-action-log.js';
 import { migrateApiTokenRevocations } from '../api-tokens/revocation-queue.js';
@@ -33,6 +35,9 @@ import { migrateApiTokenRevocations } from '../api-tokens/revocation-queue.js';
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
     revision: PLATFORM_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
+  await runPlatformMigration(db, migrateStoreSchema, {
+    scope: 'matrix-store', revision: MATRIX_STORE_SCHEMA_REVISION, deadlockAttempts: 12,
   });
   // Spec 2707: owned machines widen user_machines checks, so they follow core.
   await runPlatformMigration(db, migrateOwnedMachines, {
