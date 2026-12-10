@@ -13,7 +13,7 @@ import {
   ProjectCiSchema, RerunFailedCiResponseSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type RerunFailedCiResponse, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type NodeChildrenResponse, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type RerunFailedCiResponse, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
@@ -32,7 +32,10 @@ export interface AgentsTransport {
 /** Operations implemented by both Web and Electron slot-bound SDK clients. */
 export interface AgentsRunningOperations {
   agents: {
-    nodes: { list(input: { includeLastReplyAt?: true }, options: { signal?: AbortSignal }): Promise<{ nodes: AgentNode[] }> };
+    nodes: {
+      list(input: { includeLastReplyAt?: true }, options: { signal?: AbortSignal }): Promise<{ nodes: AgentNode[] }>;
+      children?(input: { nodeId: string; tree: false }, options: { signal: AbortSignal }): Promise<NodeChildrenResponse>;
+    };
     spawn(input: SpawnRequest): Promise<SpawnResponse>;
   };
   terminal: { tabs: {
@@ -126,6 +129,7 @@ export interface AgentsClient {
   };
   nodes: {
     list(signal?: AbortSignal, includeLastReplyAt?: boolean): Promise<AgentNode[]>;
+    children?(nodeId: string, signal: AbortSignal): Promise<NodeChildrenResponse>;
     workspaceProjects(signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
     send(nodeId: string, text: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
@@ -187,6 +191,8 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
   }
 
   const { chatNavigation } = transport;
+  const slotNodes = slot?.agents.nodes;
+  const readChildren = slotNodes?.children?.bind(slotNodes);
   return {
     chatRuns: chatNavigation ? async signal => {
       const { items, truncated } = await chatNavigation(signal);
@@ -224,6 +230,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
     },
     nodes: {
+      children: readChildren ? (nodeId, signal) => readChildren({ nodeId, tree: false }, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      }) : undefined,
       async workspaceProjects(signal) {
         if (slot) {
           const { workspaces } = await slot.terminal.tabs.list({}, { signal });
