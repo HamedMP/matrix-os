@@ -89,7 +89,7 @@ function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string 
       siblings={[]}
       onRestart={onRestart ?? undefined}
       active={active}
-      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This Mac", online: true }]}
+      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This computer", online: true }]}
     />
     </QueryClientProvider>
   );
@@ -434,7 +434,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   it("shows children, steers without stopping the run, and spawns in the background", async () => {
     mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: [
       { id: "c1", name: "lint", status: "needs_you", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
-      { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 2 },
+      { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 2 },
     ] }));
     renderView();
     expect(await screen.findByTestId("child-card-c1")).toBeTruthy();
@@ -454,7 +454,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   const liveChildren = [
     { id: "c1", name: "api-tests", harness: "codex", status: "needs_you", inboxItemId: "inb_1", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
     { id: "c3", name: "site-redesign", harness: "claude", status: "working", where: { label: "Main computer" }, startedAt: 2 },
-    { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 3 },
+    { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 3 },
   ];
 
   it("M3.7: sends one note to every child still running, from Steer", async () => {
