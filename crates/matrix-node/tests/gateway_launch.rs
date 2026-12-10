@@ -8,7 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use matrix_node::computer::launch::{self, Ended, Launch, StartError, Waits};
+use matrix_node::computer::launch::{
+    self, Ended, Launch, OnTimeout, Quiesce, QuiesceReason, StartError, Waits,
+};
 use matrix_node::computer::uds_http;
 use serde_json::{json, Value};
 
@@ -278,4 +280,51 @@ fn the_secret_is_never_sent_to_another_process_on_the_socket() {
     assert!(!home.join("seen.json").exists(), "no gateway is started beside a socket someone answers on");
     std::thread::sleep(Duration::from_millis(500));
     assert!(received.lock().expect("lock").is_empty(), "nothing was written to the other process");
+}
+
+#[test]
+fn a_gateway_is_asked_to_finish_its_work_and_says_what_is_left() {
+    let (_root, home) = closed_root();
+    let gateway = launch::start(&plan(&home, "busy"), &quick()).unwrap_or_else(|err| panic!("{err:?}"));
+    let wait = Duration::from_millis(200);
+    // Still busy: the owner is asked, the gateway keeps running.
+    assert_eq!(
+        gateway.quiesce(QuiesceReason::Handover, wait, OnTimeout::Report),
+        Some(Quiesce::Busy { active: Some(2) })
+    );
+    assert_eq!(gateway.health().map(|health| health.state).as_deref(), Some("ready"));
+    assert!(gateway.resume());
+    assert_eq!(
+        gateway.quiesce(QuiesceReason::Handover, wait, OnTimeout::Interrupt),
+        Some(Quiesce::Quiesced { interrupted: 2 })
+    );
+    // A wait longer than the gateway accepts is sent as the most it accepts.
+    assert!(gateway.quiesce(QuiesceReason::Link, Duration::from_secs(3600), OnTimeout::Report).is_some());
+    let bodies: Vec<Value> = requests(&home)
+        .iter()
+        .filter(|request| request["target"] == "/supervisor/quiesce")
+        .map(|request| serde_json::from_str(request["body"].as_str().expect("body")).expect("json"))
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"reason": "handover", "waitMs": 200, "onTimeout": "report"}),
+            json!({"reason": "handover", "waitMs": 200, "onTimeout": "interrupt"}),
+            json!({"reason": "link", "waitMs": 300000, "onTimeout": "report"}),
+        ]
+    );
+    gateway.stop(Duration::from_secs(5));
+
+    // Work it could not count is never read as none; no answer is no answer.
+    let uncounted =
+        launch::start(&plan(&home, "busy-uncounted"), &quick()).unwrap_or_else(|err| panic!("{err:?}"));
+    assert_eq!(
+        uncounted.quiesce(QuiesceReason::Stop, wait, OnTimeout::Report),
+        Some(Quiesce::Busy { active: None })
+    );
+    uncounted.stop(Duration::from_secs(5));
+    let failing =
+        launch::start(&plan(&home, "quiesce-fails"), &quick()).unwrap_or_else(|err| panic!("{err:?}"));
+    assert_eq!(failing.quiesce(QuiesceReason::Stop, wait, OnTimeout::Interrupt), None);
+    failing.stop(Duration::from_secs(5));
 }

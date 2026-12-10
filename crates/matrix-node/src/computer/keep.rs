@@ -22,6 +22,9 @@ pub struct Policy {
     pub pauses: Vec<Duration>,
     /// A gateway that stayed ready this long has its failures forgotten.
     pub steady: Duration,
+    /// Before a stop that was asked for, running work gets this long to
+    /// finish; what is left is marked interrupted, to be recovered.
+    pub drain: Duration,
 }
 
 impl Default for Policy {
@@ -32,6 +35,7 @@ impl Default for Policy {
             missed_checks: 3,
             pauses: (1..=5).filter_map(launch::restart_pause).collect(),
             steady: Duration::from_secs(600),
+            drain: Duration::from_secs(60),
         }
     }
 }
@@ -53,6 +57,9 @@ pub enum Event {
         after: Duration,
         failures: u32,
     },
+    /// Before an asked-for stop: what the gateway said when asked to
+    /// finish its work. `None` when it gave no usable answer.
+    Drained(Option<launch::Quiesce>),
 }
 
 /// Why the loop returned. In every case no gateway of this loop is left running.
@@ -149,6 +156,14 @@ pub fn keep_running(
                 let steady = ready_since.elapsed() >= policy.steady;
                 match watched {
                     Watched::StopAsked => {
+                        // A stop is always a drain first. A gateway that
+                        // does not answer is stopped all the same.
+                        let drained = gateway.quiesce(
+                            launch::QuiesceReason::Stop,
+                            policy.drain,
+                            launch::OnTimeout::Interrupt,
+                        );
+                        report(Event::Drained(drained));
                         gateway.stop(policy.waits.stop);
                         return Outcome::Stopped;
                     }
@@ -197,6 +212,7 @@ mod tests {
         assert_eq!(policy.health_every, Duration::from_secs(5));
         assert_eq!(policy.missed_checks, 3);
         assert_eq!(policy.steady, Duration::from_secs(600));
+        assert_eq!(policy.drain, Duration::from_secs(60));
         let pauses: Vec<u64> = policy.pauses.iter().map(Duration::as_secs).collect();
         assert_eq!(pauses, [1, 2, 4, 8, 16]);
     }

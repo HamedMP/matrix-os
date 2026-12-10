@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use matrix_node::computer::keep::{keep_running, Event, Outcome, Policy};
-use matrix_node::computer::launch::{self, Ended, Launch, Waits};
+use matrix_node::computer::launch::{self, Ended, Launch, Quiesce, Waits};
 use serde_json::json;
 
 fn closed_root() -> (tempfile::TempDir, PathBuf) {
@@ -52,6 +52,7 @@ fn quick() -> Policy {
         missed_checks: 3,
         pauses: [10, 20, 40, 80, 160].into_iter().map(Duration::from_millis).collect(),
         steady: Duration::from_secs(600),
+        drain: Duration::from_millis(1500),
     }
 }
 
@@ -109,7 +110,8 @@ fn a_gateway_that_crashes_is_started_again_with_growing_pauses_until_it_is_ready
         ]
     );
     assert!(matches!(events[7], Event::Ready { .. }));
-    assert_eq!(events.len(), 8);
+    assert_eq!(events[8], Event::Drained(Some(Quiesce::Quiesced { interrupted: 0 })));
+    assert_eq!(events.len(), 9);
     assert!(nothing_listens(&home), "asked to stop, the loop leaves no gateway behind");
 }
 
@@ -216,4 +218,39 @@ fn a_second_loop_on_the_same_folder_does_not_start_a_second_gateway() {
     assert_eq!((starts, events), (1, vec![Event::Starting]));
     assert_eq!(first.health().map(|health| health.state).as_deref(), Some("ready"), "the first is untouched");
     first.stop(Duration::from_secs(5));
+}
+
+#[test]
+fn an_asked_for_stop_drains_the_gateway_first_and_stops_it_whatever_it_answers() {
+    for (mode, drained) in [
+        ("ready", Some(Quiesce::Quiesced { interrupted: 0 })),
+        // Work that did not finish in time is interrupted, to be recovered.
+        ("busy", Some(Quiesce::Quiesced { interrupted: 2 })),
+        ("quiesce-fails", None),
+    ] {
+        let (_root, home) = closed_root();
+        let (outcome, events, _) = run(&home, &[mode], &quick(), |event, stop| {
+            if matches!(event, Event::Ready { .. }) {
+                stop.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(matches!(outcome, Outcome::Stopped), "{mode}: {outcome:?}");
+        assert_eq!(events.last(), Some(&Event::Drained(drained)), "{mode}");
+        assert!(nothing_listens(&home), "{mode}");
+
+        let log = std::fs::read_to_string(home.join("requests.log")).expect("requests");
+        let asked: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("request"))
+            .filter(|request| request["target"] == "/supervisor/quiesce")
+            .collect();
+        assert_eq!(asked.len(), 1, "{mode}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(asked[0]["body"].as_str().expect("body"))
+                .expect("json"),
+            json!({"reason": "stop", "waitMs": 1500, "onTimeout": "interrupt"}),
+            "{mode}"
+        );
+        assert!(asked[0]["headers"].as_array().expect("headers").contains(&json!("authorization")));
+    }
 }

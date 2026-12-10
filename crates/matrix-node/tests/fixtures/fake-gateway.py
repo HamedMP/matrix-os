@@ -8,7 +8,8 @@ two lines on the bootstrap descriptor, a private socket, one bearer claim,
 `<MATRIX_HOME>/mode` picks a behaviour: ready (default), exit3, crash,
 never-listen, never-ready, migrating, wrong-bearer, ignore-stop,
 crash-after (ready, then exit 1 after half a second), exit3-after, quit-after
-(exit 0 unasked), sick-after (ready, then `failing`).
+(exit 0 unasked), sick-after (ready, then `failing`), busy and busy-uncounted
+(work is still running when asked to quiesce), quiesce-fails.
 What it saw is written to `<MATRIX_HOME>/seen.json`.
 """
 import json
@@ -110,7 +111,10 @@ while True:
         while len(body) < int(headers.get("content-length", "0")):
             body += conn.recv(4096)
         with open(os.path.join(home, "requests.log"), "a") as log:
-            log.write(json.dumps({"method": method, "target": target, "headers": sorted(headers)}) + "\n")
+            entry = {"method": method, "target": target, "headers": sorted(headers)}
+            if target.startswith("/supervisor/"):
+                entry["body"] = body.decode()
+            log.write(json.dumps(entry) + "\n")
         if headers.get("host") != "localhost" or "origin" in headers:
             reply(conn, 401, {"error": "unauthorized"})
         elif method == "GET" and target == "/health":
@@ -130,7 +134,32 @@ while True:
                 reply(conn, 401, {"error": "unauthorized"})
                 if not state["claimed"]:
                     os._exit(3)
-        elif headers.get("authorization") == f"Bearer {bearer}":
+        elif headers.get("authorization") != f"Bearer {bearer}":
+            reply(conn, 401, {"error": "unauthorized"})
+        elif method == "POST" and target == "/supervisor/quiesce":
+            try:
+                asked = json.loads(body)
+            except ValueError:
+                asked = None
+            valid = (isinstance(asked, dict) and sorted(asked) == ["onTimeout", "reason", "waitMs"]
+                     and asked["reason"] in ("handover", "restart", "link", "stop")
+                     and isinstance(asked["waitMs"], int) and 0 <= asked["waitMs"] <= 300000
+                     and asked["onTimeout"] in ("report", "interrupt") and len(body) <= 1024)
+            if not valid:
+                reply(conn, 400, {"error": {"code": "invalid_request"}})
+            elif mode == "quiesce-fails":
+                reply(conn, 503, {"error": {"code": "unavailable"}})
+            elif mode == "busy" and asked["onTimeout"] == "report":
+                reply(conn, 200, {"state": "busy", "active": 2})
+            elif mode == "busy-uncounted" and asked["onTimeout"] == "report":
+                reply(conn, 200, {"state": "busy", "active": None})
+            elif mode in ("busy", "busy-uncounted"):
+                reply(conn, 200, {"state": "quiesced", "interrupted": 2})
+            else:
+                reply(conn, 200, {"state": "quiesced", "interrupted": 0})
+        elif method == "POST" and target == "/supervisor/resume":
+            reply(conn, 200, {"state": "ready"})
+        elif True:
             reply(conn, 200, {"ok": True})
         else:
             reply(conn, 401, {"error": "unauthorized"})

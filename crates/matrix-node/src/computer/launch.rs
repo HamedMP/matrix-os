@@ -270,6 +270,57 @@ impl Default for Waits {
     }
 }
 
+/// The longest the gateway accepts to wait for its work.
+pub const MAX_QUIESCE_WAIT: Duration = Duration::from_secs(300);
+
+/// Why the gateway is asked to stop taking work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuiesceReason {
+    Handover,
+    Restart,
+    Link,
+    Stop,
+}
+
+impl QuiesceReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            QuiesceReason::Handover => "handover",
+            QuiesceReason::Restart => "restart",
+            QuiesceReason::Link => "link",
+            QuiesceReason::Stop => "stop",
+        }
+    }
+}
+
+/// What the gateway does with work still running when the wait is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnTimeout {
+    /// Say so and keep it running.
+    Report,
+    /// Mark it interrupted, to be recovered later.
+    Interrupt,
+}
+
+impl OnTimeout {
+    fn as_str(self) -> &'static str {
+        match self {
+            OnTimeout::Report => "report",
+            OnTimeout::Interrupt => "interrupt",
+        }
+    }
+}
+
+/// The gateway's answer to a quiesce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quiesce {
+    /// Nothing is running any more; `interrupted` pieces of work were cut short.
+    Quiesced { interrupted: u64 },
+    /// Work is still running. `None` when the gateway could not count
+    /// it, which never means none.
+    Busy { active: Option<u64> },
+}
+
 /// How a gateway ended, as its supervisor must read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -487,6 +538,59 @@ impl Supervised {
         // A status that cannot be read is treated as still running; the
         // next check or the stop will settle it.
         self.child.try_wait().ok().flatten().map(classify)
+    }
+
+    /// Asks the gateway to stop taking new work and to wait up to `wait`
+    /// for what is running (2800 quiesce). It keeps running either way:
+    /// stopping it is a separate step. `None` when it gave no usable
+    /// answer; what to do then is the caller's decision.
+    pub fn quiesce(&self, reason: QuiesceReason, wait: Duration, on_timeout: OnTimeout) -> Option<Quiesce> {
+        let wait = wait.min(MAX_QUIESCE_WAIT);
+        let body = json!({
+            "reason": reason.as_str(),
+            "waitMs": u64::try_from(wait.as_millis()).unwrap_or(0),
+            "onTimeout": on_timeout.as_str(),
+        })
+        .to_string();
+        let reply = uds_http::request_within(
+            &self.socket(),
+            self.child.id(),
+            "POST",
+            "/supervisor/quiesce",
+            Some(self.bearer()),
+            Some(body.as_bytes()),
+            // The gateway answers when its wait is over; allow for the trip.
+            wait + Duration::from_secs(10),
+        )
+        .ok()
+        .filter(|reply| reply.status == 200)?;
+        #[derive(Deserialize)]
+        struct Said {
+            state: String,
+            #[serde(default)]
+            interrupted: Option<u64>,
+            #[serde(default)]
+            active: Option<u64>,
+        }
+        let said: Said = serde_json::from_slice(&reply.body).ok()?;
+        match said.state.as_str() {
+            "quiesced" => Some(Quiesce::Quiesced { interrupted: said.interrupted.unwrap_or(0) }),
+            "busy" => Some(Quiesce::Busy { active: said.active }),
+            _ => None,
+        }
+    }
+
+    /// Lets a quiesced gateway take work again. True when it said it is ready.
+    pub fn resume(&self) -> bool {
+        uds_http::request(
+            &self.socket(),
+            self.child.id(),
+            "POST",
+            "/supervisor/resume",
+            Some(self.bearer()),
+            Some(b"{}"),
+        )
+        .is_ok_and(|reply| reply.status == 200)
     }
 
     /// Asks the gateway to stop by closing the bootstrap end, waits, and

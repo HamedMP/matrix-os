@@ -88,7 +88,21 @@ pub fn request(
     bearer: Option<&str>,
     body: Option<&[u8]>,
 ) -> Result<Reply, Failure> {
-    let by = Instant::now() + WAIT;
+    request_within(socket, listener, method, path, bearer, body, WAIT)
+}
+
+/// Like `request`, for the few calls the gateway is allowed to take
+/// longer than a moment to answer: the whole reply must arrive within `wait`.
+pub fn request_within(
+    socket: &Path,
+    listener: u32,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<&[u8]>,
+    wait: Duration,
+) -> Result<Reply, Failure> {
+    let by = Instant::now() + wait;
     let mut stream = UnixStream::connect(socket).map_err(|_| Failure::Unreachable)?;
     if peer_pid(&stream) != Some(listener) {
         return Err(Failure::WrongPeer);
