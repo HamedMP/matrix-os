@@ -19,8 +19,7 @@ import {
   type CollaborationTerminalFrame,
 } from "@matrix-os/contracts";
 import { encodeBase64UrlJson, possessionPayload, signPayload, type ProofKeyPair } from "./direct-crypto.js";
-import type { DirectConnected } from "./direct-client.js";
-import { CollaborationDirectError } from "./direct-client.js";
+import { assertDirectSessionBinding, CollaborationDirectError, type DirectConnected, type DirectSessionBinding } from "./direct-client.js";
 
 const MAX_SOCKET_FRAME_CHARS = 512 * 1024;
 const MAX_RECONNECT_DELAY_MS = 10_000;
@@ -51,8 +50,11 @@ export interface DirectTerminalHandlers {
   onOutput(frame: Extract<CollaborationTerminalFrame, { type: "terminal.output" }>): void;
   onState(frame: Extract<CollaborationTerminalFrame, { type: "terminal.state" }>): void;
   onRefreshRequired(): void | Promise<void>;
-  onUnavailable(): void;
+  onUnavailable(code: Extract<CollaborationTerminalFrame, { type: "terminal.unavailable" }>["code"]): void;
   onDisconnected(): void;
+  /** A Team pane opens an already hydrated incarnation and may only reconnect to it. */
+  expectedIncarnation?: string;
+  expectedSession?: DirectSessionBinding;
   /**
    * Spec 2710 team terminals. With `onPresence`, the stream asks for presence
    * frames after each `terminal.ready`; `onSender` receives a send function that
@@ -151,7 +153,7 @@ export function createDirectStreams(deps: {
   };
 
   /** Opens one stream: purpose ticket → socket → first-frame possession proof. Reconnects always start over with a new ticket. */
-  const openStream = (scopeId: string, purpose: Purpose, after: () => string, bind: (socket: WebSocket, connected: DirectConnected, terminate: () => void) => void, onFailure: (accessUnavailable?: boolean) => void): StreamHandle => {
+  const openStream = (scopeId: string, purpose: Purpose, after: () => string, bind: (socket: WebSocket, connected: DirectConnected, terminate: () => void) => void, onFailure: (accessUnavailable?: boolean) => void, expectedSession?: DirectSessionBinding): StreamHandle => {
     let closed = false;
     let socket: WebSocket | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -194,8 +196,11 @@ export function createDirectStreams(deps: {
       try {
         const connected = await deps.ensure(scopeId);
         if (closed) return;
+        assertDirectSessionBinding(connected.session, expectedSession);
         const { signedTicket, origin } = await deps.issueTicket(scopeId, purpose, connected.key);
         if (closed) return;
+        assertDirectSessionBinding({ actorId: signedTicket.ticket.actorId, runtimeId: signedTicket.ticket.runtime.runtimeId,
+          organizationId: signedTicket.ticket.organizationId }, expectedSession);
         const next = (deps.webSocketFactory ?? ((url: string) => new WebSocket(url)))(socketUrl(origin, scopeId, purpose, signedTicket, after()));
         socket = next;
         touchedAt = Date.now();
@@ -304,8 +309,11 @@ export function createDirectStreams(deps: {
 
   const subscribeTerminal = (scopeId: string, handlers: DirectTerminalHandlers): (() => void) => {
     const parsedScopeId = CollaborationIdSchema.parse(scopeId);
+    const expectedIncarnation = handlers.expectedIncarnation;
     let sequence = BigInt(0);
+    let authorityGeneration: string | undefined;
     let stopped = false;
+    let unregister: (() => void) | undefined;
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     const clearHeartbeat = () => { if (heartbeatTimer) clearInterval(heartbeatTimer); heartbeatTimer = undefined; };
     // Null while no refresh is settling, so the common path stays synchronous and output is
@@ -320,17 +328,29 @@ export function createDirectStreams(deps: {
       const settled = queued.then(() => { if (refreshGate === settled) refreshGate = null; });
       refreshGate = settled;
     };
-    const deliverOutput = (frame: Parameters<typeof handlers.onOutput>[0]) => {
-      if (!refreshGate) { handlers.onOutput(frame); return; }
-      chain(() => { if (!stopped) handlers.onOutput(frame); });
+    const finish = (code: Parameters<DirectTerminalHandlers["onUnavailable"]>[0]) => {
+      if (stopped) return;
+      stopped = true;
+      unregister?.();
+      handlers.onSender?.(null);
+      handlers.onUnavailable(code);
     };
     const stream = openStream(parsedScopeId, "terminal", () => sequence.toString(), (socket, _connected, terminate) => {
+      let active = true;
+      let ready = false;
+      const checkIdentity = (frame: { incarnation: string; authorityGeneration?: string }) => {
+        if (!expectedIncarnation) return;
+        if (frame.incarnation !== expectedIncarnation
+          || (frame.authorityGeneration !== undefined && authorityGeneration !== undefined && frame.authorityGeneration !== authorityGeneration)) {
+          throw new Error("Terminal identity changed");
+        }
+      };
       socket.onopen = () => {
         clearHeartbeat();
         heartbeatTimer = setInterval(() => { if (!stopped) socket.send(JSON.stringify({ version: 1, type: "heartbeat" })); }, TERMINAL_HEARTBEAT_INTERVAL_MS);
       };
       socket.onmessage = (event) => {
-        if (stopped) return;
+        if (stopped || !active) return;
         if (typeof event.data !== "string" || event.data.length > MAX_SOCKET_FRAME_CHARS) { socket.close(1008, "Invalid frame"); return; }
         try {
           const raw = JSON.parse(event.data) as unknown;
@@ -338,23 +358,38 @@ export function createDirectStreams(deps: {
           if (teamType === "terminal.presence" && handlers.onPresence) {
             const frame = CollaborationTeamTerminalPresenceFrameSchema.parse(raw);
             if (frame.scopeId !== parsedScopeId) throw new Error("Scope mismatch");
+            checkIdentity(frame);
+            if (expectedIncarnation && !ready) throw new Error("Terminal is not ready");
             handlers.onPresence(frame);
             return;
           }
           if (teamType === "terminal.input_rejected" && handlers.onInputRejected) {
             const frame = CollaborationTeamTerminalInputRejectedFrameSchema.parse(raw);
             if (frame.scopeId !== parsedScopeId) throw new Error("Scope mismatch");
+            checkIdentity(frame);
+            if (expectedIncarnation && !ready) throw new Error("Terminal is not ready");
             handlers.onInputRejected(frame);
             return;
           }
           const frame = CollaborationTerminalFrameSchema.parse(raw);
           if (frame.scopeId !== parsedScopeId) throw new Error("Scope mismatch");
+          // A scope-wide denial may lack an incarnation when its runtime binding is already gone.
+          if (frame.type === "terminal.unavailable") { finish(frame.code); return; }
+          checkIdentity(frame);
+          if (expectedIncarnation && (frame.type === "terminal.ready" || frame.type === "terminal.state")
+            && (frame.terminal.scopeId !== parsedScopeId || frame.terminal.incarnation !== expectedIncarnation)) {
+            throw new Error("Terminal identity changed");
+          }
+          if (expectedIncarnation && frame.type !== "terminal.ready" && !ready) throw new Error("Terminal is not ready");
           if (frame.type === "terminal.ready") {
+            ready = true;
+            authorityGeneration ??= frame.authorityGeneration;
             sequence = maxSequence(sequence, frame.sequence);
             handlers.onReady(frame);
+            if (stopped) return;
             if (handlers.onSender || handlers.onPresence) {
               const send = (action: unknown): boolean => {
-                if (stopped || socket.readyState !== 1) return false;
+                if (stopped || !active || socket.readyState !== 1) return false;
                 const value = JSON.stringify(action);
                 if (value.length > MAX_SOCKET_FRAME_CHARS) return false;
                 socket.send(value);
@@ -372,31 +407,43 @@ export function createDirectStreams(deps: {
             // settling has to wait for it. Delivering it immediately would append the
             // daemon's replayed snapshot to the transcript the refresh is about to clear,
             // which is the duplicated-history failure this ordering exists to prevent.
-            if (next > sequence) { sequence = next; deliverOutput(frame); }
+            if (next > sequence) {
+              sequence = next;
+              if (!refreshGate) handlers.onOutput(frame);
+              else chain(() => { if (!stopped && active) handlers.onOutput(frame); });
+            }
           } else if (frame.type === "terminal.state") { sequence = maxSequence(sequence, frame.sequence); handlers.onState(frame); }
           else if (frame.type === "terminal.refresh_required") {
             sequence = maxSequence(sequence, frame.sequence);
             chain(async () => {
               try {
-                await handlers.onRefreshRequired();
+                if (!stopped && active) await handlers.onRefreshRequired();
               } catch (error: unknown) {
                 console.warn("[collaboration-direct] terminal refresh failed", error instanceof Error ? error.name : "UnknownError");
                 socket.close(1011, "Refresh failed");
               }
             });
-          } else { stopped = true; clearHeartbeat(); terminate(); handlers.onUnavailable(); }
+          }
         } catch (error: unknown) {
           console.warn("[collaboration-direct] terminal frame rejected", error instanceof Error ? error.name : "UnknownError");
           socket.close(1008, "Invalid frame");
+          if (expectedIncarnation) finish("unavailable");
         }
       };
-      socket.onclose = () => { clearHeartbeat(); handlers.onSender?.(null); };
+      socket.onclose = (event) => {
+        active = false;
+        clearHeartbeat();
+        if (stopped) return;
+        if (event?.code === 1008) { terminate(); finish("unavailable"); }
+        else handlers.onSender?.(null);
+      };
     }, (accessUnavailable) => {
       if (stopped) return;
-      if (accessUnavailable) { stopped = true; clearHeartbeat(); handlers.onUnavailable(); }
+      if (accessUnavailable) finish("unavailable");
       else handlers.onDisconnected();
-    });
-    return register(parsedScopeId, { ...stream, stop: () => { stopped = true; clearHeartbeat(); stream.stop(); } });
+    }, handlers.expectedSession);
+    unregister = register(parsedScopeId, { ...stream, stop: () => { stopped = true; clearHeartbeat(); stream.stop(); } });
+    return unregister;
   };
 
   return { subscribeEvents, subscribeTerminal, closeScope, closeAll };

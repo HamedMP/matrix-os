@@ -77,6 +77,14 @@ export class CollaborationDirectError extends Error {
 export type DirectScopeState = "idle" | "connecting" | "connected" | "offline" | "upgrade_required" | "unauthenticated" | "denied";
 export type DirectMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface DirectDeleteConditions { clientRequestId: string; expectedRevision: string; expectedMemberRevision: string }
+export interface DirectSessionBinding { actorId: string; runtimeId: string; organizationId?: string }
+
+export function assertDirectSessionBinding(actual: DirectSessionBinding, expected?: DirectSessionBinding): void {
+  if (expected && (actual.actorId !== expected.actorId || actual.runtimeId !== toLogicalRuntimeId(expected.runtimeId)
+    || (expected.organizationId !== undefined && actual.organizationId !== expected.organizationId))) {
+    throw new CollaborationDirectError("denied");
+  }
+}
 export type OwnerProjectMethod = "GET" | "POST" | "PATCH" | "DELETE";
 const OWNER_PROJECT_ROUTE = /^\/api\/collaboration\/scopes\/([0-9a-f-]{36})(?:\/(members|project\/inventory|project\/confirm|grants|grants\/[0-9a-f-]{36}))?$/;
 
@@ -118,7 +126,7 @@ export interface CollaborationDirectClientOptions {
 
 export interface CollaborationDirectClient {
   request(scopeId: string, method: DirectMethod, path: string, body?: unknown,
-    conditions?: DirectDeleteConditions, signal?: AbortSignal): Promise<unknown>;
+    conditions?: DirectDeleteConditions, signal?: AbortSignal, expectedSession?: DirectSessionBinding): Promise<unknown>;
   requestOwnerRuntime(runtimeId: string, organizationId: string, path: string, body: unknown): Promise<unknown>;
   requestOwnerProject(runtimeId: string, organizationId: string, method: OwnerProjectMethod, path: string, body?: unknown,
     conditions?: DirectDeleteConditions): Promise<unknown>;
@@ -430,7 +438,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
       .catch((error: unknown) => { console.warn("[collaboration-direct] session close failed", error instanceof Error ? error.name : "UnknownError"); });
   };
 
-  const request: CollaborationDirectClient["request"] = async (scopeId, method, rawPath, body, conditions, signal) => {
+  const request: CollaborationDirectClient["request"] = async (scopeId, method, rawPath, body, conditions, signal, expectedSession) => {
     if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
     if (!UUID.test(scopeId)) throw new CollaborationDirectError("invalid_request", "Invalid collaboration request");
     const { path, query } = splitPath(rawPath, scopeId);
@@ -442,6 +450,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     const generation = initial.generation;
     let connected = await ensure(scopeId);
     if (disposed || initial.generation !== generation) throw closedError();
+    assertDirectSessionBinding(connected.session, expectedSession);
     let response = await signedFetch(scopeId, connected, method, path, query, serialized, conditions, false, signal);
     if (disposed || initial.generation !== generation) { await response.body?.cancel(); throw closedError(); }
     if (response.status === 401 && !isPlatformChallenge(response, connected.origin)) {
@@ -450,6 +459,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
       const entry = record(scopeId);
       entry.connected = null;
       connected = await ensure(scopeId, true);
+      assertDirectSessionBinding(connected.session, expectedSession);
       response = await signedFetch(scopeId, connected, method, path, query, serialized, conditions, false, signal);
       if (disposed || initial.generation !== generation) { await response.body?.cancel(); throw closedError(); }
     }
