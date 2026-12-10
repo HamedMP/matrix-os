@@ -170,6 +170,16 @@ export function createStudioAttentionRepository(db: Db, options: {
     return state;
   }
 
+  /**
+   * The owner-wide bounds (item cap, undo-event limit and pruning) need one writer per owner at a time: a per-item
+   * row lock does not stop two writers on different items from both counting the old rows (WS-15). Taken first in
+   * every write transaction, before any read; the row lock comes second, so the order is always owner then item.
+   * The key namespace is this module's own (`studio-attention-owner:`), apart from every other advisory lock.
+   */
+  async function lockOwner(trx: Trx, owner: string): Promise<void> {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`studio-attention-owner:${owner}`}, 0))`.execute(trx);
+  }
+
   async function lockRow(trx: Trx, owner: string, itemKey: string): Promise<Row | undefined> {
     return trx.selectFrom('studio_attention_items').selectAll()
       .where('owner', '=', owner).where('item_key', '=', itemKey).forUpdate().executeTakeFirst();
@@ -188,6 +198,7 @@ export function createStudioAttentionRepository(db: Db, options: {
   async function set(owner: string, input: SetInput): Promise<StudioAttentionWrite> {
     const itemKey = attentionItemKey(input.item);
     const result = await retrying(() => db.transaction().execute(async (trx): Promise<StudioAttentionWrite> => {
+      await lockOwner(trx, owner);
       const at = now();
       const row = await lockRow(trx, owner, itemKey);
       const current = row ? toState(row) : null;
@@ -212,8 +223,11 @@ export function createStudioAttentionRepository(db: Db, options: {
 
   async function undo(owner: string, eventId: string): Promise<StudioAttentionUndo> {
     const result = await db.transaction().execute(async (trx): Promise<StudioAttentionUndo> => {
+      await lockOwner(trx, owner);
+      // An event older than the retention window is gone for undo even before a sweep or a later write removes it.
+      const cutoff = new Date(now().getTime() - STUDIO_ATTENTION_EVENT_TTL_MS);
       const event = await trx.selectFrom('studio_attention_events').selectAll()
-        .where('id', '=', eventId).where('owner', '=', owner).executeTakeFirst();
+        .where('id', '=', eventId).where('owner', '=', owner).where('created_at', '>=', cutoff).executeTakeFirst();
       if (!event) return { status: 'not_found' };
       const row = await lockRow(trx, owner, event.item_key);
       const current = row ? toState(row) : null;
@@ -285,7 +299,7 @@ export function createStudioAttentionRepository(db: Db, options: {
   }
 
   async function counts(owner: string): Promise<StudioAttentionCounts> {
-    const scopes = await sql<{ scope: string; n: number }>`SELECT s AS scope, count(*)::int AS n
+    const scopes = await sql<{ scope: string; n: number }>`SELECT s AS scope, count(DISTINCT item_key)::int AS n
       FROM studio_attention_items, unnest(scopes) AS s
       WHERE owner = ${owner} AND archived_at IS NOT NULL
       GROUP BY s ORDER BY n DESC, s LIMIT ${COUNT_SCOPES_LIMIT}`.execute(db);
@@ -301,7 +315,19 @@ export function createStudioAttentionRepository(db: Db, options: {
     };
   }
 
-  return { get, list, counts, set, undo };
+  /**
+   * Physical retention for idle owners: removes undo events past the window across all owners, oldest first, at
+   * most `batch` per call (a write prunes its own owner's events; this covers owners who stopped writing).
+   */
+  async function sweepExpiredEvents(input: { batch?: number } = {}): Promise<number> {
+    const batch = Math.max(1, Math.min(input.batch ?? 1000, 10_000));
+    const cutoff = new Date(now().getTime() - STUDIO_ATTENTION_EVENT_TTL_MS);
+    const deleted = await sql<{ id: string }>`DELETE FROM studio_attention_events WHERE id IN (
+      SELECT id FROM studio_attention_events WHERE created_at < ${cutoff} ORDER BY created_at LIMIT ${batch}) RETURNING id`.execute(db);
+    return deleted.rows.length;
+  }
+
+  return { get, list, counts, set, undo, sweepExpiredEvents };
 }
 
 export type StudioAttentionRepository = ReturnType<typeof createStudioAttentionRepository>;

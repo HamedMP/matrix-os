@@ -193,3 +193,72 @@ describe("studio attention operation handlers", () => {
     warn.mockRestore();
   });
 });
+
+// WS-15 review of a19f8df91a.
+describe("studio attention review fixes", () => {
+  it("refuses an undo older than 30 days even when nothing changed since (P1: expiry on lookup)", async () => {
+    const r = repo();
+    const archived = await r.set(alice, { item: chat("c1"), action: { type: "archive" } });
+    if (archived.status !== "committed") throw new Error("expected commit");
+    tick(30 * 24 * 60 + 1);
+    expect(await r.undo(alice, archived.eventId!)).toEqual({ status: "not_found" });
+    const [state] = await r.get(alice, [chat("c1")]);
+    expect(state).toMatchObject({ archivedAt: at(0), revision: 1 });
+  });
+
+  it("sweeps expired undo events of idle owners in bounded batches (P1: physical retention)", async () => {
+    const r = repo();
+    for (const owner of [alice, bob]) await r.set(owner, { item: chat("old"), action: { type: "archive" } });
+    tick(31 * 24 * 60);
+    await r.set(bob, { item: chat("new"), action: { type: "archive" } });
+    const count = async () => Number((await sql<{ n: string }>`SELECT count(*) AS n FROM studio_attention_events`.execute(db.kysely)).rows[0]!.n);
+    expect(await count()).toBe(2); // bob's write pruned bob's old event; alice is idle
+    expect(await r.sweepExpiredEvents({ batch: 1 })).toBe(1);
+    expect(await count()).toBe(1);
+    expect(await r.sweepExpiredEvents({ batch: 10 })).toBe(0);
+  });
+
+  it("counts an item once per scope even when a stored row repeats a tag (P2)", async () => {
+    const r = repo();
+    await r.set(alice, { item: chat("a"), action: { type: "archive" }, scopes: ["project:p1", "project:p1"] });
+    await sql`UPDATE studio_attention_items SET scopes = ARRAY['project:p1','project:p1'] WHERE owner = ${alice}`.execute(db.kysely);
+    expect(await r.counts(alice)).toMatchObject({ archived: { "project:p1": 1 }, archivedTotal: 1 });
+  });
+});
+
+describe("studio attention account data (P1: export and erase)", () => {
+  it("exports and erases only the owner's items and undo events", async () => {
+    const { exportStudioAttentionOwner, eraseStudioAttentionOwner } = await import("../../packages/platform/src/studio-attention/account-data.js");
+    const r = repo();
+    await r.set(alice, { item: chat("a"), action: { type: "archive" }, scopes: ["project:p1"] });
+    await r.set(bob, { item: chat("b"), action: { type: "snooze", until: "until-reply" } });
+    const exported = await exportStudioAttentionOwner(db.kysely as never, alice);
+    expect(exported.items).toEqual([expect.objectContaining({ item_key: "chat|local|a", scopes: ["project:p1"], revision: 1 })]);
+    expect(exported.events).toEqual([expect.objectContaining({ item_key: "chat|local|a", after_revision: 1 })]);
+    await eraseStudioAttentionOwner(db.kysely as never, alice);
+    expect(await exportStudioAttentionOwner(db.kysely as never, alice)).toEqual({ items: [], events: [] });
+    expect((await exportStudioAttentionOwner(db.kysely as never, bob)).items).toHaveLength(1);
+  });
+
+  it("erases both tables together, or neither", async () => {
+    const { exportStudioAttentionOwner, eraseStudioAttentionOwner } = await import("../../packages/platform/src/studio-attention/account-data.js");
+    await repo().set(alice, { item: chat("a"), action: { type: "archive" } });
+    await sql`CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`.execute(db.kysely);
+    // Items are deleted second: their failure must roll back the events already deleted.
+    await sql`CREATE TRIGGER refuse_items_delete BEFORE DELETE ON studio_attention_items FOR EACH ROW EXECUTE FUNCTION refuse_delete()`.execute(db.kysely);
+    await expect(eraseStudioAttentionOwner(db.kysely as never, alice)).rejects.toThrow();
+    const kept = await exportStudioAttentionOwner(db.kysely as never, alice);
+    expect([kept.items.length, kept.events.length]).toEqual([1, 1]);
+    await sql`DROP TRIGGER refuse_items_delete ON studio_attention_items`.execute(db.kysely);
+    await eraseStudioAttentionOwner(db.kysely as never, alice);
+    expect(await exportStudioAttentionOwner(db.kysely as never, alice)).toEqual({ items: [], events: [] });
+  });
+
+  it("is a no-op on a database without the tables (older schema)", async () => {
+    const { exportStudioAttentionOwner, eraseStudioAttentionOwner } = await import("../../packages/platform/src/studio-attention/account-data.js");
+    await sql`DROP TABLE studio_attention_events`.execute(db.kysely);
+    await sql`DROP TABLE studio_attention_items`.execute(db.kysely);
+    expect(await exportStudioAttentionOwner(db.kysely as never, alice)).toEqual({ items: [], events: [] });
+    await expect(eraseStudioAttentionOwner(db.kysely as never, alice)).resolves.toBeUndefined();
+  });
+});

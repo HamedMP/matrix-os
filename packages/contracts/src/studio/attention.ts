@@ -151,7 +151,8 @@ export function applyAttentionAction(
       return never;
     }
   }
-  if (context.scopes) next = { ...next, scopes: [...context.scopes] };
+  // A repeated tag is stored once, so one item counts once per scope.
+  if (context.scopes) next = { ...next, scopes: [...new Set(context.scopes)] };
   const changed = STATE_FIELDS.some((field) => JSON.stringify(next[field]) !== JSON.stringify(base[field]));
   if (!changed) return { ok: true, state: base, changed: false };
   return { ok: true, state: { ...next, revision: base.revision + 1, updatedAt: context.now }, changed: true };

@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { PlatformMigrationExecutor } from '../database/migration-types.js';
 
 /** Bump generation (and the fingerprint label) whenever this DDL changes. */
-export const STUDIO_ATTENTION_SCHEMA_REVISION = { generation: 1, fingerprint: 'studio-attention-v1' } as const;
+export const STUDIO_ATTENTION_SCHEMA_REVISION = { generation: 2, fingerprint: 'studio-attention-v2' } as const;
 
 /**
  * Attention shelves (Hamed 14:3x): the owner's snooze, settle and Archive state per chat, terminal and agent, and
@@ -45,4 +45,7 @@ export async function migrateStudioAttention(db: PlatformMigrationExecutor): Pro
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS studio_attention_events_owner_created
     ON studio_attention_events (owner, created_at DESC, id)`.execute(db);
+  // Gen 2 (WS-15): the retention sweep for idle owners scans by age across owners.
+  await sql`CREATE INDEX IF NOT EXISTS studio_attention_events_created
+    ON studio_attention_events (created_at)`.execute(db);
 }
