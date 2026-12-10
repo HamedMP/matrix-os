@@ -431,6 +431,17 @@ describe("StudioSharedSurface", () => {
     expect(screen.queryByRole("button", { name: "Message Riley Hart" })).toBeNull();
   });
 
+  it("names the verified owner without guessing the computer label or promising future access", async () => {
+    const host = makeHost({
+      reauthorize: vi.fn(async () => ({ status: "unavailable", reason: "offline" })),
+      offlinePresentation: () => ({ ownerName: "Riley Hart" }),
+    });
+    mount(host);
+    const card = await screen.findByRole("region", { name: "Riley Hart’s computer is offline" });
+    expect(card).toHaveTextContent("Going offline doesn’t remove shared items or change your role.");
+    expect(screen.queryByRole("button", { name: "Message Riley Hart" })).toBeNull();
+  });
+
   it("clears the previously verified role and availability on an organization switch", async () => {
     const reauthorize = vi.fn(async () => okAccess());
     const host = makeHost({ reauthorize });

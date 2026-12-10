@@ -104,6 +104,9 @@ it.each([
     render(<Preview tabId="sample-sharing" tabRef={tabRef} active />);
     expect(screen.getByText("Sample data · preview")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: new RegExp(title) })).toBeInTheDocument();
+    if (path === "__team-sharing-offline-preview__") {
+      expect(document.querySelector(".team-sharing-preview-heading .lucide-square-terminal")).toBeInTheDocument();
+    }
     expect(request).not.toHaveBeenCalled();
   } finally { removePreview(); }
 });
