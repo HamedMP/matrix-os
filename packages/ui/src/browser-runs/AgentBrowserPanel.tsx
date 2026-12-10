@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserAgentAccess, BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { useComputerIdentityDetails } from "../studio/computers/computer-identity-store.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SectionError, SectionLoading, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
@@ -59,6 +60,39 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl, accessSt
   );
 }
 
+/** The Chat's run this computer hasn't listed: the run id, or null when the Chat has none or it's listed here. */
+function chatRunMissingHere(requestedRunId: string | null | undefined, runs: readonly BrowserRun[]): string | null {
+  if (!requestedRunId) return null;
+  return runs.some((run) => run.runId === requestedRunId) ? null : requestedRunId;
+}
+
+const NO_CHAT_RUN = <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
+
+/** About 30 s at the normal cadence: after this many lists without the Chat's run, the panel stops waiting for it. */
+const MAX_MISSING_RUN_POLLS = 10;
+
+/**
+ * The open Chat's run isn't on this computer's list (ui-review): name the computer it's on rather than claim no
+ * agent is browsing. One on this computer that isn't listed yet loads until the panel's poll lists it, or until
+ * the panel gives up (`gaveUp`); a run that can't be read (pruned) leaves the Chat's empty state. Never another
+ * Chat's run (Figma 84.6-84.8).
+ */
+function ChatRunElsewhere({ client, runId, computerId, gaveUp }: { client: BrowserRunsClient; runId: string; computerId: string; gaveUp: boolean }) {
+  const run = useSectionResource((signal) => client.get({ runId }, { signal }), `run:${runId}`);
+  const runComputerId = run.data ? normalizeBrowserComputerId(run.data.computerId) ?? run.data.computerId : null;
+  // Named as Studio names the computer everywhere: its identity-store name over the inventory label (e56e24cec1).
+  const computerName = useComputerIdentityDetails(runComputerId ?? computerId, run.data?.computerName ?? "").name;
+  if (run.status === "error") return NO_CHAT_RUN;
+  if (!run.data || runComputerId === computerId) {
+    return gaveUp ? NO_CHAT_RUN : <SectionLoading slow={run.slow} label="Loading agent browser" />;
+  }
+  return (
+    <div className="ph-no-capture h-full">
+      <EmptyState icon={Globe} title={`This chat's agent uses ${computerName}`} description="Its browser window is on that computer, not this one." />
+    </div>
+  );
+}
+
 /**
  * Right panel › Agent browser (Figma 84.1, 84.2, 84.3, 84.5, 84.17): follows the active run on this
  * computer. Control bar, URL, the live page with the agent's cursor, then the step trail. Closing the
@@ -84,7 +118,15 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   }, { openRunWindow: onOpenRunWindow });
   const list = runs.data?.runs ?? [];
   const accessState = access.data?.state ?? null;
-  useLiveRefresh(hasActiveRun(list) || health.failing || access.status === "error", reloadAll, health.intervalMs);
+  // Judged on a loaded list only: counting it while the first list loads would poll over that load and restart it.
+  const missingRunId = pinned || !runs.data ? null : chatRunMissingHere(requested?.runId, list);
+  // Each list that comes back without the Chat's run counts toward giving up on it (ui-review: never poll forever).
+  const [missing, setMissing] = useState<{ runId: string | null; lists: number; seen: unknown }>({ runId: null, lists: 0, seen: null });
+  if (missingRunId !== missing.runId) setMissing({ runId: missingRunId, lists: missingRunId ? 1 : 0, seen: runs.data });
+  else if (missingRunId && runs.data !== missing.seen) setMissing({ runId: missingRunId, lists: missing.lists + 1, seen: runs.data });
+  const gaveUp = missingRunId !== null && missing.runId === missingRunId && missing.lists >= MAX_MISSING_RUN_POLLS;
+  // A Chat's run the list doesn't have yet (just started) keeps the panel polling until it shows, or it gives up.
+  useLiveRefresh(hasActiveRun(list) || (missingRunId !== null && !gaveUp) || health.failing || access.status === "error", reloadAll, health.intervalMs);
   const run = followedRun(list, pinned ?? requested?.runId ?? null, { accessState });
 
   if (!runs.data) {
@@ -93,11 +135,10 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
       ? <SectionError title="Agent browser unavailable" onRetry={reloadAll} />
       : <SectionLoading slow={runs.slow} label="Loading agent browser" />;
   }
-  // The open Chat said it has no active run: show nothing of another Chat's (Figma 84.6-84.8).
-  if (!pinned && requested && requested.runId === null) {
-    // Masked like the rest of the panel (session replay never records browser-runs surfaces).
-    return <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
-  }
+  // The open Chat said it has no active run: show nothing of another Chat's (Figma 84.6-84.8). Masked like the
+  // rest of the panel (session replay never records browser-runs surfaces).
+  if (!pinned && requested?.runId === null) return NO_CHAT_RUN;
+  if (missingRunId) return <ChatRunElsewhere key={missingRunId} client={client} runId={missingRunId} computerId={scopedComputerId} gaveUp={gaveUp} />;
   if (!run) return <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
   return (
     <div className="bu-panel st-root ph-no-capture" data-testid="agent-browser-panel">

@@ -49,6 +49,8 @@ export interface FolderPageProps {
   onShowInFiles?(): void;
   onStartAgent?(): void;
   onNewChat?(): void;
+  /** The host's Share… control (100.1), last in the header actions. */
+  share?: ReactNode;
 }
 
 function segments(path: string): string[] {
@@ -107,6 +109,7 @@ export function FolderPage(props: FolderPageProps) {
             <Button tone="studio" variant={empty ? "primary" : "outline"} size="sm" onClick={props.onOpenTerminal}><Terminal aria-hidden />Open terminal here</Button>
           ) : null}
           {!empty && props.onShowInFiles ? <Button tone="studio" variant="outline" size="sm" onClick={props.onShowInFiles}><ExternalLink aria-hidden />Show in Files</Button> : null}
+          {props.share}
         </div>
       </header>
       <PageTabs label="Folder" value={active?.id ?? ""} onChange={onTabChange}

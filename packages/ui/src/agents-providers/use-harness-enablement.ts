@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isUndiscoveredFreeOpenCode } from "./studio-route-presentation.js";
 import { isNativeGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { hasConfiguredConnection } from "./harness-connection.js";
 import type { ProviderSettingsMutationIntent } from "./types.js";
@@ -57,7 +58,10 @@ export function useHarnessEnablement(input: {
           || current.accessSourceId !== harness.accessSourceId
           || current.route.kind !== harness.route.kind || current.route.providerId !== harness.route.providerId
           || current.route.modelId !== harness.route.modelId
-          || (reconnect ? !hasConfiguredConnection({ ...current, configuredEnabled: true, enabled: true }, fresh.accessSources.find(source => source.id === current.accessSourceId)) : !canRefreshNativeEnable(current, fresh.accessSources))
+          || (reconnect ? !(hasConfiguredConnection({ ...current, configuredEnabled: true, enabled: true }, fresh.accessSources.find(source => source.id === current.accessSourceId))
+            // Its free source is discovered only once the enable lands (ENG-787); the gateway checks it then.
+            || isUndiscoveredFreeOpenCode(current, fresh.accessSources.find(source => source.id === current.accessSourceId)))
+            : !canRefreshNativeEnable(current, fresh.accessSources))
           || (!reconnect && !fresh.modelProviders.some(provider => provider.id === current.route.providerId
             && provider.models.some(model => model.id === current.route.modelId && model.enabled)))) {
           throw new Error("Connection changed");

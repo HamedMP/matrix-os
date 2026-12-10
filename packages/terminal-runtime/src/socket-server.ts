@@ -11,6 +11,7 @@ import {
   type TerminalRef,
   type TerminalTabServerFrameSchema,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
@@ -63,12 +64,7 @@ export interface TerminalRuntimeControlApi {
   deleteTab(ref: { workspaceId: string; tabId: string }): Promise<void>;
   paneAction(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
   writeInput(ref: { workspaceId: string; tabId: string }, data: string, expectedIncarnation?: string): Promise<void>;
-  updateTabUiState(ref: { workspaceId: string; tabId: string }, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab>;
+  updateTabUiState(ref: { workspaceId: string; tabId: string }, input: TerminalTabUiStatePatch): Promise<TerminalTab>;
   resize(ref: { workspaceId: string; tabId: string }, input: { mode: "hard" | "soft"; size: { cols: number; rows: number } }, viewerId?: string, expectedIncarnation?: string): Promise<TerminalWorkspace>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
   deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void>;

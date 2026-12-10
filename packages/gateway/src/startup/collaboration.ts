@@ -216,6 +216,23 @@ export async function constructOwnerCollaboration(options: OwnerCollaborationSta
         registry: terminalBridge.registry,
         runtime: terminalBridge.runtime,
         connectOutput: terminalBridge.connectOutput,
+        listTerminals: async () => (await terminalWorkspaceRuntime.listWorkspaces())
+          .flatMap((workspace) => workspace.tabs
+            .filter((tab) => tab.accessScope === "owner" && (tab.status === "running" || tab.status === "idle"))
+            .map((tab) => `${workspace.id}:${tab.id}`)),
+        openTerminal: async () => {
+          const workspace = await terminalWorkspaceRuntime.ensureWorkspace();
+          const tab = await terminalWorkspaceRuntime.createTab(workspace.id, { name: "Terminal", cwd: "", accessScope: "owner" });
+          return `${workspace.id}:${tab.id}`;
+        },
+        terminalInfo: async (terminalId) => {
+          const [workspaceId, tabId] = terminalId.split(":");
+          const workspaces = await terminalWorkspaceRuntime.listWorkspaces();
+          const workspace = workspaces.find((candidate) => candidate.id === workspaceId);
+          const name = workspace?.tabs.find((tab) => tab.id === tabId)?.name;
+          if (!name) return null;
+          return { name: name.slice(0, 256), ...(workspace?.canonicalSize ? { size: workspace.canonicalSize } : {}) };
+        },
         executionEligibility: {
           profileId: "scope-runtime-terminal-v1",
           profileVersion: 1,

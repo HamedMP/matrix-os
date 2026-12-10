@@ -108,7 +108,12 @@ describe("Electron Studio composer Steer/Queue switch (Figma 5.12)", () => {
     const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
     expect(within(toolbar).queryByRole("button", { name: "Send" })).toBeNull();
     expect(within(toolbar).queryByRole("button", { name: "Queue next" })).toBeNull();
-    fireEvent.click(within(toolbar).getByRole("button", { name: "Stop", exact: true }));
+    // Figma 5.12: a solid dark round button with the square stop glyph, not the pink ring.
+    const stop = within(toolbar).getByRole("button", { name: "Stop", exact: true });
+    expect(stop).toHaveAttribute("data-stop-glyph", "square");
+    expect(stop.style.background).toContain("--studio-action-primary");
+    expect(stop.style.background).not.toMatch(/danger|destructive/);
+    fireEvent.click(stop);
     expect(onAbort).toHaveBeenCalledOnce();
     expect(onSubmit).not.toHaveBeenCalled();
   });

@@ -132,6 +132,11 @@ export interface SidebarChatSource extends TreeChat {
    * snooze. Null: the gateway says it has not replied yet. Absent: an older gateway that does not send it.
    */
   lastReplyAt?: string | null;
+  /**
+   * The latest run's failure line (Inbox red subline, Figma 97.9), from the chat's navigation record (`lastFailure`)
+   * through `chatNavigationFailureReason`: reviewed app copy only. Absent when the latest run did not fail.
+   */
+  failureReason?: string;
   /** Snooze and settle facts (Inbox); WS-5 does not send them yet. */
   lifecycle?: SidebarLifecycleFacts | null;
 }

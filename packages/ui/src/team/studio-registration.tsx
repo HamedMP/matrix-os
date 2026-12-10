@@ -24,10 +24,13 @@ import { registerFactoryPreviews } from "./factory/register-previews.js";
 import { TeamBoardGallery } from "./assignment/TeamBoardGallery.js";
 import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
+import { registerTeamSharingPreviews } from "./register-sharing-previews.js";
 import { TeamSidebar } from "./TeamSidebar.js";
+import type { TeamShareDirectory, TeamSharedLocator } from "./TeamSharedWithMe.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
 
 export const TEAM_STUDIO_FLAG = "studio_v2_team_org";
+export const TEAM_SHARING_FLAG = "studio_v2_team_sharing";
 export const TEAM_TAB_PATH = "__team__";
 export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
@@ -69,6 +72,8 @@ export interface TeamStudioEnvironment {
   useInviteLinksEnabled(): boolean;
   useEmployeeRecordComputer?(organizationId: string | null): TeamEmployeeRecordComputer | null;
   useSidebarFlagLookup?(): (flag: string) => boolean;
+  useSharedDirectory?(organizationId: string | null): TeamShareDirectory | null;
+  openShared?(locator: TeamSharedLocator): void;
   events?(organizationId: string): OrgMembershipEventSource;
   copyText?(text: string): void;
 }
@@ -87,6 +92,7 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
   const useSidebarFlagLookup = environment.useSidebarFlagLookup ?? (() => undefined);
   const useEmployeeRecordComputer = environment.useEmployeeRecordComputer ?? (() => null);
+  const useSharedDirectory = environment.useSharedDirectory ?? (() => null);
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
@@ -101,6 +107,9 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const SidebarPane: ComponentType = () => {
     const organization = environment.useActiveOrganization();
     const isFlagOn = useSidebarFlagLookup();
+    const { openShared } = environment;
+    const sharingOrganizationId = openShared && isFlagOn?.(TEAM_SHARING_FLAG) ? organization?.organizationId ?? null : null;
+    const directory = useSharedDirectory(sharingOrganizationId);
     if (!organization) {
       return <Button type="button" className="team-personal-overview" tone="studio" variant="ghost" size="sm" onClick={openTeam}>Overview</Button>;
     }
@@ -113,6 +122,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
         organizationName={organization.name}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
+        {...(sharingOrganizationId && directory && openShared ? { shared: { directory, onOpen: openShared } } : {})}
       />
     );
   };
@@ -165,6 +175,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   };
   const disposers = [
     ...(environment.developmentPreviews ? registerFactoryPreviews(host, TEAM_STUDIO_FLAG) : []),
+    ...(environment.developmentPreviews ? registerTeamSharingPreviews(host, TEAM_SHARING_FLAG) : []),
     ...(environment.developmentPreviews ? [
       registerTabSurface({ id: `builtin:${TEAM_BOARD_PREVIEW_PATH}`, kind: "builtin", path: TEAM_BOARD_PREVIEW_PATH,
         title: "Board · matrix-os", icon: LayoutGrid, railId: "team", component: TeamBoardGallery, flag: TEAM_STUDIO_FLAG }),

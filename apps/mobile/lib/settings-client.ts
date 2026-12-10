@@ -3,6 +3,7 @@
 // Screens reach it through `useMobileClient()`; request helpers stay in lib/requests.
 import { AccessibilityInfo } from "react-native";
 import { ProviderSettingsSnapshotSchema, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
 import { accountUsageRows, harnessRowsFromSnapshot, settingsComputerOf, type AccountUsageRow, type ProviderHarnessRow, type SettingsComputer } from "@matrix-os/contracts/mobile";
 
 import { billingPlanName } from "@/lib/billing-plan";
@@ -155,7 +156,8 @@ export function createSettingsClient(deps: MobileClientDeps, listComputers: () =
           errorMessage: PROVIDERS_UNAVAILABLE,
           timeoutMs: PROVIDER_TIMEOUT_MS,
         });
-        return { harnesses: harnessRowsFromSnapshot(snapshot), usage: accountUsageRows(snapshot) };
+        // The desktop's harness status rule, so Native counts readiness exactly as Agents & providers does.
+        return { harnesses: harnessRowsFromSnapshot(snapshot, (harness) => harnessRowStatusFromSnapshot(harness, snapshot)), usage: accountUsageRows(snapshot) };
       },
     },
   };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SETTINGS_GROUPS,
@@ -15,6 +15,7 @@ import {
   visibleSettingsPages,
   type SettingsPage,
   type SettingsPageProps,
+  useSettingsSubpage,
 } from "../../../packages/ui/src/settings/index.js";
 
 afterEach(() => {
@@ -224,5 +225,29 @@ describe("SettingsEmptyCard", () => {
     expect(screen.getByText("No skills yet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add a skill" }));
     expect(onAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Lead qa19 (Figma 93.7 3512:248904 'Settings / Harnesses'): a page's sub-view names itself in the frame's
+// breadcrumb, and the breadcrumb is the way back. Faults: the parent page's name shown on a sub-view; no way back
+// once the body's back pill is gone; a stale sub-view crumb after leaving it.
+describe("Settings sub-view breadcrumb", () => {
+  it("shows the page's sub-view in the breadcrumb, goes back from it and clears it", async () => {
+    const onBack = vi.fn();
+    function SubPage() {
+      const [open, setOpen] = React.useState(true);
+      useSettingsSubpage(open ? { label: "Harnesses", onBack: () => { onBack(); setOpen(false); } } : null);
+      return <p>{open ? "sub view" : "main view"}</p>;
+    }
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers", load: async () => SubPage }));
+    render(<SettingsPageArea activeId="agents-providers" context={{}} />);
+    await screen.findByText("sub view", {}, { timeout: 5000 });
+    // The sub-view announces itself in an effect after the lazily loaded page mounts.
+    await waitFor(() => expect(screen.getByRole("banner").textContent).toBe("Settings / Harnesses"), { timeout: 5000 });
+    const crumb = screen.getByRole("banner");
+    fireEvent.click(within(crumb).getByRole("button", { name: "Back to Agents & providers" }));
+    expect(onBack).toHaveBeenCalledOnce();
+    await screen.findByText("main view", {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByRole("banner").textContent).toBe("Settings / Agents & providers"));
   });
 });

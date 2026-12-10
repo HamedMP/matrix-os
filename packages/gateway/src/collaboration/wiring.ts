@@ -75,6 +75,10 @@ import { TerminalControlCoordinator } from "./terminal-control.js";
 import { CollaborationRevocationEnforcer, ProjectAccessRevocationEnforcer } from "./revocation-enforcer.js";
 import { CollaborationTerminalDispatcher } from "./terminal-dispatcher.js";
 import { CollaborationTerminalEventRegistry } from "./terminal-events.js";
+import { TeamTerminalInputModes } from "./team-terminal-input-mode.js";
+import { TeamTerminalService } from "./team-terminal-service.js";
+import { TeamComputerShareService } from "./team-computer-share.js";
+import { PRESET_POLICY_VERSION } from "./repository-shared.js";
 import { registerCollaborationTerminalWebSocketRoute } from "./terminal-websocket-route.js";
 import { createProjectTransitionJournal } from "./project-transition.js";
 import { createProjectFence } from "./project-fence.js";
@@ -382,6 +386,11 @@ async function createPreparedGatewayCollaboration(options: {
   let terminalControl: TerminalControlCoordinator | undefined;
   let terminalDispatcher: CollaborationTerminalDispatcher | undefined;
   let terminalEventRegistry: CollaborationTerminalEventRegistry | undefined;
+  let teamTerminalInputModes: TeamTerminalInputModes | undefined;
+  let teamTerminals: TeamTerminalService | undefined;
+  let teamComputers: TeamComputerShareService | undefined;
+  let teamComputerTimer: ReturnType<typeof setInterval> | undefined;
+  let teamTerminalInfo: ((terminalId: string) => Promise<{ name: string; size?: { cols: number; rows: number } } | null>) | undefined;
   let projectSharing: ProjectSharingService | undefined;
   let projectChatAssignments: ProjectChatAssignmentCoordinator | undefined;
   let projectTransitionCoordinator: ReturnType<typeof createProjectTransitionCoordinator> | undefined;
@@ -400,6 +409,8 @@ async function createPreparedGatewayCollaboration(options: {
     drainScope: async (scopeId, actorId) => {
       eventRegistry.notifyScopeRevoked(scopeId, actorId);
       terminalEventRegistry?.notifyScopeRevoked(scopeId, actorId);
+      if (actorId === undefined) teamTerminalInputModes?.clearScope(scopeId);
+      if (actorId === undefined) teamTerminals?.clearScope(scopeId);
       if (actorId === undefined) terminalControl?.invalidateScope(scopeId);
       else terminalControl?.invalidateActor(scopeId, actorId);
       if (sharedAiRuntime?.available) await sharedAiRuntime.revokeScope(scopeId, actorId);
@@ -703,11 +714,20 @@ async function createPreparedGatewayCollaboration(options: {
     async checkSharedAiControlLease(): Promise<void> {
       await controlLossWatchdog?.check();
     },
+    /** Spec 2710: the owner's side of team terminals, for the terminal events feed and the owner's own tab input. */
+    teamTerminalOwnerFeed(): Pick<TeamTerminalService, "noteOwnerInput" | "onOwnerEntries" | "ownerEntries"> | undefined {
+      return teamTerminals;
+    },
     enableSharedTerminal(input: {
       registry: ConstructorParameters<typeof CollaborationTerminalAdapter>[0]["registry"];
       runtime: ConstructorParameters<typeof CollaborationTerminalAdapter>[0]["runtime"];
       executionEligibility: ConstructorParameters<typeof CollaborationTerminalAdapter>[0]["executionEligibility"];
       connectOutput: NonNullable<ConstructorParameters<typeof CollaborationTerminalEventRegistry>[0]["connectOutput"]>;
+      /** Spec 2710 layer 6: the owner's live tabs, and a new one in the main workspace. */
+      listTerminals?(): Promise<string[]>;
+      openTerminal?(): Promise<string>;
+      /** Spec 2710: the owner's tab name and grid, shown to members under Team. */
+      terminalInfo?(terminalId: string): Promise<{ name: string; size?: { cols: number; rows: number } } | null>;
     }): { available: true } {
       if (registered || closing || terminalAdapter) {
         throw new Error("Shared terminal must be initialized exactly once before route registration");
@@ -733,12 +753,15 @@ async function createPreparedGatewayCollaboration(options: {
             sharedAiRuntime?.available ? sharedAiRuntime.sandboxRuntimes.stopForActor(scopeId, actorId) : Promise.resolve(0),
         },
       });
+      teamTerminalInputModes = new TeamTerminalInputModes();
       terminalDispatcher = new CollaborationTerminalDispatcher({
         authority,
         terminal: terminalAdapter,
         control: terminalControl,
         resolveParticipant,
         revocations: revocationEnforcer,
+        inputModes: teamTerminalInputModes,
+        team: () => teamTerminals,
       });
       terminalEventRegistry = new CollaborationTerminalEventRegistry({
         authorize: (scopeId, actorId) => authority.authorize({ scopeId, actorId, action: "read" }),
@@ -746,6 +769,48 @@ async function createPreparedGatewayCollaboration(options: {
         projectTerminal: (metadata) => terminalDispatcher!.project(metadata),
         connectOutput: input.connectOutput,
         startTimers: options.startTimers,
+      });
+      teamTerminalInfo = input.terminalInfo;
+      if (input.listTerminals && input.openTerminal && options.config.ownerId) {
+        const adapter = terminalAdapter;
+        const evaluator = new CollaborationCapabilityEvaluator({ db: options.db, grants: capabilities, organizationPrecondition });
+        teamComputers = new TeamComputerShareService({
+          db: options.db,
+          ownerId: options.config.ownerId,
+          listTerminals: input.listTerminals,
+          openTerminal: input.openTerminal,
+          terminals: {
+            preflight: (request) => adapter.preflight(request),
+            shareTerminal: (request) => adapter.shareTerminal(request),
+            get: (scopeId, terminalId) => adapter.get(scopeId, terminalId),
+            setContributorControl: (request) => adapter.setContributorControl(request),
+          },
+          grants: {
+            list: (scopeId) => capabilities.listGrants(scopeId),
+            create: (request) => evaluator.createGrant({ ...request, policyVersion: PRESET_POLICY_VERSION }),
+            patch: (request) => evaluator.patchGrantPreset(request),
+            revoke: (request) => evaluator.revokeGrant(request),
+          },
+          scopeRevision: async (scopeId) => Number((await repository.getScope(scopeId))?.revision ?? 0),
+          committed: async (scopeId) => {
+            await eventRegistry.broadcastScope(scopeId);
+            await terminalEventRegistry?.reauthorizeScope(scopeId);
+          },
+        });
+        if (options.startTimers !== false) {
+          // New tabs on a shared computer are shared within one interval.
+          teamComputerTimer = setInterval(() => {
+            void teamComputers?.sync().catch((error: unknown) => {
+              console.warn("[team-computer] sync failed", error instanceof Error ? error.name : "UnknownError");
+            });
+          }, 15_000);
+          teamComputerTimer.unref?.();
+        }
+      }
+      teamTerminals = new TeamTerminalService({
+        registry: terminalEventRegistry,
+        inputModes: teamTerminalInputModes,
+        resolveParticipant,
       });
       return { available: true };
     },
@@ -858,9 +923,15 @@ async function createPreparedGatewayCollaboration(options: {
         ...(executionPolicies ? { executionPolicies } : {}),
         ...(resourceServices ? { resources: resourceServices } : {}),
         ...(standaloneScope ? { standaloneScope } : {}),
+        ...(teamTerminalInfo ? { teamTerminalInfo } : {}),
+        ...(teamComputers ? { teamComputers } : {}),
         ...(organizationDrive ? { organizationDrive } : {}),
         ...(collaborativeAppReadiness ? { collaborativeAppReadiness } : {}),
-        onScopeCommitted: (scopeId) => eventRegistry.broadcastScope(scopeId),
+        onScopeCommitted: async (scopeId) => {
+          await eventRegistry.broadcastScope(scopeId);
+          // Spec 2710: a revoked or removed grant closes that member's live terminal at once.
+          await terminalEventRegistry?.reauthorizeScope(scopeId);
+        },
         onRevoked: (scopeId, actorId) => {
           eventRegistry.notifyRevoked(scopeId, actorId);
           terminalControl?.invalidateActor(scopeId, actorId);
@@ -958,6 +1029,13 @@ async function createPreparedGatewayCollaboration(options: {
       eventRegistry.shutdown();
       terminalEventRegistry?.shutdown();
       terminalEventRegistry = undefined;
+      if (teamComputerTimer) clearInterval(teamComputerTimer);
+      teamComputerTimer = undefined;
+      teamComputers = undefined;
+      teamTerminals?.close();
+      teamTerminals = undefined;
+      teamTerminalInputModes?.clear();
+      teamTerminalInputModes = undefined;
       terminalControl?.close();
       terminalControl = undefined;
       terminalDispatcher = undefined;
@@ -1006,6 +1084,13 @@ async function createPreparedGatewayCollaboration(options: {
       eventRegistry.shutdown();
       terminalEventRegistry?.shutdown();
       terminalEventRegistry = undefined;
+      if (teamComputerTimer) clearInterval(teamComputerTimer);
+      teamComputerTimer = undefined;
+      teamComputers = undefined;
+      teamTerminals?.close();
+      teamTerminals = undefined;
+      teamTerminalInputModes?.clear();
+      teamTerminalInputModes = undefined;
       terminalControl?.close();
       terminalControl = undefined;
       terminalDispatcher = undefined;

@@ -61,6 +61,17 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     expect(webTerminalSessions(body).map((session) => session.exitCode)).toEqual([2, null, undefined, undefined]);
   });
 
+  it("keeps the stored look on its own pane and ignores a malformed look", () => {
+    const body = { workspaces: [{ id: "tws_p", tabs: [
+      { id: "tt_left", name: "build", status: "running" },
+      { id: "tt_right", name: "docs", status: "running", uiState: { themeOverrideId: "paper" } },
+      { id: "tt_old", name: "old", status: "running", uiState: { themeOverrideId: 7, pinned: true } },
+    ] }] };
+    const sessions = webTerminalSessions(body);
+    expect(sessions.map(session => session.themeOverrideId)).toEqual([undefined, "paper", undefined]);
+    expect(sessions[2]?.pinned).toBe(true);
+  });
+
   it("returns no sessions for a body that is not a workspace list", () => {
     expect(webTerminalSessions({ error: "x" })).toEqual([]);
   });

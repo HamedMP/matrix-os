@@ -12,10 +12,13 @@ import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, typ
 import { useEffect, useMemo, useState } from "react";
 import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
+import { withWebSharedPresentationMembers } from "@/lib/studio-shared-presentation";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 import { isLocalOrganizationPreview, useDirectoryWithLocalPreview } from "./local-preview-directory";
+import { openTeamShared, useWebTeamSharedDirectory } from "./team-shared-directory";
 
-const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin }));
+// 100.6: roster pages also feed the offline shared view's verified owner names (no request of their own).
+const client = withWebSharedPresentationMembers(createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin })));
 /** Last organization the pane rendered with, for rail and ⌘K handlers outside React. */
 let lastActive: ActiveOrganization | null = null;
 
@@ -61,6 +64,9 @@ export function registerTeamStudio(host: StudioHost): () => void {
     getActiveOrganization: () => lastActive,
     useInviteLinksEnabled,
     useSidebarFlagLookup: useShellFlagLookup,
+    // ENG-767: Shared with me (shown only while studio_v2_team_sharing is on; registerTeamStudioWith gates it).
+    useSharedDirectory: useWebTeamSharedDirectory,
+    openShared: openTeamShared,
     events: focusEvents,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch((error: unknown) => {

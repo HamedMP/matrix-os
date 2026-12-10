@@ -35,6 +35,39 @@ describe("openFolderPage", () => {
     } finally { unbind(); }
   });
 
+  // fid-shell's sidebar row 'Share…' (ENG-767). Faults: the share intent written into the tab ref (a restored tab would
+  // reopen Share), the page not starting Share for that folder (new or already-open tab), starting it twice, or for
+  // another folder.
+  it("share: true opens the same tab ref and starts Share once on that folder's page", async () => {
+    const { openTab, unbind } = bindHost();
+    const shareRequests: number[] = [];
+    const ShareButton = ({ shareRequest }: { shareRequest: number }) => { shareRequests.push(shareRequest); return null; };
+    try {
+      openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools", share: true });
+      expect(openTab).toHaveBeenLastCalledWith(
+        { kind: "builtin", computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } },
+        { title: "kiki-tools" },
+      );
+      openFolderPage({ computerId: "computer:primary", path: "code/other", share: true });
+      const page = <StudioFolderPageContext.Provider value={host({ ShareButton, ...shareOn })}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>;
+      const { rerender } = render(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(1);
+      rerender(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(1);
+      // The page already open: a later request reaches it without remounting.
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools", share: true }); });
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(2);
+      cleanup();
+      shareRequests.length = 0;
+      render(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(0);
+    } finally { unbind(); }
+  });
+
   it("refuses an absolute or escaping path", () => {
     const { openTab, unbind } = bindHost();
     try {
@@ -58,9 +91,13 @@ function host(overrides: Partial<StudioFolderPageHost> = {}): StudioFolderPageHo
     useFolderLive: () => [{ id: "c1", kind: "chat", title: "CSV cleanup ideas", detail: "chat · yesterday", status: "done" }],
     openLive: vi.fn(),
     openTerminal: vi.fn(),
+    useFlagLookup: () => () => false,
     ...overrides,
   };
 }
+
+/** Folder Share is behind studio_v2_folder_share until the common picker lands (ENG-767 blocker). */
+const shareOn = { useFlagLookup: () => (flag: string) => flag === "studio_v2_folder_share" };
 
 const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
 
@@ -81,6 +118,42 @@ describe("FolderPageSurface", () => {
     await act(async () => {});
     expect(screen.queryByRole("region", { name: /is empty/ })).toBeNull();
     expect(screen.getByText("files of code/kiki-tools")).toBeInTheDocument();
+  });
+
+  // ENG-767 TS-02. Faults: the host's Share missing from the header, offered for home itself (which stays private),
+  // given the wrong folder, or the page not re-reading the metadata after Share registered the folder as a project.
+  it("shows the host's Share for the folder, never for home, and re-reads the folder after it registers", async () => {
+    let registered: (() => void) | null = null;
+    const ShareButton = vi.fn(({ path, name, onRegistered }: { computerId: string; path: string; name: string; onRegistered(): void }) => {
+      registered = onRegistered;
+      return <button type="button">{`Share ${name} at ${path}`}</button>;
+    });
+    const h = host({ ShareButton, ...shareOn });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Share kiki-tools at code/kiki-tools" })).toBeInTheDocument();
+    expect(h.readFolder).toHaveBeenCalledTimes(1);
+    await act(async () => { registered?.(); });
+    expect(h.readFolder).toHaveBeenCalledTimes(2);
+    cleanup();
+    const home = { kind: "builtin" as const, computerId: "computer:primary", path: "__folder__", params: { path: "" } };
+    render(<StudioFolderPageContext.Provider value={host({ ShareButton, ...shareOn })}><FolderPageSurface tabId="t" tabRef={home} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: /^Share/ })).toBeNull();
+  });
+
+  // ENG-767 blocker (t14m, WS-11): folder Share opens the legacy org-wide grant, not the approved 100.1/100.8 picker.
+  // Fault: Share shown, or a sidebar share request starting it, while studio_v2_folder_share is off.
+  it("hides Share and ignores share requests while studio_v2_folder_share is off", async () => {
+    const { unbind } = bindHost();
+    const ShareButton = vi.fn(() => <button type="button">Share</button>);
+    try {
+      openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools", share: true });
+      render(<StudioFolderPageContext.Provider value={host({ ShareButton })}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+      expect(ShareButton).not.toHaveBeenCalled();
+    } finally { unbind(); }
   });
 
   it("a host with no folder-terminal path shows no Open terminal here, rather than opening one elsewhere", async () => {

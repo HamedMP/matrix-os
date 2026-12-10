@@ -102,6 +102,15 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(screen.getByRole("tab", { name: "Inbox, 1 need you" })).toBeInTheDocument();
   });
 
+  it("keeps the computer strip and filter chips full height above a long session list (QA phone receipt c12cf3d727)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    // jsdom has no layout: in a browser, a horizontally scrolling row inside the scrolling flex column shrinks to a sliver unless it opts out.
+    expect(screen.getByTestId("web-computer-strip")).toHaveClass("shrink-0");
+    expect(screen.getByTestId("web-filter-chips")).toHaveClass("shrink-0");
+  });
+
   it("shows a checking status until the first computer summary finishes", async () => {
     const fetchDefault = routes();
     let finishSummary!: (response: Response) => void;

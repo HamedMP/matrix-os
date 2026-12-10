@@ -103,13 +103,45 @@ describe("buildInboxModel", () => {
     expect(laptop.sections["needs-you"].items).toEqual([]);
   });
 
-  it("shows computer chips only when the items span 2+ computers", () => {
+  it("shows computer chips when the items span 2+ computers, none with one computer", () => {
     const all = buildInboxModel(SOURCES).sections["needs-you"].items;
     expect(all.find((item) => item.title === "api-soak")?.computerChip).toBe("build-server");
     expect(all.find((item) => item.title === "fix-flaky")?.computerChip).toBe("Main");
     const one = buildInboxModel({ computers: [MAIN], now: NOW }).sections["needs-you"].items;
     expect(one.length).toBeGreaterThan(0);
     expect(one.every((item) => item.computerChip === undefined)).toBe(true);
+  });
+
+  // Lead (97.9 on QA): with 2+ computers in the account (the filter shows), every row names its computer (Figma
+  // 'build-server', 'Main'), even when everything waiting is on one of them. One computer: no chips.
+  it("shows chips when the account has 2+ computers, even if every waiting item is on one", () => {
+    const items = buildInboxModel({ computers: [MAIN], now: NOW }, { accountComputers: [{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }] }).sections["needs-you"].items;
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => item.computerChip === "Main")).toBe(true);
+  });
+
+  // Lead (97.9): a failed chat's red line says why (Figma "3 of 1200 requests timed out after 10s"). WS-5's
+  // failureReason (87147ba15b) is the reviewed, app-safe copy; it wins over the row meta, and only a failed chat shows it.
+  it("a failed chat's reason line is WS-5's failureReason", () => {
+    const sources: SidebarSources = { computers: [MAIN], now: NOW, chats: [
+      { id: "c-failed", title: "Expenses", status: "failed", updatedAt: ago(5), failureReason: "The agent timed out. Check progress before trying again.", meta: "5m" },
+      { id: "c-ok", title: "Plan", status: "needs-you", updatedAt: ago(5), failureReason: "stale reason" },
+    ] };
+    const items = buildInboxModel(sources).sections["needs-you"].items;
+    expect(items.find((item) => item.title === "Expenses")?.reason).toBe("The agent timed out. Check progress before trying again.");
+    expect(items.find((item) => item.title === "Plan")?.reason).toBeUndefined();
+  });
+
+  // Lead (97.9 on b8829e6854): chats run on a computer. The hosts name it on the chat's tab ref, and the Inbox row shows
+  // its chip (Figma 'Main' on "Fix flaky reconnect test replied") even though the sidebar's Computer lens keeps chats in
+  // their own "no computer" group (Figma 97.2).
+  it("a chat's computer comes from its tab ref when the source names none, so it gets a chip", () => {
+    const sources: SidebarSources = { computers: [MAIN], now: NOW, chats: [
+      { id: "c1", title: "Plan launch week", status: "needs-you", updatedAt: ago(5), ref: { kind: "chat", computerId: "computer:main", chatId: "c1" } },
+    ] };
+    const item = buildInboxModel(sources, { accountComputers: [{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }] }).sections["needs-you"].items.find((entry) => entry.kind === "chat");
+    expect(item?.computerId).toBe("computer:main");
+    expect(item?.computerChip).toBe("Main");
   });
 
   it("a split lists its waiting pane once, not the split container too", () => {

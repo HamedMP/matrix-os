@@ -75,6 +75,8 @@ export function createNativeCodexRuntime(options: {
   });
   return {
     admission,
+    /** The native Codex environment (owner HOME and CODEX_HOME) every Codex launch uses. */
+    environment: options.environment,
     readAccount,
     /** Login, logout, and executable changes must not serve a reused admission identity. */
     invalidateIdentity: () => { reader?.invalidateIdentity?.(); },

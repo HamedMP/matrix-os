@@ -21,6 +21,7 @@ const HOST = "https://app.matrix-os.com";
 const WS = `tws_${"a".repeat(32)}`;
 const TAB_1 = `tt_${"1".repeat(32)}`;
 const TAB_2 = `tt_${"2".repeat(32)}`;
+const TAB_COLLECTION = `/api/terminal/workspaces/${WS}/tabs`;
 const computers = {
   items: [
     { handle: "neo", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/neo", capabilities: [] },
@@ -102,7 +103,9 @@ describe("Terminal window computers", () => {
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-  const requests = () => fetchMock.mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(url)}`);
+  // Terminal requests only: the Team section's discovery (spec 2710) is its own traffic.
+  const requests = () => fetchMock.mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(url)}`)
+    .filter((request) => !request.includes("/api/collaboration/"));
   const sidebar = () => screen.getByRole("navigation", { name: "Terminals" });
   // Each listing also asks that computer's gateway for its Herdr sessions (spec 2701).
   const tabRequests = () => requests().filter((request) => request.includes("/api/terminal/workspaces"));
@@ -114,7 +117,7 @@ describe("Terminal window computers", () => {
     const needsYou = await screen.findByRole("region", { name: "Needs you" });
     expect(within(needsYou).getByRole("button", { name: /deploy/ }).textContent).toContain("neo-extra");
     expect(within(screen.getByRole("region", { name: "Working" })).getByRole("button", { name: /build/ })).toBeTruthy();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(requests()).toEqual([]);
   });
 
   // Hamed, 2026-11-22: a computer opened as its own tab, and its spaces, filter the agents list.
@@ -367,7 +370,7 @@ describe("Terminal window computers", () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       const path = new URL(String(url)).pathname;
       if (init?.method === "POST" && path.endsWith("/ensure")) return json({ workspace: { id: WS } });
-      if (init?.method === "POST") return new Promise<Response>((resolve) => { finishCreate = resolve; });
+      if (init?.method === "POST" && path === TAB_COLLECTION) return new Promise<Response>((resolve) => { finishCreate = resolve; });
       return json(workspace([{ id: TAB_1, name: "build" }]));
     });
     render(<TerminalWindowApp />);
@@ -391,7 +394,7 @@ describe("Terminal window computers", () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       const path = new URL(String(url)).pathname;
       if (init?.method === "POST" && path.endsWith("/ensure")) return json({ workspace: { id: WS } });
-      if (init?.method === "POST") return new Promise<Response>((resolve) => { finishCreate = resolve; });
+      if (init?.method === "POST" && path === TAB_COLLECTION) return new Promise<Response>((resolve) => { finishCreate = resolve; });
       return json(workspace([{ id: TAB_1, name: "build" }]));
     });
     render(<TerminalWindowApp />);
@@ -456,9 +459,9 @@ describe("Terminal window computers", () => {
     fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
     act(() => emit("terminal-window:command", { command: "close-terminal" }));
     const dialog = await screen.findByRole("alertdialog", { name: /^End “/ });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tabRequests()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "End terminal" }));
-    await waitFor(() => expect(requests()).toEqual([`DELETE ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`]));
+    await waitFor(() => expect(tabRequests()).toEqual([`DELETE ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`]));
     await waitFor(() => expect(screen.queryByTestId("terminal-view")).toBeNull());
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: /old/ }));
@@ -468,7 +471,7 @@ describe("Terminal window computers", () => {
 
   // Fault detected (Greptile, #3569): a split put the new terminal in main at home instead of beside the source.
   it("splits a computer terminal with a new tab in the same workspace and folder", async () => {
-    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === "POST"
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => (init?.method === "POST" && new URL(String(url)).pathname === TAB_COLLECTION
       ? json({ tab: { id: TAB_2, name: "Terminal" } }, 201)
       : json(workspace([{ id: TAB_1, name: "build" }, { id: TAB_2, name: "Terminal" }]))));
     window.localStorage.clear();
@@ -478,7 +481,8 @@ describe("Terminal window computers", () => {
     act(() => emit("terminal-window:command", { command: "split-right" }));
     await waitFor(() => expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WS}/tabs`));
     expect(requests()).not.toContain(`POST ${HOST}/api/terminal/workspaces/ensure`);
-    const create = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST")!;
+    const create = fetchMock.mock.calls.find(([url, init]) => (init as RequestInit | undefined)?.method === "POST"
+      && new URL(String(url)).pathname === TAB_COLLECTION)!;
     expect(JSON.parse(String((create[1] as RequestInit).body))).toEqual({ name: "app", cwd: "projects/app" });
   });
 

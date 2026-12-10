@@ -212,7 +212,9 @@ describe("Web Chat composer matches Electron Desktop", () => {
 
     const queue = await screen.findByRole("region", { name: "Queued turns" });
     expect(queue.compareDocumentPosition(toolbar()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(queue).getByRole("button", { name: "More actions for Then summarize it" })).toBeInTheDocument();
+    // Figma 5.12: no ⋯ menu on a queued row; Web has no queued-edit flow, so no Edit either.
+    expect(within(queue).queryByRole("button", { name: /More actions/ })).toBeNull();
+    expect(within(queue).queryByRole("button", { name: "Edit queued message" })).toBeNull();
     expect(within(queue).queryByRole("button", { name: /Reorder/ })).toBeNull();
 
     fireEvent.click(within(queue).getByRole("button", { name: "Steer Then summarize it" }));

@@ -7,13 +7,13 @@ export {
   resolveNewChatSelection, NEW_CHAT_DEFAULT_UNAVAILABLE, PROJECT_DEFAULT_UNAVAILABLE,
   type NewChatSelectionSource, type ResolvedNewChatSelection,
 } from "./resolve-new-chat-selection.js";
-export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
+export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowFailureReason, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { MasterChatScopeSwitch, MasterChatSeesRow, MasterChatsChromeProvider, useMasterChatChrome, useMasterChatsChrome } from "./MasterChatChrome.js";
 export { masterChatCommands, useMasterChatCommands } from "./master-chat-commands.js";
 export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue } from "./master-chat-chrome.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
-export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
+export { masterChatConnectorChips, masterChatSeesItems, type MasterChatConnectors, type MasterChatSees, type MasterChatSeesChip } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
 export { CHAT_COMPOSER_FOCUS_TTL_MS, requestChatComposerFocus, takeChatComposerFocus, useChatComposerFocusRequest } from "./chat-composer-focus.js";
 export { ChatTurnMenu, type ChatTurnMenuProps, type TurnActionSource } from "./ChatTurnMenu.js";
@@ -33,7 +33,7 @@ export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
-export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHost } from "./studio-chat-row-menu.js";
+export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHandlers, type StudioChatRowHost } from "./studio-chat-row-menu.js";
 export { requestChatAction, takeChatActionRequest, useChatActionRequest, type ChatActionRequestKind } from "./chat-action-request.js";
 export { useChatDeleteConfirmation } from "./use-chat-delete-confirmation.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";

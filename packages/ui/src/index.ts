@@ -86,7 +86,7 @@ export {
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
 export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
-export { ThisComputerCard, computerCardName, createHarnessHomeClient, isHostedMainComputer } from "./agents-providers/ThisComputerCard.js";
+export { ThisComputerCard, computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer } from "./agents-providers/ThisComputerCard.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,
@@ -198,9 +198,14 @@ export {
 } from "./collaboration/chat-projection.js";
 export { SharedChatControls } from "./collaboration/SharedChatControls.js";
 export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.js";
+export { StudioTeamTerminal, type StudioTeamTerminalViewport } from "./collaboration/StudioTeamTerminal.js";
+export { connectStudioTeamTerminal, type StudioTeamTerminalTarget, type StudioTeamTerminalState } from "./collaboration/studio-team-terminal.js";
+export { prepareStudioTeamTerminalShare, prepareTeamTerminal, TeamShareError } from "./collaboration/team-terminal-share.js";
+export { StudioTerminalShareButton } from "./collaboration/StudioTerminalShareButton.js";
 export { LegacyLiveAccessButton } from "./collaboration/LegacyLiveAccessButton.js";
 export { LegacyResourceAccessButton } from "./collaboration/LegacyResourceAccessButton.js";
 export { LegacyTerminalAccessButton } from "./collaboration/LegacyTerminalAccessButton.js";
+export { AudienceGrantPicker } from "./collaboration/AudienceGrantPicker.js";
 export { ProjectSharingDialog } from "./collaboration/ProjectSharingDialog.js";
 export { ProjectSharingButton } from "./collaboration/ProjectSharingButton.js";
 export {

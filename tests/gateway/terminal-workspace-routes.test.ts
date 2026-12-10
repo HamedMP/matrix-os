@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import {
   createTerminalWorkspaceRoutes,
   terminalRuntimeOwnerAccess,
@@ -56,6 +57,47 @@ describe("terminal workspace gateway routes", () => {
     expect(restartEndedTab).toHaveBeenCalledExactlyOnceWith(ref, input);
   });
 
+  it("binds chooser ensure and create to the exact runtime before either can write", async () => {
+    const identity = { machineId: "machine-laptop", runtimeSlot: "owned-9a7e0001" as const };
+    const tab = { id: "tt_0123456789abcdef0123456789abcdef" };
+    const ensureWorkspace = vi.fn(async () => workspace);
+    const createTab = vi.fn(async () => tab);
+    const runtime = { ensureWorkspace, createTab } as never;
+    const mount = (machineId: string | null = identity.machineId) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions, runtimeIdentity: () => ({ ...identity, machineId }),
+    }));
+    const owner = { ownerId: "user_owner", ...identity };
+    const paths = [
+      ["/api/terminal/workspaces/ensure", {}],
+      [`/api/terminal/workspaces/${workspace.id}/tabs`, { name: "Terminal", cwd: "" }],
+    ] as const;
+    const post = (app: Hono, path: string, input: object, header: string) => app.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: header },
+      body: JSON.stringify(input),
+    });
+    for (const [path, input] of paths) {
+      const app = mount();
+      for (const wrong of [
+        { ...owner, machineId: "machine-main" },
+        { ...owner, runtimeSlot: "primary" as const },
+        { ...owner, ownerId: "user_other" },
+      ]) {
+        expect((await post(app, path, input, encodeChatExpectedTargetHeader(wrong))).status).toBe(409);
+      }
+      expect((await post(app, path, input, "invalid target")).status).toBe(400);
+      expect((await post(mount(null), path, input, encodeChatExpectedTargetHeader(owner))).status).toBe(503);
+    }
+    expect(ensureWorkspace).not.toHaveBeenCalled();
+    expect(createTab).not.toHaveBeenCalled();
+    for (const [path, input] of paths) {
+      const response = await post(mount(), path, input, encodeChatExpectedTargetHeader(owner));
+      expect(response.status).toBe(path.endsWith("ensure") ? 200 : 201);
+    }
+    expect(ensureWorkspace).toHaveBeenCalledOnce();
+    expect(createTab).toHaveBeenCalledOnce();
+  });
+
   it("adds the matching live folder to owner opt-in listings while preserving launch data", async () => {
     const id = "tt_0123456789abcdef0123456789abcdef";
     const incarnation = `ti_${"1".repeat(32)}`;
@@ -86,6 +128,28 @@ describe("terminal workspace gateway routes", () => {
     tab.incarnation = `ti_${"2".repeat(32)}`;
     expect(await read(mount(), true)).toEqual({ ...tab, currentFolder: null });
     expect(resolveFolderProject).not.toHaveBeenCalled();
+  });
+
+  it("only updates a pane look for its exact incarnation and the terminal owner", async () => {
+    const updateTabUiState = vi.fn(async () => ({}));
+    const runtime = { updateTabUiState } as never;
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions,
+      ...(preview ? {
+        getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }),
+        getPreviewTerminalOwner: () => "user_owner",
+      } : {}),
+    }));
+    const patch = (app: Hono, body: object) => app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const body = { themeOverrideId: "paper", baseRevision: 1 };
+    const scoped = { ...body, expectedIncarnation: `ti_${"1".repeat(32)}` };
+    expect((await patch(mount(), body)).status).toBe(400);
+    expect((await patch(mount(true), scoped)).status).toBe(404);
+    expect(updateTabUiState).not.toHaveBeenCalled();
+    expect((await patch(mount(), scoped)).status).toBe(200);
+    expect(updateTabUiState).toHaveBeenCalledOnce();
   });
 
   it("authorizes only exact terminal refs in the authenticated owner's runtime", async () => {
@@ -416,6 +480,19 @@ describe("terminal workspace gateway routes", () => {
       { workspaceId: workspace.id, tabId: "tt_0123456789abcdef0123456789abcdef" },
       { pinned: true, baseRevision: 1 },
     );
+
+    for (const themeOverrideId of ["paper", null]) {
+      const changes = { themeOverrideId, baseRevision: 1, expectedIncarnation: `ti_${"1".repeat(32)}` };
+      const response = await app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(changes),
+      });
+      expect(response.status).toBe(200);
+      expect(runtime.updateTabUiState).toHaveBeenLastCalledWith(
+        { workspaceId: workspace.id, tabId: "tt_0123456789abcdef0123456789abcdef" }, changes,
+      );
+    }
 
     expect((await app.request(`/api/terminal/workspaces/${workspace.id}`, {
       method: "DELETE",

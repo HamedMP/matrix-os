@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
@@ -16,12 +15,14 @@ import { buildClaudeNativeReplayJsonl } from "../../packages/gateway/src/chat/cl
 import type { ClaudeNativeIdleRestoreOptions } from "../../packages/gateway/src/chat/claude-native-session.js";
 import type { ClaudeNativeRecoveryInput, ClaudeNativeRecoveryReceipt } from "../../packages/gateway/src/chat/claude-native-recovery-store.js";
 import { createGatewayChatAdapters } from "../../packages/gateway/src/server/canonical-chat-adapters.js";
+import { gatewayCompositionSource } from "./helpers/gateway-composition-source.js";
 
 beforeEach(() => vi.clearAllMocks());
 
 describe("gateway Claude native session composition", () => {
   it("runs optional recovery after run reconciliation without blocking Gateway readiness", async () => {
-    const source = ts.createSourceFile("server.ts", await readFile("packages/gateway/src/server.ts", "utf8"), ts.ScriptTarget.Latest, true);
+    // server.ts with startup/canonical-chat.ts (where the run reconcile moved) spliced in where it is awaited.
+    const source = ts.createSourceFile("server.ts", gatewayCompositionSource(), ts.ScriptTarget.Latest, true);
     const calls = new Map<string, ts.CallExpression>();
     function visit(node: ts.Node) {
       if (ts.isCallExpression(node)) {

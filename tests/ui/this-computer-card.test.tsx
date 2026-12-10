@@ -132,3 +132,18 @@ it("says 'Not available on this computer' on a hosted Main computer, 'Not availa
   expect(screen.queryByText("Not available yet")).toBeNull();
   expect(screen.getByRole("switch", { name: "Use my home folder" }).hasAttribute("disabled")).toBe(true);
 });
+
+// Lead #14d (QA Laptop): the card read 'This computer' for a remote owned computer. 'This computer' is only the
+// machine the app runs on; the hosted primary is 'Main computer'; any other computer shows its own name through the
+// identity store (the one display name), defaulting to its inventory label. Fault: a remote computer called 'This'.
+it("titles the card with the computer's own name, and 'This computer' only for the local machine", async () => {
+  const { computerCardName, computerCardId } = await import("../../packages/ui/src/agents-providers/ThisComputerCard");
+  expect(computerCardName({ local: true, runtimeSlot: "owned-1a2b3c4d", label: "QA Laptop" })).toBe("This computer");
+  expect(computerCardId({ local: true, runtimeSlot: "owned-1a2b3c4d" })).toBeNull();
+  expect(computerCardName({ local: false, runtimeSlot: "primary" })).toBe("Main computer");
+  expect(computerCardName({ local: false, runtimeSlot: "owned-1a2b3c4d", label: "QA Laptop" })).toBe("QA Laptop");
+  expect(computerCardId({ local: false, runtimeSlot: "owned-1a2b3c4d" })).toBe("computer:owned-1a2b3c4d");
+  render(<ThisComputerCard name="QA Laptop" computerId="computer:owned-1a2b3c4d" privateNetwork={null} />);
+  expect(screen.getByRole("region", { name: "QA Laptop" })).toBeTruthy();
+  expect(screen.queryByText("This computer")).toBeNull();
+});

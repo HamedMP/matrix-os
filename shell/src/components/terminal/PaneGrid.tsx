@@ -3,7 +3,8 @@
 import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { ContextMenu, isMacPlatform, presenceActivity, presencePaneAction, StudioPaneHeader, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
+import { ContextMenu, isMacPlatform, presenceActivity, presencePaneAction, StudioPaneHeader, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
+import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
@@ -12,6 +13,8 @@ import { dividerStyle, layoutPaneTree, slotStyle, splitKey, type PaneDivider, ty
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
 import type { PaneNode } from "@/stores/terminal-store";
 import type { Theme } from "@/hooks/useTheme";
+import { useTerminalSettings } from "@/stores/terminal-settings";
+import { getTerminalThemePreset } from "./terminal-themes";
 
 interface PaneGridProps {
   paneTree: PaneNode;
@@ -154,7 +157,7 @@ function paneDirectory(cwd: string | undefined): string | null {
 }
 
 /** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
-function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; split: boolean; children: ReactNode }) {
+function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, paneLook, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; split: boolean; paneLook: ReturnType<NonNullable<StudioPaneChrome["themeOf"]>>; children: ReactNode }) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   // Rename requests: F2 on the focused pane (chrome) or this pane's own menu, one counter for the header.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -166,6 +169,11 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
   }
   const canRename = Boolean(chrome.rename && sessionId);
   const presence = chrome.presenceOf?.(sessionId) ?? null;
+  const accountThemeId = useTerminalSettings((state) => state.account?.themeId);
+  const localThemeId = useTerminalSettings((state) => state.themeId);
+  const defaultName = accountThemeId
+    ? BUILTIN_TERMINAL_THEMES.find(({ id }) => id === accountThemeId)?.name ?? "Account look"
+    : localThemeId === "system" ? "App theme" : getTerminalThemePreset(localThemeId).label;
   // Figma 19.5 pane menu on right-click (and Shift+F10): this pane's own actions.
   const menu = terminalPaneMenuSections({
     splitRight: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "right" }),
@@ -173,6 +181,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
     rename: canRename ? () => setRenameRequest((n) => n + 1) : undefined,
     clearScrollback: () => window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "clear" } })),
     close: () => dispatchTerminalPaneAction(paneId, { type: "close" }),
+    theme: paneLook && { ...paneLook, defaultName, choices: studioPaneThemeChoices },
   }, webTerminalPaneMenuKeys(isMacPlatform()));
   // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
   const findRequest = chrome.findRequest ?? 0;
@@ -193,6 +202,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
         action={presencePaneAction(presence)}
       />
+      {controlsHost && sessionId && chrome.shareControl ? createPortal(chrome.shareControl(sessionId), controlsHost) : null}
       {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">
@@ -206,8 +216,9 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
 function PaneSlot({ node, style, hidden, split, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneSlotProps) {
   const studioChrome = useContext(StudioPaneChromeContext);
   const focused = focusedPaneId === node.id;
+  const paneLook = studioChrome?.themeOf?.(node.sessionId);
   const frame = (content: ReactNode) => (studioChrome
-    ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused} split={split}>{content}</StudioPaneFrame>
+    ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused} split={split} paneLook={paneLook}>{content}</StudioPaneFrame>
     : content);
   return (
     <div
@@ -237,6 +248,7 @@ function PaneSlot({ node, style, hidden, split, theme, focusedPaneId, focusReque
           paneId={node.id}
           cwd={node.cwd}
           theme={theme}
+          paneTheme={studioPaneXtermTheme(paneLook?.overrideId)}
           isFocused={focused}
           focusRequestId={focusRequestId}
           sessionId={node.sessionId}

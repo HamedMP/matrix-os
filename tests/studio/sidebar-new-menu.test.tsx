@@ -68,12 +68,16 @@ describe("sidebar computer New… menu", () => {
     ] }], selection: "all" });
     const onOpen = vi.fn();
     const started: string[] = [];
+    const globalChooser = vi.fn(() => <div>New terminal on the selected computer</div>);
+    const menu = base(() => undefined, vi.fn());
+    menu[0]!.items[1]!.panel = globalChooser;
     const newMenuFor = (computerId: string, project?: { id: string }) =>
-      scopeNewMenu(base(() => undefined, vi.fn()), { "new-terminal": () => started.push(`${computerId}/${project?.id ?? "-"}`) });
+      scopeNewMenu(menu, { "new-terminal": () => started.push(`${computerId}/${project?.id ?? "-"}`) });
     render(<SidebarTree rows={rows} onOpen={onOpen} onToggle={vi.fn()} newMenuFor={newMenuFor} initialHeight={900} />);
     expect(screen.queryByRole("button", { name: "New in Terminals" })).toBeNull();
     fireEvent.click(within(openPlus("kiki")).getByRole("menuitem", { name: "New terminal" }));
     expect(started).toEqual(["computer:main/p-kiki"]);
+    expect(globalChooser).not.toHaveBeenCalled();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -88,5 +92,17 @@ describe("sidebar computer New… menu", () => {
     sections[1]!.items[1]!.children![0]!.onSelect();
     expect(scopedGit).toHaveBeenCalledOnce();
     expect(unscopedGit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original terminal chooser when a handler is inherited from the prototype", () => {
+    const globalChooser = vi.fn(() => <div>New terminal on the selected computer</div>);
+    const unscoped = vi.fn();
+    const inherited = vi.fn();
+    const menu = base(unscoped, vi.fn());
+    menu[0]!.items[1]!.panel = globalChooser;
+    const overrides: Record<string, () => void> = Object.create({ "new-terminal": inherited });
+    const item = scopeNewMenu(menu, overrides)[0]!.items[1]!;
+    expect(item.panel).toBe(globalChooser);
+    expect(item.onSelect).toBe(unscoped);
   });
 });

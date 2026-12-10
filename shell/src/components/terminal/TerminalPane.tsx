@@ -144,6 +144,7 @@ export function TerminalPane({
   paneId,
   cwd,
   theme,
+  paneTheme,
   isFocused,
   focusRequestId = 0,
   sessionId: initialSessionId,
@@ -164,8 +165,8 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const observeFirst = ownership === "observe-first";
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
-  // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
-  const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
+  // The pane palette wins over the account palette. Font and input settings still come from the account.
+  const accountXtermTheme = useTerminalSettings((s) => paneTheme ?? s.account?.xtermTheme ?? null);
   const terminalFontSize = useTerminalSettings((s) => s.account?.fontSize ?? s.fontSize);
   const terminalFontFamily = useTerminalSettings((s) => s.account?.fontFamily ?? s.fontFamily);
   const terminalLigatures = useTerminalSettings((s) => s.account?.ligatures ?? s.ligatures);

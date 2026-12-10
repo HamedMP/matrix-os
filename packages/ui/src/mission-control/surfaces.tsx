@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { studioRefComputerId } from "@matrix-os/contracts/studio";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { SettingsPageProps } from "../settings/registry.js";
 import type { TabSurfaceProps } from "../studio/registry/registries.js";
@@ -53,7 +54,7 @@ function usePickedProgram(key: number): string | undefined {
 
 /** The `__mission-control__` surface on every host, bound to the tab's computer (the local one in Web Desktop/Canvas windows). */
 export function MissionControlSurface(props: Partial<TabSurfaceProps>) {
-  const client = useMissionClient(props.tabRef?.computerId);
+  const client = useMissionClient((props.tabRef ? studioRefComputerId(props.tabRef) : null) ?? undefined);
   return <MissionControlApp key={keyOf(client)} client={client} />;
 }
 

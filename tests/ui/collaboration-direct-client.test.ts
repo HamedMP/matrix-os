@@ -12,7 +12,7 @@ import { possessionPayload, verifyEd25519 } from "../../packages/gateway/src/col
 import { CollaborationRelay } from "../../packages/platform/src/collaboration/relay.js";
 import { CollaborationDirectError, createCollaborationDirectClient } from "../../packages/ui/src/collaboration/direct-client.js";
 import { createCollaborationDirectApi } from "../../packages/ui/src/collaboration/direct-api.js";
-import { CLIENT_ORIGIN, PLATFORM, RELAY, actorId, fakeDirectWorld, otherScopeId, runtimeId, scopeId, type Json } from "../helpers/collaboration-direct-world.js";
+import { CLIENT_ORIGIN, PLATFORM, RELAY, actorId, fakeDirectWorld, organizationId, otherScopeId, runtimeId, scopeId, type Json } from "../helpers/collaboration-direct-world.js";
 
 describe("collaboration direct client", () => {
   let world: ReturnType<typeof fakeDirectWorld>;
@@ -145,6 +145,32 @@ describe("collaboration direct client", () => {
     world.home.offline = false;
     world.platform.offlineScopes.add(scopeId);
     await expect(direct.request(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).rejects.toBeInstanceOf(CollaborationDirectError);
+  });
+
+  // ENG-767 (ui-review): requestScope names the runtime of the signed session that answered that very request, even
+  // when the request needed its one fresh-ticket retry, so callers bind the answer without racing a later reconnect.
+  it("requestScope returns the answer with the runtime of the session that served it, across the one retry", async () => {
+    const direct = client();
+    await expect(direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).resolves.toEqual({ body: { id: scopeId, kind: "chat", role: "editor" }, runtimeId });
+    world.home.generation = 4;
+    const retried = await direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`);
+    expect(world.platform.tickets).toHaveLength(2);
+    expect(retried.runtimeId).toBe(runtimeId);
+    expect(world.home.requests.at(-1)!.headers.get("x-matrix-collaboration-runtime")).toBe(retried.runtimeId);
+  });
+
+  it("keeps a pinned runtime across a fresh-ticket retry in requestScope", async () => {
+    const direct = client();
+    const path = `/api/collaboration/scopes/${scopeId}`;
+    const binding = { actorId, runtimeId, organizationId };
+    const read = () => direct.requestScope(scopeId, "GET", path, undefined, undefined, undefined, binding);
+    await expect(read()).resolves.toMatchObject({ runtimeId });
+    world.home.generation += 1;
+    world.home.runtimeId = "vps-22222222-2222-4222-8222-222222222222";
+    await expect(read()).rejects.toMatchObject({ code: "denied" });
+    expect(world.platform.tickets).toHaveLength(2);
+    const reads = world.home.requests.filter((request) => request.method === "GET" && new URL(request.url).pathname === path);
+    expect(reads.map(({ headers }) => headers.get("x-matrix-collaboration-runtime"))).toEqual([runtimeId, runtimeId]);
   });
 
   it("reports an offline home safely and does not fall back to the platform", async () => {
@@ -450,6 +476,144 @@ describe("collaboration direct client", () => {
     expect(disconnected).toHaveBeenCalled();
     await vi.waitFor(() => expect(world.sockets).toHaveLength(2));
     expect(world.platform.tickets.filter((ticket) => ticket.purpose === "terminal")).toHaveLength(2);
+  });
+
+  it("subscribes a team terminal to presence after ready and sends input only on a live socket (spec 2710)", async () => {
+    const direct = client();
+    const presence = vi.fn();
+    const rejected = vi.fn();
+    let send: ((action: unknown) => boolean) | null = null;
+    const incarnation = `terminal-${"a".repeat(32)}`;
+    direct.subscribeTerminal(scopeId, {
+      onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(), onRefreshRequired: vi.fn(), onUnavailable: vi.fn(), onDisconnected: vi.fn(),
+      onPresence: presence, onInputRejected: rejected, onSender: (next) => { send = next; },
+    });
+    await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+    const socket = world.sockets[0]! as typeof world.sockets[number] & { readyState?: number };
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "terminal.ready", connectionId: "connection_1", scopeId, resourceId: "terminal-1", authorityGeneration: "1", incarnation, sequence: "0", terminal: terminalProjection() }) });
+    const sent = socket.sent.map((value: string) => JSON.parse(value) as { type: string });
+    expect(sent.some((frame) => frame.type === "presence_subscribe")).toBe(true);
+    expect(send).not.toBeNull();
+    socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "terminal.presence", scopeId, incarnation, inputMode: "owner", participants: [], marks: [] }) });
+    expect(presence).toHaveBeenCalledWith(expect.objectContaining({ inputMode: "owner" }));
+    socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "terminal.input_rejected", scopeId, incarnation, clientRequestId: "50000000-0000-4000-8000-000000000001", code: "input_paused" }) });
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ code: "input_paused" }));
+    expect(socket.close).not.toHaveBeenCalled();
+    socket.onclose?.();
+    expect(send).toBeNull();
+  });
+
+  it("keeps rejecting team frames on a stream that did not ask for them", async () => {
+    const direct = client();
+    direct.subscribeTerminal(scopeId, { onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(), onRefreshRequired: vi.fn(), onUnavailable: vi.fn(), onDisconnected: vi.fn() });
+    await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+    const socket = world.sockets[0]!;
+    socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "terminal.presence", scopeId, incarnation: `terminal-${"a".repeat(32)}`, inputMode: "shared", participants: [], marks: [] }) });
+    expect(socket.close).toHaveBeenCalledWith(1008, "Invalid frame");
+  });
+
+  it("never admits replay or presence from a replacement terminal after reconnect", async () => {
+    vi.useFakeTimers();
+    const direct = client();
+    const incarnation = `terminal-${"a".repeat(32)}`;
+    const replacement = `terminal-${"b".repeat(32)}`;
+    const onReady = vi.fn();
+    const onOutput = vi.fn();
+    const onPresence = vi.fn();
+    const onUnavailable = vi.fn();
+    const stop = direct.subscribeTerminal(scopeId, {
+      expectedIncarnation: incarnation,
+      onReady, onOutput, onPresence, onUnavailable,
+      onState: vi.fn(), onRefreshRequired: vi.fn(), onDisconnected: vi.fn(),
+    });
+    try {
+      const base = { version: 1, scopeId, resourceId: "terminal-1", authorityGeneration: "1" };
+      const readyFrame = (id: string) => ({ ...base, type: "terminal.ready", incarnation: id,
+        connectionId: "connection_1", sequence: "0", terminal: { ...terminalProjection(), incarnation: id } });
+      await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+      const first = world.sockets[0]!;
+      first.onmessage?.({ data: JSON.stringify(readyFrame(incarnation)) });
+      first.onclose?.();
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.waitFor(() => expect(world.sockets).toHaveLength(2));
+      const second = world.sockets[1]!;
+      second.onmessage?.({ data: JSON.stringify(readyFrame(replacement)) });
+      second.onmessage?.({ data: JSON.stringify({ ...base, type: "terminal.output", incarnation: replacement, sequence: "1", data: "replacement screen" }) });
+      second.onmessage?.({ data: JSON.stringify({ version: 1, scopeId, type: "terminal.presence", incarnation: replacement,
+        inputMode: "shared", participants: [], marks: [] }) });
+      expect(onReady).toHaveBeenCalledTimes(1);
+      expect(onOutput).not.toHaveBeenCalled();
+      expect(onPresence).not.toHaveBeenCalled();
+      expect(onUnavailable).toHaveBeenCalledExactlyOnceWith("unavailable");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(world.sockets).toHaveLength(2);
+    } finally { stop(); }
+  });
+
+  it.each([undefined, "revoked"] as const)("stops a terminal after a policy close, even without the final frame (%s)", async (code) => {
+    vi.useFakeTimers();
+    const direct = client();
+    const incarnation = `terminal-${"a".repeat(32)}`;
+    const onUnavailable = vi.fn();
+    const onDisconnected = vi.fn();
+    const stop = direct.subscribeTerminal(scopeId, {
+      expectedIncarnation: incarnation,
+      onUnavailable, onDisconnected,
+      onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(), onRefreshRequired: vi.fn(),
+    });
+    try {
+      await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+      const socket = world.sockets[0]!;
+      if (code) socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "terminal.unavailable", scopeId,
+        resourceId: "terminal-1", authorityGeneration: "2", incarnation, code }) });
+      (socket.onclose as ((event: CloseEvent) => void) | null)?.({ code: 1008 } as CloseEvent);
+      expect(onUnavailable).toHaveBeenCalledExactlyOnceWith(code ?? "unavailable");
+      expect(onDisconnected).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(world.platform.tickets.filter((ticket) => ticket.purpose === "terminal")).toHaveLength(1);
+    } finally { stop(); }
+  });
+
+  it.each([
+    { actorId, runtimeId: "vps-22222222-2222-4222-8222-222222222222" },
+    { actorId, runtimeId, organizationId: "org_other" },
+  ])("rejects a stale Team locator before reading content or opening a terminal socket ($runtimeId $organizationId)", async (expectedSession) => {
+    const direct = client();
+    await expect(direct.request(scopeId, "GET", `/api/collaboration/scopes/${scopeId}/terminal/team`,
+      undefined, undefined, undefined, expectedSession)).rejects.toMatchObject({ code: "denied" });
+    expect(world.home.requests.some((request) => request.url.endsWith("/terminal/team"))).toBe(false);
+    const onUnavailable = vi.fn();
+    const stop = direct.subscribeTerminal(scopeId, {
+      expectedSession,
+      onUnavailable, onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(),
+      onRefreshRequired: vi.fn(), onDisconnected: vi.fn(),
+    });
+    try {
+      await vi.waitFor(() => expect(onUnavailable).toHaveBeenCalledWith("unavailable"));
+      expect(world.sockets).toHaveLength(0);
+    } finally { stop(); }
+  });
+
+  it("keeps a bound Team terminal within the membership watchdog cadence", async () => {
+    vi.useFakeTimers();
+    const direct = client();
+    const handlers = { onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(), onRefreshRequired: vi.fn(),
+      onUnavailable: vi.fn(), onDisconnected: vi.fn() };
+    const stop = direct.subscribeTerminal(scopeId, { ...handlers, expectedIncarnation: `terminal-${"a".repeat(32)}` });
+    try {
+      await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+      const socket = world.sockets[0]!;
+      socket.onopen?.();
+      await vi.waitFor(() => expect(socket.sent).toContainEqual(expect.stringContaining("handshake")));
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(socket.sent).toContainEqual(JSON.stringify({ version: 1, type: "heartbeat" }));
+      stop();
+      const sent = socket.sent.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(socket.sent).toHaveLength(sent);
+    } finally { stop(); }
   });
 
   it("judges a terminal stream by its own socket: a healthy event stream does not vouch for it", async () => {

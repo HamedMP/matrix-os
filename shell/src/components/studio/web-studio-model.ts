@@ -1,7 +1,7 @@
-import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
-import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
+import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
@@ -14,8 +14,13 @@ export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   if (builtinRefs.size > MAX_REMEMBERED_REFS) builtinRefs.delete(builtinRefs.keys().next().value!);
 }
 
-/** The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. */
+/**
+ * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
+ * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
+ */
 export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+  const shared = parseStudioSharedPath(path);
+  if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;
   return builtinRefs.get(path) ?? { kind: "builtin", computerId, path };
 }
@@ -23,6 +28,7 @@ export function webWindowRef(path: string, computerId: string): StudioTabRef | n
 export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
   if (path === "__chat__") return "chat";
+  if (parseStudioSharedPath(path)) return "shared";
   if (path.startsWith("__")) return "builtin";
   return "app";
 }
@@ -57,7 +63,7 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
  * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
  * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
  */
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null; failureReason?: string }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
       const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
@@ -67,9 +73,11 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
       // Until-reply snoozes wake on the agent's reply, never on the owner's activity (WS-5): the gateway's reply time.
       const lastReplyAt = c.canonicalRecord?.lastReplyAt;
+      // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure (WS-5).
+      const failureReason = c.canonicalRecord ? chatRowFailureReason(c.canonicalRecord) : undefined;
       return {
         id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
-        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}), ...(failureReason ? { failureReason } : {}),
         ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
       };
     });

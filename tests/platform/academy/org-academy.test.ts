@@ -79,6 +79,33 @@ describe('academy for teams', () => {
     await expect(academy.create(ADMIN, ORG, { trackId: 'agentic-coding', targets: [{ kind: 'people', actorIds: ['user_stranger'] }], dueAt: null, note: '' })).rejects.toMatchObject({ code: 'invalid_request' });
   });
 
+  it('withholds organization tiles until five distinct current members contribute', async () => {
+    const now = new Date('2026-12-10T12:00:00Z');
+    const academy = createOrgAcademy(db, () => now);
+    const assign = (actorIds: string[]) => academy.create(ADMIN, ORG, {
+      trackId: 'agentic-coding', targets: [{ kind: 'people', actorIds }], dueAt: null, note: '',
+    });
+    const first = await assign([MEMBER, 'user_e1', 'user_e2', 'user_e3', 'user_e4']);
+    await assign([MEMBER]);
+    await db.updateTable('academy_org_assignees').set({ status: 'finished', certificate: true, finished_at: now })
+      .where('assignment_id', '=', first.id).where('actor_id', '=', 'user_e4').execute();
+    await db.updateTable('organization_memberships').set({ state: 'removed' })
+      .where('organization_id', '=', ORG).where('actor_id', '=', 'user_e4').execute();
+
+    expect(await academy.overview(ADMIN, ORG, 'month')).toMatchObject({
+      tiles: { tracksInProgress: null, certificates: null },
+    });
+
+    await assign(['user_e5']);
+    await db.updateTable('academy_org_assignees').set({ status: 'finished', certificate: true, finished_at: now })
+      .where('assignment_id', '=', first.id).where('actor_id', '=', MEMBER).execute();
+    await db.updateTable('academy_org_assignees').set({ status: 'in_progress' })
+      .where('assignment_id', '=', first.id).where('actor_id', '=', 'user_e1').execute();
+    expect(await academy.overview(ADMIN, ORG, 'month')).toMatchObject({
+      tiles: { tracksInProgress: { total: 1, assigned: 6, selfPicked: 0 }, certificates: { total: 1, thisMonth: 1 } },
+    });
+  });
+
   it('answers unavailable while studio_v2_academy_teams is off', async () => {
     registerOrgAcademyOperations(createOrgAcademy(db));
     const handler = platformOperationHandlerFor('academy.org.overview')!;

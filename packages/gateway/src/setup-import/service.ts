@@ -7,17 +7,19 @@
  * panes are listed by the scan but imported by later layers (WS-16 parsers, WS-1 live-pane adoption).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import {
   ImportSourceSchema, type ImportRun, type ImportRunControlRequest, type ImportRunItem, type ImportSource, type ScanResult, type ScanTarget, type WelcomeReport,
 } from "@matrix-os/contracts/setup-import";
 import { resolveWithinHome } from "../path-security.js";
+import { MAX_FILE_BYTES, readHistoryFile } from "./history-file.js";
+import { isImportCredentialFile, redactImportTranscript } from "./redaction.js";
 import { scanHome, type ScannedTool } from "./scanner.js";
 import { SetupImportStore, SetupImportStoreError } from "./store.js";
 
 export const LOCAL_COMPUTER_ID = "local";
-export const MAX_FILE_BYTES = 64 * 1024 * 1024;
+export { MAX_FILE_BYTES } from "./history-file.js";
 export const MAX_FILES_PER_RUN = 10_000;
 export const MAX_ACTIVE_RUNS = 2;
 const BATCH = 50;
@@ -33,6 +35,31 @@ export class SetupImportError extends Error {
 }
 
 interface CachedScan { at: number; tools: ScannedTool[] }
+
+/** Publishes a complete file exclusively. A retry may recover an identical orphaned write. */
+async function writeHistoryFile(target: string, bytes: Buffer): Promise<boolean> {
+  const pending = `${target}.${randomUUID()}.tmp`;
+  const file = await open(pending, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+    try {
+      await link(pending, target);
+      return true;
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      return (await readHistoryFile(target, bytes.length))?.equals(bytes) ?? false;
+    }
+  } finally {
+    await unlink(pending).catch((error: unknown) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") console.warn("[setup-import] staging cleanup failed:", code ?? "unknown");
+    });
+  }
+}
 
 export interface SetupImportService {
   targets(ownerId: string): Promise<ScanTarget[]>;
@@ -77,20 +104,19 @@ export function createSetupImportService(deps: {
   };
 
   async function copyOne(ownerId: string, run: ImportRun, item: ImportRunItem, path: string): Promise<"imported" | "duplicate" | "skipped"> {
-    const info = await lstat(path);
-    if (!info.isFile() || info.size > MAX_FILE_BYTES) return "skipped";
-    const bytes = await readFile(path);
+    if (isImportCredentialFile(basename(path))) return "skipped";
+    const bytes = await readHistoryFile(path, MAX_FILE_BYTES);
+    if (!bytes) return "skipped";
+    // Keep the source digest stable across redactor versions and legacy imports.
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (await deps.store.isImported(ownerId, item.source, sha256)) return "duplicate";
+    const sanitized = redactImportTranscript(path, bytes);
+    if (sanitized.length > MAX_FILE_BYTES) return "skipped";
     const target = resolveWithinHome(deps.matrixHome, `history/${item.source}/${sha256}.jsonl`);
     if (!target) return "skipped";
     await mkdir(dirname(target), { recursive: true });
-    try {
-      await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const recorded = await deps.store.recordFile(ownerId, { runId: run.id, itemId: item.id, source: item.source, sha256, targetPath: target, bytes: bytes.length });
+    if (!await writeHistoryFile(target, sanitized)) return "skipped";
+    const recorded = await deps.store.recordFile(ownerId, { runId: run.id, itemId: item.id, source: item.source, sha256, targetPath: target, bytes: sanitized.length });
     return recorded ? "imported" : "duplicate";
   }
 

@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { BotRoutineScheduleSchema } from "./bots/routines.js";
+import { BotRoutineScheduleSchema } from "#bots/routines";
 import type { BotRoutineCenterItem } from "./bots/routine-management.js";
 
 /**
@@ -119,7 +119,8 @@ export type ScheduleOptions = z.infer<typeof ScheduleOptionsSchema>;
 
 export class ScheduleConflictError extends Error {
   readonly code = "revision_conflict";
-  constructor(readonly current: Schedule) { super("revision_conflict"); }
+  readonly current: Schedule;
+  constructor(current: Schedule) { super("revision_conflict"); this.current = current; }
 }
 
 /** Studio Schedules and Simple mode Automations read only this (phase 1 fixtures; then the SDK). */

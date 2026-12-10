@@ -190,7 +190,11 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   // Gateway operations on the app domain fall through to session routing.
   routes.post('/api/v1/:operation', async (c, next) => {
     const name = c.req.param('operation');
-    if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
+    if (!isPublicApiOperationName(name)) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ ok: false, error: { code: 'operation_unknown', message: 'This operation is not supported by this platform' } }, 404);
+    }
+    if ((APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
     c.header('Cache-Control', 'no-store');
     const bearer = apiAccessBearer(c.req.header('authorization'));
     // Owner-only writes that a cookie alone must not authorize from another site: the app origin and fetch site gate them.

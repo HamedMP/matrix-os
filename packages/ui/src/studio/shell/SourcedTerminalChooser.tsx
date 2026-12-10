@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
-import type { LucideIcon } from "lucide-react";
+import type { MenuEntry } from "./Menu.js";
 import type { ComputerBinding } from "../../computers/computer-binding.js";
 import { bindTerminalChooser, isTerminalAgentId, TERMINAL_AGENT_OPTIONS } from "../../terminal/agent-launch.js";
 import type { AgentMarkKind } from "../primitives/primitive-model.js";
@@ -31,7 +31,7 @@ export interface TerminalChooserSource {
 export function hostedTerminalChooserSource(
   computer: TerminalChooserComputer,
   binding: ComputerBinding,
-  open: (ref: { computerId: string; runtimeSlot: string; workspaceId: string; tabId: string }) => void | Promise<void>,
+  open: (ref: { computerId: string; runtimeSlot: string; workspaceId: string; tabId: string; titleHint?: string }) => void | Promise<void>,
 ): TerminalChooserSource | null {
   const client = bindTerminalChooser(computer.id, binding);
   if (!client) return null;
@@ -43,7 +43,9 @@ export function hostedTerminalChooserSource(
     },
     async create(agent) {
       if (agent !== "shell" && !isTerminalAgentId(agent)) throw new Error("Terminal agent unavailable");
-      await open(await client.create(agent));
+      const ref = await client.create(agent);
+      const titleHint = TERMINAL_AGENT_OPTIONS.find(({ id }) => id === agent)?.shortLabel;
+      await open(titleHint ? { ...ref, titleHint } : ref);
     },
   };
 }
@@ -94,7 +96,8 @@ export interface ComputerTerminalChooser {
 }
 
 /** An entry under the chooser (a computer row's other New… items: New folder, From a Git URL). */
-export interface TerminalChooserFooterEntry { id: string; label: string; icon?: LucideIcon; onSelect: () => void }
+/** A New… entry under the chooser; the menu's own entry shape, so the two can't drift (fid-harness). */
+export type TerminalChooserFooterEntry = Pick<MenuEntry, "id" | "label" | "icon" | "onSelect">;
 
 export interface SourcedTerminalChooserMenuProps extends Omit<SourcedTerminalChooserProps, "source"> {
   /** The computer row's + ("new terminal on this computer"). */
@@ -127,7 +130,7 @@ export function SourcedTerminalChooserMenu({ trigger, source, align = "start", c
               {footer.map((entry) => (
                 <DropdownPrimitive.Item key={entry.id} className="st-menu-item" onSelect={entry.onSelect}>
                   {entry.icon ? <entry.icon aria-hidden strokeWidth={1.75} /> : null}
-                  <span>{entry.label}</span>
+                  <span className="st-menu-item-label">{entry.label}</span>
                 </DropdownPrimitive.Item>
               ))}
             </>

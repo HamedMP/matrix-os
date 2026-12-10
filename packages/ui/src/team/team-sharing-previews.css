@@ -1,0 +1,7 @@
+.team-sharing-preview { height: 100%; overflow: auto; padding: 18px; color: var(--studio-text-primary); }
+.team-sharing-preview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 14px; border-bottom: 1px solid var(--studio-border-default); padding-block-end: 10px; }
+.team-sharing-preview-heading > div, .team-sharing-preview-tab { display: flex; align-items: center; gap: 8px; }
+.team-sharing-preview-heading h1 { margin: 0; font: var(--studio-text-title); }
+.team-sharing-preview-heading span, .team-sharing-preview-heading small { color: var(--studio-text-muted); font: var(--studio-text-small); }
+.team-sharing-preview-tab { flex-basis: 100%; }
+.team-sharing-preview-status { text-align: center; color: var(--studio-text-muted); font: var(--studio-text-body); }

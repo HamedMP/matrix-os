@@ -18,8 +18,9 @@ afterEach(async () => {
 
 const catalog = switchCatalog([{ id: "codex_default", driverKind: "codex" }, { id: "pi_default", driverKind: "pi" }]);
 
-async function admitCodex() {
-  world = await createChatSwitchWorld({ settings: accountSettings({}), catalog, drivers: ["codex", "pi"], harnessSettings: settings!.store });
+async function admitCodex(orchestrator?: Parameters<typeof createChatSwitchWorld>[0]["orchestrator"]) {
+  world = await createChatSwitchWorld({ settings: accountSettings({}), catalog, drivers: ["codex", "pi"], harnessSettings: settings!.store,
+    ...(orchestrator ? { orchestrator } : {}) });
   await world.repository.create(world.owner, { id: "chat_native", clientRequestId: "req_native", title: "Native", projectId: "project_alpha" });
   const admitted = await world.orchestrator.admitTurn(world.principal, world.owner, "chat_native", {
     clientRequestId: "req_native_turn", baseRevision: 0, parts: [{ type: "text", text: "Refactor the parser." }],
@@ -69,6 +70,39 @@ describe("native Codex run account", () => {
     const startedAt = Date.now();
     await expect(proveRunAccount(proof, { driverKind: "codex", id: "codex_default" })).resolves.toBeNull();
     expect(Date.now() - startedAt).toBeLessThan(2_000);
+  });
+
+  it("overlaps a slow identity read with the rest of admission instead of adding it to the send", async () => {
+    settings = await createNativeCodexSettings();
+    const identity = settings.slowIdentity();
+    // The Project workspace resolves only once the identity read is in flight, and the identity
+    // read finishes only after that work ran. Admission costs ~max(read, other work), not their
+    // sum. The timer only ends the failing (serial) case; the passing path never waits on it.
+    let overlapped = false;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    const root = { ref: { kind: "project" as const, projectId: "project_alpha" }, fingerprint: "a".repeat(64),
+      primaryWorkspaceRoot: "/safe/project", projectSlug: "project_alpha" };
+    const { admitted, row } = await admitCodex({ executionRoots: {
+      resolve: async () => {
+        overlapped = await Promise.race([identity.started.then(() => true),
+          new Promise<false>((resolve) => { guard = setTimeout(() => resolve(false), 1_000); })]);
+        clearTimeout(guard);
+        identity.release();
+        return root;
+      },
+      revalidate: async () => root,
+    } });
+    expect(overlapped).toBe(true);
+    expect(admitted.admission).toBe("accepted");
+    expect(row.account_ref).toBe(NATIVE_CODEX_ACCOUNT_ID);
+  });
+
+  it("admits the turn unverified when the identity read hangs past the bound", async () => {
+    settings = await createNativeCodexSettings();
+    settings.setIdentity("hangs");
+    const { admitted, row } = await admitCodex({ runAccounts: createChatRunAccountProof(settings.store, { nativeIdentityTimeoutMs: 50 }) });
+    expect(admitted.admission).toBe("accepted");
+    expect(row.account_ref).toBeNull();
   });
 
   it("does not observe native identity for runs on other harnesses", async () => {

@@ -15,13 +15,13 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, isStudioQueuePageRef, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface } = await import("@matrix-os/ui/studio");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
+  function TabPane({ tab, active, settingsSection, onSettingsClose }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string; onSettingsClose?: () => void }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
@@ -32,11 +32,17 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
+    // The real shared-item surface (spec 2789 §19), so the host's StudioSharedContext is exercised.
+    if (tab.studioRef && isStudioSharedRef(tab.studioRef)) return <StudioSharedSurface tabRef={tab.studioRef} />;
+    // The real status queue page (97.6), so the host's StudioInboxContext reaches it.
+    if (tab.studioRef && isStudioQueuePageRef(tab.studioRef)) return <StudioQueuePageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
       return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
     }
-    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} />
+      {/* The real Settings header draws its × from this handler (SettingsPageArea onClose, shared with Web). */}
+      {onSettingsClose && active ? <button type="button" onClick={onSettingsClose}>Close Settings</button> : null}</div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
@@ -198,6 +204,24 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
   });
 
+  // t1jb parity (Figma 93.x, Web): Settings is a full view with its breadcrumb, not a tab beside Chat / Board /
+  // Terminal. While it is active the tab strip is hidden (as for full-page surfaces); Back to app brings it back.
+  // Fault: Electron showing Settings as one more tab in the strip.
+  it("Settings is a full view: no tab strip while it is active, and Back to app or its header × restores it", async () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    // t1jb (Figma 3512:248904): the 'Settings / …' header has a close × too, doing what Back to app does.
+    act(() => { useTabs.getState().openTab({ kind: "settings", title: "Settings" }); });
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Close Settings" }));
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("fix-ci");
+  });
+
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
   // Computers sidebar. While Settings is active, its nav takes Studio's sidebar and the tab shows only the page.
   it("Settings takes over the Studio sidebar while its tab is active, with deep links and tab changes", async () => {
@@ -289,6 +313,43 @@ describe("Electron Studio root", () => {
       expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
     } finally {
       cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
+  // Spec 2789 §19 (ENG-767). Fault: a restored shared-item tab leaving the Computers pane instead of Team (where Shared
+  // with me lives), the tab getting no shared host (it would say "Open … in Studio"), or a reopen adding a second tab.
+  it("a restored shared tab selects the Team rail and re-authorizes; reopening the item focuses its one tab, a newer generation updates it in place", async () => {
+    const { openStudioShared, registerRailItem, registerSidebarPane, registerStudioBuiltins, studioSharedRef } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { Users } = await import("lucide-react");
+    registerStudioBuiltins();
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    const unbind = bindDesktopStudioHost();
+    const locator = { scopeId: "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a", runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_Owner", kind: "chat" as const, authorityGeneration: 3 };
+    try {
+      useTabs.getState().openTab({ kind: "studio", title: "Shared item", studioRef: studioSharedRef(locator)! });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("region", { name: "Open this shared item in Studio" })).toBeNull();
+      // The restored tab keeps its exact locator and waits on the host's check (the organization is still loading here).
+      expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
+      act(() => { openStudioShared(locator); openStudioShared({ ...locator }); });
+      const shared = () => useTabs.getState().tabs.filter((tab) => tab.kind === "studio" && tab.studioRef?.kind === "shared");
+      expect(shared()).toHaveLength(1);
+      const id = shared()[0]!.id;
+      act(() => { openStudioShared({ ...locator, authorityGeneration: 5, runtimeId: "owned-new" }); });
+      expect(shared()).toHaveLength(1);
+      expect(shared()[0]).toMatchObject({ id, studioRef: { kind: "shared", authorityGeneration: 5, runtimeId: "owned-new" } });
+      // An older generation never rolls the tab back.
+      act(() => { openStudioShared(locator); });
+      expect(shared()[0]!.studioRef).toMatchObject({ authorityGeneration: 5 });
+    } finally {
+      cleanup();
+      unbind();
       undoPane();
       undoRail();
     }
@@ -605,6 +666,24 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    it("All computers opens the chooser for the focused local terminal's computer", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "all" });
+        useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
+        expect(localCalls()).toHaveLength(0);
+        await act(async () => { fireEvent.click(shell); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30 }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t9");
+      } finally { restore(); }
+    });
+
     it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockClear();
@@ -627,6 +706,20 @@ describe("Electron Studio root", () => {
         await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
         expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
         expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("the tab-bar New terminal keeps the SSH host's shell action", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "build-server/t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menuitem", { name: /^Shell/ })).toBeNull();
       } finally { restore(); }
     });
 
@@ -893,6 +986,8 @@ describe("Electron Studio root", () => {
       expect(before.inbox).toBeTruthy();
       expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
       expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+      // Scope page rows get the Inbox's row actions from the same adapters (ENG-756).
+      expect((before.scope as { rowActions?: unknown } | null)?.rowActions).toBe(before.inbox);
     } finally {
       unbind();
     }
@@ -935,6 +1030,31 @@ describe("Electron Studio root", () => {
     }
   });
 
+  // Figma 97.6. Fault: a Status lens shelf header with no ↗ on Electron, the queue tab opened but not shown, or the page
+  // not getting the host's Inbox sources (it would say "Open this queue in Studio").
+  it("a Status lens shelf's ↗ opens its queue page from the sidebar's sources", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    try {
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Status" })); });
+      const shelfOpen = screen.getAllByRole("button", { name: /^Open (Needs you|Review|Working|Idle|Done)$/ })[0]!;
+      const shelfName = shelfOpen.getAttribute("aria-label")!.slice("Open ".length);
+      fireEvent.click(shelfOpen);
+      const queueTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio" && tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__queue__");
+      expect(queueTab?.title).toBe(shelfName);
+      expect(useTabs.getState().activeTabId).toBe(queueTab?.id);
+      expect(screen.getByRole("heading", { level: 1, name: shelfName })).toBeInTheDocument();
+      expect(within(screen.getByRole("list", { name: shelfName })).getByRole("listitem", { name: /^api/ })).toBeInTheDocument();
+    } finally {
+      unbind();
+      useShellSessions.setState({ sessions: [] } as never);
+    }
+  });
+
   // Figma 99.1 (fid-team). Fault: openFolderPage not reaching Electron's host, or the folder tab not getting the host's
   // StudioFolderPageContext (it would say "Open this folder in Studio").
   it("openFolderPage opens a folder tab that renders the folder page from Electron's host", async () => {
@@ -955,6 +1075,39 @@ describe("Electron Studio root", () => {
     } finally {
       unbind();
       useConnection.setState({ api: null });
+    }
+  });
+
+  // ui-review (569a1f8c41). Fault: a folder page tab leaves the sidebar with nothing selected, because Electron's
+  // selectedKey only knew terminal tabs; the project group whose root the page shows must read as selected.
+  it("a folder page tab for a project's root folder selects that project's group in the Project lens", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { openFolderPage, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useBoard } = await import("@desktop/renderer/src/stores/board");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const projectsBefore = useBoard.getState().projects;
+    useConnection.setState({ api: { forRuntime: () => ({ get: vi.fn(async () => ({ hasMetadata: false, tabs: ["files"] })) }) } as never });
+    try {
+      useBoard.setState({ projects: [{ id: "p1", slug: "kiki", name: "kiki", localPath: "code/kiki" }] } as never);
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1, projectId: "kiki" }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      const group = () => screen.getByRole("treeitem", { name: /^kiki/ });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki" }); });
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ path: "__folder__", params: { path: "code/kiki" } });
+      expect(group()).toHaveAttribute("aria-selected", "true");
+      // Another folder's page selects no project group.
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/other" }); });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+    } finally {
+      unbind();
+      useConnection.setState({ api: null });
+      useShellSessions.setState({ sessions: [] } as never);
+      useBoard.setState({ projects: projectsBefore } as never);
     }
   });
 

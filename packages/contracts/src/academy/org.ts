@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { AcademyIdSchema, AcademySlugSchema, SkillIdSchema } from "./base.js";
+import { AcademyIdSchema, AcademySlugSchema, SkillIdSchema } from "#academy/base";
 
 /**
  * Academy for teams (spec 2796 §9, Figma 86.9–86.12, 86.15). Org admins and team leads see aggregates only;

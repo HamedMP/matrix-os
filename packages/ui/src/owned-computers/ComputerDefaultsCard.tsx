@@ -1,4 +1,5 @@
 "use client";
+import { DEFAULTS_UNAVAILABLE_LABEL } from "../agents-providers/StudioDefaultsGroup.js";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -40,7 +41,7 @@ export function ComputerDefaultsCard(props: {
 function UnavailableDefaults() {
   return (
     <SettingsCard title="Defaults">
-      <SettingsRow label="Defaults are unavailable" description="Your Main computer couldn't be reached. Try again later." />
+      <SettingsRow label={DEFAULTS_UNAVAILABLE_LABEL} description="Your Main computer couldn't be reached. Try again later." />
     </SettingsCard>
   );
 }

@@ -27,3 +27,4 @@ export { OrganizationEmptyState, IncompleteOrganizationDirectory } from "./organ
 export { organizationInitials } from "./organization/initials.js";
 export { StudioAppearancePage, type StudioAppearancePageProps } from "./appearance/StudioAppearancePage.js";
 export { wallpaperTiles, type WallpaperTile } from "./appearance/AppearanceWallpaper.js";
+export { SettingsSubpageContext, useInSettingsFrame, useSettingsSubpage, type SettingsSubpage } from "./subpage.js";

@@ -15,6 +15,7 @@ import {
   TerminalPaneActionSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
   ThreadIdSchema,
   type TerminalTab,
@@ -29,6 +30,7 @@ import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
 import { getVerifiedAgentTerminal } from "../terminal-agent/tab-credential.js";
 import { hasVerifiedLocalTerminal } from "../terminal-agent/local-token.js";
+import type { RuntimeIdentitySource } from "../chat/expected-target.js";
 import {
   ProjectFenceError,
   type LegacyProjectOperationAdmission,
@@ -36,6 +38,7 @@ import {
 import { z } from "zod/v4";
 import { currentTerminalFolder, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { toShellError } from "./errors.js";
+import { terminalExpectedTargetGuard } from "./terminal-expected-target.js";
 import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
 import { SHELL_SESSION_CREATE_RATE_LIMIT } from "./routes.js";
 import {
@@ -70,12 +73,6 @@ const ReorderTabsSchema = z.object({
   tabIds: z.array(TerminalTabIdSchema).max(10_000),
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 }).strict();
-const UiStateSchema = z.object({
-  placement: z.enum(["active", "background"]).optional(),
-  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
-  pinned: z.boolean().optional(),
-  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict();
 const DeleteWorkspaceSchema = z.object({ confirmTerminate: z.boolean() }).strict();
 const PaneActionQuerySchema = z.object({ chatId: CanonicalChatIdSchema.optional() }).strict();
 const PasteAssetsSchema = z.object({
@@ -107,7 +104,7 @@ export interface TerminalWorkspaceRouteRuntime {
   terminateTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   deleteTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   paneAction?(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
-  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof UiStateSchema>): Promise<TerminalTab>;
+  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof TerminalTabUiStatePatchSchema>): Promise<TerminalTab>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
   deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void>;
 }
@@ -233,6 +230,7 @@ export function createTerminalWorkspaceRoutes(options: {
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
   /** Tab creation is rate-limited, not count-capped (spec 2772 E4). */
   tabCreateRateLimiter?: RateLimiter;
+  runtimeIdentity?: RuntimeIdentitySource;
   chatTerminals?: {
     prepare(principal: RequestPrincipal, chatId: string): Promise<{ runId?: string; cwd?: string }>;
     bind(principal: RequestPrincipal, input: {
@@ -258,6 +256,7 @@ export function createTerminalWorkspaceRoutes(options: {
   }
   const app = new Hono();
   const mutationLimit = bodyLimit({ maxSize: 16 * 1024 });
+  const expectedTarget = terminalExpectedTargetGuard(options.getPrincipal, options.runtimeIdentity);
   const tabCreateLimiter = options.tabCreateRateLimiter ?? createRateLimiter(SHELL_SESSION_CREATE_RATE_LIMIT);
   const deleteLimit = bodyLimit({ maxSize: 1024 });
   const pasteLimit = bodyLimit({ maxSize: TERMINAL_PASTE_ASSET_JSON_LIMIT });
@@ -300,7 +299,7 @@ export function createTerminalWorkspaceRoutes(options: {
     catch (error) { return runtimeFailure(c, error); }
   });
 
-  app.post("/workspaces/ensure", mutationLimit, async (c) => {
+  app.post("/workspaces/ensure", mutationLimit, expectedTarget, async (c) => {
     try {
       const body = EnsureWorkspaceSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
@@ -320,7 +319,7 @@ export function createTerminalWorkspaceRoutes(options: {
     } catch (error) { return requestFailure(c, error); }
   });
 
-  app.post("/workspaces/:workspaceId/tabs", mutationLimit, async (c) => {
+  app.post("/workspaces/:workspaceId/tabs", mutationLimit, expectedTarget, async (c) => {
     try {
       const workspaceId = TerminalWorkspaceIdSchema.parse(c.req.param("workspaceId"));
       const body = CreateTabSchema.parse(await c.req.json());
@@ -470,8 +469,11 @@ export function createTerminalWorkspaceRoutes(options: {
     try {
       if (!options.runtime.updateTabUiState) return c.json({ error: "Terminal operation unavailable" }, 503);
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
-      const input = UiStateSchema.parse(await c.req.json());
+      const input = TerminalTabUiStatePatchSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
+      if (input.themeOverrideId !== undefined && terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "write", async () => (
         c.json({ tab: await options.runtime.updateTabUiState!(ref, input) })
       ));

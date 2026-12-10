@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CanonicalSideChatSnapshot, CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
-import { ArrowLeftToLine, ArrowUp, Check, Copy, Info } from "lucide-react";
+import { ArrowLeftToLine, ArrowUp, Check, Copy, GitBranch, X } from "lucide-react";
 import { Tooltip } from "../Tooltip.js";
 import "./desktop-chat.css";
 
@@ -11,12 +11,18 @@ export interface SideChatClient {
   askSideChat(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
 }
 
-/** Server-owned child chat with no execution tools. A copied answer is still a draft. */
-export function SideChatPanel({ chatId, chatTitle = "the main chat", client, onSendToMain }: {
+/**
+ * Server-owned child chat with no execution tools. A copied answer is still a draft. Figma 5.12 `3067:22235`: with
+ * `onClose` (the docked /btw and Fork side chat panel) it carries its own "Side chat · forked from turn N" header and ×.
+ */
+export function SideChatPanel({ chatId, client, onSendToMain, onClose, notice }: {
   chatId: string;
-  chatTitle?: string;
   client: SideChatClient;
   onSendToMain(text: string): void;
+  /** The docked panel's close action; it also turns on the full header. */
+  onClose?: () => void;
+  /** A host status line under the read-only line, such as "Asking on the side…" or a retryable failure. */
+  notice?: ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<CanonicalSideChatSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,16 +87,21 @@ export function SideChatPanel({ chatId, chatTitle = "the main chat", client, onS
       if (generation.current === current) setError("The answer could not be copied. Try again.");
     }
   };
-  return <section aria-label="Side chat" className="desktop-chat-design side-chat-panel">
-    {/* Figma 5.12: the turn a forked thread reads up to (none for the whole-chat /btw thread), then what it may do. */}
-    <div className="side-chat-head" data-testid="side-chat-head">
-      {snapshot?.forkedFrom ? <p className="side-chat-meta">forked from turn {snapshot.forkedFrom.turn}</p> : null}
-      <p className="side-chat-reads">Reads the main run; never interrupts it.</p>
-    </div>
+  const forkMeta = snapshot?.forkedFrom ? <span className="side-chat-meta">forked from turn {snapshot.forkedFrom.turn}</span> : null;
+  return <section aria-label="Side chat" className="desktop-chat-design side-chat-panel" data-docked={onClose ? "" : undefined}>
+    {/* Figma 5.12: one fork line (the header; none for the whole-chat /btw thread), then what the side chat may do. A
+        host's own tab already names "Side chat", so without a close action the head is just the fork meta. */}
+    {onClose ? <div className="side-chat-header" data-testid="side-chat-head">
+      <GitBranch size={16} aria-hidden className="side-chat-header-icon"/>
+      <h2 className="side-chat-title">Side chat</h2>
+      {forkMeta}
+      <span className="flex-1" aria-hidden/>
+      <Button variant="ghost" size="icon" aria-label="Close side chat" className="desktop-chat-icon" onClick={onClose}><X size={14} aria-hidden/></Button>
+    </div> : <div className="side-chat-head" data-testid="side-chat-head">{forkMeta}</div>}
+    <p className="side-chat-reads">Reads the main run; never interrupts it.</p>
+    {notice}
     <div className="side-chat-transcript">
-      <div role="note" className="side-chat-note"><Info size={14} aria-hidden/><p>{snapshot?.forkedFrom ? `Forked from turn ${snapshot.forkedFrom.turn}. ` : ""}Side chat can read {chatTitle}{snapshot?.forkedFrom ? " up to that turn" : ""}. Nothing here changes it.</p></div>
       {loading ? <p role="status" className="text-sm">Loading side chat…</p> : null}
-      {!loading && snapshot?.messages.length === 0 ? <p className="text-sm opacity-70">Ask about this chat. Side chat can read its committed messages but cannot change files or send to main.</p> : null}
       {snapshot?.messages.map(message => <article key={message.seq} aria-label={message.role === "user" ? "You" : "Side chat answer"} className={message.role === "user" ? "side-chat-user" : "side-chat-answer"}>
         <p>{message.content}</p>
         {message.role === "assistant" ? <div className="side-chat-actions">

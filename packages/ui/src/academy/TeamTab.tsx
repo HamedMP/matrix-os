@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Download, Pencil, Plus, Send } from "lucide-react";
-import type { AcademyClient, AcademyOrgClient } from "@matrix-os/client";
-import type { AcademyPeriod } from "@matrix-os/contracts/academy";
+import { Download, Pencil, Plus, Send, ShieldCheck } from "lucide-react";
+import { isMatrixClientError, type AcademyClient, type AcademyOrgClient } from "@matrix-os/client";
+import type { AcademyPeriod, TeamOverview } from "@matrix-os/contracts/academy";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { PageTabs } from "../studio/primitives/PageTab.js";
+import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { AssignDialog } from "./AssignDialog.js";
@@ -16,6 +17,16 @@ import { TeamNotEnabled, TeamOverviewBody } from "./TeamOverview.js";
 const SUB_TABS = [{ id: "overview", label: "Overview" }, { id: "assigned", label: "Assigned" }, { id: "workshops", label: "Workshops" }, { id: "plans", label: "Plans" }] as const;
 type SubTab = (typeof SUB_TABS)[number]["id"];
 const PERIOD_LABEL: Record<AcademyPeriod, string> = { week: "Last 7 days", month: "Last 30 days", quarter: "Last 90 days" };
+
+/** The platform refused this person for this organization (not an admin, or no longer a member). */
+const NO_ACCESS = { status: "no_access" } as const;
+
+function overviewOrNoAccess(load: Promise<TeamOverview>): Promise<TeamOverview | typeof NO_ACCESS> {
+  return load.catch((error: unknown) => {
+    if (isMatrixClientError(error) && (error.code === "denied" || error.code === "not_found")) return NO_ACCESS;
+    throw error;
+  });
+}
 
 function downloadCsv(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -41,7 +52,7 @@ export function TeamTab({ client, orgClient, orgId, Page, onOpenWorkshops }: Tea
   const [period, setPeriod] = useState<AcademyPeriod>("month");
   const [assign, setAssign] = useState<{ trackId?: string; targetKey?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const overview = useSectionResource((signal) => orgClient.overview({ orgId, period }, { signal }), `academy-team:${orgId}:${period}`);
+  const overview = useSectionResource((signal) => overviewOrNoAccess(orgClient.overview({ orgId, period }, { signal })), `academy-team:${orgId}:${period}`);
   const assignments = useSectionResource((signal) => orgClient.assignments.list({ orgId }, { signal }), `academy-assigned:${orgId}`);
   const plan = useSectionResource((signal) => orgClient.plans.get({ orgId }, { signal }), `academy-plan:${orgId}`);
   const tracks = useSectionResource((signal) => client.tracks.list({ signal }), "academy-team-tracks");
@@ -50,6 +61,7 @@ export function TeamTab({ client, orgClient, orgId, Page, onOpenWorkshops }: Tea
     return <Page>{overview.status === "error" ? <SectionError title="Team view unavailable" onRetry={overview.reload} /> : <SectionLoading slow={overview.slow} label="Loading team" />}</Page>;
   }
   const data = overview.data;
+  if (data.status === "no_access") return <Page><EmptyState icon={ShieldCheck} title="Team access required" description="An organization admin can access this view." /></Page>;
   const subtitle = `${data.orgName} · ${data.memberCount} people`;
   if (data.status === "not_enabled") return <Page subtitle={subtitle}><TeamNotEnabled /></Page>;
 

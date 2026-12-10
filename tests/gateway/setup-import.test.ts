@@ -1,15 +1,41 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ImportRunSchema, ScanResultSchema, WelcomeReportSchema } from "@matrix-os/contracts/setup-import";
+import { isImportCredentialFile, redactImportTranscript } from "../../packages/gateway/src/setup-import/redaction.js";
 import { scanHome } from "../../packages/gateway/src/setup-import/scanner.js";
 import { createSetupImportService, type SetupImportService } from "../../packages/gateway/src/setup-import/service.js";
 import { bootstrapSetupImportDatabase, SetupImportStore, type SetupImportDatabase } from "../../packages/gateway/src/setup-import/store.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
 const OWNER = "user_owner";
+
+describe("setup import credential coverage", () => {
+  it.each(["id_rsa", "id_ecdsa", "id_dsa", ".credentials.json", "oauth_creds.json", ".netrc", ".npmrc", ".pypirc", "export.key"])(
+    "recognizes %s as a credential file", (filename) => {
+      expect(isImportCredentialFile(filename)).toBe(true);
+      expect(isImportCredentialFile("id_rsa.pub")).toBe(false);
+    },
+  );
+
+  it.each([
+    ["Google", "AIza" + "F".repeat(35)],
+    ["Stripe secret", "sk_live_" + "fixture".repeat(4)],
+    ["Stripe restricted", "rk_live_" + "fixture".repeat(4)],
+    ["GitLab", "glpat-" + "fixture".repeat(4)],
+    ["npm", "npm_" + "fixture".repeat(6)],
+    ["Hugging Face", "hf_" + "fixture".repeat(6)],
+    ["Slack", "xoxe-" + "fixture".repeat(4)],
+  ])("redacts an unlabelled %s credential inside a transcript", (_provider, value) => {
+    const bytes = Buffer.from(JSON.stringify({ message: `before ${value} after` }) + "\n");
+    const result = redactImportTranscript("history.jsonl", bytes).toString();
+    expect(result.includes(value)).toBe(false);
+    expect(JSON.parse(result)).toEqual({ message: "before [redacted] after" });
+  });
+});
 
 async function put(path: string, body: string) {
   await mkdir(join(path, ".."), { recursive: true });
@@ -52,6 +78,17 @@ describe("setup import scanner", () => {
     expect(tools.find((tool) => tool.source === "cursor")).toMatchObject({ found: false });
     const { transcriptFiles: _files, ...shown } = claude;
     expect(ScanResultSchema.parse({ computerId: "local", computerName: "Main computer", scannedAt: new Date().toISOString(), tools: [shown] }).tools).toHaveLength(1);
+  });
+
+  it("excludes credential files even in a tool folder that also contains transcripts", async () => {
+    const root = join(home, ".gemini/antigravity-cli/brain/sample");
+    await put(join(root, "session.json"), '{"sessionId":"sample"}');
+    await put(join(root, "auth.json"), '{"fixture":"synthetic credential data"}');
+    await put(join(root, "credentials.json"), '{"fixture":"synthetic credential data"}');
+    await put(join(root, ".credentials.json"), '{"fixture":"synthetic credential data"}');
+    await put(join(root, "oauth_creds.json"), '{"fixture":"synthetic credential data"}');
+    const tool = (await scanHome(home)).find((candidate) => candidate.source === "antigravity");
+    expect(tool).toMatchObject({ counts: { sessions: 1 }, transcriptFiles: [join(root, "session.json")] });
   });
 });
 
@@ -115,6 +152,72 @@ describe("setup import service", () => {
     await service.apply(OWNER, { runId: again.id, baseRevision: again.revision });
     expect((await settled(again.id)).items[0]!.summary).toBe("0 imported · 12 already here");
     expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(12);
+  });
+
+  it("strips inline credentials before writing history and deduplicates the same source on retry", async () => {
+    const sourcePath = join(home, ".codex/sessions/2026/one.jsonl");
+    const fixtureKey = "fixture-provider-value";
+    const fixtureToken = "fixture-auth-value";
+    const fixturePassword = "fixture password with spaces";
+    const fixturePem = "synthetic private key body";
+    const fixtureApiToken = "sk-setup_import_fixture_1234567890";
+    const input = JSON.stringify({
+      sessionId: "fixture-session",
+      cwd: "/home/demo/project",
+      config: { OPENAI_API_KEY: fixtureKey, headers: { Authorization: `Basic ${fixtureToken}` } },
+      message: `PASSWORD="${fixturePassword}"\n-----BEGIN PRIVATE KEY-----\n${fixturePem}\n-----END PRIVATE KEY-----`,
+      providerOutput: fixtureApiToken,
+    }) + "\n";
+    await put(sourcePath, input);
+
+    const run = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    expect(await settled(run.id)).toMatchObject({ status: "completed", counts: { imported: 1 } });
+    const dir = join(matrixHome, "history/codex");
+    const names = await readdir(dir);
+    expect(names).toHaveLength(1);
+    const output = await readFile(join(dir, names[0]!), "utf8");
+    for (const credential of [fixtureKey, fixtureToken, fixturePassword, fixturePem, fixtureApiToken]) {
+      expect(output.includes(credential)).toBe(false);
+    }
+    expect(JSON.parse(output)).toMatchObject({ sessionId: "fixture-session", cwd: "/home/demo/project" });
+    expect(await readFile(sourcePath, "utf8")).toBe(input);
+
+    const retry = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: retry.id, baseRevision: retry.revision });
+    expect((await settled(retry.id)).items[0]!.summary).toBe("0 imported · 1 already here");
+    expect(await readdir(dir)).toEqual(names);
+  });
+
+  it.each([
+    { entry: "a recorded legacy copy", recorded: true, sanitized: false, warning: "0 imported · 1 already here" },
+    { entry: "an unrecorded legacy copy", recorded: false, sanitized: false, warning: "0 imported · 1 skipped" },
+    { entry: "a sanitized copy from an interrupted import", recorded: false, sanitized: true, warning: "1 imported" },
+  ])("preserves $entry and records only verified new history", async ({ recorded, sanitized, warning }) => {
+    const input = '{"api_key":"fixture-legacy-key","sessionId":"sample"}\n';
+    const safe = '{"api_key":"[redacted]","sessionId":"sample"}\n';
+    const digest = createHash("sha256").update(input).digest("hex");
+    const sourcePath = join(home, ".codex/sessions/2026/one.jsonl");
+    const target = join(matrixHome, "history/codex", `${digest}.jsonl`);
+    const historicalBytes = sanitized ? safe : input;
+    await put(sourcePath, input);
+    await put(target, historicalBytes);
+    const old = await service.createRun(OWNER, "local", ["codex"]);
+    if (recorded) {
+      await new SetupImportStore(db).recordFile(OWNER, {
+        runId: old.id, itemId: "history-codex", source: "codex", sha256: digest,
+        targetPath: target, bytes: Buffer.byteLength(input),
+      });
+    }
+
+    const run = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    expect((await settled(run.id)).items[0]!.summary).toBe(warning);
+    expect(await readFile(target, "utf8")).toBe(historicalBytes);
+    expect(await readFile(sourcePath, "utf8")).toBe(input);
+    const active = await db.selectFrom("setup_import_files").select(["run_id", "content_sha256"])
+      .where("undone_at", "is", null).execute();
+    expect(active).toEqual(recorded || sanitized ? [{ run_id: recorded ? old.id : run.id, content_sha256: digest }] : []);
   });
 
   it("undoes an item by removing only the files it wrote, then reports on what is left", async () => {

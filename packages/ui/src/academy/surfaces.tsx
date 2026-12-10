@@ -1,21 +1,39 @@
+import { useMemo } from "react";
+import { academyOrgClientFrom, type AcademyGateway, type AcademyOrgGateway } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import type { SettingsPageProps } from "../settings/registry.js";
 import { AcademyApp } from "./AcademyApp.js";
 import { AcademySettingsPanel } from "./AcademySettingsPanel.js";
-import type { AcademyGateway } from "@matrix-os/client";
-import { academyClient, academyClientEpoch, academyHost, academyOrgClient, academyWorkshopClient, setAcademyGateway } from "./default-client.js";
+import { academyClient, academyClientEpoch, academyHost, academyWorkshopClient, setAcademyGateway } from "./default-client.js";
+
+export interface AcademySurfaceProps {
+  /** The host's Matrix client for the computer (personal Academy, `academy.*`). */
+  gateway?: AcademyGateway | null;
+  /** The host's Matrix client for platform calls (Academy for teams, `academy.org.*`). */
+  platform?: AcademyOrgGateway | null;
+  /** The active organization, only while the person is a member of it; null in personal context. */
+  orgId?: string | null;
+  /** The signed-in account, so a switch of account remounts the team view too. */
+  accountId?: string | null;
+  /** `studio_v2_academy_teams`. */
+  teams?: boolean;
+  /** `studio_v2_academy_workshops`. */
+  workshops?: boolean;
+}
 
 /**
- * The `__academy__` surface on every host. `teams` and `workshops` come from the host's
- * `studio_v2_academy_teams` / `studio_v2_academy_workshops` lookups; `gateway` is the host's Matrix client for
- * the computer. The fixture org stands in until WS-11's org context reaches Academy.
+ * The `__academy__` surface on every host. The Team tab exists only with the teams flag, a platform client and
+ * an active organization; the platform still checks org-admin access on every call.
  */
-export function AcademySurface({ gateway = null, teams = false, workshops = false }: { gateway?: AcademyGateway | null; teams?: boolean; workshops?: boolean }) {
+export function AcademySurface({ gateway = null, platform = null, orgId = null, accountId = null, teams = false, workshops = false }: AcademySurfaceProps) {
   // Idempotent: binds the host's client for this computer before any child loads through it.
   if (gateway) setAcademyGateway(gateway);
+  const orgClient = useMemo(() => (platform ? academyOrgClientFrom(platform) : null), [platform]);
   const host = academyHost();
+  const teamsOn = teams && orgClient !== null && orgId !== null;
   return (
-    <AcademyApp key={academyClientEpoch()} client={academyClient()} orgClient={teams ? academyOrgClient() : null} orgId={teams ? "org-fixture" : null}
+    <AcademyApp key={academyClientEpoch()} client={academyClient()} orgClient={teamsOn ? orgClient : null} orgId={teamsOn ? orgId : null}
+      orgScope={teamsOn ? `${accountId ?? ""}:${orgId}` : null}
       workshopClient={workshops ? academyWorkshopClient() : null} computerId={STUDIO_LOCAL_COMPUTER_ID}
       onOpenSettings={host ? () => host.openSettings("academy") : undefined} />
   );

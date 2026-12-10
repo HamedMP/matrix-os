@@ -215,7 +215,12 @@ describe("Web Studio Chat Steer/Queue switch (Figma 5.12, step 2)", () => {
     expect(within(toolbar).queryByRole("button", { name: "Queue next" })).toBeNull();
     expect(within(toolbar).queryByRole("button", { name: "Send" })).toBeNull();
     expect(screen.queryByText("Queue next")).toBeNull();
-    fireEvent.click(within(toolbar).getByRole("button", { name: "Stop", exact: true }));
+    // Figma 5.12: a solid dark round button with the square stop glyph, not the pink ring.
+    const stop = within(toolbar).getByRole("button", { name: "Stop", exact: true });
+    expect(stop).toHaveAttribute("data-stop-glyph", "square");
+    expect(stop.style.background).toContain("--studio-action-primary");
+    expect(stop.style.background).not.toMatch(/danger|destructive/);
+    fireEvent.click(stop);
     await waitFor(() => expect(server.cancelPosts()).toHaveLength(1));
     expect(server.queuePosts()).toHaveLength(0);
     expect(editor).toHaveValue("Also update the docs");
