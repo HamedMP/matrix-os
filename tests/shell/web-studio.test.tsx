@@ -104,15 +104,13 @@ async function pickView(title: string) {
   act(() => { fireEvent.click(option); });
 }
 
-/** Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; with no owner the switch lasts the session. */
+/**
+ * Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; with no owner the switch lasts the session.
+ * Slice 3 made the lens switch a segmented radiogroup (Figma 97.2), so the lens is chosen there, not from a dropdown.
+ */
 async function groupByComputer() {
-  const trigger = screen.getByRole("button", { name: /^Group by:/ });
-  await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-  await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Computer" })); });
-  await waitFor(() => {
-    expect(screen.getByRole("button", { name: "Group by: Computer" })).toBeInTheDocument();
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
+  await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Computer" })); });
+  await waitFor(() => expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true"));
 }
 
 describe("Web Studio", () => {
@@ -795,8 +793,9 @@ describe("Web Studio", () => {
   it("Then by: Folder stays chosen for the session", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
+    // Slice 3: Then by lives in the filter menu at the lens switch's right (Figma 97.2).
     const open = async () => {
-      const trigger = screen.getByRole("button", { name: /^Group by:/ });
+      const trigger = screen.getByRole("button", { name: "Group by and Then by" });
       await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
       return within(screen.getByRole("menu")).getByRole("group", { name: "Then by" });
     };

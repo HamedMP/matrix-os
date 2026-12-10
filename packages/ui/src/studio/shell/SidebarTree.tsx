@@ -5,7 +5,7 @@ type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>)
 import type { SidebarChatScope, SidebarRow, SidebarScope, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
 import { subscribeSidebarComputerRename } from "./sidebar-computer-rename.js";
-import { ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShowAllRow, ZoneRow } from "./SidebarRows.js";
+import { ArchiveRow, ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShelfHeader, ShowAllRow, ZoneRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
 import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.js";
@@ -90,6 +90,12 @@ export interface SidebarTreeProps {
   inlineCreate?: SidebarInlineCreateSpec | null;
   /** The inline row closed (Esc, empty blur, or a success with its result); focus returns to the "+" that opened it. */
   onInlineCreateClose?: (result?: Extract<InlineCreateResult, { ok: true }>) => void;
+  /**
+   * Figma 97.2: an "Archive N" row ends the list (Live) when the host knows N > 0 (herdr-parity's attention counts,
+   * not wired yet). Clicking it calls `onOpenArchive`; without it the row is plain text.
+   */
+  archivedCount?: number;
+  onOpenArchive?: () => void;
 }
 
 export interface SidebarInlineCreateSpec {
@@ -104,10 +110,28 @@ export interface SidebarInlineCreateSpec {
 interface InlineSlot { type: "inline-create"; key: string; depth: number; slot: number }
 /** The second row a computer's rename takes for its suggestion chips; the computer row renders over it. */
 interface RenameChipsSlot { type: "rename-chips"; key: string; depth: number }
-type TreeRow = SidebarRow | InlineSlot | RenameChipsSlot;
+/** The "Archive N" footer row (Figma 97.2), after every model row. */
+interface ArchiveSlot { type: "archive"; key: "archive"; depth: 0; count: number }
+type TreeRow = SidebarRow | InlineSlot | RenameChipsSlot | ArchiveSlot;
 type FillerSlot = InlineSlot | RenameChipsSlot;
 
 const isFiller = (row: TreeRow | undefined): row is FillerSlot => row?.type === "inline-create" || row?.type === "rename-chips";
+/** Slice 3: a Then-by-Status shelf is a quiet label (role="presentation"), not a tree item. */
+const isShelfLabel = (row: TreeRow | undefined): boolean => row?.type === "group" && !row.collapsible;
+
+/**
+ * aria-level per row: `depth + 1`, less one per presentational shelf label above it, so items under a shelf sit at their
+ * group's child level (the label adds visual indent only).
+ */
+function treeLevels(rows: readonly TreeRow[]): number[] {
+  const shelves: number[] = [];
+  return rows.map((row) => {
+    while (shelves.length > 0 && shelves[shelves.length - 1]! >= row.depth) shelves.pop();
+    const level = row.depth + 1 - shelves.length;
+    if (isShelfLabel(row)) shelves.push(row.depth);
+    return level;
+  });
+}
 
 /** Rows a computer rename with chips takes: its own and the chip row under it. */
 const RENAME_CHIPS_ROWS = 2;
@@ -172,7 +196,9 @@ function sessionSub(row: Extract<SidebarRow, { type: "session" }>): string | und
 
 function parentIndex(rows: readonly TreeRow[], index: number): number {
   const depth = rows[index]?.depth ?? 0;
-  for (let i = index - 1; i >= 0; i -= 1) if ((rows[i]?.depth ?? 0) < depth && rows[i]!.type !== "section" && !isFiller(rows[i])) return i;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if ((rows[i]?.depth ?? 0) < depth && rows[i]!.type !== "section" && !isFiller(rows[i]) && !isShelfLabel(rows[i])) return i;
+  }
   return -1;
 }
 
@@ -191,7 +217,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -201,7 +227,9 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   const editingComputer = editingKey && onRenameComputer ? sourceRows.find((row) => row.key === editingKey && row.type === "computer") : undefined;
   const renameChips = editingComputer?.type === "computer" ? computerNameChips?.(editingComputer.computer.id) ?? [] : [];
   const withInline: readonly TreeRow[] = inlineCreate ? withInlineRow(sourceRows, anchor) : sourceRows;
-  const rows = renameChips.length > 0 && editingKey ? withRenameChipsRow(withInline, editingKey) : withInline;
+  const withChips = renameChips.length > 0 && editingKey ? withRenameChipsRow(withInline, editingKey) : withInline;
+  const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
+  const levels = treeLevels(rows);
   const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
     plusKey.current = null;
@@ -273,13 +301,14 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
       case "Enter":
         event.preventDefault();
         if (!isFocusable(row)) break;
-        if (togglesOnClick(row) && row.type !== "workspace") onToggle(row.key);
+        if (row.type === "archive") onOpenArchive?.();
+        else if (togglesOnClick(row) && row.type !== "workspace") onToggle(row.key);
         else activate(row);
         break;
       case "F2": {
         // The row that has the key (the focused row) is the one to rename.
         const targetId = (event.target as HTMLElement).closest?.('[id^="st-row-"]')?.id;
-        const target = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
+        const target: TreeRow = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
         if (target.type === "session" && !target.inert && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
         else if (target.type === "computer" && onRenameComputer) { event.preventDefault(); setEditingKey(target.key); }
         break;
@@ -298,6 +327,15 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 }} role="none">
           <SidebarInlineCreate place={inlineCreate.place} modes={inlineCreate.modes} initialMode={inlineCreate.initialMode}
             computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} />
+        </div>
+      );
+    }
+    const level = levels[index] ?? row.depth + 1;
+    if (row.type === "archive") {
+      return (
+        <div key={row.key} style={style} role="none">
+          <ArchiveRow id={`st-row-${row.key}`} level={level} focused={index === focus} count={row.count} interactive={Boolean(onOpenArchive)}
+            onClick={() => { setFocusIndex(index); onOpenArchive?.(); }} />
         </div>
       );
     }
@@ -327,7 +365,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const chips = editing && renameChips.length > 0 ? renameChips : undefined;
         if (chips) rowStyle = { ...style, height: RENAME_CHIPS_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 };
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
-          editing={editing} renameChips={chips}
+          editing={editing} renameChips={chips} rollup={row.rollup}
           onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(computerRow.key); }}
           onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(computerRow.key); }}
           onDoubleClick={onRenameComputer ? () => setEditingKey(computerRow.key) : undefined} />;
@@ -337,13 +375,13 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         element = <ZoneRow {...common} level={1} expanded={row.expanded} label={row.label} count={row.count} showCount={row.zone !== "live"} />;
         break;
       case "scope":
-        element = <ScopeRow {...common} level={row.depth + 1} label={row.label} kindLabel={row.kindLabel} indent={(row.depth - 1) * 14} />;
+        element = <ScopeRow {...common} level={level} label={row.label} kindLabel={row.kindLabel} indent={(row.depth - 1) * 14} />;
         break;
       case "more":
-        element = <MoreRow {...common} level={row.depth + 1} expanded={row.expanded} hidden={row.hidden} indent={(row.depth - 1) * 14} />;
+        element = <MoreRow {...common} level={level} expanded={row.expanded} hidden={row.hidden} indent={(row.depth - 1) * 14} />;
         break;
       case "show-all":
-        element = <ShowAllRow {...common} level={row.depth + 1} total={row.total} interactive={Boolean(onShowAllChats)} indent={(row.depth - 1) * 14} />;
+        element = <ShowAllRow {...common} level={level} total={row.total} interactive={Boolean(onShowAllChats)} indent={(row.depth - 1) * 14} />;
         break;
       case "project":
         element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} newMenu={row.project.loose ? undefined : newMenuFor?.(row.computerId, row.project)} />;
@@ -355,8 +393,8 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const sessionRow = row;
         const renamable = Boolean(onRenameSession) && !row.inert;
         const editing = editingKey === row.key && renamable;
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
-          computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true}
+        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
+          computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true} review={row.review === true} rollup={row.rollup}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           expanded={row.expanded}
@@ -375,16 +413,20 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={row.depth + 1} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
+        // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.
+        if (!row.collapsible && row.shelf) {
+          return <div key={row.key} style={style} role="presentation"><ShelfHeader shelf={row.shelf} label={row.label} count={row.count} indent={row.depth * 14} /></div>;
+        }
         if (!row.collapsible) return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.group} /></div>;
         // A lens group on one computer gets that place's New… "+" (the Computer lens has it on the computer row).
         const newMenu = row.depth === 0 && row.computerId && !row.group.startsWith("herdr")
           ? newMenuFor?.(row.computerId, row.projectId ? { id: row.projectId, name: row.label, sessions: [] } : undefined)
           : undefined;
-        element = <GroupRow {...common} level={row.depth + 1} expanded={row.expanded} group={row.group} label={row.label} count={row.count} meta={row.meta} indent={row.depth * 14}
-          color={row.color} shelf={row.shelf} dimmed={row.dimmed} onOpenScope={openScope(row.scope)} newMenu={newMenu} />;
+        element = <GroupRow {...common} level={level} expanded={row.expanded} group={row.group} label={row.label} count={row.count} meta={row.meta} indent={row.depth * 14}
+          color={row.color} shelf={row.shelf} dimmed={row.dimmed} onOpenScope={openScope(row.scope)} newMenu={newMenu} rollup={row.rollup} />;
         break;
       }
       case "section":

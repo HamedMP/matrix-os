@@ -39,9 +39,9 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
   /**
-   * Sidebar slice 1b (Figma 97.2): with a lens, the sidebar shows the Group by switcher under search and renders `rows`
-   * from buildSidebarModel as ONE list (Pinned, Live by lens, Idle Nd+). Without it, the older Computers pane + session
-   * tree layout is kept.
+   * Sidebar slice 1b (Figma 97.2): with a lens, the sidebar shows the lens switch under search and renders `rows` from
+   * buildSidebarModel as ONE list (Pinned, Live by lens), ending in "Archive N" when `archivedCount` > 0 (slice 3).
+   * Without it, the older Computers pane + session tree layout is kept.
    */
   groupBy?: SidebarGroupBy;
   onGroupByChange?: (groupBy: SidebarGroupBy) => void;
@@ -75,7 +75,7 @@ function inlineSpec(computers: readonly TreeComputer[], spec: StudioSidebarProps
 
 type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
 
-/** Sidebar slice 1b: search, Group by, then one list of zones. */
+/** Sidebar slice 1b/3: search, Inbox, the lens switch, then one list of zones (and the Archive row via `tree`). */
 function GroupedSidebar(props: OptionAProps) {
   const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
     split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
@@ -210,7 +210,9 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This computer and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox, ...tree } = props;
+  // The Archive row belongs to the lens list (GroupedSidebar); the older two-pane layout has no Live to end.
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox,
+    archivedCount: _archivedCount, onOpenArchive: _onOpenArchive, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only

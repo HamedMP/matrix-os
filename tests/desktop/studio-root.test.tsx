@@ -53,15 +53,13 @@ import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { activateStudioTab, openNewStudioTerminal, runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 
-/** Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; signed out, the switch lasts the session. */
+/**
+ * Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; signed out, the switch lasts the session.
+ * Slice 3 made the lens switch a segmented radiogroup (Figma 97.2), so the lens is chosen there, not from a dropdown.
+ */
 async function groupByComputer() {
-  const trigger = screen.getByRole("button", { name: /^Group by:/ });
-  await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-  await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Computer" })); });
-  await waitFor(() => {
-    expect(screen.getByRole("button", { name: "Group by: Computer" })).toBeInTheDocument();
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
+  await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Computer" })); });
+  await waitFor(() => expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true"));
 }
 
 beforeEach(() => {

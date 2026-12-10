@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useId, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { ChevronRight, type LucideIcon, Check } from "lucide-react";
@@ -7,6 +7,8 @@ import { formatShortcut } from "../primitives/primitive-model.js";
 export interface MenuEntry {
   id: string;
   label: string;
+  /** A quiet second line under the label (Figma 97.2 "Then by: Status" lists its shelves); it describes the item. */
+  subtitle?: string;
   icon?: LucideIcon;
   shortcut?: string;
   destructive?: boolean;
@@ -54,13 +56,31 @@ const DROPDOWN_KIT: MenuKit = {
   Sub: DropdownPrimitive.Sub, SubTrigger: DropdownPrimitive.SubTrigger, SubContent: DropdownPrimitive.SubContent, Portal: DropdownPrimitive.Portal,
 };
 
-function EntryBody({ item }: { item: MenuEntry }) {
+function EntryBody({ item, subtitleId }: { item: MenuEntry; subtitleId?: string }) {
   return (
     <>
       {item.icon ? <item.icon aria-hidden strokeWidth={1.75} /> : null}
-      <span className="st-menu-item-label">{item.label}</span>
+      {item.subtitle ? (
+        <span className="st-menu-item-text">
+          <span className="st-menu-item-label">{item.label}</span>
+          {/* Out of the item's name; the item points at it with aria-describedby. */}
+          <span id={subtitleId} className="st-menu-item-subtitle" aria-hidden>{item.subtitle}</span>
+        </span>
+      ) : <span className="st-menu-item-label">{item.label}</span>}
       {item.shortcut ? <span className="st-menu-item-shortcut">{formatShortcut(item.shortcut)}</span> : null}
     </>
+  );
+}
+
+/** One choice of a radio section; a subtitle describes it (aria-describedby) without joining its name. */
+function RadioEntry({ item, kit }: { item: MenuEntry; kit: MenuKit }) {
+  const id = useId();
+  const subtitleId = item.subtitle ? `${id}-subtitle` : undefined;
+  return (
+    <kit.RadioItem value={item.id} className="st-menu-item" disabled={item.disabled} aria-describedby={subtitleId} data-subtitle={item.subtitle ? "" : undefined}>
+      <EntryBody item={item} subtitleId={subtitleId} />
+      {item.checked ? <Check aria-hidden strokeWidth={1.75} className="st-menu-item-check" /> : null}
+    </kit.RadioItem>
   );
 }
 
@@ -118,12 +138,7 @@ function MenuItems({ sections, kit, container }: { sections: readonly MenuSectio
           {section.radio ? (
             <kit.RadioGroup className="st-menu-radio-group" aria-label={section.label} value={section.items.find((item) => item.checked)?.id}
               onValueChange={(id) => section.items.find((item) => item.id === id)?.onSelect()}>
-              {section.items.map((item) => (
-                <kit.RadioItem key={item.id} value={item.id} className="st-menu-item" disabled={item.disabled}>
-                  <EntryBody item={item} />
-                  {item.checked ? <Check aria-hidden strokeWidth={1.75} className="st-menu-item-check" /> : null}
-                </kit.RadioItem>
-              ))}
+              {section.items.map((item) => <RadioEntry key={item.id} item={item} kit={kit} />)}
             </kit.RadioGroup>
           ) : section.items.map((item) => <MenuEntryItem key={item.id} item={item} kit={kit} container={container} />)}
         </div>

@@ -51,7 +51,6 @@ function rowProps(base: RowBase, label: string) {
   };
 }
 
-const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed", done: "done" };
 
 /** The local computer's default name (Hamed 15:2x); the owner can rename it (15:3x). */
 const LOCAL_COMPUTER_DEFAULT_NAME = "This computer";
@@ -81,6 +80,8 @@ export interface ComputerRowProps extends RowBase {
   indent?: number;
   /** Computer lens: the header's ↗ opens the computer page. */
   onOpenScope?: () => void;
+  /** A collapsed computer group's roll-up, read in its accessible name only (ui-review). */
+  rollup?: string;
 }
 
 /**
@@ -126,13 +127,13 @@ export function ComputerRow({ editing, onRenameCommit, onRenameCancel, renameChi
 
 type ComputerRowFrameProps = Omit<ComputerRowProps, "editing" | "onRenameCommit" | "onRenameCancel" | "renameChips"> & { name: ReactNode; editing?: boolean };
 
-function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, name, editing, ...base }: ComputerRowFrameProps) {
+function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, name, editing, rollup, ...base }: ComputerRowFrameProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   // Hamed 16:2x: the device you are on always says so with a quiet badge after its name (only skipped while the name
   // itself still reads "This computer"), and a screen reader hears it with the name.
   const localBadge = kind === "local" && label.trim().toLowerCase() !== LOCAL_COMPUTER_DEFAULT_NAME.toLowerCase();
-  const accessibleName = [label, localBadge ? LOCAL_COMPUTER_DEFAULT_NAME : "", meta].filter(Boolean).join(", ");
+  const accessibleName = [label, localBadge ? LOCAL_COMPUTER_DEFAULT_NAME : "", meta, rollupName(base.expanded, rollup) ?? ""].filter(Boolean).join(", ");
   return (
     <div {...rowProps(base, accessibleName)} data-computer={tree ? "tree" : "option"} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: computerRowPadding(tree, indent) }}>
       {tree ? <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden /> : null}
@@ -281,6 +282,15 @@ export interface SessionRowProps extends RowBase {
   linkTo?: string;
   /** Failed: sits in Needs you with a red mark. */
   failed?: boolean;
+  /** An open PR (Review): the status mark is the pull-request glyph. */
+  review?: boolean;
+  /** A collapsed row's roll-up ("1 needs you"), read in its accessible name only. */
+  rollup?: string;
+}
+
+/** A collapsed row's accessible-name tail ("collapsed, 1 needs you, 3 working"); nothing while open (ui-review). */
+function rollupName(expanded: boolean | undefined, rollup: string | undefined): string | undefined {
+  return expanded === false && rollup ? `collapsed, ${rollup}` : undefined;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
@@ -354,9 +364,14 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
   );
 }
 
+/**
+ * Slice 3 (Figma 97.2): the kind or agent icon leads, then the title and its muted context; the computer chip (2+
+ * computers) and the status mark end the row (needs-you/failed/idle/done dot, working spinner, review PR glyph). No
+ * left status dot and no age: `meta` ("Needs you", "Failed", "2m") stays in the accessible name only.
+ */
 export function SessionRow({
   title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel,
-  agent, process, sub, variant, agentLink, lines, onToggleChildren, computerChip, extraSpaces, linkTo, failed, ...base
+  agent, process, sub, variant, agentLink, lines, onToggleChildren, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
   const Icon = icon ?? (variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
@@ -365,7 +380,8 @@ export function SessionRow({
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
   const label = [
     title, grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
-    plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined, failed ? "failed" : undefined, meta,
+    plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
+    failed ? "failed" : undefined, review ? "in review" : undefined, meta, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
   return (
@@ -379,7 +395,6 @@ export function SessionRow({
           onClick={onToggleChildren ? (event) => { event.stopPropagation(); onToggleChildren(); } : undefined}
         />
       ) : null}
-      <Status status={status} />
       {logo && !icon && variant !== "split" && variant !== "pane" ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
@@ -387,7 +402,11 @@ export function SessionRow({
       {plus && !editing ? <span className="st-row-plus" aria-hidden>{plus}</span> : null}
       {computerChip && !editing ? <span className="st-row-chip" aria-hidden>{computerChip}</span> : null}
       {agentLink && !editing ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
-      {meta && !editing ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
+      {editing ? null : (
+        <span className="st-row-status" aria-hidden>
+          {review && !failed ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} />}
+        </span>
+      )}
       {base.hoverAction}
     </div>
   );
@@ -438,23 +457,55 @@ export interface GroupRowProps extends RowBase {
   onOpenScope?: () => void;
   /** The hover "+" opens this New… menu for the group's computer/project. */
   newMenu?: readonly MenuSection[];
+  /** A collapsed group's roll-up, read in its accessible name only (ui-review). */
+  rollup?: string;
 }
 
 const SHELF_STATUS: Record<Exclude<SidebarStatusShelf, "review">, StudioStatusKind> = { "needs-you": "needs-you", working: "working", idle: "idle", done: "done" };
+
+/** A shelf's mark (Figma 97.2): the status dot or spinner, or the pull-request glyph for Review. */
+function ShelfMark({ shelf }: { shelf: SidebarStatusShelf }) {
+  return shelf === "review" ? <GitPullRequest className="st-shelf-review" aria-hidden strokeWidth={1.75} /> : <Status status={SHELF_STATUS[shelf]} />;
+}
+
+/**
+ * A Then-by-Status shelf subheader (Figma 97.2, slice 3): mark, caption and count, one level under its group. A quiet
+ * label, not a tree item: no chevron, no focus, never collapses (the tree wraps it in role="presentation").
+ */
+export function ShelfHeader({ shelf, label, count, indent = 0 }: { shelf: SidebarStatusShelf; label: string; count?: number; indent?: number }) {
+  return (
+    <div className="st-shelf-header" data-shelf-header={shelf} style={{ paddingLeft: 8 + indent }}>
+      <ShelfMark shelf={shelf} />
+      <span className="st-shelf-label">{label}</span>
+      {count === undefined ? null : <span className="st-group-count">{count}</span>}
+    </div>
+  );
+}
+
+/** Figma 97.2 "Archive 41": muted text at the end of Live; it opens the archive when the host has one. */
+export function ArchiveRow({ count, interactive, ...base }: RowBase & { count: number; interactive: boolean }) {
+  const label = `Archive, ${count.toLocaleString("en-US")}`;
+  return (
+    <div {...rowProps(base, label)} data-archive="" aria-disabled={interactive ? undefined : true} style={{ ...base.style, paddingLeft: 8 }}>
+      <span className="st-archive-label">Archive</span>
+      <span className="st-group-count">{count.toLocaleString("en-US")}</span>
+    </div>
+  );
+}
 
 /**
  * A group head (95.1b, 97.2): chevron, glyph (space square, status, project/folder/chats), label, then a count only for
  * shelves and Herdr groups, the meta ("3 computers") and the ↗ page button. Clicking the head collapses it.
  */
-export function GroupRow({ group, label, count, meta, indent = 0, color, shelf, dimmed, onOpenScope, newMenu, ...base }: GroupRowProps) {
+export function GroupRow({ group, label, count, meta, indent = 0, color, shelf, dimmed, onOpenScope, newMenu, rollup, ...base }: GroupRowProps) {
   const Icon = GROUP_ICONS[group];
+  const name = [label, count === undefined ? undefined : String(count), rollupName(base.expanded, rollup)].filter(Boolean).join(", ");
   return (
-    <div {...rowProps(base, count === undefined ? label : `${label}, ${count}`)} data-group={group} data-dim={dimmed ? "true" : undefined} style={{ ...base.style, paddingLeft: 6 + indent }}>
+    <div {...rowProps(base, name)} data-group={group} data-dim={dimmed ? "true" : undefined} style={{ ...base.style, paddingLeft: 6 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
       {color ? <span className="st-space-square" data-color={color} aria-hidden />
-        // Review (an open PR) leads with the pull-request glyph (Figma 97.2).
-        : shelf === "review" ? <GitPullRequest className="st-shelf-review" aria-hidden strokeWidth={1.75} />
-        : shelf ? <Status status={SHELF_STATUS[shelf]} />
+        // A Status-lens group leads with its shelf's mark (Review: the pull-request glyph, Figma 97.2).
+        : shelf ? <ShelfMark shelf={shelf} />
         : Icon ? <Icon aria-hidden strokeWidth={1.75} /> : null}
       <span className="st-row-label" data-weight={group === "shelf" ? undefined : "medium"}>{label}</span>
       {count === undefined ? null : <span className="st-group-count">{count}</span>}
@@ -467,7 +518,7 @@ export function GroupRow({ group, label, count, meta, indent = 0, color, shelf, 
   );
 }
 
-/** A zone (Figma 97.2 "Pinned", "Live", "Idle 3d+"): a quiet, collapsible label. Live shows no count. */
+/** A zone (Figma 97.2 "Pinned", "Live"): a quiet, collapsible label. Live shows no count. */
 export function ZoneRow({ label, count, showCount, ...base }: RowBase & { label: string; count: number; showCount: boolean }) {
   return (
     <div {...rowProps(base, showCount ? `${label}, ${count}` : label)} data-zone="" style={{ ...base.style, paddingLeft: 8 }}>

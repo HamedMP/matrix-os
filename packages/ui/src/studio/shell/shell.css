@@ -644,15 +644,45 @@
 .st-sidebar-dock { flex: 0 1 auto; max-height: 40%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--studio-border-default); }
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
 /* Sidebar option A (Figma 95.1 / 95.1b): Group by under search, the Spaces pane, space squares and group heads. */
-.st-group-by { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 8px; flex: none; }
-.st-group-by-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-group-by-trigger {
-  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px; border: 1px solid var(--studio-border-default);
-  border-radius: 6px; background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); cursor: pointer;
+/* Slice 3 (Figma 97.2 `3617:2`): a segmented lens switch (the current lens raised) and a square filter button. */
+.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 6px; flex: none; }
+.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; }
+.st-lens-option {
+  flex: none; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap;
 }
-.st-group-by-trigger:hover, .st-group-by-trigger[data-state="open"] { background: var(--studio-surface-hover); }
-.st-group-by-trigger:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
-.st-group-by-trigger svg { width: 12px; height: 12px; color: var(--studio-text-muted); }
+.st-lens-option:hover { color: var(--studio-text-primary); }
+.st-lens-option[aria-checked="true"] {
+  background: var(--studio-surface-base); border-color: var(--studio-border-default); color: var(--studio-text-primary);
+  font: var(--studio-text-small-medium); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.st-lens-option:focus-visible, .st-lens-filter:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
+.st-lens-filter {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: 1px solid var(--studio-border-strong, var(--studio-border-default)); border-radius: 6px; background: var(--studio-surface-base);
+  color: var(--studio-text-primary); cursor: pointer;
+}
+/* The Status lens turns Then by off (Figma 97.2): the button goes quiet. */
+.st-lens-filter[data-then-by-off="true"] { border-color: transparent; background: transparent; color: var(--studio-text-muted); }
+.st-lens-filter:hover, .st-lens-filter[data-state="open"] { background: var(--studio-surface-hover); }
+.st-lens-filter svg { width: 14px; height: 14px; }
+/* A menu item with a quiet subtitle under its label ("Then by: Status"). */
+.st-menu-item[data-subtitle] { height: auto; min-height: var(--studio-size-row); padding-top: 4px; padding-bottom: 4px; }
+.st-menu-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-menu-item-subtitle { font: var(--studio-text-caption); color: var(--studio-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Shelf subheaders (97.2): mark, caption, count; quiet, indented, no chevron, not focusable. */
+.st-shelf-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding-right: 8px; }
+.st-shelf-label { font: var(--studio-text-caption); color: var(--studio-text-muted); white-space: nowrap; }
+.st-shelf-header .st-status svg { width: 10px; height: 10px; }
+.st-shelf-header .st-status svg.st-status-dot { width: 12px; height: 12px; }
+.st-shelf-header .st-shelf-review { width: 12px; height: 12px; margin: 0 1px; }
+/* Item rows (97.2): the status mark ends the row; review is the PR glyph in blue. */
+.st-row-status { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
+.st-row .st-row-status .st-shelf-review, .st-shelf-review { color: var(--studio-status-info); }
+/* "Archive 41" ends Live: muted text. */
+.st-row[data-archive] { gap: 6px; }
+.st-archive-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-row[data-archive][aria-disabled="true"] { cursor: default; }
 .st-menu-item-check { margin-left: auto; display: inline-flex; }
 /* Sidebar slice 1b (Figma 97.2): zones, ↗ page buttons, computer chips, "+N" spaces, failed rows, Show more/all. */
 .st-row[data-zone] { gap: 4px; }
