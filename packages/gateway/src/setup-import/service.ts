@@ -9,6 +9,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { promisify } from "node:util";
+import { zstdDecompress } from "node:zlib";
 import {
   ImportSourceSchema, type ImportRun, type ImportRunControlRequest, type ImportRunItem, type ImportSource, type ScanResult, type ScanTarget, type WelcomeReport,
 } from "@matrix-os/contracts/setup-import";
@@ -26,6 +28,7 @@ const BATCH = 50;
 const SCAN_CACHE_MAX = 16;
 const SCAN_CACHE_TTL_MS = 30 * 60_000;
 const MIN_SESSIONS_FOR_REPORT = 10;
+const decompressCodexRollout = promisify(zstdDecompress);
 
 export class SetupImportError extends Error {
   constructor(readonly code: "not_found" | "conflict" | "unavailable" | "busy" | "invalid_request") {
@@ -110,7 +113,9 @@ export function createSetupImportService(deps: {
     // Keep the source digest stable across redactor versions and legacy imports.
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (await deps.store.isImported(ownerId, item.source, sha256)) return "duplicate";
-    const sanitized = redactImportTranscript(path, bytes);
+    const compressed = item.source === "codex" && path.endsWith(".jsonl.zst");
+    const transcript = compressed ? await decompressCodexRollout(bytes, { maxOutputLength: MAX_FILE_BYTES }) : bytes;
+    const sanitized = redactImportTranscript(compressed ? path.slice(0, -".zst".length) : path, transcript);
     if (sanitized.length > MAX_FILE_BYTES) return "skipped";
     const target = resolveWithinHome(deps.matrixHome, `history/${item.source}/${sha256}.jsonl`);
     if (!target) return "skipped";

@@ -12,6 +12,7 @@ export const SCAN_MAX_DEPTH = 8;
 export const SCAN_MAX_ENTRIES = 20_000;
 export const SCAN_DEADLINE_MS = 10_000;
 const CONFIG_MAX_BYTES = 1024 * 1024;
+const CODEX_TRANSCRIPT = /(?:\.jsonl|^rollout-.+\.(?:json|jsonl\.zst))$/;
 
 type CountKind = "sessions" | "skills" | "mcpJson" | "mcpToml";
 interface Root { rel: string; count?: CountKind; pattern?: RegExp }
@@ -20,7 +21,12 @@ interface SourceSpec { source: ImportSource; label: string; noun: string; roots:
 /** Where each tool keeps its data (spec 2798 §4.1 mapping tables), relative to the home folder. */
 export const SOURCES: readonly SourceSpec[] = [
   { source: "claude-code", label: "Claude Code", noun: "sessions", roots: [{ rel: ".claude/projects", count: "sessions", pattern: /\.jsonl$/ }, { rel: ".claude/skills", count: "skills" }, { rel: ".claude.json", count: "mcpJson" }] },
-  { source: "codex", label: "Codex CLI", noun: "sessions", roots: [{ rel: ".codex/sessions", count: "sessions", pattern: /\.jsonl$/ }, { rel: ".codex/skills", count: "skills" }, { rel: ".codex/config.toml", count: "mcpToml" }] },
+  { source: "codex", label: "Codex CLI", noun: "sessions", roots: [
+    { rel: ".codex/sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
+    { rel: ".codex/archived_sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
+    { rel: ".codex/skills", count: "skills" },
+    { rel: ".codex/config.toml", count: "mcpToml" },
+  ] },
   { source: "herdr", label: "Herdr", noun: "sessions", roots: [{ rel: ".config/herdr" }] },
   { source: "orca", label: "Orca", noun: "workspaces", roots: [{ rel: ".orca" }] },
   { source: "t3code", label: "t3code", noun: "threads", roots: [{ rel: ".t3/userdata" }] },
