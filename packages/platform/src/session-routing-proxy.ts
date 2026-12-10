@@ -10,6 +10,7 @@ import {
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { timingSafeTokenEquals } from './platform-token.js';
 import type { AppDomainIdentity } from './session-routing-identity.js';
+import { RABBIT_TEMPLATE_SESSION_HEADER } from '@matrix-os/contracts/rabbits';
 
 export const EDGE_SECRET_HEADER = 'x-matrix-edge-secret';
 export const APP_ASSET_ROUTE_TOKEN_PARAM = 'matrix_asset_token';
@@ -17,6 +18,7 @@ export const APP_ASSET_ROUTE_OMITTED_QUERY_PARAMS = [APP_ASSET_ROUTE_TOKEN_PARAM
 const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = 'x-matrix-verified-human-device';
 
 const SENSITIVE_PROXY_HEADERS = new Set([
+  RABBIT_TEMPLATE_SESSION_HEADER,
   PLACEMENT_TICKET_HEADER,
   MISSION_WORKER_SOURCE_HEADER,
   MISSION_WORKER_HEADER,
