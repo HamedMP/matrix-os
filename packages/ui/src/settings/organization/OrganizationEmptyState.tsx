@@ -10,7 +10,7 @@ export function OrganizationEmptyState({ actions }: { actions?: ReactNode }) {
 export function IncompleteOrganizationDirectory({ onRetry }: { onRetry: () => void }) {
   return (
     <div role="alert" className="mx-settings-error">
-      <p>The organization list is incomplete.</p>
+      <p>Couldn&apos;t load all your organizations.</p>
       <Button tone="studio" variant="outline" size="sm" onClick={onRetry}>Retry</Button>
     </div>
   );

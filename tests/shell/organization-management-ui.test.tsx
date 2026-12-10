@@ -533,6 +533,7 @@ describe("Organization page switcher (Web Desktop and Web Canvas Settings)", () 
     apiState.get.mockResolvedValue({ complete: false, organizations: [] });
     render(<OrganizationSection />);
     const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't load all your organizations.");
     expect(screen.queryByText("Open an invite link to join.")).toBeNull();
     apiState.get.mockResolvedValue({ complete: true, organizations: [] });
     fireEvent.click(retry);
