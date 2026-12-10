@@ -124,7 +124,9 @@ describe("cron job runs", () => {
     await runner.trigger(job());
     const [run] = await runs.list({ ownerId: OWNER, limit: 10 });
     expect(run).toMatchObject({ status: "failed", summary: "Failed", failureCode: "failed" });
-    expect(JSON.stringify(run)).not.toMatch(/Anthropic|529|secret/);
+    // Text fields only: random ids and timestamps can contain "529" by chance.
+    const text = Object.entries(run!).filter(([key, value]) => typeof value === "string" && !/(Id|At)$/.test(key)).map(([, value]) => value);
+    expect(text.join(" ")).not.toMatch(/Anthropic|529|secret/);
     expect(send).toHaveBeenCalledTimes(1);
     const notice = send.mock.calls[0]![0] as { channelId: string; chatId: string; text: string };
     expect(notice.channelId).toBe("push");
