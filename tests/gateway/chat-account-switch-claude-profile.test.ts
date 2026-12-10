@@ -27,6 +27,10 @@ const work = { memberId: workId, instanceId: "claude_code_work", accountRef: "ac
   email: "owner@work.example.test", orgId: "org-work", subscriptionType: "enterprise" };
 const catalog = switchCatalog([{ id: "claude_code_default", driverKind: "claude_code" },
   { id: "claude_code_max", driverKind: "claude_code" }, { id: "claude_code_work", driverKind: "claude_code" }]);
+for (const instance of catalog.instances) {
+  const opus = instance.models.find(model => model.id === "claude-opus-5")!;
+  instance.models.push({ ...opus, id: "opus", displayName: "Opus" });
+}
 const settings = accountSettings({ claude: "owner_claude_profile" });
 const root = { kind: "project" as const, projectId: "project_alpha" };
 
@@ -54,7 +58,7 @@ afterEach(async () => {
 });
 
 /** A Claude run on the owner's Max instance, in plan/full-access mode, that stopped at its weekly limit. */
-async function limitedMaxRun(instanceId = max.instanceId) {
+async function limitedMaxRun(instanceId = max.instanceId, model = "claude-opus-5") {
   await world.repository.create(world.owner, { id: "chat_source", clientRequestId: "req_chat_source", title: "Parser", projectId: "project_alpha" });
   world.adapters.claude_code!.next.push([
     { type: "state.updated", state: { sessionId: "session_max", model: "claude-opus-5" } },
@@ -64,7 +68,7 @@ async function limitedMaxRun(instanceId = max.instanceId) {
   ]);
   const admitted = await world.orchestrator.admitTurn(world.principal, world.owner, "chat_source", {
     clientRequestId: "req_source_turn", baseRevision: 0, parts: [{ type: "text", text: "Refactor the parser into tokenizer and AST stages." }],
-    selection: { instanceId, model: "claude-opus-5" }, interactionMode: "plan", permissionMode: "full_access", executionRoot: root,
+    selection: { instanceId, model }, interactionMode: "plan", permissionMode: "full_access", executionRoot: root,
   });
   await world.settle();
   return admitted.run;
@@ -120,11 +124,12 @@ describe("same-model Claude switch between per-account instances", () => {
     ["a revoked work profile", "no_proving_instance", { revoked: true }],
     ["an unknown work account", "no_proving_instance", { request: { accountRef: "account_unknown" } }],
     ["a different model", "model_unavailable", { request: { model: "claude-sonnet-5" } }],
+    ["the same alias could select a different model on the work account", "model_unavailable", { sourceModel: "opus", request: { model: "opus" } }],
     ["a handoff instead of a same-model switch", "same_model_required", { request: { mode: "handoff", model: undefined } }],
     ["a member other than the pool's", "account_kind_mismatch", { request: { memberId: maxId } }],
   ] as const)("refuses %s without creating a run", async (_case, reason, setup: Record<string, unknown>) => {
     const warn = vi.spyOn(console, "warn");
-    const source = await limitedMaxRun((setup.source as string | undefined) ?? max.instanceId);
+    const source = await limitedMaxRun((setup.source as string | undefined) ?? max.instanceId, setup.sourceModel as string | undefined);
     const workBinding = profiles.bindings.get(work.instanceId)!;
     if (setup.staleSource) profiles.bindings.get(max.instanceId)!.generation = 2;
     if (setup.duplicate) workBinding.principalFingerprint = profiles.bindings.get(max.instanceId)!.principalFingerprint;

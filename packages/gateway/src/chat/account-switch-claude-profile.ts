@@ -1,6 +1,7 @@
 import type { CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
 import type { AutomaticSwitchRequest } from "../ai-accounts/switch-events.js";
 import type { ChatSwitchSourceRun } from "./account-switch-run.js";
+import { isPinnedClaudeModel } from "./claude-model-catalog.js";
 import { SHARED_CLAUDE_INSTANCES, type ClaudeProfileConsumer } from "./claude-profile-launch.js";
 import type { ChatRunAccountProof } from "./run-account-proof.js";
 
@@ -18,7 +19,7 @@ const refuse = (reason: string): ClaudeProfileSwitchPlan => ({ ok: false, reason
 export async function planClaudeProfileSwitch(profiles: ClaudeProfileConsumer, request: AutomaticSwitchRequest,
   source: ChatSwitchSourceRun, catalog: CanonicalProviderCatalog): Promise<ClaudeProfileSwitchPlan> {
   if (request.mode !== "switch") return refuse("same_model_required");
-  if (request.model !== source.selection.model) return refuse("model_unavailable");
+  if (!isPinnedClaudeModel(request.model) || request.model !== source.selection.model) return refuse("model_unavailable");
   // The shared login proves no account isolation: it is never a source or destination here.
   const sourceBinding = await profiles.binding(source.instanceId);
   if (!sourceBinding || sourceBinding.accountRef !== source.accountRef
