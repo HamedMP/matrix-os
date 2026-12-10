@@ -30,7 +30,7 @@ const ORDER = [
   "attention.next", "agents.activity", "chat.approve",
   "terminal.new", "chat.new", "tab.close", "tab.go", "tab.next", "tab.reopen",
   "chat.stop", "chat.model", "chat.mention",
-  "terminal.split-right", "terminal.split-down", "terminal.move-focus", "terminal.zoom", "terminal.search-output",
+  "terminal.split-right", "terminal.split-down", "terminal.move-focus", "terminal.zoom", "terminal-search.open",
   "computers.switch", "computers.reconnect",
 ];
 

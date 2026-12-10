@@ -40,6 +40,17 @@ describe("palette (3b.9 / 3b.10 / 3b.11)", () => {
     expect(sections[1]!.items.map((item) => item.label)).toEqual(["Matrix orchestrator", "Board", "Swarm overview"]);
   });
 
+  it("reaches terminal output search (3c.5) and Send to several (3c.6) from the empty ⌘K by their registered ids", () => {
+    const sections = buildPalette(input({
+      commands: [
+        command("terminal.new", "New terminal"), command("terminal-search.open", "Search all terminal output"),
+        command("agents.board", "Board"), command("agents.broadcast", "Send to several agents…"),
+      ],
+    }));
+    expect(sections[0]!.items.map((item) => item.label)).toEqual(["New terminal", "Search all terminal output"]);
+    expect(sections[1]!.items.map((item) => item.label)).toEqual(["Board", "Send to several agents…"]);
+  });
+
   it("searches terminals and chats first, then actions and destinations, best match first", () => {
     const sections = buildPalette(input({
       query: "reconn",

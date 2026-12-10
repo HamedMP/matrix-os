@@ -39,13 +39,13 @@ export interface PaletteInput {
 }
 
 /** 3b.9's Actions, in Figma order, when nothing is typed. Ids no feature registers are skipped. */
-export const FEATURED_ACTIONS = ["terminal.new", "chat.new", "terminal.split-right", "computers.switch", "terminal.search-output", "settings.open"] as const;
+export const FEATURED_ACTIONS = ["terminal.new", "chat.new", "terminal.split-right", "computers.switch", "terminal-search.open", "settings.open"] as const;
 
 /**
  * Places that have no rail item of their own, listed under "Go to" when nothing is typed, so the
- * orchestrator, Board, Swarm, agents' browsers and source control are one click from ⌘K.
+ * orchestrator, Board, Swarm, Send to several (3c.6), agents' browsers and source control are one click from ⌘K.
  */
-export const FEATURED_PLACES = ["orchestration.open", "agents.board", "swarm.open", "browser-use.runs", "source-control.open"] as const;
+export const FEATURED_PLACES = ["orchestration.open", "agents.board", "swarm.open", "agents.broadcast", "browser-use.runs", "source-control.open"] as const;
 
 const RECENT_LIMIT = 3;
 const SESSION_LIMIT = 6;
