@@ -17,7 +17,8 @@ import {
   UserRound,
   UsersIcon,
 } from "@renderer/lib/hugeicons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
 import AccountSection from "./sections/AccountSection";
 import AppearanceSection from "./sections/AppearanceSection";
 import ViewsPluginsSection from "./sections/ViewsPluginsSection";
@@ -217,12 +218,19 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
 }) {
   const flagOn = useDesktopSettingsFlagOn();
   const context = { automaticCreditRefreshEnabled, active };
+  const options = useUi(state => state.requestedSettingsOptions);
+  const poolRequest = useMemo<AccountPoolNavigationRequest | null>(() => {
+    if (!active || !options?.pool) return null;
+    return { pool: options.pool, consume: () => useUi.getState().consumeSettingsOptions(options) };
+  }, [active, options]);
   return (
-    <div className="flex min-h-0 flex-1">
-      {controlled
-        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onNavigate={onNavigate} />
-        : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
-    </div>
+    <AccountPoolNavigationContext.Provider value={poolRequest}>
+      <div className="flex min-h-0 flex-1">
+        {controlled
+          ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onNavigate={onNavigate} />
+          : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
+      </div>
+    </AccountPoolNavigationContext.Provider>
   );
 }
 

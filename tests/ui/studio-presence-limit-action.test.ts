@@ -45,7 +45,8 @@ describe("openAccountPool", () => {
     const handle = createStudioHost();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     openAccountPool("claude", handle.host);
-    handle.host.openSettings("agents-providers", { pool: "../evil" });
+      // @ts-expect-error Exercise an untyped caller passing a malformed harness.
+      handle.host.openSettings("agents-providers", { pool: "../evil" });
     const opened: unknown[] = [];
     handle.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
     expect(opened).toEqual([["agents-providers", { pool: "claude" }], ["agents-providers", undefined]]);
