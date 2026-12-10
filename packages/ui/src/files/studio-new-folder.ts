@@ -4,7 +4,7 @@ import { NEW_FOLDER_SHORTCUT } from "../studio/model/shortcuts.js";
 import { createActions, registerCreateAction, registerStudioCommand, studioCommands } from "../studio/registry/registries.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { getActiveContext } from "../studio/registry/top-bar-slots.js";
-import { requestFilesNewFolder } from "./new-folder-slot.js";
+import { requestFilesNewFolder } from "./files-request-slot.js";
 
 const NEW_FOLDER_ID = "files.new-folder";
 const FLAG = "studio_v2_ws9";

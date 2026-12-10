@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerFilesNewFolderAction } from "../../packages/ui/src/files/studio-new-folder";
-import { useFilesNewFolderRequest } from "../../packages/ui/src/files/new-folder-slot";
+import { useFilesRequest } from "../../packages/ui/src/files/files-request-slot";
 import { useNewMenuSections } from "../../packages/ui/src/studio/shell/NewMenu";
 import { setActiveContext } from "../../packages/ui/src/studio/registry/top-bar-slots";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
@@ -20,7 +20,7 @@ const menu = () => renderHook(() => useNewMenuSections({ isFlagOn: (flag) => fla
 const lastSection = () => menu().at(-1)!;
 const firstSeen = () => {
   const seen: unknown[] = [];
-  renderHook(() => { const request = useFilesNewFolderRequest(); seen.push(request); return request; });
+  renderHook(() => { const request = useFilesRequest(); seen.push(request); return request; });
   return seen[0];
 };
 

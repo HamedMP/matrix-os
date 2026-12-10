@@ -534,6 +534,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     if (computers.some((candidate) => candidate.id === request.location.computerId)) {
       if (request.action === "new-folder") startNewFolder(request);
       else go(request.location);
+    } else {
+      // Not one of this Files' computers: say so (This Mac's provider is Phase 2), never open somewhere else.
+      actions.showNotice(request.location.computerId === "local" ? "This Mac's files aren't in Files yet." : "That computer isn't available in Files.");
     }
   }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
