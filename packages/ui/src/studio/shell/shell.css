@@ -195,6 +195,11 @@
 .st-row[data-computer="tree"] .st-row-hover-action { display: inline-flex; }
 /* `.st-row svg` (14 px) must not widen the chevron: Figma's is 12 px, so the tile and name sit 2 px further left. */
 .st-row .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }
+/* Sidebar option A slice 2 (Figma 95.1 / 95.14): tree lines, grey process or role text, the pane's agent link. */
+.st-tree-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--studio-border-default); pointer-events: none; }
+.st-row-sub { color: var(--studio-text-faint); }
+.st-row-link { display: inline-flex; flex: none; align-items: center; }
+.st-row .st-row-link svg { width: 12px; height: 12px; }
 .st-row-chevron[data-expanded="false"] { transform: rotate(-90deg); }
 .st-row-tile {
   width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--studio-border-default); background: var(--studio-surface-base); flex: none;

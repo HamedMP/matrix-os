@@ -1,5 +1,7 @@
 import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, Folder, GitBranch, Pin, Plus, type LucideIcon } from "lucide-react";
+import { ChevronDown, Columns2, Folder, GitBranch, Pin, Plus, Square, type LucideIcon } from "lucide-react";
+import { isAgentLogoKind } from "../../agent-logo-kind.js";
+import { PaneAgentMark } from "./StudioPaneHeader.js";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
@@ -141,6 +143,19 @@ export interface SessionRowProps extends RowBase {
   onRenameCommit?: (name: string) => void;
   /** `via`: "key" (Escape, unchanged Enter) returns focus to the row; "blur" leaves focus where it went. */
   onRenameCancel?: (via: "key" | "blur") => void;
+  /** Live process (Figma 95.14): the agent running in it shows its logo; otherwise the program name is grey. */
+  agent?: string | null;
+  process?: string | null;
+  /** Grey text after the title ("· matrix-os", "subagent", "· 3 panes"); wins over the process name. */
+  sub?: string;
+  /** Split terminal (columns icon) or one of its panes (square icon). */
+  variant?: "agent" | "split" | "pane";
+  /** A pane that is also an agent's terminal: a small mark linking to the agent. */
+  agentLink?: { name: string; agent: string | null };
+  /** Tree guides (sidebar-forest `lines`). */
+  lines?: readonly boolean[];
+  /** The chevron of a row with children (agents, splits) toggles them; the row itself opens its terminal. */
+  onToggleChildren?: () => void;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
@@ -175,15 +190,56 @@ function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (
   );
 }
 
-export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel, ...base }: SessionRowProps) {
-  const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
+/** The agent ids the status model reports, as logo kinds ("claude-code" is Claude). */
+function logoAgent(agent: string | null | undefined): string | null {
+  if (!agent) return null;
+  const kind = agent === "claude-code" ? "claude" : agent;
+  return isAgentLogoKind(kind) ? kind : null;
+}
+
+/** Sidebar row width per nesting level, and the chevron's centre inside a row's left padding. */
+const NEST_STEP = 14;
+const GUIDE_OFFSET = 6;
+
+/** Figma 95.1 tree lines: one vertical hairline per nesting level, under the parent's chevron. */
+function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: number }) {
+  const levels = lines.length;
   return (
-    <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
+    <>
+      {lines.map((on, index) => (on ? (
+        <span key={index} className="st-tree-line" aria-hidden style={{ left: 8 + indent - (levels - index) * NEST_STEP + GUIDE_OFFSET }} />
+      ) : null))}
+    </>
+  );
+}
+
+export function SessionRow({
+  title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel,
+  agent, process, sub, variant, agentLink, lines, onToggleChildren, ...base
+}: SessionRowProps) {
+  const logo = logoAgent(agent);
+  const Icon = icon ?? (variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
+  // 95.14: an agent's logo while it runs; a shell or other command keeps >_ and its name in grey.
+  const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
+  const label = [title, grey, agentLink ? `linked to ${agentLink.name}` : undefined, meta].filter(Boolean).join(", ");
+  const hasChildren = base.expanded !== undefined;
+  return (
+    <div {...rowProps(base, label)} data-dim={dim ? "true" : undefined} data-variant={variant} style={{ ...base.style, paddingLeft: 8 + indent }}>
+      {lines && lines.length > 0 ? <TreeGuides lines={lines} indent={indent} /> : null}
+      {hasChildren ? (
+        <ChevronDown
+          className="st-row-chevron"
+          data-expanded={base.expanded ? "true" : "false"}
+          aria-hidden
+          onClick={onToggleChildren ? (event) => { event.stopPropagation(); onToggleChildren(); } : undefined}
+        />
+      ) : null}
       <Status status={status} />
-      <Icon aria-hidden strokeWidth={1.75} />
+      {logo && !icon && variant !== "split" && variant !== "pane" ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
-        : <span className="st-row-label">{title}</span>}
+        : <span className="st-row-label">{title}{grey ? <span className="st-row-sub">{` ${grey}`}</span> : null}</span>}
+      {agentLink && !editing ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
       {meta && !editing ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
       {base.hoverAction}
     </div>

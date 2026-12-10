@@ -107,8 +107,8 @@ describe("buildSidebarModel: Group by Space (default)", () => {
     const shelf = closed.rows.find((row) => row.type === "group" && row.group === "idle")!;
     const open = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { [shelf.key]: true } });
     const openRows = open.rows.map(describeRow);
-    const shelf = openRows.indexOf("  group Idle 3d+ 1");
-    expect(openRows.slice(shelf, shelf + 2)).toEqual(["  group Idle 3d+ 1", "    terminal old-factory"]);
+    const at = openRows.indexOf("  group Idle 3d+ 1");
+    expect(openRows.slice(at, at + 2)).toEqual(["  group Idle 3d+ 1", "    terminal old-factory"]);
     const stale = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working" as const, projectId: "factory", updatedAt: ago(10 * DAY) }] };
     const busy = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW });
     expect(busy.rows.map(describeRow)).toEqual(["group In factory 1", "  terminal busy"]);
