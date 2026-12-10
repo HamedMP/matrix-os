@@ -6,6 +6,8 @@ import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
 } from "../../../packages/ui/src/browser-runs/index.js";
+import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBrowserPanel.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
@@ -82,6 +84,27 @@ describe("Chat · risky step asks first (84.2)", () => {
     expect(document.activeElement).toBe(approval);
     fireEvent.keyDown(approval, { key: "Enter", metaKey: true });
     await waitFor(() => expect(screen.queryByTestId("browser-approval")).toBeNull());
+  });
+
+  // Figma 84.3 (WS-3 + WS-9, t1jb): Review sits beside the panel's Agent browser tab. It opens the right
+  // panel there, on this chat's run (not the computer's newest one), and still focuses the approval.
+  it("Review opens the right panel's Agent browser tab on this run", async () => {
+    const openRightPanel = vi.fn();
+    const release = studioHost.bind({ openTab: vi.fn(), openRightPanel } as never);
+    try {
+      const client = mount("chat-booking");
+      const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+      // Without a Review, the panel follows the computer's newest active run (run-flights, choose-flights).
+      await panel.findByTestId("browser-control-bar");
+      const card = await screen.findByTestId("browser-run-card");
+      fireEvent.click(within(card).getByRole("button", { name: "Review" }));
+      expect(openRightPanel).toHaveBeenCalledWith("agent-browser");
+      expect(document.activeElement).toBe(screen.getByTestId("browser-approval"));
+      expect(await panel.findByText("united.com/en/us/book/traveler-info")).toBeTruthy();
+      expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
+    } finally {
+      release?.();
+    }
   });
 });
 

@@ -76,7 +76,8 @@ export function BrowserSettings({ source, section }: { source: BrowserSettingsSo
             {source.profiles.map((entry) => (
               <li key={entry.computerId} aria-label={entry.computerName} className="mx-settings-row">
                 <span className="opacity-70"><KindIcon kind={entry.kind} /></span>
-                <div className="mx-settings-row__text">
+                {/* Takes the free space so the name sits by its icon, not mid-row (QA 84.16). */}
+                <div className="mx-settings-row__text flex-1">
                   <span className="mx-settings-row__label">{entry.computerName}</span>
                   <span className="mx-settings-row__description">Profile “{entry.profile}”</span>
                 </div>
