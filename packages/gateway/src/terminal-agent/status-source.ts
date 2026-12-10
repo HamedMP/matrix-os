@@ -166,7 +166,9 @@ export function createTerminalAgentStatusSource(options: {
     },
     async observeSendTurn(ref) {
       // A read already in flight may predate the send; only one started now counts.
-      await inFlight?.catch(() => undefined);
+      await inFlight?.catch((error: unknown) => {
+        console.warn("[gateway] previous terminal status refresh failed", error instanceof Error ? error.name : "unknown_error");
+      });
       cached = null;
       return (await list()).get(terminalRefKey(ref))?.turn;
     },
