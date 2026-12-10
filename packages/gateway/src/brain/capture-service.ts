@@ -165,15 +165,12 @@ export class BrainCaptureService implements BrainCapturePort {
     if (!row) throw new BrainError("not_found");
     if (row.status === "undone") return toCapture(row, true);
     if (this.now().getTime() - new Date(row.created_at).getTime() > BRAIN_UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new BrainError("conflict");
-    let modified = true;
     await this.mutateNote(row.target_path, (content) => {
-      if (!content.includes(marker(row.id))) return content;
+      // Only a verified block on the version replaced by the etag-checked write can be undone.
       const result = removeCapture(content, row.id, row.text);
-      modified = result.removed;
+      if (!result.removed) throw new BrainError("conflict");
       return result.content;
     }, null);
-    // The person edited the captured bullet: undo would delete their text, so it is refused.
-    if (!modified) throw new BrainError("conflict");
     const updated = await this.options.db.updateTable("brain_captures").set({ status: "undone" })
       .where("id", "=", id).where("owner_id", "=", ownerId).returningAll().executeTakeFirstOrThrow();
     return toCapture(updated, false);

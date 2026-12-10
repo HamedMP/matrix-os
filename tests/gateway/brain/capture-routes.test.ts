@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrainCaptureSchema, BrainDailyResponseSchema } from "@matrix-os/contracts/brain";
@@ -52,6 +52,25 @@ describe("Brain capture and daily notes", () => {
     const undo = await h.request(`/captures/${saved.id}/undo`, { method: "POST" });
     expect(undo.status).toBe(409);
     expect(await readFile(path, "utf8")).toBe(edited);
+  });
+
+  it("can retry Undo when the capture file returns to its original path", async () => {
+    const saved = BrainCaptureSchema.parse(await (await capture({ clientCaptureId: randomUUID(), text: "call the clinic" })).json());
+    const original = join(h.home, "brain", saved.targetPath);
+    const moved = join(h.home, "brain", "Daily", "Moved.md");
+    const content = await readFile(original, "utf8");
+    await rename(original, moved);
+
+    const undo = () => h.request(`/captures/${saved.id}/undo`, { method: "POST" });
+    expect((await undo()).status).toBe(409);
+    expect(await readFile(moved, "utf8")).toBe(content);
+
+    await rename(moved, original);
+    const restored = await undo();
+    expect(restored.status).toBe(200);
+    expect(BrainCaptureSchema.parse(await restored.json()).status).toBe("undone");
+    expect(await readFile(original, "utf8")).not.toContain("call the clinic");
+    expect(BrainCaptureSchema.parse(await (await undo()).json())).toMatchObject({ status: "undone", replayed: true });
   });
 
   it("captures into a named note and rejects oversized or malformed input", async () => {
