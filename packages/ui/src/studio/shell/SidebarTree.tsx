@@ -81,6 +81,8 @@ export interface SidebarTreeProps {
   initialHeight?: number;
   /** A group header's ↗ or a pinned scope row: open the scope's page (slice 5). Without it, no ↗ is shown. */
   onOpenScope?: (scope: SidebarScope) => void;
+  /** Which scopes the host has a page for; the others get no ↗ and a pinned row for them opens nothing. All by default. */
+  canOpenScope?: (scope: SidebarScope) => boolean;
   /** "N chats · Show all": open the scope's Chats page. Without it, the row is plain text. */
   onShowAllChats?: (scope: SidebarChatScope) => void;
   /**
@@ -217,7 +219,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -246,7 +248,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   };
   /** What a non-toggle row does on click or Enter: a pinned scope opens its page, Show all its Chats page. */
   const activate = (row: SidebarRow) => {
-    if (row.type === "scope") onOpenScope?.(row.scope);
+    if (row.type === "scope") { if (canOpenScope?.(row.scope) ?? true) onOpenScope?.(row.scope); }
     else if (row.type === "show-all") onShowAllChats?.(row.scope);
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
@@ -356,7 +358,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         else activate(row);
       },
     };
-    const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope ? () => onOpenScope(scope) : undefined);
+    const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope && (canOpenScope?.(scope) ?? true) ? () => onOpenScope(scope) : undefined);
     let element: RowElement;
     let rowStyle = style;
     switch (row.type) {

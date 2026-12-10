@@ -3,6 +3,7 @@ import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import { computerIdentityStore } from "../computers/computer-identity-store.js";
 import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
 import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
+import { registerStudioScopePageSurfaces } from "../shell/scope-page-surfaces.js";
 import { registerFolderPageSurface } from "../folder-page/folder-page-surface.js";
 
 /**
@@ -31,6 +32,8 @@ export function registerStudioBuiltins(): void {
   }
   // Sidebar slice 1c (Figma 97.9): the Inbox tab (`__inbox__`) on both hosts; its data comes from StudioInboxContext.
   registerStudioInboxSurface();
+  // Sidebar slice 5 (Figma 97.3, 97.5): the space and computer pages a group header's ↗ opens (`__space__`, `__computer__`).
+  registerStudioScopePageSurfaces();
   // Folder page (Figma 99.1, `__folder__` with params.path): its data comes from StudioFolderPageContext.
   registerFolderPageSurface();
 }

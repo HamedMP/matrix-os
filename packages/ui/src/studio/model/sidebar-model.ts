@@ -230,17 +230,25 @@ function scopeRow(sources: SidebarSources, pin: SidebarPinnedScope): SidebarRow 
     case "folder":
       return { type: "scope", key, depth: 1, scope: { kind: "folder", id: pin.id }, label: sidebarFolderLabel(pin.id), kindLabel: "folder" };
     default: {
-      // A space id (`user:…`, `proj:…`, `herdr:…`) or a slice 1 space key (`sp:<computer>:<space id>`).
-      const id = SPACE_ID.exec(pin.id)?.[0] ?? pin.id;
-      const [kind, ...rest] = id.split(":");
-      const value = rest.join(":");
-      let label = id;
-      if (kind === "user") label = sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
-      else if (kind === "proj") label = sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
-      else if (kind === "herdr") label = rest.at(-1) ?? id;
-      return { type: "scope", key, depth: 1, scope: { kind: "space", id }, label, kindLabel: "space" };
+      const id = sidebarSpaceId(pin.id);
+      return { type: "scope", key, depth: 1, scope: { kind: "space", id }, label: sidebarSpaceLabel(sources, id), kindLabel: "space" };
     }
   }
+}
+
+/** A space id (`user:…`, `proj:…`, `herdr:…`) from itself or a slice 1 space key (`sp:<computer>:<space id>`). */
+export function sidebarSpaceId(value: string): string {
+  return SPACE_ID.exec(value)?.[0] ?? value;
+}
+
+/** A space's name: the user space's or project's name, a Herdr space's own id part, else the id. */
+export function sidebarSpaceLabel(sources: SidebarSources, id: string): string {
+  const [kind, ...rest] = id.split(":");
+  const value = rest.join(":");
+  if (kind === "user") return sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
+  if (kind === "proj") return sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
+  if (kind === "herdr") return rest.at(-1) ?? id;
+  return id;
 }
 
 /** Renders a zone's body into its own builder, so an empty zone gets no header. */
@@ -256,7 +264,11 @@ const spans = (items: readonly Item[]) => {
   return computers.size >= 2;
 };
 
-export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
+/**
+ * The build context and every item (agents, terminals, chats) the sidebar places, before zones and lenses. The scope
+ * pages (space 97.3, computer 97.5) read the same items through it, so a page and its sidebar group never disagree.
+ */
+export function sidebarItems(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): { ctx: Ctx; nodes: Item[]; chats: Item[] } {
   const ctx: Ctx = {
     config, now: sources.now, filter: state.filter?.trim().toLowerCase() ?? "", collapsed: state.collapsed ?? {}, projectNames: new Map(),
     labels: new Map(sources.computers.map((computer) => [computer.id, computer.label])),
@@ -264,9 +276,14 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
     shelves: new Map(),
     attention: new Map(),
   };
-  const cap = state.cap ?? SIDEBAR_ROW_CAP;
   const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])), config.groupBy === "computer");
   const chats = (sources.chats ?? []).slice(0, MAX_CHATS).map(chatItem);
+  return { ctx, nodes, chats };
+}
+
+export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
+  const { ctx, nodes, chats } = sidebarItems(config, sources, state);
+  const cap = state.cap ?? SIDEBAR_ROW_CAP;
   const everything = [...nodes, ...chats];
   const byKey = new Map(everything.map((item) => [item.key, item]));
   const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
