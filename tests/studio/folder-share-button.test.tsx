@@ -58,11 +58,20 @@ describe("FolderShareButton", () => {
     expect(collaboration.post).toHaveBeenCalledWith(PREFLIGHT, { kind: "project", resourceId: "proj_web", organizationId: "org_team" });
     expect(collaboration.get).toHaveBeenCalledWith(MEMBERS);
     expect(onRegistered).toHaveBeenCalledWith("proj_web");
-    expect(screen.getByText("code/kiki-tools/web")).toBeInTheDocument();
+    expect(screen.getByText("~/code/kiki-tools/web")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Ana" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Me" })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Sharing is unavailable for this resource.");
     expect(collaboration.post).toHaveBeenCalledTimes(1);
+  });
+
+  // WS-11 46e099cc30: the picker's Cancel. Fault: Cancel leaving the popover open, or publishing anything.
+  it("the picker's Cancel closes the popover", async () => {
+    renderButton();
+    await openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Share web" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Share folder" })).toHaveAttribute("aria-expanded", "false");
   });
 
   // Fault: a page-level Share request (sidebar row 'Share…') not starting the flow, or starting it again on re-render.
@@ -160,6 +169,8 @@ describe("FolderShareButton", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Review before sharing" })).toBeNull());
     expect(screen.getByRole("heading", { name: "Share web" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Ana" })).toBeChecked();
     expect(folderAuthority.publish).not.toHaveBeenCalled();
   });
 });

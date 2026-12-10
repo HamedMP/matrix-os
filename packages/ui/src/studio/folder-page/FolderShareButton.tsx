@@ -249,7 +249,7 @@ export function FolderShareButton({ api, runtimeId, organization, ownerActorId, 
               <div hidden={reviewing !== null}>
                 <TeamSharePicker organization={organization} members={prepared.members} ready={authority !== undefined}
                   resource={{ kind: "folder", id: prepared.projectId, runtimeId: runtimeId ?? "", version: prepared.version, name: folderName, computerName, path }}
-                  onConfirm={startReview} />
+                  onConfirm={startReview} onDismiss={close} />
               </div>
               {reviewing ? <FolderShareReviewStage path={path} organizationName={organization.name} reviewing={reviewing} onBack={back} onConfirm={publish} /> : null}
             </>
