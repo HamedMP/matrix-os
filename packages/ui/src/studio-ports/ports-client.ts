@@ -35,7 +35,11 @@ export function listStudioPorts(computerId: string, now: () => number = () => Da
     if (oldest === undefined) break;
     cache.delete(oldest);
   }
-  value.catch(() => { if (cache.get(computerId)?.value === value) cache.delete(computerId); });
+  // The caller shows the failure; here it only stops a failed listing from being served from the cache.
+  value.catch((error: unknown) => {
+    if (cache.get(computerId)?.value === value) cache.delete(computerId);
+    console.warn("[studio-ports] listing failed", error instanceof Error ? error.name : typeof error);
+  });
   return value;
 }
 

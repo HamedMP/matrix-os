@@ -68,9 +68,23 @@ export function devServerLabel(comm: string, cmdline: string): string {
   return name.slice(0, 40) || "process";
 }
 
+function errorLabel(error: unknown): string {
+  return (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.name : typeof error);
+}
+
+/** A process that exited (or hid its fds) between listing and reading is skipped; anything else is logged. */
+function processGone<T>(error: unknown, fallback: T): T {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code !== "ENOENT" && code !== "ESRCH" && code !== "EACCES" && code !== "EPERM") console.warn("[studio-ports] process unreadable", errorLabel(error));
+  return fallback;
+}
+
 /** Linux's ephemeral range (`ip_local_port_range`); tools bind these at random, so they are never a dev server. */
 async function ephemeralRange(read: (path: string) => Promise<string>): Promise<[number, number]> {
-  const text = await read("/proc/sys/net/ipv4/ip_local_port_range").catch(() => "");
+  const text = await read("/proc/sys/net/ipv4/ip_local_port_range").catch((error: unknown) => {
+    console.warn("[studio-ports] ephemeral range unreadable", errorLabel(error));
+    return "";
+  });
   const [low, high] = text.trim().split(/\s+/).map(Number);
   return low && high && low < high ? [low, high] : [32_768, 60_999];
 }
@@ -129,9 +143,9 @@ export async function listLinuxListeningPorts({ proc, uid, selfPid, now = () => 
     if (now() > deadline || found.size >= STUDIO_PORTS_MAX) break;
     if (Number(pid) === selfPid) continue;
     // Owner first: another user's or root's process is never opened.
-    const owner = await proc.ownerUid(pid).catch(() => -1);
+    const owner = await proc.ownerUid(pid).catch((error: unknown) => processGone(error, -1));
     if (owner !== uid) continue;
-    const inodes = await proc.socketInodes(pid).catch(() => [] as number[]);
+    const inodes = await proc.socketInodes(pid).catch((error: unknown) => processGone(error, [] as number[]));
     const ports = inodes.map((inode) => byInode.get(inode)).filter((port): port is number => port !== undefined && !found.has(port));
     if (ports.length === 0) continue;
     const comm = await readOptional(`/proc/${pid}/comm`);
@@ -188,7 +202,10 @@ export function createListeningPortsLister(options: { platform?: NodeJS.Platform
       : platform === "darwin" ? listDarwinListeningPorts({ uid, selfPid })
       : Promise.resolve([]);
     cached = { at: now(), value };
-    value.catch(() => { if (cached?.value === value) cached = null; });
+    value.catch((error: unknown) => {
+      if (cached?.value === value) cached = null;
+      console.warn("[studio-ports] listing failed", errorLabel(error));
+    });
     return value;
   };
 }
@@ -202,7 +219,13 @@ export function createStudioPortsRoutes(options: {
   const routes = new Hono();
   routes.get("/api/studio/ports", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!await options.flagOn().catch(() => false)) return c.json({ error: "unavailable" }, 503);
+    let on = false;
+    try {
+      on = await options.flagOn();
+    } catch (error: unknown) {
+      console.warn("[studio-ports] flag unavailable", error instanceof Error ? error.name : typeof error);
+    }
+    if (!on) return c.json({ error: "unavailable" }, 503);
     let principal: RequestPrincipal | null;
     try {
       principal = options.principal(c);
