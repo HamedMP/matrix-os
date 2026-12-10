@@ -43,6 +43,7 @@
     "./speech": "./src/speech/index.ts",
     "./computers": "./src/computers/computer-binding.ts",
     "./speech/chat-dictation": "./src/speech/chat-dictation.tsx",
+    "./speech/live-dictation-capture": "./src/speech/live-dictation-capture.ts",
     "./chat/dictation": "./src/chat/dictation.ts",
     "./provider-settings-transport": "./src/agents-providers/bound-settings-transport.ts",
     "./provider-harness-status": "./src/agents-providers/harness-row-status.ts",
