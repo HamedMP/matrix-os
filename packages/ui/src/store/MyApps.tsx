@@ -17,9 +17,9 @@ function codeOf(error: unknown): string {
 /** How often My apps asks again while an install or update is still settling (Codex r10 P1-1). */
 const PENDING_RECHECK_MS = 5_000;
 
-/** Re-reads the list on a timer while any app's publication is undecided; stops once all settle. */
-function useRecheckWhilePending(state: Loadable<StoreInstalledPage>, reload: () => void): void {
-  const pending = state.status === "ready" && state.value.items.some(app => app.pendingPublication === true);
+/** Re-reads a list on a timer while `pending` holds for what it last read; stops once all settle. */
+function useRecheckWhilePending<T>(state: Loadable<T>, isPending: (value: T) => boolean, reload: () => void): void {
+  const pending = state.status === "ready" && isPending(state.value);
   useEffect(() => {
     if (!pending) return;
     const timer = setTimeout(reload, PENDING_RECHECK_MS);
@@ -35,7 +35,8 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
 }) {
   const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
   const [updates, reloadUpdates] = useStoreLoad(`updates:${refresh}`, signal => client.updates(signal));
-  useRecheckWhilePending(state, reload);
+  useRecheckWhilePending(state, page => page.items.some(app => app.pendingPublication === true), reload);
+  useRecheckWhilePending(updates, page => page.items.some(update => update.pending === true), reloadUpdates);
   const [confirmingSlug, setConfirmingSlug] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Record<string, true>>({});
   const [error, setError] = useState<string | null>(null);

@@ -400,6 +400,36 @@ describe("My apps (79.11)", () => {
       vi.useRealTimers();
     }
   });
+
+  // Outcome: an update the computer has not settled yet says so, and the owner is not offered a
+  // button that can only answer busy; the row turns back into Update once it settles.
+  // Fault (Codex r10 P2-1 follow-up): a row marked `pending` showed a normal Update, counted in
+  // Update all, and the list never looked again on its own.
+  it("an update that is still finishing says so, stays out of Update all, and checks again until it settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let pending = true;
+      const updates = vi.fn(async () => ({ items: [
+        { slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], ...(pending ? { pending: true as const } : {}) },
+        { slug: "planner", name: "Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] },
+      ] }));
+      const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updates } as unknown as StorePort;
+      render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+      const garden = (await screen.findByText("Garden")).closest("li")!;
+      expect(within(garden).getByText("Finishing the last install or update")).toBeTruthy();
+      expect(within(garden).queryByRole("button", { name: "Update" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Update all (1)" })).toBeTruthy();
+
+      pending = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await waitFor(() => expect(within(screen.getByText("Garden").closest("li")!).getByRole("button", { name: "Update" })).toBeTruthy());
+      const calls = updates.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(updates.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,

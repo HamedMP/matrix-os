@@ -45,8 +45,8 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
   };
   const refreshing = confirming !== null && confirming.staleList === updates;
   // 79.11 "Update all": only updates that need nothing from the owner (no new access, not edited
-  // here, fit this computer). The rest keep their own button, which asks first.
-  const unattended = updates.filter(update => !update.edited && !update.incompatible && update.newAccess.length === 0);
+  // here, fit this computer, not still finishing). The rest keep their own button, which asks first.
+  const unattended = updates.filter(update => !update.edited && !update.incompatible && !update.pending && update.newAccess.length === 0);
   const updateAll = async () => {
     setBusy("__all__"); setError(null);
     const failed: string[] = [];
@@ -82,7 +82,10 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
             {asking?.slug === update.slug && asking.toVersion === update.toVersion ? (
               <OrgReleaseRequest client={client} block={asking.block} appName={update.name} version={update.toVersion}
                 onStale={() => { setAsking(null); onRefresh(); }} onRecheck={() => run(update, false)} recheckBusy={busy === update.slug} />
-            ) : update.edited ? null : update.incompatible ? (
+            ) : update.edited ? null : update.pending ? (
+              // The computer has not settled the last install or update: Update would only answer busy.
+              <span className="mxst-muted" role="status">Finishing the last install or update</span>
+            ) : update.incompatible ? (
               <StoreNeedsMatrix incompatible={update.incompatible} onUpdateSystem={onUpdateSystem} />
             ) : confirming?.slug === update.slug ? (
               <span className="mxst-installed__confirm">
