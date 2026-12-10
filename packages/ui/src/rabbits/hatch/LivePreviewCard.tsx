@@ -11,11 +11,16 @@ export function LivePreviewCard({ payload, stepLabel, template }: { payload: Hat
   const name = payload.name?.trim() || "Your rabbit";
   const draftTitle = name === template?.name ? "Draft from" : `${name} · Draft from`;
   return (
-    <aside className="matrix-hatch-preview" aria-label="Preview">
+    <aside className="matrix-hatch-preview" aria-label="Preview" data-template={Boolean(template) || undefined}>
       <header><strong>{template ? `${draftTitle} ${template.name}` : name}</strong><span className="matrix-rabbit-pill">{stepLabel}</span></header>
       <RabbitAvatar look={payload.look ?? DEFAULT_HATCH_LOOK} size={96} />
+      {template ? (
+        <dl className="matrix-hatch-template-details">
+          <div><dt>Trigger</dt><dd>{template.trigger}</dd></div>
+          <div><dt>Schedule</dt><dd>Off</dd></div>
+        </dl>
+      ) : null}
       <dl>
-        {template ? <><div><dt>Trigger</dt><dd>{template.trigger}</dd></div><div><dt>Schedule</dt><dd>Off</dd></div></> : null}
         <div><dt>Purpose</dt><dd>{payload.purpose?.trim() || "…"}</dd></div>
         <div><dt>Personality</dt><dd>{[...(payload.traitChips ?? []), ...personality].join(" · ") || "…"}</dd></div>
         <div><dt>Skills</dt><dd>{payload.skillAreas?.length ? payload.skillAreas.join(" · ") : "…"}</dd></div>

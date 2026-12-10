@@ -341,7 +341,15 @@
 .matrix-hatch-egg[data-pending] .matrix-hatch-egg-shell { animation: matrix-hatch-wobble-wait 0.9s ease-in-out infinite; }
 @keyframes matrix-hatch-wobble-wait { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell, .matrix-hatch-egg[data-pending] .matrix-hatch-egg-shell { animation: none; } }
-@container (max-width: 760px) { .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); } .matrix-hatch-preview { display: none; } }
+@container (max-width: 760px) {
+  .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); }
+  .matrix-hatch-preview { display: none; }
+  .matrix-hatch-body:has(.matrix-hatch-preview[data-template]) { grid-template-rows: minmax(0, 1fr) auto; }
+  .matrix-hatch-preview[data-template] { display: flex; padding: 8px 12px; gap: 8px; border-left: 0; border-top: 1px solid var(--border); }
+  .matrix-hatch-preview[data-template] > :not(header, .matrix-hatch-template-details) { display: none; }
+  .matrix-hatch-preview .matrix-hatch-template-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .matrix-hatch-template-details div { padding: 6px 8px; }
+}
 .matrix-rabbit-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .matrix-rabbit-overrides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .matrix-rabbit-overrides li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -441,7 +449,7 @@
 .matrix-rabbit-relationships { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
 /* Live Figma R.8: a soft graph panel, labelled edges, people as initials, and a side legend in words. */
 .matrix-rabbit-relationships-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
-.matrix-rabbit-graph { position: relative; flex: none; max-width: 100%; border-radius: 14px; background: var(--muted); color: var(--border); overflow: hidden; }
+.matrix-rabbit-graph { position: relative; flex: none; max-width: 100%; border-radius: 14px; background: var(--muted); color: var(--border); overflow-x: auto; overflow-y: hidden; }
 .matrix-rabbit-graph-node { position: absolute; transform: translate(-50%, -24px); display: inline-flex; flex-direction: column; align-items: center; width: 110px; gap: 2px; font-size: 12px; color: var(--foreground); text-align: center; }
 .matrix-rabbit-graph-node[draggable="true"], .matrix-rabbit-graph-unlinked li { cursor: grab; }
 .matrix-rabbit-graph-node[draggable="true"]:active, .matrix-rabbit-graph-unlinked li:active { cursor: grabbing; }

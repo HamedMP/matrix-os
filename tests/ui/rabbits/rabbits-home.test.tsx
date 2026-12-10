@@ -133,7 +133,9 @@ describe("Studio Rabbit navigation", () => {
     });
     const create = vi.fn(async () => draft);
     const saved = HatchDraftSchema.parse({ ...existing, revision: 2, payload: { purpose: "My own purpose" } });
-    const update = vi.fn(async () => saved).mockRejectedValueOnce(new RabbitsClientError("network"));
+    const retry = Promise.withResolvers<typeof saved>();
+    const update = vi.fn(async () => saved).mockRejectedValueOnce(new RabbitsClientError("network"))
+      .mockImplementationOnce(() => retry.promise);
     const discard = vi.fn();
     const client = Object.assign(scratch, {
       templates: vi.fn(async () => templateSummaries()),
@@ -152,6 +154,9 @@ describe("Studio Rabbit navigation", () => {
     expect(screen.getByRole("textbox", { name: "What is your rabbit for?" })).toHaveProperty("value", "My own purpose");
     expect(create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Support replies" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => { retry.resolve(saved); });
 
     await waitFor(() => expect(screen.getByRole("textbox", { name: "What is your rabbit for?" })).toHaveProperty("value", draft.payload.purpose));
     expect(update).toHaveBeenCalledWith(existing.draftId, { baseRevision: 1, payload: { purpose: "My own purpose" } });
