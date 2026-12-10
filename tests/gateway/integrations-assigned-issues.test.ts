@@ -43,9 +43,10 @@ describe("Linear list_assigned_issues", () => {
   });
 
   it.each([
-    [{ first: 51 }], [{ first: 0 }], [{ first: 1.5 }], [{ after: "" }], [{ after: "a b" }], [{ after: "x".repeat(2049) }],
-    [{ teamId: "team" }], [{ query: "{ users { nodes { email } } }" }],
-  ] as [Record<string, unknown>][])("refuses %j", (params) => {
+    ["first over 50", { first: 51 }], ["first 0", { first: 0 }], ["fractional first", { first: 1.5 }], ["empty cursor", { after: "" }],
+    ["cursor with whitespace", { after: "a b" }], ["oversized cursor", { after: "x".repeat(2049) }],
+    ["a team filter", { teamId: "team" }], ["raw GraphQL", { query: "{ users { nodes { email } } }" }],
+  ] as [string, Record<string, unknown>][])("refuses %s", (_label, params) => {
     expect(validateActionParams(getAction("linear", "list_assigned_issues")!, params).valid).toBe(false);
   });
 });
