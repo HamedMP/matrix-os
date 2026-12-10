@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { ActivityInboxItemSchema } from "./inbox.js";
 import { AgentApprovalSchema } from "./approvals.js";
+import { AgentNodeSchema } from "./spawn.js";
 
 /**
  * `/ws/agents/stream?after=<seq>`: one ordered event stream per computer
@@ -24,6 +25,7 @@ export const AgentsSubjectKindSchema = z.enum(["inbox_item", "approval", "node",
 
 const InboxItemEventPayload = z.object({ item: ActivityInboxItemSchema }).strict();
 const ApprovalEventPayload = z.object({ approval: AgentApprovalSchema }).strict();
+const NodeEventPayload = z.object({ node: AgentNodeSchema }).strict();
 const InboxReadPayload = z.object({ itemIds: z.array(z.string().uuid()).max(2_000), readAt: z.string(), device: z.string().max(64) }).strict();
 
 /** Payloads we know are typed; others stay bounded JSON until their layer lands. */
@@ -38,7 +40,8 @@ export const AgentsEventSchema = z.object({
   const schema = event.type === "inbox.item.upserted" || event.type === "inbox.item.resolved"
     ? InboxItemEventPayload
     : event.type === "inbox.read" ? InboxReadPayload
-      : event.type.startsWith("approval.") ? ApprovalEventPayload : null;
+      : event.type.startsWith("approval.") ? ApprovalEventPayload
+        : event.type.startsWith("node.") ? NodeEventPayload : null;
   if (schema && !schema.safeParse(event.payload).success) {
     context.addIssue({ code: "custom", message: "payload does not match event type", path: ["payload"] });
   }

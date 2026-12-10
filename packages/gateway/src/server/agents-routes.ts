@@ -9,6 +9,10 @@ import { createAgentOrchestrationServices, type AgentOrchestrationServices } fro
 import { createAgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
+import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
+import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
+import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
+import type { TabRef } from "../agents/spawn-service.js";
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
@@ -34,7 +38,8 @@ export function mountAgentOrchestration(options: {
   db: Kysely<any> | null;
   ownerIds: readonly string[];
   getPrincipal: (c: Context) => RequestPrincipal;
-  terminalAgents?: Pick<TerminalAgentServices, "events" | "agents">;
+  terminalAgents?: Pick<TerminalAgentServices, "events" | "agents" | "verbs">;
+  homePath?: string;
   env?: Record<string, string | undefined>;
   /** Composer contract (D18): do fallible steps first and mount routes last, since Hono cannot unmount. */
   deferRoutes?: boolean;
@@ -46,10 +51,18 @@ export function mountAgentOrchestration(options: {
   const terminalEvents = options.terminalAgents?.events;
   const terminalAgents = options.terminalAgents;
   const resolveCaller = terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCaller(caller) : undefined;
+  const sendText = terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined;
+  const terminate = terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined;
+  const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const ready: Promise<AgentOrchestrationServices | null> = flags.enabled && options.db && owners.length === 1
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
       ...(terminalEvents ? { terminalEvents } : {}),
+      ...(terminalAgents ? { runner: terminalAgents.agents } : {}),
+      ...(options.homePath ? { homePath: options.homePath } : {}),
+      ...(sendText ? { sendText } : {}),
+      ...(terminate ? { terminate } : {}),
+      ...(interrupt ? { interrupt } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -66,6 +79,9 @@ export function mountAgentOrchestration(options: {
     mounted = true;
     options.app.route("/api/agents", createAgentsInboxRoutes(context));
     options.app.route("/api/agents", createAgentsApprovalRoutes(context));
+    options.app.route("/api/agents", createAgentsSpawnRoutes(context));
+    options.app.route("/api/agents", createAgentsNodeRoutes(context));
+    options.app.route("/api/agents", createAgentsSessionRoutes(context));
     registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   };
   if (!options.deferRoutes) mountRoutes();
@@ -82,7 +98,7 @@ export function mountAgentOrchestration(options: {
 export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const mount = mountAgentOrchestration({
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
-    getPrincipal: ctx.requirePrincipal, terminalAgents: ctx.terminalAgents, env: ctx.env, deferRoutes: true,
+    getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env, deferRoutes: true,
   });
   // Fallible steps first (schema bootstrap, services), routes last (composer contract).
   const services = await mount.services();

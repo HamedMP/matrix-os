@@ -49,6 +49,8 @@ export interface ApprovalsService {
   applied(ownerId: string, approvalId: string, tab: TerminalTabRef, revision: number): Promise<AgentApproval>;
   /** The pane answered (a later hook for the same tab): every pending approval of that tab resolves elsewhere. */
   paneResolved(ownerId: string, tab: TerminalTabRef): Promise<number>;
+  /** The tab has an open approval item (pending, or expired to "Answer in the pane"): its terminal "blocked" item stays away. */
+  hasOpenItemForTab(ownerId: string, tab: TerminalTabRef): Promise<boolean>;
   /** Holds that passed: pending → expired with "Answer in the pane". */
   sweep(ownerId: string): Promise<number>;
   close(): void;
@@ -138,6 +140,8 @@ export function createApprovalsService(options: {
         if (!inserted) return { row: await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
           .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
         // Push previews never carry command text (spec Security: third-party data flow); the card shows the summary.
+        // One item per blocked tab: the structured approval replaces the terminal's "blocked" item.
+        await inbox.resolveIn(trx, ownerId, "terminal", `${tab.workspaceId}:${tab.tabId}`);
         await inbox.upsertIn(trx, ownerId, {
           source: SOURCE, sourceRef: inserted.id, kind: "approval", title: tab.title,
           preview: `${input.actionSummary}`.slice(0, 180), harness: input.harness, computerId: options.computerId,
@@ -293,6 +297,14 @@ export function createApprovalsService(options: {
       });
       if (result.fresh) changed(ownerId);
       return approvalFromRow(result.row);
+    },
+
+    async hasOpenItemForTab(ownerId, tab) {
+      const row = await db.selectFrom("agent_inbox_items as i")
+        .innerJoin("agent_approvals as a", (join) => join.on(sql`a.id::text`, "=", sql.ref("i.source_ref")).onRef("a.owner_id", "=", "i.owner_id"))
+        .select("i.id").where("i.owner_id", "=", ownerId).where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"])
+        .where("a.workspace_id", "=", tab.workspaceId).where("a.tab_id", "=", tab.tabId).limit(1).executeTakeFirst();
+      return Boolean(row);
     },
 
     async paneResolved(ownerId, tab) {
