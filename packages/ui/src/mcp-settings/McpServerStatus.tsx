@@ -7,6 +7,7 @@ import { canRetry, describeMcpServer, MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY, MC
 import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
+import { BuiltinMcpRows, type McpBuiltinsControl } from "./BuiltinMcpRows";
 
 export interface McpServerStatusProps {
   /** Matrix's own tools (Core MCP): `null` while Studio's API is off or unknown. */
@@ -20,6 +21,8 @@ export interface McpServerStatusProps {
   /** Figma 3g.19 failure-card actions, shown only when the host can do them. */
   onEditConfig?(serverId: string): void;
   onTurnOff?(serverId: string): void;
+  /** The built-in servers with their switches (WS-2); without it the card shows matrix-core alone. */
+  builtins?: McpBuiltinsControl;
 }
 
 /** A log line that reports the failure (shown in red in the failure card). */
@@ -29,7 +32,7 @@ const ERROR_LINE = /\b(error|errno|econn\w*|refused|denied|fatal|timed? ?out)\b/
  * Spec 2773 A5 (Figma 12.1, 3g.19): Core MCP and every connected server. Healthy servers are rows of the Matrix MCP
  * card; a failed server is its own card below it with the reason, its redacted log and Retry.
  */
-export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry, onEditConfig, onTurnOff }: McpServerStatusProps) {
+export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry, onEditConfig, onTurnOff, builtins }: McpServerStatusProps) {
   // Retry results belong to the list they came from: a fresh list clears them.
   const [retried, setRetried] = useState<Record<string, McpServerSummary>>({});
   const [retrying, setRetrying] = useState<Record<string, true>>({});
@@ -66,14 +69,14 @@ export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry, 
         <p>Built-in tools · available to every harness.</p>
       </header>
       <div className="mx-settings-card mx-mcp__card">
-        <div className="mx-mcp__row">
+        {builtins ? <BuiltinMcpRows {...builtins} /> : <div className="mx-mcp__row">
           <span className="mx-mcp__mark" aria-hidden><img alt="" src={codingAgentArtworkSrc("/matrix-logo.svg")} /></span>
           <div className="mx-mcp__text">
             <span className="mx-mcp__name">matrix-core <code>built-in</code></span>
             <small>Chats, terminals, views and themes{coreToolCount === null ? null : <> · <span>{coreToolCount} tools</span></>}</small>
           </div>
           <Pill tone={coreToolCount === null ? "neutral" : "done"}>{coreToolCount === null ? "Unavailable" : "Running"}</Pill>
-        </div>
+        </div>}
         {/* The list below is connected servers; failing to read it says nothing about Core MCP. */}
         {error ? <p role="status" className="mx-mcp__note">{MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY}</p> : null}
         {servers === null && !error ? <p className="mx-mcp__note">Loading connected servers…</p> : null}
@@ -123,7 +126,10 @@ function FailureCard({ server, lines, retrying, retryError, onRetry, onEditConfi
   // A server that crashed or can't be reached "stopped" (Failed); others keep their own state (e.g. Sign-in expired).
   const label = describeMcpServer(server).label;
   const stopped = label === "Unavailable";
-  const title = stopped ? `${server.name} stopped` : `${server.name} · ${label}`;
+  // WS-2 diagnostics (includeDiagnostics): attempts is optional until the gateway reports it.
+  const attempts = (server as McpServerSummary & { attempts?: number }).attempts;
+  const tries = typeof attempts === "number" && attempts > 0 ? ` after ${attempts} ${attempts === 1 ? "try" : "tries"}` : "";
+  const title = stopped ? `${server.name} stopped${tries}` : `${server.name} · ${label}`;
   return (
     <section aria-label={title} data-testid={`mcp-server-${server.id}`} className="mx-mcp-failure">
       <header className="mx-mcp-failure__head">

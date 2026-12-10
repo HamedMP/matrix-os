@@ -116,6 +116,7 @@
 .mx-mcp__label { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-mcp__server[data-failed] .mx-mcp__label { color: var(--destructive, #b42318); }
 .mx-mcp__note { margin: 0; padding: 10px 16px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-mcp__note--error { color: var(--studio-status-failed); }
 .mx-mcp__dot { flex: none; width: 8px; height: 8px; border-radius: 999px; margin-left: 12px; background: var(--studio-text-muted); }
 .mx-mcp__dot[data-tone="ok"] { background: var(--studio-status-done); }
 /* Figma 3g.19 failed server: its own red-bordered card under the Matrix MCP card. */

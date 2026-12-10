@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpServerSummarySchema, type McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
-import { McpServerStatus, redactLogLine } from "../../packages/ui/src/mcp-settings";
+import { McpServerStatus, redactLogLine, type McpBuiltin } from "../../packages/ui/src/mcp-settings";
 
 afterEach(cleanup);
 const server = (over: Partial<McpServerSummary> = {}): McpServerSummary => McpServerSummarySchema.parse({
@@ -73,6 +73,48 @@ describe("MCP status and failure card (A5)", () => {
     render(<McpServerStatus coreToolCount={31} servers={[server({ status: "auth_required", reason: "auth_expired" })]} onRetry={vi.fn()} />);
     expect(screen.getByText("Sign-in expired")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+// WS-2 proposal (requests/ws2-fid-settings-mcp-controls.md, Figma 3g.19): the four built-in servers are rows of the
+// Matrix MCP card with an on/off switch (idempotent set); an unavailable one can't be switched; a failed set rolls
+// back and says so. The failure title counts attempts when the gateway reports them.
+// Faults: a toggle that keeps its optimistic state after a failed save; an unavailable server offered as switchable.
+describe("Built-in MCP servers and diagnostics (3g.19)", () => {
+  const builtin = (id: string, over: Partial<McpBuiltin> = {}): McpBuiltin => ({
+    id, name: id, description: `${id} tools`, enabled: true, toolCount: 5, status: "ready", ...over,
+  });
+
+  it("lists the built-ins with switches and saves an idempotent set", async () => {
+    const onToggle = vi.fn(async (id: string, enabled: boolean) => builtin(id, { enabled, status: enabled ? "ready" : "disabled" }));
+    render(<McpServerStatus coreToolCount={19} servers={[]} onRetry={vi.fn()} builtins={{
+      items: [builtin("matrix-core", { toolCount: 19 }), builtin("matrix-browser"), builtin("matrix-memory", { status: "unavailable", toolCount: null, enabled: false })],
+      onToggle,
+    }} />);
+    const card = screen.getByRole("region", { name: "Matrix MCP" });
+    expect(card.textContent).toContain("19 tools");
+    const browser = screen.getByRole("switch", { name: "matrix-browser" });
+    expect(browser.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "matrix-memory" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(browser);
+    await waitFor(() => expect(onToggle).toHaveBeenCalledWith("matrix-browser", false));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "matrix-browser" }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("rolls a failed toggle back and says it couldn't save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<McpServerStatus coreToolCount={19} servers={[]} onRetry={vi.fn()} builtins={{
+      items: [builtin("matrix-agents")], onToggle: vi.fn(async () => { throw new Error("down"); }),
+    }} />);
+    fireEvent.click(screen.getByRole("switch", { name: "matrix-agents" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Couldn't save. Try again.");
+    expect(screen.getByRole("switch", { name: "matrix-agents" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("counts attempts in the failure title when the gateway reports them", () => {
+    render(<McpServerStatus coreToolCount={19} onRetry={vi.fn()}
+      servers={[{ ...server({ id: "pg", name: "postgres", status: "unavailable", toolCount: null, reason: "unreachable" }), attempts: 3 } as McpServerSummary]} />);
+    expect(screen.getByRole("region", { name: "postgres stopped after 3 tries" })).toBeTruthy();
   });
 });
 
