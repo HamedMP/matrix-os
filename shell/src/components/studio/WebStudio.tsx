@@ -49,6 +49,7 @@ import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
+import { useWebAccountComputers } from "./use-web-account-computers";
 import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
@@ -457,7 +458,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
-  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify };
+  // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
+  const accountComputers = useWebAccountComputers(COMPUTER_ID);
+  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
