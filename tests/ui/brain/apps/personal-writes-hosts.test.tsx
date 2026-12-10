@@ -9,8 +9,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import People from "../../../../home/apps/brain-people/src/App";
 import Chores from "../../../../home/apps/chores/src/App";
+import Birthdays from "../../../../home/apps/birthdays/src/App";
 import peopleManifest from "../../../../home/apps/brain-people/matrix.json";
 import choresManifest from "../../../../home/apps/chores/matrix.json";
+import birthdaysManifest from "../../../../home/apps/birthdays/matrix.json";
 import type { MatrixOSDb } from "../../../../home/apps/_shared/matrix-os";
 import { createAppDb, type AppDb } from "../../../../packages/gateway/src/app-db";
 import { createAppRegistry } from "../../../../packages/gateway/src/app-db-registry";
@@ -25,6 +27,7 @@ import { createNativeAppDatabase } from "../../../../desktop/src/shared/native-a
 
 const origin = "https://personal-write.test";
 const owner = "synthetic-owner";
+type PersonalApp = "brain-people" | "chores" | "birthdays";
 let gateway: Hono;
 let database: AppDb;
 let queries: QueryEngine;
@@ -35,7 +38,7 @@ beforeEach(async () => {
   database = bundle.db;
   await database.bootstrap();
   const registry = createAppRegistry(database, bundle.kysely);
-  for (const manifest of [peopleManifest, choresManifest]) {
+  for (const manifest of [peopleManifest, choresManifest, birthdaysManifest]) {
     await registry.register({ slug: manifest.slug, name: manifest.name, tables: manifest.storage.tables });
   }
   queries = createQueryEngine(database);
@@ -60,7 +63,7 @@ afterEach(async () => {
   await database?.destroy();
 });
 
-function webDatabase(app: "brain-people" | "chores"): MatrixOSDb {
+function webDatabase(app: PersonalApp): MatrixOSDb {
   class Channel {
     port1 = { close: vi.fn(), onmessage: undefined as ((event: { data: unknown }) => void) | undefined };
     port2 = { reply: (data: unknown) => this.port1.onmessage?.({ data }) };
@@ -86,7 +89,7 @@ function webDatabase(app: "brain-people" | "chores"): MatrixOSDb {
   return frame.MatrixOS!.db;
 }
 
-function electronDatabase(app: "brain-people" | "chores") {
+function electronDatabase(app: PersonalApp) {
   const fetchFn: typeof fetch = async (target, init) => gateway.request(String(target), init);
   const originFor = () => origin;
   const bridge = new NativeAppBridge({
@@ -163,4 +166,39 @@ it("keeps Web decline terminal when Electron accepts a stale pending card", asyn
   expect(await queries.findOne("chores", "chores", swap.chore.id)).toMatchObject({ assignee: null });
   expect(await queries.findOne("chores", "chores", swap.withChore.id)).toMatchObject({ assignee: "Sam" });
   expect(await queries.findOne("chores", "swaps", swap.swapId)).toMatchObject({ status: "declined" });
+});
+
+it.each([
+  { label: "Web", host: webDatabase, peer: electronDatabase },
+  { label: "Electron", host: electronDatabase, peer: webDatabase },
+])("preserves a conflicting and removed Birthday gift draft through $label", async ({ host, peer }) => {
+  const { id } = await queries.insert("birthdays", "dates", {
+    name: "Sam Ortiz", kind: "birthday", month: 12, day: 19, gift_ideas: null,
+  });
+  attach(host("birthdays"));
+  render(<Birthdays />);
+
+  const gift = await screen.findByLabelText("Gift idea");
+  fireEvent.change(gift, { target: { value: "A pottery class" } });
+  const otherHost = peer("birthdays");
+  await expect(otherHost.personalWritesAvailable?.()).resolves.toBe(true);
+  await expect(otherHost.updateBirthdayGiftIdeas?.({ dateId: id, expected: null, next: ["A chalk bag"] })).resolves
+    .toEqual({ ok: true, giftIdeas: ["A chalk bag"] });
+  fireEvent.click(screen.getByRole("button", { name: "Add idea" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Gift ideas changed.");
+  expect(gift).toHaveValue("A pottery class");
+  expect(await screen.findByRole("button", { name: "Remove A chalk bag" })).toBeVisible();
+  expect(await queries.findOne("birthdays", "dates", id)).toMatchObject({ gift_ideas: ["A chalk bag"] });
+  fireEvent.click(screen.getByRole("button", { name: "Add idea" }));
+  await waitFor(() => expect(gift).toHaveValue(""));
+  expect(await queries.findOne("birthdays", "dates", id)).toMatchObject({ gift_ideas: ["A chalk bag", "A pottery class"] });
+
+  await expect(otherHost.update("dates", id, { gift_ideas: [] })).rejects.toThrow();
+  expect(await queries.findOne("birthdays", "dates", id)).toMatchObject({ gift_ideas: ["A chalk bag", "A pottery class"] });
+  fireEvent.change(gift, { target: { value: "A new idea" } });
+  await otherHost.delete("dates", id);
+  fireEvent.click(screen.getByRole("button", { name: "Add idea" }));
+  expect(await screen.findByLabelText("Unsaved gift idea")).toHaveValue("A new idea");
+  expect(await queries.findOne("birthdays", "dates", id)).toBeNull();
 });
