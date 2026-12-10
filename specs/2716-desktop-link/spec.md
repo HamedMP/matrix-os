@@ -389,17 +389,33 @@ gets a fresh guard on its own connection to the core.
   handshake are capped at 1 MiB. The computer's own first line must be exactly
   `hello` with `framed: true` (≤ 64 KiB); the guard answers it with the core's
   version and features and only the four methods below, and never forwards it.
-- **Channel 0** carries JSON-RPC. The guard accepts exactly the four calls the
+- **Channel 0** carries JSON-RPC. The guard accepts the four terminal calls the
   computer's Herdr session host makes (`HERDR_SESSION_METHODS`,
   `DESKTOP_LINK_METHODS` in contracts), each through a strict schema that lists
-  every allowed parameter:
+  every allowed parameter. It also answers the negotiated timing request
+  `matrix.start_clock` itself. It never forwards that request to the core:
 
 | Method | Allowed parameters |
 | --- | --- |
 | `terminal.list` | none |
-| `terminal.run` | `argv` (1-64 entries, each ≤ 4 KiB) or `line` (≤ 16 KiB), never both; `cwd`, which must resolve (realpath) inside the user's home; `name`; `size`; `env` from `TERM`, `COLORTERM`, `LANG`, `LC_*`; `no_parent: true`, `no_notify: true`, `wait: false` |
+| `terminal.run` | `argv` (1-64 entries, each ≤ 4 KiB) or `line` (≤ 16 KiB), never both; `cwd`, which must resolve (realpath) inside the user's home; `name`; `size`; `env` from `TERM`, `COLORTERM`, `LANG`, `LC_*`; `no_parent: true`, `no_notify: true`, `wait: false`; negotiated `start_clock_token` and `start_budget_ms`, or legacy `start_deadline_ms` |
 | `terminal.attach` | `terminal` (a local address `tN`), `cols`, `rows`, `history`, `observe` |
 | `terminal.kill` | `terminal` (a local address `tN`) |
+| `matrix.start_clock` | none; the guard returns an opaque, single-use sample token |
+
+When the guard advertises `matrix_start_clock`, the computer samples the guard
+before sending a start. The sample reply and start request share one caller
+budget. The run carries the sample token and the remaining budget, reduced by
+one percent and rounded down to leave margin for relative clock drift. The
+guard measures that budget from when it recorded the sample, before sending the
+reply. It rejects expired, unknown, and reused samples before requesting or
+forwarding approval. Samples are scoped to one stream, bounded to 16, and
+expire within 75 s. Neither peer sends a host timestamp in this exchange.
+Both peers check elapsed monotonic time along with elapsed local wall time so
+a backward wall adjustment cannot extend the cutoff and a forward adjustment
+or suspension can expire it early. The margin assumes the two clocks differ
+in elapsed rate by less than one percent. Older peers continue to negotiate
+the legacy absolute start deadline.
 
 A call with any other method, any other parameter (top level or nested), an
 address on another machine (`vps/t1`) or a name instead of an address is

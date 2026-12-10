@@ -128,7 +128,7 @@ describe("Desktop link guard: the core's handshake is the guard's", () => {
     const [answer] = g.fromCore(CORE_HELLO);
     expect(JSON.parse(answer!.toString())).toEqual({ jsonrpc: "2.0", id: 1, result: {
       version: "0.1.22", generation: 1, framed: true, features: ["stream-credit"], matrix_start_deadline: true,
-      matrix_linked_terminal_ref: true, methods: ["terminal.list", "terminal.run", "terminal.attach", "terminal.kill"],
+      matrix_start_clock: true, matrix_linked_terminal_ref: true, methods: ["terminal.list", "terminal.run", "terminal.attach", "terminal.kill"],
     } });
     expect(decode(written.slice(1))).toMatchObject([{ channel: 0, body: { method: "terminal.list", params: {} } }]);
   });
@@ -456,6 +456,129 @@ describe("Desktop link guard: what reaches the computer", () => {
   it("ends the stream when the core's framing breaks", async () => {
     const { g } = await wired();
     expect(() => g.fromCore(Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]))).toThrow(DesktopLinkGuardError);
+  });
+});
+
+describe("Desktop Link guard: negotiated start deadlines", () => {
+  async function sampleClock(g: ReturnType<typeof guard>) {
+    const sample = decode((await g.push(call(2, "matrix.start_clock"))).toComputer)[0]?.body;
+    expect(sample).toMatchObject({ id: 2, result: { token: expect.stringMatching(/^[a-f0-9]{32}$/) } });
+    return (sample as { result: { token: string } }).result.token;
+  }
+
+  it("accepts a timely approval with an unrelated desktop wall-clock origin, and consumes the sample", async () => {
+    const { c, asks } = consent([true]);
+    const { g, asked } = await wired({ consent: c });
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const wall = vi.spyOn(Date, "now").mockReturnValue(9_000_000);
+    try {
+      const token = await sampleClock(g);
+      elapsed.mockReturnValue(5_500);
+      wall.mockReturnValue(9_000_500);
+      const run = { line: "pwd", start_clock_token: token, start_budget_ms: 2_000 };
+      const approved = await settle(await g.push(call(3, "terminal.run", run)));
+      expect(approved.forwarded).toHaveLength(1);
+      expect(asks).toMatchObject([{ kind: "run" }]);
+      expect(asked).toMatchObject([{ method: "terminal.run", params: { line: "pwd" } }]);
+      expect(asked[0]?.params).not.toHaveProperty("start_clock_token");
+      const replay = await settle(await g.push(call(4, "terminal.run", run)));
+      expect(replay.forwarded).toEqual([]);
+      expect(asks).toHaveLength(1);
+    } finally {
+      elapsed.mockRestore();
+      wall.mockRestore();
+      g.close();
+    }
+  });
+
+  it("never forwards late approval even if the desktop wall clock was moved backward", async () => {
+    let allow: (result: boolean) => void = () => { throw new Error("approval did not open"); };
+    let open: () => void = () => {};
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    const c = createDesktopLinkConsent({
+      ask: () => new Promise((resolve) => { allow = resolve; open(); }),
+      fullAccess: async () => false,
+      dialogGapMs: 0,
+      log: () => {},
+    });
+    const { g, asked } = await wired({ consent: c });
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const wall = vi.spyOn(Date, "now").mockReturnValue(9_000_000);
+    try {
+      const token = await sampleClock(g);
+      // Delivery alone uses half of the source budget.
+      elapsed.mockReturnValue(6_000);
+      const result = settle(await g.push(call(3, "terminal.run", { line: "pwd", start_clock_token: token, start_budget_ms: 2_000 })));
+      await opened;
+      elapsed.mockReturnValue(7_001);
+      wall.mockReturnValue(8_000_000);
+      allow(true);
+      const settled = await result;
+      expect(settled.forwarded).toEqual([]);
+      expect(decode(settled.toComputer)[0]?.body).toMatchObject({ id: 3, error: { data: { kind: "deadline_exceeded" } } });
+      expect(asked).toEqual([]);
+    } finally {
+      elapsed.mockRestore();
+      wall.mockRestore();
+      g.close();
+    }
+  });
+
+  it("does not carry a pending timing sample onto a new stream", async () => {
+    const prior = await wired();
+    const token = await sampleClock(prior.g);
+    prior.g.close();
+
+    const { c, asks } = consent([true]);
+    const { g, asked } = await wired({ consent: c });
+    try {
+      const result = await settle(await g.push(call(3, "terminal.run", { line: "pwd", start_clock_token: token, start_budget_ms: 2_000 })));
+      expect(decode(result.toComputer)[0]?.body).toMatchObject({ id: 3, error: { data: { kind: "deadline_exceeded" } } });
+      expect(asks).toEqual([]);
+      expect(asked).toEqual([]);
+    } finally {
+      g.close();
+    }
+  });
+
+  it("bounds outstanding samples and recovers their slots after expiry", async () => {
+    const { g, asked } = await wired();
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(5_000);
+    try {
+      for (let id = 2; id < 18; id += 1) {
+        expect(decode((await g.push(call(id, "matrix.start_clock"))).toComputer)[0]?.body)
+          .toMatchObject({ id, result: { token: expect.stringMatching(/^[a-f0-9]{32}$/) } });
+      }
+      expect(decode((await g.push(call(18, "matrix.start_clock"))).toComputer)[0]?.body)
+        .toMatchObject({ id: 18, error: { data: { kind: "denied" } } });
+      elapsed.mockReturnValue(80_001);
+      expect(decode((await g.push(call(19, "matrix.start_clock"))).toComputer)[0]?.body)
+        .toMatchObject({ id: 19, result: { token: expect.stringMatching(/^[a-f0-9]{32}$/) } });
+      expect(asked).toEqual([]);
+    } finally {
+      elapsed.mockRestore();
+      g.close();
+    }
+  });
+
+  it("refuses a start whose delivery outlasts the budget before showing approval", async () => {
+    const { c, asks } = consent([true]);
+    const { g, asked } = await wired({ consent: c });
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const wall = vi.spyOn(Date, "now").mockReturnValue(9_000_000);
+    try {
+      const token = await sampleClock(g);
+      // The monotonic clock did not advance while the desktop was suspended.
+      wall.mockReturnValue(9_002_001);
+      const result = await settle(await g.push(call(3, "terminal.run", { line: "pwd", start_clock_token: token, start_budget_ms: 2_000 })));
+      expect(decode(result.toComputer)[0]?.body).toMatchObject({ id: 3, error: { data: { kind: "deadline_exceeded" } } });
+      expect(asks).toEqual([]);
+      expect(asked).toEqual([]);
+    } finally {
+      elapsed.mockRestore();
+      wall.mockRestore();
+      g.close();
+    }
   });
 });
 

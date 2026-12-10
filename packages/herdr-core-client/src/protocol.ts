@@ -4,6 +4,21 @@
 // FOCUS (1 gained, 0 lost) and FACTS (JSON display facts) go viewer → core.
 export const HC_FRAME = { DATA: 0, CREDIT: 1, CLOSE: 2, RESIZE: 3, FOCUS: 4, FACTS: 5 } as const;
 export const HC_MAX_PAYLOAD = 16 * 1024 * 1024;
+
+/** Optional Desktop Link timing exchange. The guard never forwards it to Core. */
+export const HC_START_CLOCK_METHOD = "matrix.start_clock";
+export const HC_START_CLOCK_TOKEN = /^[a-f0-9]{32}$/;
+
+export function sampleHcStartClock() {
+  return { monotonic: performance.now(), wall: Date.now() };
+}
+
+export function elapsedHcStartClock(sample: ReturnType<typeof sampleHcStartClock>): number {
+  // Monotonic time covers backward wall-clock steps. Wall time covers suspend
+  // on hosts whose monotonic clock stops, and forward wall steps fail closed.
+  return Math.max(performance.now() - sample.monotonic, Date.now() - sample.wall);
+}
+
 const HEADER = 9;
 
 export interface HcFrame { channel: number; kind: number; payload: Buffer }

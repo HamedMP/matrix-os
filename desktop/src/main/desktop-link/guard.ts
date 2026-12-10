@@ -4,8 +4,9 @@
 // `hello` and writes nothing else until the core confirms framed mode at
 // generation 1, and answers the computer's `hello` itself. Every frame from the
 // computer is parsed and rebuilt: on channel 0 only the four calls the Herdr
-// client makes, each through a strict schema, under call ids the guard owns; on
-// other channels only data for attaches the guard saw the core open. The owner's
+// client makes, plus a timing sample answered by the guard. Each has a strict
+// schema. Core sees only guard-owned call ids. Other channels carry data only
+// for attaches the guard saw the core open. The owner's
 // consent (D2) decides starts and every attach or kill of a terminal the link did
 // not start, approved as one instance (`address@created_ms`). Answers go back
 // rebuilt, carrying only what the computer needs.
@@ -14,7 +15,10 @@ import { realpath, stat } from "node:fs/promises";
 import * as nodePath from "node:path";
 import { z } from "zod/v4";
 import { DESKTOP_LINK_CALL_TIMEOUT_MS, DESKTOP_LINK_METHODS } from "@matrix-os/contracts/desktop-link";
-import { encodeCredit, encodeFrame, encodeResize, HC_FRAME, HC_MAX_PAYLOAD, HcFrameDecoder } from "@matrix-os/herdr-core-client/protocol";
+import {
+  elapsedHcStartClock, encodeCredit, encodeFrame, encodeResize, HC_FRAME, HC_MAX_PAYLOAD, HC_START_CLOCK_METHOD,
+  HC_START_CLOCK_TOKEN, HcFrameDecoder, sampleHcStartClock,
+} from "@matrix-os/herdr-core-client/protocol";
 import { safeTerminalTitle, TERMINAL_TITLE_LABEL } from "@matrix-os/herdr-core-client/sessions";
 import { describeRun, renderVisible, type DesktopLinkConsent } from "./consent";
 
@@ -86,7 +90,12 @@ const RunParams = z.strictObject({
   no_notify: z.literal(true).optional(),
   wait: z.literal(false).optional(),
   start_deadline_ms: z.number().int().positive().optional(),
-}).refine((params) => !(params.argv && params.line), { message: "one program" });
+  start_clock_token: z.string().regex(HC_START_CLOCK_TOKEN).optional(),
+  start_budget_ms: z.number().int().positive().optional(),
+}).refine((params) => !(params.argv && params.line), { message: "one program" })
+  .refine(({ start_deadline_ms, start_clock_token, start_budget_ms }) =>
+    (start_clock_token === undefined) === (start_budget_ms === undefined)
+      && (start_clock_token === undefined || start_deadline_ms === undefined), { message: "one start clock" });
 const ListParams = z.strictObject({});
 const AttachParams = z.strictObject({
   terminal: TerminalAddress,
@@ -275,6 +284,9 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
   const closing = new Set<number>();
   const abandoned = new Set<number>();
   let deciding = 0;
+  // Bounded per guard. Issuing a sample evicts expired entries, and consuming
+  // one removes it immediately so a later request cannot extend its budget.
+  const startClocks = new Map<string, ReturnType<typeof sampleHcStartClock>>();
 
   function closed(channel: number): void {
     channels.delete(channel);
@@ -298,7 +310,7 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
     const { version, generation, features, methods } = coreHello;
     return Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: computerHelloId, result: {
       version, generation, framed: true, features: [...features], matrix_start_deadline: true,
-      matrix_linked_terminal_ref: true,
+      matrix_start_clock: true, matrix_linked_terminal_ref: true,
       methods: (methods ?? []).filter((method) => ALLOWED_METHODS.has(method)),
     } })}\n`);
   }
@@ -399,16 +411,37 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
     forwarded: [], toComputer: [failure(callerId, "deadline_exceeded")],
   });
 
+  function issueStartClock(callerId: string | number): Decided {
+    for (const [token, clock] of startClocks) {
+      if (elapsedHcStartClock(clock) >= DESKTOP_LINK_CALL_TIMEOUT_MS) startClocks.delete(token);
+    }
+    if (startClocks.size >= MAX_DECIDING) return refused(callerId);
+    const token = randomBytes(16).toString("hex");
+    startClocks.set(token, sampleHcStartClock());
+    return { forwarded: [], toComputer: [frame({ jsonrpc: "2.0", id: callerId, result: { token } })] };
+  }
+
+  function startTimeLeft(params: z.infer<typeof RunParams>): (() => number) | null {
+    const { start_clock_token: token, start_budget_ms: budget, start_deadline_ms: legacyDeadline } = params;
+    if (token !== undefined && budget !== undefined) {
+      const sample = startClocks.get(token);
+      startClocks.delete(token);
+      const cappedBudget = Math.min(budget, DESKTOP_LINK_CALL_TIMEOUT_MS);
+      return sample ? () => cappedBudget - elapsedHcStartClock(sample) : () => 0;
+    }
+    if (legacyDeadline === undefined) return null;
+    const deadline = Math.min(legacyDeadline, Date.now() + DESKTOP_LINK_CALL_TIMEOUT_MS);
+    return () => deadline - Date.now();
+  }
+
   async function run(callerId: string | number, params: z.infer<typeof RunParams>): Promise<Decided> {
     const { argv, line, name, size, env } = params;
-    const now = Date.now();
-    const deadline = params.start_deadline_ms === undefined
-      ? undefined
-      : Math.min(params.start_deadline_ms, now + DESKTOP_LINK_CALL_TIMEOUT_MS);
-    if (deadline !== undefined && deadline <= now) return startTimedOut(callerId);
-    const timeout = deadline === undefined ? null : AbortSignal.timeout(deadline - now);
+    const timeLeft = startTimeLeft(params);
+    const remaining = timeLeft ? Math.floor(timeLeft()) : undefined;
+    if (remaining !== undefined && remaining <= 0) return startTimedOut(callerId);
+    const timeout = remaining === undefined ? null : AbortSignal.timeout(remaining);
     const approvalSignal = timeout ? AbortSignal.any([ended.signal, timeout]) : ended.signal;
-    const expired = () => timeout?.aborted || (deadline !== undefined && Date.now() >= deadline);
+    const expired = () => timeout?.aborted || (timeLeft !== null && timeLeft() <= 0);
     const cwd = await folderUnderHome(params.cwd);
     if (cwd === null) return refused(callerId);
     let grant: AbortSignal | undefined;
@@ -624,6 +657,7 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
       ended.abort();
       for (const entry of inFlight.values()) if (entry.kind === "internal") entry.settle(null); else clearTimeout(entry.timer);
       inFlight.clear();
+      startClocks.clear();
       held = [];
     },
 
@@ -702,6 +736,11 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
         }
         const { id, method, params } = request.data;
         switch (method) {
+          case HC_START_CLOCK_METHOD:
+            add(!ended.signal.aborted && helloAnswered && ListParams.safeParse(params ?? {}).success
+              ? issueStartClock(id)
+              : refused(id));
+            break;
           case "terminal.list":
             add(ListParams.safeParse(params ?? {}).success ? forward("list", id, {}) : refused(id));
             break;

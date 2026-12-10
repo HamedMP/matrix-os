@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HcConnection } from "@matrix-os/herdr-core-client/client";
 import { createAttachmentSlots, createHcSessions } from "@matrix-os/herdr-core-client/sessions";
 
@@ -52,17 +52,24 @@ describe("herdr-core terminal starts", () => {
       },
     } as unknown as HcConnection;
     const sessions = createHcSessions({ ensure: async () => core, slots: createAttachmentSlots(), now: () => clock }, {} as Parameters<typeof createHcSessions>[1]);
-    const first = sessions.run({ name: "first" }, { deadlineMs: 75_000 });
-    const second = sessions.run({ name: "second" }, { deadlineMs: 75_000 });
-    const third = sessions.run({ name: "third" }, { deadlineMs: 100_000 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sent.map((call) => call.timeoutMs)).toEqual([75_000]);
-    clock = 80_000;
-    finishFirst();
-    expect(await first).toBe("t1");
-    await expect(second).rejects.toThrow("terminal start expired");
-    expect(await third).toBe("t2");
-    expect(sent.map((call) => call.params.name)).toEqual(["first", "third"]);
-    expect(sent[1]!.timeoutMs).toBe(20_000);
+    const monotonic = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const wall = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const first = sessions.run({ name: "first" }, { deadlineMs: 75_000 });
+      const second = sessions.run({ name: "second" }, { deadlineMs: 75_000 });
+      const third = sessions.run({ name: "third" }, { deadlineMs: 100_000 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sent.map((call) => call.timeoutMs)).toEqual([75_000]);
+      clock = 80_000;
+      finishFirst();
+      expect(await first).toBe("t1");
+      await expect(second).rejects.toThrow("terminal start expired");
+      expect(await third).toBe("t2");
+      expect(sent.map((call) => call.params.name)).toEqual(["first", "third"]);
+      expect(sent[1]!.timeoutMs).toBe(20_000);
+    } finally {
+      monotonic.mockRestore();
+      wall.mockRestore();
+    }
   });
 });
