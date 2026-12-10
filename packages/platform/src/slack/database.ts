@@ -4,7 +4,7 @@ import { runPlatformMigration } from "../migration-runner.js";
 // Keep generations monotonic and refresh this fingerprint when the DDL below changes.
 const SLACK_SCHEMA_REVISION = {
   generation: 3,
-  fingerprint: "c0fc5f8a924c6e6359f111414616866cf68759cc39dc29e2bb682166def45ce5",
+  fingerprint: "9d53a7eacbdc3285e98942f478ec50e1466473f9dcbb1c34dfe8926ecdae272e",
 } as const;
 
 export interface SlackDatabase {
@@ -41,6 +41,17 @@ export async function bootstrapSlackDatabase(db: Kysely<SlackDatabase>): Promise
       FOREIGN KEY (app_id,team_id) REFERENCES slack_installations(app_id,team_id)
     )`.execute(trx);
     await sql`ALTER TABLE slack_link_challenges ADD COLUMN IF NOT EXISTS installation_generation INTEGER`.execute(trx);
+    // Older completion handlers check consumed_at under the same installation lock.
+    await sql`UPDATE slack_link_challenges SET consumed_at = now()
+      WHERE installation_generation IS NULL AND consumed_at IS NULL`.execute(trx);
+    await sql`CREATE OR REPLACE FUNCTION slack_expire_installation_challenges() RETURNS trigger LANGUAGE plpgsql AS $
+      BEGIN
+        UPDATE slack_link_challenges SET consumed_at = now()
+          WHERE app_id = NEW.app_id AND team_id = NEW.team_id AND consumed_at IS NULL;
+        RETURN NEW;
+      END $`.execute(trx);
+    await sql`CREATE OR REPLACE TRIGGER slack_expire_installation_challenges AFTER UPDATE OF generation ON slack_installations
+      FOR EACH ROW WHEN (OLD.generation IS DISTINCT FROM NEW.generation) EXECUTE FUNCTION slack_expire_installation_challenges()`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_employee_links (
       app_id TEXT NOT NULL, team_id TEXT NOT NULL, slack_user_id TEXT NOT NULL, actor_id TEXT NOT NULL,
       organization_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,

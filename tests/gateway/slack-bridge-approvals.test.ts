@@ -2,6 +2,8 @@
  * Spec 2795 R-S5/R-X3 (owner side): a Slack button decision reaches the canonical Chat approval writer
  * only through the signed bridge, only for this computer's owner, and reports whether it applied.
  */
+import { Hono } from "hono";
+import { startOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
 import { describe, expect, it, vi } from "vitest";
 import { signSlackBridgeRequest } from "@matrix-os/contracts/slack-bridge";
 import { createSlackBridgeRoutes } from "../../packages/gateway/src/startup/slack-bridge.js";
@@ -18,6 +20,28 @@ async function post(routes: ReturnType<typeof app>["routes"], body: unknown, sig
 }
 
 describe("Slack bridge approvals", () => {
+  it.each([
+    { canonical: "approve", result: "applied" },
+    { canonical: "decline", result: "already_decided" },
+    { canonical: null, result: null },
+  ])("reconciles an interrupted relay with the exact canonical outcome ($canonical)", async ({ canonical, result }) => {
+    const routes = new Hono();
+    const getApprovalOutcome = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(canonical ? { decision: canonical } : null);
+    const getPendingApproval = vi.fn().mockResolvedValue({ approvalId: decision.approvalId, risk: "low", allowedDecisions: ["approve"] });
+    const submitApproval = vi.fn().mockRejectedValue(new Error("Relay interrupted"));
+    const runtime = await startOwnerSlack({ app: routes, ownerId: decision.ownerId, token, collaboration: null,
+      bots: undefined, repository: { getApprovalOutcome, getPendingApproval } as never, orchestrator: { submitApproval } as never,
+      executionRoots: null });
+    try {
+      const response = await post(routes, decision);
+      expect(getApprovalOutcome).toHaveBeenLastCalledWith({ type: "personal", ownerId: decision.ownerId },
+        decision.chatId, decision.runId, decision.approvalId);
+      expect(submitApproval).toHaveBeenCalledOnce();
+      expect(response.status).toBe(result ? 200 : 503);
+      if (result) expect(await response.json()).toEqual({ decided: result });
+    } finally { await runtime.close(); }
+  });
+
   it("applies a signed decision for this owner", async () => {
     const { routes, decideApproval } = app();
     const response = await post(routes, decision);

@@ -114,8 +114,13 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
   }): Promise<"applied" | "already_decided" | "open_chat"> => {
     const owner = { type: "personal" as const, ownerId: input.ownerId };
     const { chatId, runId, approvalId, clientRequestId, decision } = input;
-    const outcome = () => repository.getApprovalOutcome(owner, chatId, runId, approvalId);
-    if (await outcome()) return "already_decided";
+    const resolved = async () => {
+      const outcome = await repository.getApprovalOutcome(owner, chatId, runId, approvalId);
+      if (!outcome) return null;
+      return outcome.reason !== "expired" && outcome.decision === decision ? "applied" as const : "already_decided" as const;
+    };
+    const previous = await resolved();
+    if (previous) return previous;
     const pending = await repository.getPendingApproval(owner, { chatId, runId, approvalId });
     if (!pending || !slackPersonalApprovalChoices(pending).includes(decision)) return "open_chat";
     try {
@@ -123,7 +128,8 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       return "applied";
     } catch (error: unknown) {
       // The writer can commit before the relay receives its response.
-      if (await outcome()) return "already_decided";
+      const committed = await resolved();
+      if (committed) return committed;
       if (error instanceof CanonicalChatOrchestrationError && error.status === 409) return "open_chat";
       throw error;
     }

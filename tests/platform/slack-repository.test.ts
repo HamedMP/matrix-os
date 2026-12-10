@@ -31,6 +31,8 @@ describe("durable Slack authorization metadata", () => {
     const complete = { actorId: "user_employee", organizationId: installation.organizationId };
     await repository.createChallenge({ ...challenge, expectedGeneration: 1 });
     await repository.saveInstallation(installation);
+    // A previous binary checks consumed_at before writing the link.
+    expect(await repository.getChallenge(challenge.hash)).toBeNull();
     await expect(repository.createChallenge({ ...challenge, hash: "late", expectedGeneration: 1 })).rejects.toMatchObject({code: "conflict"});
     await expect(repository.completeLink({ ...complete, hash: challenge.hash })).rejects.toMatchObject({code: "conflict"});
     expect(await repository.getLink("A123", "T123", "U123")).toBeNull();

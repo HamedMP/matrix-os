@@ -189,6 +189,10 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await click("U123",actionId.replace("mx:decline:","mx:approve:"));
     expect(await prompts()).toEqual([{approval_id:prompt.approvalId,state:"pending",decision:null}]);
     expect(relay).not.toHaveBeenCalled();
+    await app.shutdownSlack();
+    expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "D123", userId: "U123", text: expect.stringContaining("/open?chat=chat_1"),
+    }));
   });
   it("links a proof-bound approval to its Matrix Chat without a decision button",async()=>{
     expect((await progress({items:items(false),prompt:{...prompt,allowedDecisions:[]}})).status).toBe(200);

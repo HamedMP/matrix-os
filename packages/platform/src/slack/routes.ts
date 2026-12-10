@@ -140,16 +140,28 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     await options.repository.removeLink(options.config.appId, teamId.data, actorId); return c.body(null, 204);
   });
-  app.delete("/api/slack/workspaces/:teamId", limit, async (c) => {
+  async function adminInstallation(c: Context) {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
+    return installed;
+  }
+  // Admins may also cancel a pending reinstall after the Slack webhook revoked the workspace.
+  app.get("/api/slack/workspaces/:teamId", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const installed = await adminInstallation(c);
+    if (installed instanceof Response) return installed;
+    return c.json({ state: installed.state, generation: installed.generation });
+  });
+  app.delete("/api/slack/workspaces/:teamId", limit, async (c) => {
+    const installed = await adminInstallation(c);
+    if (installed instanceof Response) return installed;
     const snapshot = await parse(c, z.object({ generation: z.number().int().positive() }).strict());
     if (!snapshot) return fail(c, "Invalid request", 422);
     try {
-      await options.repository.revokeInstallation(options.config.appId, teamId.data, {
-        source: "administrator", expectedGeneration: snapshot.generation, inTransaction: purgeIn(options.config.appId, teamId.data),
+      await options.repository.revokeInstallation(options.config.appId, installed.teamId, {
+        source: "administrator", expectedGeneration: snapshot.generation, inTransaction: purgeIn(options.config.appId, installed.teamId),
       });
     } catch (error: unknown) { return repositoryFailure(c, error); }
     return c.body(null, 204);

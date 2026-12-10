@@ -143,6 +143,8 @@ describe("Slack app ingress", () => {
   });
   it("lets an administrator cancel a reinstall after webhook revocation, including a callback in flight", async () => {
     await repo.revokeInstallation("A123", "T123");
+    const snapshot = await app.request("/api/slack/workspaces/T123");
+    expect(await snapshot.json()).toEqual({ state: "revoked", generation: 2 });
     const callback = await startOAuth();
     api.exchangeCode.mockImplementationOnce(async () => {
       expect((await mutation("/api/slack/workspaces/T123", "DELETE", { generation: 2 })).status).toBe(204);
@@ -162,7 +164,11 @@ describe("Slack app ingress", () => {
     expect(await repo.getInstallation("A123", "T999")).toMatchObject({ state: "active" });
   });
   it("reports a conflict when an administrator disconnects an earlier installation", async () => {
-    const previous = await repo.getInstallation("A123", "T123");
+    const snapshot = await app.request("/api/slack/workspaces/T123");
+    expect(snapshot.headers.get("cache-control")).toBe("no-store");
+    const previous = await snapshot.json();
+    expect(previous).toEqual({ state: "active", generation: 1 });
+    expect((await mutation("/api/slack/workspaces/T123", "DELETE")).status).toBe(422);
     const callback = await startOAuth();
     expect((await app.request(callback)).status).toBe(200);
     expect((await mutation("/api/slack/workspaces/T123", "DELETE", {generation:previous!.generation})).status).toBe(409);

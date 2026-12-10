@@ -56,7 +56,7 @@ export async function migrateWhatsApp(db: PlatformMigrationExecutor): Promise<vo
   await sql`ALTER TABLE whatsapp_jobs
     ADD COLUMN IF NOT EXISTS worker_state TEXT GENERATED ALWAYS AS (COALESCE(approval_phase, state)) STORED,
     ADD COLUMN IF NOT EXISTS worker_lease_until DOUBLE PRECISION GENERATED ALWAYS AS
-      (COALESCE(approval_lease_until, lease_expires_at)) STORED`.execute(db);
+      (CASE WHEN approval_phase IS NULL THEN lease_expires_at ELSE approval_lease_until END) STORED`.execute(db);
   await sql`CREATE OR REPLACE FUNCTION whatsapp_fence_approval_job() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF NEW.state IN ('approval_ready','approval_leased','approval_sending') THEN

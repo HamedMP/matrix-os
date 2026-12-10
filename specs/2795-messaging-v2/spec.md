@@ -356,6 +356,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 | Methods | Path |
 |---|---|
 | `GET` | `/api/messaging/overview` |
+| `GET`, `DELETE` | `/api/slack/workspaces/:teamId` |
 | `GET`, `PUT` | `/api/slack/workspaces/:teamId/routes` |
 | `GET` | `/api/slack/workspaces/:teamId/summary` |
 | `GET` | `/api/slack/workspaces/:teamId/channels` |
@@ -372,6 +373,8 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 | `GET`, `PUT` | `/api/messaging/rabbit/preferences` |
 | `GET` (page) | `/approve/:token` |
 | `POST` | `/api/messaging/approvals/:token/decision` |
+
+Workspace administrators can read the installation’s `state` and `generation` even after Slack revokes it. Disconnect sends the displayed `generation` in the JSON body. A replacement installation causes a 409 and stays active.
 
 **Machine routes:**
 

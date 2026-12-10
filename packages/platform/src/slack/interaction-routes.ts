@@ -88,6 +88,16 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     return Boolean(settled);
   }
 
+  async function sendApprovalHandoff(prompt: Prompt) {
+    const key = { appId: prompt.app_id, teamId: prompt.team_id, eventId: prompt.event_id };
+    const live = await authorizeSlackDestination(options, key, prompt.owner_id);
+    if (!live || live.destination.slackUserId !== prompt.requester_slack_user || live.destination.channelId !== prompt.channel_id) return;
+    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, live.installed.organizationId)) return;
+    const token = decryptSlackToken(live.installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
+    const url = matrixChatHandoffUrl(options.config.publicBaseUrl, prompt.chat_id);
+    await ephemeral(token, prompt.channel_id, prompt.requester_slack_user, `Review this approval in Matrix. ${url}`);
+  }
+
   async function getLinkGeneration(destination: SlackReplyDestination): Promise<string | null> {
     const link = await options.repository.getLink(destination.appId, destination.teamId, destination.slackUserId);
     if (link?.actorId !== destination.actorId || link.organizationId !== destination.organizationId) return null;
@@ -151,8 +161,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     }
     if (outcome === "applied" || outcome === "already_decided" || outcome === "open_chat") {
       if (!await settle(prompt, claimToken, decision, "decided") || !token) return;
-      if (outcome === "open_chat")
-        await ephemeral(token,prompt.channel_id,prompt.requester_slack_user,`Review this approval in Matrix. ${matrixChatHandoffUrl(options.config.publicBaseUrl,prompt.chat_id)}`);
+      if (outcome === "open_chat") await sendApprovalHandoff(prompt);
       const label = outcome === "open_chat" ? "Review this approval in Matrix."
         : outcome === "already_decided" ? SLACK_PROMPT_COPY.alreadyDecided
         : { approve: SLACK_PROMPT_COPY.approved, decline: SLACK_PROMPT_COPY.declined, opt_in: SLACK_PROMPT_COPY.optedIn, skip: SLACK_PROMPT_COPY.skipped }[decision];
@@ -227,7 +236,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     }
     if ((prompt.kind === "approval") !== (decision === "approve" || decision === "decline")) return c.body(null, 200);
     if ((decision==="approve" || decision==="decline") && !prompt.allowed_decisions?.includes(decision)) {
-      later(()=>ephemeral(token,prompt.channel_id,prompt.requester_slack_user,"Open Matrix Chat to review this approval."));
+      later(() => sendApprovalHandoff(prompt));
       return c.body(null,200);
     }
     // The first click fixes the choice. Only a retry of the same choice can take over an expired claim.

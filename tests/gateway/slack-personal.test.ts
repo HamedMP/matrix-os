@@ -3,6 +3,7 @@ import { sql, type Kysely } from "kysely";
 import { createCollaborationTestDatabase, type CollaborationTestDatabase } from "./collaboration-test-support.js";
 import { bootstrapSlackPersonalDatabase, SlackPersonalRepository, type SlackPersonalDatabase } from "../../packages/gateway/src/slack/personal-database.js";
 import { SlackPersonalService, type SlackPersonalResult } from "../../packages/gateway/src/slack/personal-service.js";
+import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
 import type { SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
 const now=new Date("2026-09-30T11:00:00Z");
 const envelope:SlackBridgeEnvelope={ownerId:"user_owner",actorId:"user_owner",organizationId:"org_team",event:{appId:"A123",teamId:"T123",userId:"U123",channelId:"D123",eventId:"Ev123",ts:"1790766000.000001",text:"Help me plan the day",kind:"direct_message"}};
@@ -191,19 +192,35 @@ describe("durable private Slack personal transport",()=>{
   sendReply.mockRejectedValueOnce("socket failed");await service.receive({...envelope,event:{...envelope.event,eventId:"EvUnknown"}});await service.drain();
   expect((await db.selectFrom("slack_personal_outbox").select("state").execute()).map(row=>row.state)).toContain("uncertain");
  });
- it("waits through more than three pending receipts then sends once without consuming delivery attempts",async()=>{
-  let clock=now;
-  service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>clock,resolvePersonalChat,submitPersonal,sendReply,
-   readResult:async()=>({status:"completed",requestingActorId:envelope.ownerId,runId:"run_private",text:"Answer"})});
-  sendReply.mockResolvedValue({status:"retryable",reason:"receipt_not_ready"});
+ it("retains a pending DM through platform rollback, receipt readiness and gateway restart", async () => {
+  let clock = now;
+  const fetchImpl = vi.fn()
+    .mockImplementationOnce(async () => Response.json({ error: "Unauthorized" }, { status: 401 }))
+    .mockImplementation(async () => Response.json({ error: "Delivery not ready", code: "receipt_not_ready" }, { status: 503 }));
+  const start = () => {
+   const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "owner", token: "a".repeat(64),
+     scopedRuntime: { machineId: "runtime_1", runtimeSlot: "primary", token: "b".repeat(64) }, fetchImpl });
+   return new SlackPersonalService({ db, ownerId: envelope.ownerId, now: () => clock, resolvePersonalChat, submitPersonal,
+     sendReply: client.sendReply, readResult: async () => ({ status: "completed", requestingActorId: envelope.ownerId, runId: "run_private", text: "Answer" }) });
+  };
+  await service.close();
+  service = start();
   await service.receive(envelope);
-  for(let index=0;index<5;index++){clock=new Date(now.getTime()+index*31_000);await service.drain();}
-  expect(sendReply).toHaveBeenCalledTimes(5);
-  expect(await db.selectFrom("slack_personal_outbox").select(["state","attempts"]).executeTakeFirstOrThrow()).toEqual({state:"pending",attempts:0});
-  sendReply.mockResolvedValue({status:"sent",messageTs:"1790766200.000001"});
-  clock=new Date(now.getTime()+156_000);await service.drain();await service.drain();
-  expect(sendReply).toHaveBeenCalledTimes(6);
-  expect(await db.selectFrom("slack_personal_outbox").select(["state","attempts"]).executeTakeFirstOrThrow()).toEqual({state:"sent",attempts:1});
+  for (let attempt = 0; attempt < 5; attempt++) {
+    clock = new Date(now.getTime() + attempt * 31_000);
+    await service.drain();
+  }
+  expect(fetchImpl).toHaveBeenCalledTimes(5);
+  const outbox = () => db.selectFrom("slack_personal_outbox").select(["state", "attempts", "event_id"]).executeTakeFirstOrThrow();
+  const waiting = await outbox();
+  expect(waiting).toMatchObject({ state: "pending", attempts: 0 });
+  await service.close();
+  service = start();
+  fetchImpl.mockImplementation(async () => Response.json({ sent: true, messageTs: "1790766200.000001" }));
+  clock = new Date(now.getTime() + 156_000);
+  await service.drain(); await service.drain();
+  expect(fetchImpl).toHaveBeenCalledTimes(6);
+  expect(await outbox()).toEqual({ event_id: waiting.event_id, state: "sent", attempts: 1 });
  });
  it("honors a confirmed 120-second cooldown without spending early attempts",async()=>{
   let clock=now;
