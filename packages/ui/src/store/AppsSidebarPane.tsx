@@ -216,4 +216,3 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
     </div>
   );
 }
-
