@@ -68,12 +68,16 @@ describe("sidebar computer New… menu", () => {
     ] }], selection: "all" });
     const onOpen = vi.fn();
     const started: string[] = [];
+    const globalChooser = vi.fn(() => <div>New terminal on the selected computer</div>);
+    const menu = base(() => undefined, vi.fn());
+    menu[0]!.items[1]!.panel = globalChooser;
     const newMenuFor = (computerId: string, project?: { id: string }) =>
-      scopeNewMenu(base(() => undefined, vi.fn()), { "new-terminal": () => started.push(`${computerId}/${project?.id ?? "-"}`) });
+      scopeNewMenu(menu, { "new-terminal": () => started.push(`${computerId}/${project?.id ?? "-"}`) });
     render(<SidebarTree rows={rows} onOpen={onOpen} onToggle={vi.fn()} newMenuFor={newMenuFor} initialHeight={900} />);
     expect(screen.queryByRole("button", { name: "New in Terminals" })).toBeNull();
     fireEvent.click(within(openPlus("kiki")).getByRole("menuitem", { name: "New terminal" }));
     expect(started).toEqual(["computer:main/p-kiki"]);
+    expect(globalChooser).not.toHaveBeenCalled();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
