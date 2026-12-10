@@ -38,7 +38,6 @@ describe("gateway Source control port", () => {
       ["/api/studio/source-control/push", "POST", { project: PROJECT }],
       ["/api/studio/source-control/pull", "POST", { project: PROJECT }],
     ]);
-    expect(p.suggestCommitMessage).toBeUndefined();
   });
 
   // Fault: a server error string (path, git output) reaches the screen, or a known failure reads as "try again".
@@ -87,5 +86,20 @@ describe("gateway port: pull requests", () => {
     expect(request.mock.calls[0]![0]).toBe("/api/studio/source-control/pull-request");
     expect(JSON.parse(String(request.mock.calls[0]![1]?.body))).toEqual({ project: PROJECT });
     await expect(p.createDraftPullRequest!()).rejects.toMatchObject({ copy: "Sign in to GitHub on this computer first." });
+  });
+
+  // 3h.1 "Ask claude to write the message": the draft covers the chosen files and fills subject + body.
+  it("asks the gateway for a draft of the chosen files and gives fixed copy when no AI route is ready", async () => {
+    const { request, port: p } = port((path) => (path.endsWith("/commit-message")
+      ? json({ subject: "fix(a): handle close", body: "Wait for the socket to close." })
+      : json(STATUS)));
+    const controller = new AbortController();
+    expect(await p.suggestCommitMessage?.({ paths: ["src/a.ts"], signal: controller.signal })).toBe("fix(a): handle close\n\nWait for the socket to close.");
+    const [path, init] = request.mock.calls.at(-1)!;
+    expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual(["/api/studio/source-control/commit-message", "POST", { project: PROJECT, paths: ["src/a.ts"] }]);
+    const { port: notReady } = port(() => json({ error: "not_ready" }, 409));
+    await expect(notReady.suggestCommitMessage?.()).rejects.toMatchObject({ code: "not_ready", copy: "No AI is set up to write messages on this computer yet." });
+    const { port: big } = port(() => json({ error: "too_large" }, 413));
+    await expect(big.suggestCommitMessage?.()).rejects.toMatchObject({ code: "too_large", copy: "These changes are too large to draft a message from." });
   });
 });

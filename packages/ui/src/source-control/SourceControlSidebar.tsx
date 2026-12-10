@@ -66,9 +66,10 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             {canPush(port, status) ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           </div>
           {port.suggestCommitMessage ? (
-            <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest" disabled={view.busy !== null} onClick={() => void view.suggestMessage()}>
+            <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest"
+              disabled={view.busy === "suggest" ? false : view.busy !== null || view.includedPaths.length === 0} onClick={() => void view.suggestMessage()}>
               <Sparkles aria-hidden strokeWidth={1.75} />
-              {`Ask ${agent} to write the message`}
+              {view.busy === "suggest" ? "Stop writing the message" : `Ask ${agent} to write the message`}
             </Button>
           ) : null}
         </div>
