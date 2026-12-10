@@ -72,10 +72,12 @@ describe('listing analytics for its publisher (R-PS-3)', () => {
 
   it('folds a source with fewer than 5 installs into Other and never names it', async () => {
     const a = await getListingAnalytics(db, { ownerId: 'user_pat', listingId: LISTING, now: NOW });
+    // Named: Search on 1 December (8), in the finished week of 30 November. Other: Search on 10
+    // November (4, and its week starts before the window), link and org on the 3rd (3 and 1), and
+    // Category pages on the 9th (6, but that week is still running). r9 P2-3: analytics-snapshot.test.ts.
     expect(a.sources).toEqual([
-      { label: 'Search', share: 0.545 },
-      { label: 'Category pages', share: 0.273 },
-      { label: 'Other', share: 0.182 },
+      { label: 'Search', share: 0.364 },
+      { label: 'Other', share: 0.636 },
     ]);
   });
 
@@ -142,7 +144,9 @@ describe('listing analytics over the machine route', () => {
   });
 
   it('validates the listing id and the window at the boundary', async () => {
-    for (const path of ['..%2Fetc/analytics', `${LISTING}/analytics?days=0`, `${LISTING}/analytics?days=91`, `${LISTING}/analytics?days=abc`, `${LISTING}/analytics?days=7&days=30`]) {
+    for (const path of ['..%2Fetc/analytics', `${LISTING}/analytics?days=0`, `${LISTING}/analytics?days=91`, `${LISTING}/analytics?days=abc`, `${LISTING}/analytics?days=7&days=30`,
+      // r9 P2-3: only the three fixed windows, so two reports cannot be made to differ by one chosen day.
+      `${LISTING}/analytics?days=8`, `${LISTING}/analytics?days=29`, `${LISTING}/analytics?days=07`]) {
       const refused = await get(path);
       expect(refused.status, path).toBe(400);
       expect(await refused.json()).toEqual({ error: 'invalid_request' });

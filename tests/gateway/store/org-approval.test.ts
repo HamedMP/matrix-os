@@ -42,7 +42,7 @@ afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(ro
  * gallery takes the owner-file lock. `gate` may answer with a promise (a platform that is slow).
  */
 function build(answer: {
-  gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number;
+  gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number; onAction?(action: unknown): Response;
   /**
    * The starter release the platform has stored, against the scope set the computer names:
    * the same set (the default), another one (it refuses, 409), or a platform from before the
@@ -54,9 +54,10 @@ function build(answer: {
   const gateQueries: { versionId: string | null; scopesDigest: string | null }[] = [];
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
-    fetchImpl: async url => {
+    fetchImpl: async (url, init) => {
       const target = new URL(String(url));
       const path = decodeURIComponent(target.pathname);
+      if (path.endsWith("/store/actions") && answer.onAction) return answer.onAction(JSON.parse(String(init?.body)));
       if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
       if (path.endsWith("/store/gate")) {
@@ -208,6 +209,41 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
   });
 });
 
+// Codex r9 P1-2. Outcome: the platform can tell an admin's stale list from a current one.
+// Fault: the computer's action had no revision, so nothing reached the platform to check.
+describe("org approval toggle through the computer", () => {
+  const instant: Decision = { decision: "instant", risk: "low", reasons: [] };
+  it("passes on the revision the admin saw, and the platform's conflict comes back as conflict", async () => {
+    const sent: unknown[] = [];
+    const { app } = build({ gate: instant, onAction: action => { sent.push(action); return sent.length === 1 ? Response.json({ error: "conflict" }, { status: 409 }) : Response.json({ ok: true, revision: 5 }); } });
+    const toggle = { type: "set_approval", listingId: "abc123:garden", enabled: true, baseRevision: 2 };
+    const stale = await post(app, "/api/store/orgs/org_acme/actions", toggle);
+    expect({ status: stale.status, body: await stale.json() }).toEqual({ status: 409, body: { error: "conflict" } });
+    const current = await post(app, "/api/store/orgs/org_acme/actions", { ...toggle, baseRevision: 4 });
+    expect(current.status).toBe(200);
+    expect(sent).toEqual([toggle, { ...toggle, baseRevision: 4 }]);
+  });
+});
+
+// Codex r9 P2-2. Outcome: a member's request is for the release whose access the dialog showed them.
+// Fault: the plan did not say which release the org's gate had judged, so the request named none
+// and the platform filed it under whatever release was live by then.
+describe("an install plan an org must approve names the release the gate judged", () => {
+  it("carries that release, for the request to name", async () => {
+    const { app, gateQueries } = build({ gate: { decision: "approval_required", risk: "broad", reasons: ["gmail"] } });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    // The release the gate judged is the one the gateway asked about (a starter names its bundled release).
+    expect(gateQueries[0]!.versionId).toBeTruthy();
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"], versionId: gateQueries[0]!.versionId });
+  });
+
+  it("a plan that may install at once names none: there is nothing to ask for", async () => {
+    const { app } = build({ gate: { decision: "instant", risk: "low", reasons: [] } });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "instant", reasons: [] });
+  });
+});
+
 describe("createStoreInstallApproval", () => {
   const instant: Gate = { decision: "instant", risk: "low", reasons: [], versionId: LIVE, scopes: [] };
   const member = async () => [{ id: "org_acme", name: "Acme Studio", role: "member" as const }];
@@ -245,7 +281,7 @@ describe("createStoreInstallApproval", () => {
     expect(await createStoreInstallApproval(null).decide("matrix:folio")).toBeNull();
     expect(await createStoreInstallApproval({ orgs: async () => [], orgGate: async () => instant }).decide("matrix:folio")).toBeNull();
     const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"], versionId: LIVE, scopes: ["gmail.send_email"] }) });
-    expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
+    expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"], versionId: LIVE });
     await expect(governed.require("matrix:folio")).rejects.toMatchObject({ code: "approval_required" });
   });
 

@@ -85,7 +85,7 @@ function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy
             {store.approved.map(item => (
               <li key={item.listingId} className="mxst-row">
                 <span className="mxst-row__text"><strong>{item.name}</strong></span>
-                <label className="mxst-inline-check"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={e => act({ type: "set_approval", listingId: item.listingId, enabled: e.target.checked })} /> Allowed</label>
+                <label className="mxst-inline-check"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={e => act({ type: "set_approval", listingId: item.listingId, enabled: e.target.checked, baseRevision: item.revision })} /> Allowed</label>
               </li>
             ))}
           </ul>

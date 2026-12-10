@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
 import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
-import { STORE_LINK_COOKIE, StoreCatalogPageSchema, StoreListingSchema, storeLinkListingId } from '../../../packages/contracts/src/store/index.js';
+import { STORE_LINK_COOKIE, STORE_SHAPE_CURRENT, STORE_SHAPE_HEADER, StoreCatalogPageSchema, StoreListingSchema, storeLinkListingId } from '../../../packages/contracts/src/store/index.js';
 import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
@@ -90,12 +90,14 @@ describe('platform store catalog (public)', () => {
       decided_at: '2027-02-03T10:30:00.000Z', min_matrix_version: null, artifact_sha256: null, artifact_bytes: null, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null,
     }).execute();
     await db.executor.updateTable('store_listings').set({ live_version_id: 'second-release@2', updated_at: '2027-02-10T00:00:00.000Z' }).where('id', '=', 'second-release').execute();
-    const detail = StoreListingSchema.parse(await (await app().request('/api/store/v2/listings/second-release')).json());
+    // As a computer that reads the release date asks (r9 P1-3: response-shape.test.ts).
+    const read = (path: string) => app().request(path, { headers: { [STORE_SHAPE_HEADER]: STORE_SHAPE_CURRENT } });
+    const detail = StoreListingSchema.parse(await (await read('/api/store/v2/listings/second-release')).json());
     expect(detail).toMatchObject({ version: '1.1.0', publishedAt: NOW, releasedAt: '2027-02-03T10:30:00.000Z' });
-    const browse = StoreCatalogPageSchema.parse(await (await app().request('/api/store/v2/catalog')).json());
+    const browse = StoreCatalogPageSchema.parse(await (await read('/api/store/v2/catalog')).json());
     expect(browse.items.find(i => i.id === 'second-release')?.releasedAt).toBe('2027-02-03T10:30:00.000Z');
     // A first release is dated like any other: the decision that made it live.
-    expect(StoreListingSchema.parse(await (await app().request('/api/store/v2/listings/pub-live')).json()).releasedAt).toBe(NOW);
+    expect(StoreListingSchema.parse(await (await read('/api/store/v2/listings/pub-live')).json()).releasedAt).toBe(NOW);
     // The suites below count the catalog: leave it as it was.
     await db.executor.updateTable('store_listings').set({ live_version_id: null, status: 'removed' }).where('id', '=', 'second-release').execute();
   });

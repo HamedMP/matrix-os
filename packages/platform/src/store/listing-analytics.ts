@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { STORE_ANALYTICS_DEFAULT_DAYS, STORE_ANALYTICS_SOURCE_MIN, StoreError, type StoreListingAnalytics } from '@matrix-os/contracts/store';
+import { STORE_ANALYTICS_DEFAULT_DAYS, STORE_ANALYTICS_SOURCE_MIN, STORE_ANALYTICS_WINDOWS, StoreError, type StoreListingAnalytics } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import type { StoreInstallEventsTable } from './tables.js';
 
@@ -18,6 +18,14 @@ const SOURCE_LABEL: Record<Source, string> = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+/** The Monday to Sunday UTC week a UTC day (its midnight, in ms) belongs to: its first and last day. */
+function reportingWeek(dayMs: number): { start: number; end: number } {
+  // 1 January 1970 was a Thursday, so day 4 (5 January) is the first Monday.
+  const sinceMonday = (((dayMs / DAY_MS - 4) % 7) + 7) % 7;
+  const start = dayMs - sinceMonday * DAY_MS;
+  return { start, end: start + 6 * DAY_MS };
+}
+
 /**
  * R-PS-3 (Figma 79.19): one listing's installs over the last `days` days (UTC, today included),
  * for its publisher only. Anyone else, and a listing that does not exist, get `not_found`.
@@ -31,15 +39,27 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  * - `installs.total` and `daily`: installs per day, every day present (zero when none).
  * - `installs.change`: against the same number of days before the window, as a fraction; null when
  *   that window had no installs.
- * - `sources`: each source's share of the window's installs, largest first. A source with fewer
- *   than 5 installs is folded into "Other", so a single install is never tied to where it came from.
+ * - `sources`: each source's share of the window's installs, largest first; the rest is "Other".
  * - `latestRatings`: the five most recent ratings, stars and text only, never who rated.
+ *
+ * Sources must not let a publisher place one install (Codex r9 P2-3). Reports overlap: the three
+ * windows nest, and each moves a day every day, so subtracting two reports isolates whatever they
+ * differ by. Two rules make every such difference harmless:
+ * - Only the 7, 30 and 90 day windows exist (STORE_ANALYTICS_WINDOWS); any other is `invalid_request`.
+ * - A source is counted by name per reporting week: a Monday to Sunday UTC week that has finished
+ *   and lies wholly inside the window, in which that source had at least 5 installs. A finished
+ *   week never changes, and it is in a report whole or not at all. Every other install is "Other":
+ *   a week still running (today included), a week the window cuts, a source under 5 in its week.
+ * So what any set of reports can tell about sources is week-and-source groups of 5 or more, never
+ * a smaller interval or a count that grows as installs arrive. Totals per day stay exact. A 7 day
+ * window never holds a whole finished week, so it names no source.
  *
  * Installs are one bounded read (at most 180 days by 6 sources), so the total, the days and the
  * sources come from one snapshot; ratings are a second (5 rows). Nothing is written.
  */
 export async function getListingAnalytics(db: PlatformDB, input: { ownerId: string; listingId: string; days?: number; now?: Date }): Promise<StoreListingAnalytics> {
   const days = input.days ?? STORE_ANALYTICS_DEFAULT_DAYS;
+  if (!(STORE_ANALYTICS_WINDOWS as readonly number[]).includes(days)) throw new StoreError('invalid_request');
   const owned = await db.executor.selectFrom('store_listings as l').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
     .select('l.id').where('l.id', '=', input.listingId).where('p.owner_clerk_id', '=', input.ownerId).executeTakeFirst();
   if (!owned) throw new StoreError('not_found');
@@ -52,10 +72,17 @@ export async function getListingAnalytics(db: PlatformDB, input: { ownerId: stri
   const events = await db.executor.selectFrom('store_install_events').select(['day', 'source', sql<number>`count(*)::integer`.as('installs')])
     .where('listing_id', '=', owned.id).where('day', '>=', day(previousStart)).where('day', '<=', day(today)).groupBy(['day', 'source']).execute();
   const counts = new Map<string, number>();
-  const sourceCounts = new Map<Source, number>();
+  // Installs per reporting week and source, for the finished weeks wholly inside the window.
+  const weekCounts = new Map<string, number>();
   for (const row of events) {
     counts.set(row.day, (counts.get(row.day) ?? 0) + row.installs);
-    if (row.day >= day(start)) sourceCounts.set(row.source, (sourceCounts.get(row.source) ?? 0) + row.installs);
+    const week = reportingWeek(Date.parse(`${row.day}T00:00:00.000Z`));
+    if (week.start >= start && week.end < today) weekCounts.set(`${week.start}:${row.source}`, (weekCounts.get(`${week.start}:${row.source}`) ?? 0) + row.installs);
+  }
+  const sourceCounts = new Map<Source, number>();
+  for (const [key, installs] of weekCounts) {
+    const source = key.slice(key.indexOf(':') + 1) as Source;
+    if (installs >= STORE_ANALYTICS_SOURCE_MIN) sourceCounts.set(source, (sourceCounts.get(source) ?? 0) + installs);
   }
   const daily = Array.from({ length: days }, (_, i) => ({ date: day(start + i * DAY_MS), installs: counts.get(day(start + i * DAY_MS)) ?? 0 }));
   const total = daily.reduce((sum, d) => sum + d.installs, 0);
@@ -63,7 +90,7 @@ export async function getListingAnalytics(db: PlatformDB, input: { ownerId: stri
   for (let i = 0; i < days; i += 1) previous += counts.get(day(previousStart + i * DAY_MS)) ?? 0;
 
   const named = [...sourceCounts].map(([source, installs]) => ({ source, installs }))
-    .filter(row => row.source !== 'other' && row.installs >= STORE_ANALYTICS_SOURCE_MIN).sort((a, b) => b.installs - a.installs || a.source.localeCompare(b.source));
+    .filter(row => row.source !== 'other').sort((a, b) => b.installs - a.installs || a.source.localeCompare(b.source));
   const folded = total - named.reduce((sum, row) => sum + row.installs, 0);
   const share = (installs: number) => Math.round((installs / total) * 1000) / 1000;
   const sources = total === 0 ? [] : [

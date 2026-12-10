@@ -3,13 +3,21 @@ import { storeErrorCopy, type StoreInstallPlan, type StoreOrgApprovalBlock } fro
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { Button } from "../Button.js";
 
-/** 79.25: the member asks the org to approve a broad app instead of waiting with nothing. */
-export function OrgApprovalRequest({ client, plan }: { client: StoreClient; plan: StoreInstallPlan & { org: NonNullable<StoreInstallPlan["org"]> } }) {
+/**
+ * 79.25: the member asks the org to approve a broad app instead of waiting with nothing.
+ *
+ * The request names the release the plan's access is for (`plan.org.versionId`, Codex r9 P2-2).
+ * `conflict` then means a newer release is live: this plan's access is not what the admin would be
+ * asked about, so it cannot be sent again and `onStale` makes a new plan for the member to read.
+ */
+export function OrgApprovalRequest({ client, plan, onStale }: { client: StoreClient; plan: StoreInstallPlan & { org: NonNullable<StoreInstallPlan["org"]> }; onStale(): void }) {
   const [reason, setReason] = useState("");
   const [state, setState] = useState<{ kind: "idle" | "sending" | "sent" } | { kind: "error"; code: string }>({ kind: "idle" });
+  const versionId = plan.org.versionId;
+  const stale = state.kind === "error" && state.code === "conflict" && versionId !== undefined;
   const send = async () => {
     setState({ kind: "sending" });
-    try { await client.orgAction(plan.org.id, { type: "request", listingId: plan.listingId, reason: reason.trim() }); setState({ kind: "sent" }); }
+    try { await client.orgAction(plan.org.id, { type: "request", listingId: plan.listingId, ...(versionId === undefined ? {} : { versionId }), reason: reason.trim() }); setState({ kind: "sent" }); }
     catch (error) { setState({ kind: "error", code: error instanceof StoreRequestError ? error.code : "unknown" }); }
   };
   if (state.kind === "sent") return <p role="status" className="mxst-banner">Request sent. An admin at {plan.org.name} will see it, and you'll get a notification when they decide.</p>;
@@ -20,8 +28,11 @@ export function OrgApprovalRequest({ client, plan }: { client: StoreClient; plan
       <label className="mxst-field">Why you need it <span className="mxst-muted">{reason.length} of 280</span>
         <textarea value={reason} maxLength={280} rows={3} onChange={event => setReason(event.target.value)} />
       </label>
-      {state.kind === "error" ? <p className="mxst-inline-error" role="alert">{storeErrorCopy(state.code)}</p> : null}
-      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={state.kind === "sending"} onClick={send}>Ask {plan.org.name} to approve {plan.name}</Button></div>
+      {state.kind === "error" ? <p className="mxst-inline-error" role="alert">{stale ? `A newer version of ${plan.name} came out. See what it asks for before you ask ${plan.org.name}.` : storeErrorCopy(state.code)}</p> : null}
+      <div className="mxst-dialog__actions">
+        {stale ? <Button variant="secondary" size="sm" onClick={onStale}>Show the new version</Button> : null}
+        <Button variant="primary" size="sm" disabled={state.kind === "sending" || stale} onClick={send}>Ask {plan.org.name} to approve {plan.name}</Button>
+      </div>
     </section>
   );
 }

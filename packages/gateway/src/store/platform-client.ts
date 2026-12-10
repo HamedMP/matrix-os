@@ -1,18 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease, StoreInstallSourceSchema, type StoreInstallSource } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease, StoreInstallSourceSchema, type StoreInstallSource, STORE_SHAPE_HEADER, STORE_SHAPE_CURRENT as STORE_SHAPE } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 /**
- * Sent with every Store request to the platform: the response shape this gateway reads. The
+ * Sent with every Store request to the platform (contracts store/shape.ts): the response shape this gateway reads. The
  * platform adds a field to an answer only for a gateway that says it reads it, because gateways
  * already deployed validate answers strictly and would reject the addition (a platform-first
  * rollout must not break them). Shape 2 adds `releasedAt` on listings and `timeZone` on listing
  * analytics; both stay optional for this gateway, so an older platform's answer is read too.
  */
-export const STORE_SHAPE_HEADER = "x-matrix-store-shape";
-export const STORE_SHAPE = "2";
+export { STORE_SHAPE_HEADER, STORE_SHAPE_CURRENT as STORE_SHAPE } from "@matrix-os/contracts/store";
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_ARTIFACT_RESPONSE_BYTES = STORE_ARTIFACT_HTTP_MAX_BYTES;
 

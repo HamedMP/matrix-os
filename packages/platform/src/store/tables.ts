@@ -123,8 +123,13 @@ export interface OrgStoreRequestsTable {
   /** The live release when the member asked; null on rows from before approvals were bound to a release. */
   version_id: string | null;
 }
-/** `version_id` and `scopes`: the release an admin reviewed and every `service.action` it declared. */
-export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number>; version_id: string | null; scopes: JsonWithDefault<unknown> }
+/**
+ * `version_id` and `scopes`: the release an admin reviewed and every `service.action` it declared.
+ * `reviewed_version_id`: set, to that release, only by an admin's decision on a request. A row
+ * counts as an approval only while it equals `version_id`; null (a row from before, or one the old
+ * toggle created) is no approval.
+ */
+export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number>; version_id: string | null; scopes: JsonWithDefault<unknown>; reviewed_version_id: Generated<string | null> }
 
 /** Quarantined listings (kill list); `seq` is the published list's sequence when this row last changed. */
 export interface StoreKillListTable { listing_id: string; quarantined: boolean; reason: Generated<string>; seq: string | number; actor: string; updated_at: string }

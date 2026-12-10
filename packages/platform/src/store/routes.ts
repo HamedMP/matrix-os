@@ -17,6 +17,8 @@ import type { PlatformDB } from '../db.js';
 import { appOrigin } from '../origins.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
 import { getPublicListing, listPublicCatalog, lookupPublicReleases } from './catalog-repository.js';
+import { STORE_SHAPE_HEADER } from '@matrix-os/contracts/store';
+import { analyticsForShape, catalogPageForShape, listingForShape, searchPageForShape, storeShape, type StoreShape } from './response-shape.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
@@ -53,14 +55,27 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     if (!limiter.check(`store:${sourceKey(c)}`)) return c.json({ error: 'busy' }, 429);
     if (!options.db) return c.json({ error: 'unavailable' }, 503);
     await next();
-    if (c.res.ok) c.header('CDN-Cache-Control', 'max-age=60');
+    if (c.res.ok && !c.res.headers.has('CDN-Cache-Control')) c.header('CDN-Cache-Control', 'max-age=60');
   });
+
+  /**
+   * The shape this caller reads, for a route whose answer differs by shape (response-shape.ts).
+   * One address then has two answers, so the answer varies by the header, and only shape 1, which
+   * every computer reads, is offered to the CDN: a cache that keys on the address alone can never
+   * hand a shape 2 answer to a computer that would refuse it.
+   */
+  const shapeFor = (c: Context): StoreShape => {
+    const shape = storeShape(c);
+    c.header('Vary', STORE_SHAPE_HEADER, { append: true });
+    if (shape !== 1) c.header('CDN-Cache-Control', 'no-store');
+    return shape;
+  };
 
   app.get('/catalog', async c => {
     try {
       const query = StorePlatformCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
-      return c.json(await listPublicCatalog(options.db!, query.data, cursorKey));
+      return c.json(catalogPageForShape(await listPublicCatalog(options.db!, query.data, cursorKey), shapeFor(c)));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
@@ -68,7 +83,7 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     try {
       const query = StoreSearchQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
-      return c.json(await searchPublicCatalog(options.db!, query.data, cursorKey));
+      return c.json(searchPageForShape(await searchPublicCatalog(options.db!, query.data, cursorKey), shapeFor(c)));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
@@ -97,7 +112,7 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
       if (!id.success) throw new StoreError('invalid_request');
       const listing = await getPublicListing(options.db!, id.data);
       if (!listing) throw new StoreError('not_found');
-      return c.json(listing);
+      return c.json(listingForShape(listing, shapeFor(c)));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
@@ -330,7 +345,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
         case 'set_policy': return c.json({ revision: await setOrgPolicy(options.db!, machine.ownerId, id, a.policy, a.baseRevision) });
         case 'request': return c.json(await requestOrgApproval(options.db!, { userId: machine.ownerId, userName: machine.handle, orgId: id, listingId: a.listingId, reason: a.reason, ...(a.versionId === undefined ? {} : { versionId: a.versionId }) }));
         case 'decide': return c.json(await decideOrgRequest(options.db!, { userId: machine.ownerId, orgId: id, requestId: a.requestId, baseRevision: a.baseRevision, decision: a.decision, ...(a.versionId === undefined ? {} : { versionId: a.versionId }), ...(a.scopesDigest === undefined ? {} : { scopesDigest: a.scopesDigest }) }));
-        case 'set_approval': await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled); return c.json({ ok: true });
+        case 'set_approval': return c.json({ ok: true, revision: await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled, a.baseRevision) });
         default: { const exhaustive: never = a; throw new StoreError('invalid_request', exhaustive); }
       }
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
@@ -352,7 +367,8 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const asked = c.req.queries('days') ?? [];
       const days = StoreAnalyticsDaysSchema.optional().safeParse(asked[0]);
       if (!id.success || asked.length > 1 || !days.success) throw new StoreError('invalid_request');
-      return c.json(await getListingAnalytics(options.db!, { ownerId: machine.ownerId, listingId: id.data, ...(days.data === undefined ? {} : { days: days.data }) }));
+      // Machine answers are never cached (`no-store` above), so only the body follows the shape.
+      return c.json(analyticsForShape(await getListingAnalytics(options.db!, { ownerId: machine.ownerId, listingId: id.data, ...(days.data === undefined ? {} : { days: days.data }) }), storeShape(c)));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

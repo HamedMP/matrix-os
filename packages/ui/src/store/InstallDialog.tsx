@@ -252,7 +252,7 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
       </div>
     );
   }
-  if (plan.org?.decision === "approval_required") return <OrgApprovalRequest client={client} plan={{ ...plan, org: plan.org }} />;
+  if (plan.org?.decision === "approval_required") return <OrgApprovalRequest key={plan.planId} client={client} plan={{ ...plan, org: plan.org }} onStale={onRetryPlan} />;
   if (plan.incompatible) {
     // Codex r6 P1-6: the host's system update where it has one, otherwise where to find it.
     return (
