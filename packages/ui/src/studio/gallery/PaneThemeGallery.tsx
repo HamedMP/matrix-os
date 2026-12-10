@@ -48,8 +48,8 @@ function GalleryPane({ docs, defaultId, zoomed, onZoom, onEdit, onSplit, onClose
     <ContextMenu label="Pane" sections={menu}>
       <section tabIndex={0} aria-label={title} className="st-pane-look-preview" style={{ background: look.background, color: look.foreground }}>
         <StudioPaneHeader controlsRef={setControlsHost} title={title} agent={agent} status="working" onRename={setTitle} renameRequest={rename} onClose={onClose}
-          path={docs ? "~/matrix-os/docs · This Mac" : "~/matrix-os · Main"}
-          computer={{ kind: docs ? "local" : "matrix", name: docs ? "This Mac" : "Main computer", connection: "connected" }} />
+          path={docs ? "~/matrix-os/docs · This computer" : "~/matrix-os · Main"}
+          computer={{ kind: docs ? "local" : "matrix", name: docs ? "This computer" : "Main computer", connection: "connected" }} />
         {controlsHost && createPortal(<>
           <IconButton icon={Columns2} label="Split right" onClick={() => onSplit("right")} />
           <IconButton icon={Rows2} label="Split down" onClick={() => onSplit("down")} />

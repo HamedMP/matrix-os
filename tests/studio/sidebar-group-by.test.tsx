@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-// Sidebar option A, slice 1 (Figma 95.1 `3566:282258`, 95.1b `3566:282657`): the Group by switcher under search,
-// the Spaces pane and the rows it renders. Faults detected: the switcher not offering the four groupings or not
-// marking the current one, a computer header click filtering (selecting) instead of collapsing, a space click not
-// reaching the host, and a terminal row in the scoped list no longer opening.
+// Sidebar slice 1b (Figma 97.2 `3608:2`): the Group by switcher under search and ONE list of zones, lens groups and
+// status shelves; slice 3 (97.2 `3617:2`) made the switcher a segmented radiogroup plus a filter menu. Faults detected:
+// the lens switch losing radio semantics or arrow keys, the filter menu not offering the lenses or Then by (or Then by
+// staying on in the Status lens); the two-pane Space layout coming back; zone/group headers losing tree semantics (aria-level,
+// aria-expanded); a header click opening instead of collapsing; ↗ not reaching the host (or shown with no host page);
+// a roll-up count badge on group headers; Show more / Show all not wired; a terminal row no longer opening; the sidebar
+// leaking into session replay.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  applySidebarConfigPatch, buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, StudioSidebar, type SidebarComputerSource, type SidebarGroupBy, type TreeComputer,
+  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, StudioSidebar, type SidebarChatSource, type SidebarComputerSource, type SidebarConfig, type SidebarGroupBy, type TreeComputer,
 } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
@@ -38,86 +41,174 @@ const SOURCES: SidebarComputerSource[] = [
 ];
 const TREE: TreeComputer[] = SOURCES.map(({ id, label, kind, connection }) => ({ id, label, kind, connection, projects: [] }));
 
-function renderSidebar(groupBy: SidebarGroupBy, handlers: Partial<Record<"onOpen" | "onToggle" | "onSelect" | "onSelectSpace" | "onGroupByChange", ReturnType<typeof vi.fn>>> = {}) {
-  const model = buildSidebarModel(applySidebarConfigPatch(DEFAULT_SIDEBAR_CONFIG, { groupBy }), { computers: SOURCES, chats: [{ id: "c1", title: "Plan launch week", status: "idle" }], now: NOW });
-  const h = { onOpen: vi.fn(), onToggle: vi.fn(), onSelect: vi.fn(), onSelectSpace: vi.fn(), onGroupByChange: vi.fn(), ...handlers };
+type Handler = ReturnType<typeof vi.fn>;
+function renderSidebar(cfg: Partial<SidebarConfig> = {}, handlers: Partial<Record<"onOpen" | "onToggle" | "onSelect" | "onGroupByChange" | "onThenByChange" | "onOpenScope" | "onShowAllChats", Handler | undefined>> = {}, chats: SidebarChatSource[] = [{ id: "c1", title: "Plan launch week", status: "idle" }], collapsed: Record<string, boolean> = {}) {
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, ...cfg };
+  const model = buildSidebarModel(config, { computers: SOURCES, chats, now: NOW }, { collapsed });
+  const h = { onOpen: vi.fn(), onToggle: vi.fn(), onSelect: vi.fn(), onGroupByChange: vi.fn(), onThenByChange: vi.fn(), onOpenScope: vi.fn(), onShowAllChats: vi.fn(), ...handlers };
   render(
-    <StudioSidebar computers={TREE} rows={model.rows} spaceRows={model.spaces} groupBy={groupBy} selection="all" signedIn search="" onSearch={vi.fn()} split={0.4}
-      onOpen={h.onOpen} onToggle={h.onToggle} onSelect={h.onSelect} onSelectSpace={h.onSelectSpace} onGroupByChange={h.onGroupByChange} />,
+    <StudioSidebar computers={TREE} rows={model.rows} groupBy={config.groupBy as SidebarGroupBy} thenBy={config.thenBy} selection="all" signedIn search="" onSearch={vi.fn()} split={0.4}
+      onOpen={h.onOpen} onToggle={h.onToggle} onSelect={h.onSelect} onGroupByChange={h.onGroupByChange} onThenByChange={h.onThenByChange}
+      onOpenScope={h.onOpenScope} onShowAllChats={h.onShowAllChats} />,
   );
   return h;
 }
 
-function openSwitcher(current: string) {
-  const trigger = screen.getByRole("button", { name: `Group by: ${current}` });
+/** The group header (not the terminal of the same name). */
+const groupRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => el.hasAttribute("data-group"))!;
+const itemRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => !el.hasAttribute("data-group"))!;
+
+/** Slice 3 (Figma 97.2): the square filter button at the lens switch's right opens the Group by / Then by menu. */
+function openOptions() {
+  const trigger = screen.getByRole("button", { name: "Group by and Then by" });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
   fireEvent.click(trigger);
   return screen.getByRole("menu");
 }
 
-describe("Group by switcher", () => {
-  it("offers Space, Computer, Project and Folder with the current one checked, and reports a change", () => {
-    const h = renderSidebar("space");
-    const menu = openSwitcher("Space");
-    const items = within(menu).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.textContent)).toEqual(["Space", "Computer", "Project", "Folder"]);
-    // ui-review nit: the shared Menu radio group names each item by its text (no duplicate aria-label).
-    expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
-    expect(within(menu).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
-    expect(within(menu).getByRole("menuitemradio", { name: "Folder" })).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Project" }));
-    expect(h.onGroupByChange).toHaveBeenCalledWith("project");
+// Slice 3 replaced the "Group by Space ▾" dropdown with a segmented lens switch plus a filter menu (Figma 97.2
+// `3617:2`), so these tests now drive the radiogroup and the filter button instead of the old trigger.
+describe("lens switch", () => {
+  // Hamed 14:4x: projects are folders, so Folder leaves the switcher (the config keeps it as Project's alias).
+  it("is a radiogroup of Space, Project, Computer and Status with the current one checked; a click chooses", () => {
+    const h = renderSidebar();
+    const lenses = screen.getByRole("radiogroup", { name: "Group by" });
+    const radios = within(lenses).getAllByRole("radio");
+    expect(radios.map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
+    expect(radios.filter((radio) => radio.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    // Roving tabindex: only the checked lens is in the tab order.
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1]);
+    fireEvent.click(within(lenses).getByRole("radio", { name: "Status" }));
+    expect(h.onGroupByChange).toHaveBeenCalledWith("status");
   });
 
-  it("Space shows the Spaces pane and the selected space's list; other groupings show one list", () => {
-    renderSidebar("space");
-    expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
-    expect(screen.getByText("In factory")).toBeInTheDocument();
-    expect(screen.getByRole("treeitem", { name: /^factory$/ })).toBeInTheDocument();
-    expect(screen.getByRole("treeitem", { name: /Plan launch week/ })).toBeInTheDocument();
-    expect(screen.queryByRole("treeitem", { name: /vercel-deploy/ })).toBeNull();
+  it("arrow keys move to and choose the next or previous lens, wrapping; Home and End jump", () => {
+    const h = renderSidebar({ groupBy: "computer" });
+    const computer = screen.getByRole("radio", { name: "Computer" });
+    fireEvent.keyDown(computer, { key: "ArrowRight" });
+    expect(h.onGroupByChange).toHaveBeenLastCalledWith("status");
+    expect(screen.getByRole("radio", { name: "Status" })).toHaveFocus();
+    fireEvent.keyDown(computer, { key: "ArrowLeft" });
+    expect(h.onGroupByChange).toHaveBeenLastCalledWith("project");
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Computer" }), { key: "Home" });
+    expect(h.onGroupByChange).toHaveBeenLastCalledWith("space");
     cleanup();
-    renderSidebar("project");
-    expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
-    expect(screen.getByRole("treeitem", { name: /^deploy/ })).toBeInTheDocument();
-    expect(screen.getByRole("treeitem", { name: /vercel-deploy/ })).toBeInTheDocument();
+    const wrap = renderSidebar({ groupBy: "status" });
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowRight" });
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowDown" });
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+  });
+
+  it("a persisted `folder` lens reads as Project, checked, without crashing", () => {
+    renderSidebar({ groupBy: "folder" });
+    expect(screen.getByRole("radio", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+    expect(within(openOptions()).getByRole("menuitemradio", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("the filter menu has Group by (named by its text) and reports a change", () => {
+    const h = renderSidebar();
+    const lenses = within(openOptions()).getByRole("group", { name: "Group by" });
+    const items = within(lenses).getAllByRole("menuitemradio");
+    expect(items.map((item) => item.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
+    expect(within(lenses).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(lenses).getByRole("menuitemradio", { name: "Status" }));
+    expect(h.onGroupByChange).toHaveBeenCalledWith("status");
+  });
+
+  // Figma 97.2: Then by is a choice of Status (subtitled with its shelves) · Folder · Nothing; off in the Status lens.
+  it("Then by offers Status (with its shelves as a quiet subtitle), Folder and Nothing, and is disabled in the Status lens", () => {
+    const h = renderSidebar();
+    const thenBy = within(openOptions()).getByRole("group", { name: "Then by" });
+    const items = within(thenBy).getAllByRole("menuitemradio");
+    expect(items.map((item) => item.querySelector(".st-menu-item-label")?.textContent)).toEqual(["Status", "Folder", "Nothing"]);
+    const status = within(thenBy).getByRole("menuitemradio", { name: "Status" });
+    expect(status).toHaveAttribute("aria-checked", "true");
+    expect(status).toHaveAccessibleDescription("Needs you · Review · Working · Idle · Done");
+    expect(status.querySelector(".st-menu-item-subtitle")).toHaveTextContent("Needs you · Review · Working · Idle · Done");
+    fireEvent.click(within(thenBy).getByRole("menuitemradio", { name: "Folder" }));
+    expect(h.onThenByChange).toHaveBeenCalledWith("folder");
+    cleanup();
+    renderSidebar({ groupBy: "status" });
+    const off = within(openOptions()).getByRole("group", { name: "Then by" });
+    for (const item of within(off).getAllByRole("menuitemradio")) expect(item).toHaveAttribute("aria-disabled", "true");
   });
 });
 
-describe("Spaces pane rows", () => {
-  it("a computer header click collapses it and never selects (filters) the computer", () => {
-    const h = renderSidebar("space");
-    fireEvent.click(within(screen.getByRole("tree", { name: "Spaces" })).getByRole("treeitem", { name: /^Main computer/ }));
-    expect(h.onToggle).toHaveBeenCalledWith("c:computer:main");
-    expect(h.onSelect).not.toHaveBeenCalled();
+describe("one list: zones, groups and shelves", () => {
+  it("there is no Spaces pane: one tree holds every lens group, each terminal once", () => {
+    renderSidebar();
+    expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
+    const tree = screen.getByRole("tree", { name: "Sessions" });
+    expect(within(tree).getAllByRole("treeitem", { name: "factory" })).toHaveLength(2);
+    expect(groupRow("factory")).toBeInTheDocument();
+    expect(within(tree).getByRole("treeitem", { name: "deploy" })).toBeInTheDocument();
+    expect(within(tree).getAllByRole("treeitem", { name: /^vercel-deploy/ })).toHaveLength(1);
+  });
+
+  // Slice 3 (Figma 97.2): shelf subheaders are quiet labels, not tree items, so an item under a shelf sits at level 2
+  // (its group's child) instead of 3, and only zones and groups are collapsible headers.
+  it("zone and group headers are tree items with aria-level and aria-expanded; group headers carry no count; shelves are not", () => {
+    renderSidebar({}, {}, undefined, {});
+    const zone = screen.getByRole("treeitem", { name: "Live" });
+    expect(zone).toHaveAttribute("aria-level", "1");
+    expect(zone).toHaveAttribute("aria-expanded", "true");
+    const group = groupRow("factory");
+    expect(group).toHaveAttribute("aria-level", "1");
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    expect(group.querySelector(".st-group-count")).toBeNull();
+    expect(within(screen.getByRole("tree")).queryByRole("treeitem", { name: /^Working/ })).toBeNull();
+    expect(itemRow("factory")).toHaveAttribute("aria-level", "2");
+  });
+
+  // The shelf click went with the shelf chevron (slice 3): shelves are labels, not toggles.
+  it("header clicks collapse (zone, group); ↗ opens the scope without collapsing; a shelf label does nothing", () => {
+    const h = renderSidebar();
+    fireEvent.click(screen.getByRole("treeitem", { name: "Live" }));
+    fireEvent.click(screen.getByRole("treeitem", { name: "deploy" }));
+    fireEvent.click(document.querySelector('[data-shelf-header="working"]')!);
+    expect(h.onToggle.mock.calls.map(([key]) => key)).toEqual(["z:live", "g:space:proj:deploy"]);
+    fireEvent.click(screen.getByRole("button", { name: "Open deploy" }));
+    expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "space", id: "proj:deploy" });
+    expect(h.onToggle).toHaveBeenCalledTimes(2);
     expect(h.onOpen).not.toHaveBeenCalled();
   });
 
-  it("the Computer grouping's computer header collapses too", () => {
-    const h = renderSidebar("computer");
+  it("the Computer lens header collapses on click; its ↗ opens the computer page; no ↗ without a host page", () => {
+    const h = renderSidebar({ groupBy: "computer" });
     fireEvent.click(screen.getByRole("treeitem", { name: /^build-server/ }));
     expect(h.onToggle).toHaveBeenCalledWith("c:computer:build");
-    expect(h.onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open build-server" }));
+    expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "computer", id: "computer:build" });
+    cleanup();
+    renderSidebar({ groupBy: "computer" }, { onOpenScope: undefined });
+    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
   });
 
-  it("a space click selects it on its computer; the selected space is marked", () => {
-    const h = renderSidebar("space");
-    const spaces = screen.getByRole("tree", { name: "Spaces" });
-    expect(within(spaces).getByRole("treeitem", { name: /^factory/ })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(within(spaces).getByRole("treeitem", { name: /^deploy/ }));
-    expect(h.onSelectSpace).toHaveBeenCalledWith("sp:computer:build:proj:deploy", "computer:build");
-    expect(h.onSelect).toHaveBeenCalledWith("computer:build");
-  });
-
-  it("a terminal in the scoped list opens through the host with its seam key", () => {
-    const h = renderSidebar("space");
-    fireEvent.click(screen.getByRole("treeitem", { name: /^factory$/ }));
+  it("a pinned scope row opens its page; a terminal row opens through the host with its seam key", () => {
+    const h = renderSidebar({ pins: [{ kind: "project", id: "deploy" }] });
+    fireEvent.click(screen.getByRole("treeitem", { name: "deploy, project" }));
+    expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "project", id: "deploy" });
+    fireEvent.click(itemRow("factory"));
     expect(h.onOpen).toHaveBeenCalledWith(expect.objectContaining({ type: "session", key: "t:computer:main:tws_f:t1" }));
+  });
+
+  it("many chats: Show more toggles in place, Show all opens the scope's Chats page", () => {
+    const chats = Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, title: `chat ${i}`, status: "done" as const, projectId: "factory", computerId: "computer:main" }));
+    const h = renderSidebar({ thenBy: "none" }, {}, chats);
+    fireEvent.click(screen.getByRole("treeitem", { name: "Show more (2)" }));
+    expect(h.onToggle).toHaveBeenCalledWith("more:g:space:proj:factory");
+    cleanup();
+    const opened = renderSidebar({ thenBy: "none" }, {}, chats, { "more:g:space:proj:factory": true });
+    fireEvent.click(screen.getByRole("treeitem", { name: "8 chats · Show all" }));
+    expect(opened.onShowAllChats).toHaveBeenCalledWith({ scopeKind: "space", scopeId: "proj:factory" });
   });
 
   // ui-review (plan read): terminal names and folders are private; the sidebar is excluded from session replay.
   it("keeps the sidebar out of session replay", () => {
-    renderSidebar("space");
+    renderSidebar();
     expect(document.querySelector(".st-sidebar")).toHaveClass("ph-no-capture");
   });
 });

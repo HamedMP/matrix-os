@@ -1,4 +1,5 @@
 import { canonicalOsViewCatalogPath } from "@matrix-os/contracts";
+import { parseAppOrigin, type AppOrigin } from "@matrix-os/contracts/store";
 import { queryOptions } from "@tanstack/react-query";
 import { shellApi, type RequestOptions } from "./http";
 import { catalogAppLaunchPath } from "@/lib/app-catalog-launch";
@@ -14,6 +15,12 @@ export interface ApiAppEntry {
   iconUrl?: string;
   /** Manifest author: "system" for the apps Matrix ships. */
   author?: string;
+  /**
+   * Where the app came from, as the gateway decided it: shipped by Matrix, installed by the Matrix
+   * Store (a starter or a community app), or the owner's own. Validated; absent on a gateway from
+   * before the field, where only `author` says "Matrix ships it".
+   */
+  origin?: AppOrigin;
 }
 
 interface AppIconSnapshot {
@@ -41,14 +48,15 @@ export async function listApps(options?: RequestOptions): Promise<ApiAppEntry[]>
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
     if (!entry || typeof entry !== "object") return [];
-    const raw = entry as Partial<ApiAppEntry> & { file?: unknown };
+    const raw = entry as Partial<Omit<ApiAppEntry, "origin">> & { file?: unknown; origin?: unknown };
     if (typeof raw.name !== "string" || raw.name.length === 0 || raw.name.length > 256) return [];
     const path = catalogAppLaunchPath(raw);
     if (!path) return [];
-    const { iconUrl: rawIconUrl, ownerPath: _ownerPath, ...rest } = raw;
+    const { iconUrl: rawIconUrl, ownerPath: _ownerPath, origin: rawOrigin, ...rest } = raw;
     const ownerPath = canonicalOsViewCatalogPath(raw);
     const iconUrl = resolveCatalogIconUrl(rawIconUrl);
-    return [{ ...rest, name: raw.name, path, ...(ownerPath && ownerPath !== path ? { ownerPath } : {}), ...(iconUrl ? { iconUrl } : {}) } as ApiAppEntry];
+    const origin = parseAppOrigin(rawOrigin);
+    return [{ ...rest, name: raw.name, path, ...(ownerPath && ownerPath !== path ? { ownerPath } : {}), ...(iconUrl ? { iconUrl } : {}), ...(origin ? { origin } : {}) } as ApiAppEntry];
   });
 }
 

@@ -57,7 +57,7 @@ export interface AgentsProvidersViewProps {
   studioRoutes?: boolean;
   studioAccounts?: import("react").ReactNode;
   studioDefaults?: import("react").ReactNode;
-  /** Figma 93.6 'This Mac' card, above Defaults (t14m). */
+  /** Figma 93.6 computer card ('This computer' locally), above Defaults (t14m). */
   studioComputer?: import("react").ReactNode;
   snapshot: ProviderSettingsSnapshot;
   /** Controller discovery revision; native timestamp-only renewals leave it stable. */
@@ -79,6 +79,8 @@ export interface AgentsProvidersViewProps {
   onLoadUsageHistory?: (cursor: string | null, signal: AbortSignal) => Promise<import("@matrix-os/contracts").AiCreditHistoryResponse>;
   /** 93.7 Set path (WS-15): resolves true once saved and re-read; false shows an error on All harnesses. */
   onSetHarnessPath?: (id: string, path: string) => Promise<boolean>;
+  /** All harnesses (93.7) opened or closed: the host asks for harness discovery only while it's open (lead #24e). */
+  onHarnessesOpen?: (open: boolean) => void;
   speechClient?: {
     capabilities(signal?: AbortSignal): Promise<SpeechCapabilitiesResponse>;
   };

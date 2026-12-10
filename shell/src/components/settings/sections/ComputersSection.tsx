@@ -3,6 +3,7 @@ import { useAuth } from "@clerk/nextjs";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import {
   ComputerDefaultsCard,
+  ComputerNamesCard,
   HostedComputerRow,
   OwnedComputersPanel,
   createComputerDefaultsClient,
@@ -120,6 +121,7 @@ function ManagedComputers() {
       {primary.status === "loading" ? null : defaults
         ? <ComputerDefaultsCard key={mainGateway} computers={choices} load={defaults.load} save={defaults.save} />
         : <ComputerDefaultsCard computers={choices} load={rejectDefaults} save={rejectDefaults} unavailable />}
+      <ComputerNamesCard />
     </SectionFrame>
   );
 }

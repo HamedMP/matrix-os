@@ -1,5 +1,6 @@
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, TreeSession } from "./session-tree.js";
+import { sidebarRollup, type SidebarLifecycleFacts, type SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar option A slice 2 (requests/sidebar-option-a.md "Row seam"; Figma 95.1 `3566:282258`, 95.14 `3592:731`):
@@ -49,6 +50,10 @@ export interface SidebarAgentSource {
   live?: boolean;
   meta?: string;
   updatedAt?: string | null;
+  /** Its pull request, when known (an open one puts it on Review). */
+  pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); WS-4 does not send them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
 }
 
 /** A Studio terminal tab the user split (Web TerminalApp pane trees, Electron studio-pane-trees). */
@@ -90,6 +95,10 @@ export interface ForestTerminal {
   ref?: TreeSession["ref"];
   projectId?: string | null;
   cwd?: string | null;
+  /** The folder it is in now (home-relative, "" = home), already matched by the host; null or absent = unknown. */
+  currentFolder?: string | null;
+  pr?: SidebarPrFact | null;
+  lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
   agent?: string | null;
   process?: string | null;
@@ -99,6 +108,10 @@ export interface ForestTerminal {
   herdrTabId?: string | null;
   herdrTab?: string | null;
   spaceId?: string | null;
+  /** Every user space holding it (WS-1 multi-membership); wins over `spaceId` when set. */
+  spaceIds?: readonly string[] | null;
+  /** The checkout (worktree) it runs in; null or absent is the project's main checkout. */
+  checkout?: string | null;
 }
 
 export interface ForestComputer {
@@ -374,6 +387,13 @@ export function filterForest(item: ForestItem, filter: string): ForestItem | nul
  * Pushes an item and, when expanded, its children (depth + 1, with tree guides). Returns false once the row cap is hit.
  * `collapsed` holds collapsed keys; a search expands everything.
  */
+function* descendants(item: ForestItem): Generator<{ status: StudioStatusKind; pr?: SidebarPrFact | null }> {
+  for (const child of item.children) {
+    yield { status: child.status, pr: child.node?.pr ?? child.terminal?.pr ?? null };
+    yield* descendants(child);
+  }
+}
+
 export function pushForest(
   push: (row: SidebarRow) => boolean,
   item: ForestItem,
@@ -383,7 +403,10 @@ export function pushForest(
 ): boolean {
   const expanded = item.children.length > 0 ? !options.collapsed[item.key] || options.filtering : undefined;
   const lines = ancestors.length > 0 ? [...ancestors.slice(0, -1), true] : undefined;
-  if (!push(forestRow(item, depth, { ...(expanded !== undefined ? { expanded } : {}), ...(lines ? { lines } : {}) }, options.row))) return false;
+  const row = forestRow(item, depth, { ...(expanded !== undefined ? { expanded } : {}), ...(lines ? { lines } : {}) }, options.row);
+  // ui-review: a collapsed agent/split names what it hides in its accessible name (no visible badge).
+  const rollup = expanded === false ? sidebarRollup(descendants(item)) : undefined;
+  if (!push(rollup ? { ...row, rollup } : row)) return false;
   if (!expanded) return true;
   const last = item.children.length - 1;
   for (const [index, child] of item.children.entries()) {

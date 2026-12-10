@@ -11,12 +11,12 @@ import { UI_CONFIG_SURFACES, UiConfigSchemas } from "@matrix-os/contracts/studio
  */
 const KEY_NOTES: Record<string, string> = {
   groupBy: "how rows group: space | project | computer | status | folder",
-  thenBy: "subgroups inside a group: status (Needs you · Running · Idle · Done) | none",
+  thenBy: "subgroups inside a group: status (Needs you · Running · Idle · Done) | folder | none",
   sections: "zones, in order: pinned | live | idle ({\"kind\": …, \"collapsed\"?: true})",
   decorations: "row details on/off: agentIcon, status, meta, badges, treeLines (booleans; merged)",
   pins: "pinned rows [{\"kind\": terminal|space|project|folder|computer, \"id\": <row key>}], at most 64",
   favourites: "favourite rows, same shape as pins, at most 64",
-  idleShelfDays: "days without activity before a row moves to the Idle shelf (1-30)",
+  idleShelfDays: "days without activity before a done row settles out of Done (1-30, default 7)",
   order: "rail items in order (ids like apps, team, brain; Studio/More/Settings are fixed)",
   hidden: "items not shown (rail item ids, or status-bar segment ids)",
   pinned: "pinned tab keys",

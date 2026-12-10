@@ -17,7 +17,7 @@ import {
 import { TERMINAL_REPORT_MAX_CHARS, TerminalCallerSchema, TerminalLabelsSchema, type TerminalAgents, TerminalWaitCycleError } from "./agents.js";
 import { MAX_TERMINAL_LABELS, TerminalLabelKeySchema } from "./registry.js";
 import type { TerminalTemplates } from "./templates.js";
-import { TerminalAgentVerbError, TERMINAL_SEND_TEXT_MAX_CHARS } from "./verbs.js";
+import { FOLDER_PROJECT_LIMIT_MESSAGE, TerminalAgentVerbError, TERMINAL_SEND_TEXT_MAX_CHARS } from "./verbs.js";
 import { TERMINAL_WAIT_MAX_MS, TerminalWaitCapacityError } from "./wait.js";
 import type { LaunchProjects } from "./launch-project.js";
 
@@ -83,7 +83,8 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   app.post("/agents/run", mutationLimit, async (c) => {
     try {
       const body = RunSchema.parse(await c.req.json());
-      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd);
+      const isOwner = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd, isOwner);
       return await options.projectAdmission.withProject(ownerId(c), projectId, "run", async () => (
         c.json(await options.agents.run({ ...body, ...(projectId ? { projectId } : {}) }), 201)
       ));
@@ -156,6 +157,7 @@ function failure(c: Context, error: unknown) {
   if (error instanceof TerminalAgentVerbError) {
     if (error.code === "blocked") return c.json({ error: "terminal_agent_blocked" }, 409);
     if (error.code === "finished") return c.json({ error: "terminal_finished" }, 409);
+    if (error.code === "folder_project_limit") return c.json({ error: error.code, message: FOLDER_PROJECT_LIMIT_MESSAGE }, 409);
     if (error.code === "invalid_request") return c.json({ error: "Invalid request" }, 400);
     return c.json({ error: "Terminal operation failed" }, 404);
   }

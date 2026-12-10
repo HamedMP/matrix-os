@@ -18,3 +18,4 @@ export { GmailLimitedBeta, type GmailLimitedBetaProps } from "./GmailLimitedBeta
 export { GmailConnectCard, type GmailConnectCardProps } from "./GmailConnectCard.js";
 export { InboxSummaryCard, type InboxSummaryCardProps } from "./InboxSummaryCard.js";
 export { ImportInsightsGallery } from "./ImportInsightsGallery.js";
+export { ReferralGallery } from "./ReferralGallery.js";

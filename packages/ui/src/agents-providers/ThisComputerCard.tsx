@@ -91,9 +91,12 @@ function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
   );
 }
 
-/** The card's title (t14m: the computer's name): a local node is 'This Mac', the primary hosted one 'Main computer'. */
-export function computerCardName({ local, runtimeSlot, platform }: { local: boolean; runtimeSlot: string; platform: string }): string {
-  if (local) return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
+/**
+ * The card's title (t14m: the computer's name): the local computer is 'This computer' on every OS (Hamed 15:2x),
+ * the primary hosted one 'Main computer'.
+ */
+export function computerCardName({ local, runtimeSlot }: { local: boolean; runtimeSlot: string; platform?: string }): string {
+  if (local) return "This computer";
   return runtimeSlot === "primary" ? "Main computer" : "This computer";
 }
 
@@ -106,7 +109,7 @@ function unavailableReason(status: PrivateNetworkStatus): string | null {
 }
 
 /**
- * Figma 93.6 'This Mac' (t14m): the selected computer's own settings above Defaults. 'Reach from my devices' is the
+ * Figma 93.6 'This computer' card (t14m; Figma's 'This Mac', renamed by Hamed 15:2x): the selected computer's own settings above Defaults. 'Reach from my devices' is the
  * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
  * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
  */

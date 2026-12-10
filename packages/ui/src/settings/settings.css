@@ -475,7 +475,7 @@
 .mx-pool__add-row { padding: 6px 10px; }
 .mx-pool__empty-row { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__behavior-card { padding: 0 16px; }
-/* Figma 93.6 'This Mac': the computer's own switches, above Defaults. */
+/* Figma 93.6 'This computer': the computer's own switches, above Defaults. */
 .mx-this-computer { margin-top: 24px; }
 .mx-this-computer .mx-pool__toggle > div { flex: 1; min-width: 0; }
 .mx-pool__toggle .mx-this-computer__tag { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 400; color: var(--studio-text-muted); background: var(--studio-surface-sunken, var(--muted, #f1f1f1)); }
@@ -545,9 +545,21 @@
 .mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
 .mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }
 
+/* Hamed 15:3x: computer names renamable in place (identity store); 'This computer' stays a quiet badge locally. */
+.mx-computer-name { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.mx-computer-name .st-input, .mx-computer-name input { min-width: 0; flex: 1 1 160px; }
+.mx-computer-name__badge { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; color: var(--studio-text-muted); background: var(--studio-surface-sunken, rgba(127, 127, 127, 0.12)); }
+.mx-computer-name__error { flex-basis: 100%; font-size: 12px; color: var(--studio-status-failed); }
+.mx-computer-name__chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.mx-computer-name__chip { padding: 2px 8px; border: 1px solid var(--studio-border-default); border-radius: 999px; background: var(--studio-surface-raised); font: inherit; font-size: 12px; color: var(--studio-text-primary); cursor: pointer; }
+.mx-computer-name__chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; }
+.mx-computer-names { margin-top: 24px; }
+
 /* Figma 3g.13 Appearance sections (shared page, Web + Electron). */
 .mx-appearance { display: flex; flex-direction: column; gap: 24px; }
 .mx-appearance__section { display: flex; flex-direction: column; gap: 8px; }
+/* The page gap spaces sections (QA 7c19f4e6b8: cards' own 24px doubled it vs Figma). */
+.mx-appearance__section > .mx-settings-card { margin-bottom: 0; }
 .mx-appearance__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .mx-appearance__head h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--studio-text-primary); }
 .mx-appearance__head p { margin: 0; font-size: 12px; color: var(--studio-text-muted); }
@@ -584,6 +596,26 @@
 .mx-appearance__sources { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 0 12px; border-top: 1px solid var(--studio-border-default); }
 .mx-appearance__card-note { padding: 12px 0; }
 .mx-appearance__preview { padding: 10px; overflow: hidden; }
+/* Figma 3g.13 Live preview: miniature Studio (3b.1), all live Studio tokens. */
+.mx-mini-studio { display: grid; grid-template-columns: 14px 26% 1fr; height: 150px; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-chrome); font-size: 7px; line-height: 10px; color: var(--studio-text-muted); user-select: none; }
+.mx-mini-studio__rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+.mx-mini-studio__rail span { width: 6px; height: 6px; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.6; }
+.mx-mini-studio__sidebar { display: flex; flex-direction: column; gap: 3px; padding: 6px 5px; overflow: hidden; }
+.mx-mini-studio__search { padding: 1px 4px; border-radius: 3px; background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__row { padding: 0 3px; border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-mini-studio__row[data-active] { color: var(--studio-text-primary); background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__main { display: flex; flex-direction: column; margin: 4px 4px 0 0; border: 1px solid var(--studio-border-default); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--studio-surface-base); overflow: hidden; }
+.mx-mini-studio__tabs { display: flex; gap: 3px; padding: 4px; border-bottom: 1px solid var(--studio-border-default); }
+.mx-mini-studio__tabs span { padding: 0 5px; border-radius: 3px; white-space: nowrap; }
+.mx-mini-studio__tabs span[data-active] { color: var(--studio-text-primary); background: var(--studio-surface-sunken, var(--studio-border-default)); box-shadow: inset 0 -1px 0 var(--studio-action-primary); }
+.mx-mini-studio__panes { display: grid; grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; }
+.mx-mini-studio__editor, .mx-mini-studio__terminal { display: flex; flex-direction: column; gap: 1px; padding: 6px; overflow: hidden; font-family: var(--studio-font-mono, ui-monospace, monospace); }
+.mx-mini-studio__editor span, .mx-mini-studio__terminal span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.mx-mini-studio__editor span { color: var(--studio-text-primary); }
+.mx-mini-studio__terminal { border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken, var(--studio-surface-base)); }
+.mx-mini-studio__terminal i { width: 5px; height: 7px; background: var(--studio-action-primary); }
+.mx-mini-studio__statusbar { display: flex; justify-content: space-between; padding: 3px 6px; border-top: 1px solid var(--studio-border-default); }
+.mx-mini-studio__statusbar span { white-space: nowrap; }
 .mx-appearance__more { border-top: 1px solid var(--studio-border-default); padding-top: 12px; }
 .mx-appearance__more summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--studio-text-muted); }
 .mx-appearance__more summary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; border-radius: 2px; }

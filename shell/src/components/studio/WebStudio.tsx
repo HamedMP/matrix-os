@@ -8,13 +8,17 @@ import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useSidebarConfig, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
+  useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
+  useStudioAttention, type AttentionNotify, type AttentionSdkClient,
+  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -42,7 +46,7 @@ import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
-import { WebStudioNewProject } from "@/components/studio/WebStudioNewProject";
+import { webInlineCreateModes } from "./web-inline-create-modes";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
@@ -63,8 +67,13 @@ import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
 const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
+/** Sidebar slice 1b: the owner-global sidebar config (`client.studio.ui.*`) on the same account client. */
+const webUiConfigClient = () => getShellMatrixClient() as unknown as UiConfigSdkClient;
 /** Section 89: the account client for computer identities. Web has no This Mac, so no device key. */
 const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIdentityClient;
+/** Attention shelves (snooze, settle, Archive): `client.studio.attention.*` on the same account client. */
+const webAttentionClient = () => getShellMatrixClient() as unknown as AttentionSdkClient;
+const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
 
 const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
@@ -122,7 +131,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const retainEvents = useTerminalAgentEvents((state) => state.retain);
   useEffect(() => retainEvents(), [retainEvents]);
-  const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
+  // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
+  const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
   // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
   // (no re-render), so an effect would leave the first open with an empty menu.
@@ -143,9 +153,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
   const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? []), masters), [chat?.conversations, masters]);
-  // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
-  const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(startup.cacheScope?.userId ?? null);
-  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
+  // Sidebar slice 1b (Figma 97.2): rows come from the owner-global sidebar config (one source per signed-in account);
+  // no owner (dev doors) starts on the defaults and keeps changes for this session only. A rejected write keeps the current config.
+  const sidebarUi = useUiConfig(useAccountUiConfigSource(startup.cacheScope?.userId ?? null, webUiConfigClient), "sidebar");
+  const sidebarConfig = sidebarUi.config;
+  const patchSidebar = sidebarUi.patch;
+  const patchSidebarConfig = useCallback((patch: Record<string, unknown>) => {
+    void patchSidebar(patch).then((result) => { if (!result.ok) console.warn("[studio] sidebar config not saved", result.reason); });
+  }, [patchSidebar]);
   // Slice 2: WS-4 agents with their subagents, split Terminal tabs with their panes, the read-only Herdr group, and
   // each row's live process (presence).
   const sidebarAgents = useWebSidebarAgents(shellFlagLookup(AGENTS_FLAG), COMPUTER_ID);
@@ -154,13 +169,30 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
+    // Hamed 16:2x: device names feed default names: "Main computer" for the primary, the platform name for paired nodes.
     return [
-      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
-      ...nodeComputers.map(sidebarComputerFromTree),
+      { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
     ];
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
-  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
-    [sidebarConfig, sidebarComputers, chats, sidebarAgents, selectedSpace, collapsed, search]);
+  // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
+  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
+  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
+  const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
+  const { theme: computerNameTheme } = useComputerNameTheme();
+  const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert with no owner).
+  const attention = useStudioAttention(startup.cacheScope?.userId ?? null, webAttentionClient, sidebarSources, { defaultComputerId: COMPUTER_ID, notify: attentionNotify });
+  const placedSources = attention.sources;
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
+  const settleDerived = attention.settleDerived;
+  useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -174,13 +206,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
+    const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
       terminalNames: () => terminals.sessions.flatMap((session) => (session.title ? [session.title] : [])),
-      // The header shows where the terminal really started (a project's repo), not the pane tree's default.
-      cwdOf: (sessionId) => (sessionId ? byName.get(sessionId)?.cwd ?? null : null),
+      // The header names where the terminal is NOW: WS-1's live folder for this incarnation (list + events), else where
+      // it started (a project's repo), never the pane tree's default.
+      cwdOf: (sessionId) => (sessionId ? terminalFolderNow(liveByName.get(sessionId) ?? byName.get(sessionId)) : null),
       presenceOf: (sessionId) => {
         if (!sessionId) return null;
         const live = gatewayTerminalPresence(sessionId, eventTabs, Date.now());
@@ -202,7 +236,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
@@ -381,6 +415,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, []);
 
   const openRow = (row: SidebarRow) => {
+    // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
+    attention.visitRow(row);
     if (row.type === "session") { setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
@@ -390,6 +426,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
+  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
+  // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
+  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
@@ -399,12 +438,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (!match) { newTerminal(); return; }
     void openWebTerminalInProject(match).then((ref) => { if (!ref) toast.error("Couldn't start a terminal in this project. Try again."); });
   };
-  // Figma L5.1/L5.2: New project clones or creates on this computer, then opens a terminal in it.
-  // The computer whose "+" opened it (null = closed); the tab-strip New… and home Add project target this computer.
-  const [newProjectFor, setNewProjectFor] = useState<string | null>(null);
-  const newProject = () => setNewProjectFor(COMPUTER_ID);
-  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
-  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
+  // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
+  // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
+  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
+    const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
+    setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
+  };
+  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
+  const newMenu = useNewMenuSections({
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" },
+    newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
+  });
   const agentEnabled = useShellMatrixAgentEnabled();
 
   // Studio's palette (3b.9–3b.11), sidebar, right panel, tab N, view switch and registered command keys, captured
@@ -483,17 +529,26 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
-            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
-            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })} spaceRows={sidebar.spaces} onSelectSpace={setSelectedSpace}
+            computers={sidebarTreeComputers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
+            thenBy={sidebarThenBy} onThenByChange={setSidebarThenBy}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
+            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
+            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
-              "new-project": () => setNewProjectFor(computerId),
+              "new-folder": () => openInline(computerId, "folder", project),
+              "open-folder-git-url": () => openInline(computerId, "git-url", project),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
             })}
+            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            // The new folder or terminal shows up through the normal refresh.
+            onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
+            inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
+            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
           />}
@@ -508,9 +563,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <MasterChatsChromeProvider value={masterChrome}>
+            <StudioInboxContext.Provider value={inboxHost}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} onAddProject={newProject} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />
@@ -520,6 +576,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>
             </StudioPaneChromeContext.Provider>
             </WebAppsActionsContext.Provider>
@@ -569,7 +626,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
-      {newProjectFor ? <WebStudioNewProject computers={computers} thisComputerId={COMPUTER_ID} computerId={newProjectFor} onClose={() => setNewProjectFor(null)} /> : null}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
     <ShellNotificationStack placement="studio" />

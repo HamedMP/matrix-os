@@ -22,6 +22,8 @@ export interface SessionSummaryLike {
   branch?: string;
   /** Start folder (Web: relative to home, "" is home); the sidebar's Folder grouping reads it. */
   cwd?: string;
+  /** WS-1 live folder (`?cwd=live`): where it is now, bound to an incarnation; used only when that matches `incarnation`. */
+  currentFolder?: { cwd: string; incarnation?: string; updatedAt?: string } | null;
 }
 
 export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string; /** The project's folder on its computer (right panel context). */ localPath?: string }

@@ -1,6 +1,6 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { BrowserRunsClient } from "@matrix-os/client";
-import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { ACTIVE_BROWSER_RUN_STATES, type BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
@@ -126,6 +126,10 @@ export function ChatBrowserRuns({
   const active = hasActiveRun(list);
   const interval = variant === "overlay" && !active ? health.intervalMs * 5 : health.intervalMs;
   useLiveRefresh(variant === "overlay" ? runs.status !== "loading" : active || health.failing, runs.reload, interval);
+  // Figma 84.1: the right panel's Agent browser tab follows the run this Chat shows (its newest active one), the
+  // same request Review makes; it only points the panel, it never opens it.
+  const following = variant === "thread" ? [...list].reverse().find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state))?.runId ?? null : null;
+  useEffect(() => { if (following) showRunInAgentPanel(following); }, [following]);
   if (list.length === 0) return null;
   return (
     <div className="bu-thread st-root ph-no-capture" data-testid="chat-browser-runs">

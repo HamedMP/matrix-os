@@ -97,7 +97,7 @@ describe("signed-out Studio", () => {
   it("an unreachable terminal service says so and Try again watches again", () => {
     local.status = "unavailable";
     render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach this Mac's terminal service");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach This computer's terminal service");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(local.retry).toHaveBeenCalledTimes(1);
   });
@@ -145,7 +145,9 @@ describe("signed-out Studio", () => {
 
     it("Start launches an installed agent in a new tab and records the first agent", async () => {
       const card = await openFirstTerminal();
-      expect(within(card).getByText(/^Installed on This (Mac|computer)$/)).toBeInTheDocument();
+      expect(within(card).getByText("Installed on This computer")).toBeInTheDocument();
+      // Hamed 15:2x: 'This computer' on every OS, in sentence-case copy mid-sentence.
+      expect(within(card).getByText("Runs free on this computer. Sign in for cloud sync.")).toBeInTheDocument();
       local.create.mockClear();
       await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Start Claude Code" })); });
       expect(local.create).toHaveBeenCalledWith({ agent: "claude" });

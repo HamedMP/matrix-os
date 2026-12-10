@@ -5,6 +5,9 @@ import { access, lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/pro
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
+import type { Kysely } from "kysely";
+import { createProjectFolderLock } from "./project-folder-lock.js";
+import { createFolderProjectMetadata } from "./project-folder-metadata.js";
 import { atomicWriteJson, readJsonFile, withProjectLock, type OwnerScope } from "./state-ops.js";
 import { containsDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
 import { isMatrixManagedProjectSource } from "./project-registry-layout.js";
@@ -13,10 +16,12 @@ import { createProjectRegistry, PROJECT_SLUG_REGEX } from "./project-registry.js
 import { removeValidatedLegacyProjectState } from "./legacy-project-state.js";
 import { projectStateRecoveryDir } from "./bounded-json-file.js";
 import { reconcileProjectIdentityIndex } from "./project-identity-index.js";
-import { getGithubDeveloperStatus, githubDeveloperSshCommand } from "./github-developer-status.js";
+import { getGithubDeveloperStatus } from "./github-developer-status.js";
+import { createGithubProjectCloner, validateGitHubUrl } from "./github-project-clone.js";
 import { githubOwnerEnvironment } from "./github-owner-environment.js";
 
 export { PROJECT_SLUG_REGEX } from "./project-registry.js";
+export { validateGitHubUrl } from "./github-project-clone.js";
 
 export type ProjectKind = "scratch" | "github" | "folder";
 export type ProjectVisibility = "active" | "archived" | "all";
@@ -29,6 +34,7 @@ export interface ProjectConfig {
   worktreePerTask?: boolean;
   slug: string;
   kind: ProjectKind;
+  folderRuntimeSlot?: string;
   remote?: string;
   localPath: string;
   defaultBranch?: string;
@@ -101,10 +107,8 @@ type Failure = { ok: false; status: number; error: WorkspaceError };
 type CreateProjectMode = ProjectKind;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const CLONE_TIMEOUT_MS = 5 * 60_000;
 const MAX_PROJECT_ID_INDEX_ENTRIES = 10_000;
 
-const GitHubUrlSchema = z.string().trim().min(1).max(512);
 const SlugSchema = z.string().trim().regex(PROJECT_SLUG_REGEX);
 const ProjectIdSchema = z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/);
 const ProjectNameSchema = z.string().trim().min(1).max(128);
@@ -220,36 +224,6 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 63);
   return slug.length > 0 ? slug : `repo-${randomUUID().slice(0, 8)}`;
-}
-
-export function validateGitHubUrl(input: string):
-  | { ok: true; owner: string; repo: string; htmlUrl: string; cloneUrl: string }
-  | { ok: false; code: "invalid_repository_url"; message: string } {
-  const parsed = GitHubUrlSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, code: "invalid_repository_url", message: "Repository URL must point to GitHub" };
-  }
-  const value = parsed.data;
-  const patterns = [
-    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
-    /^github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
-    /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/,
-  ];
-  for (const pattern of patterns) {
-    const match = pattern.exec(value);
-    if (!match) continue;
-    const owner = match[1];
-    const repo = match[2];
-    if (!owner || !repo || owner.startsWith(".") || repo.startsWith(".")) break;
-    return {
-      ok: true,
-      owner,
-      repo,
-      htmlUrl: `https://github.com/${owner}/${repo}`,
-      cloneUrl: `git@github.com:${owner}/${repo}.git`,
-    };
-  }
-  return { ok: false, code: "invalid_repository_url", message: "Repository URL must point to GitHub" };
 }
 
 function projectPath(homePath: string, slug: string): string {
@@ -388,6 +362,9 @@ export function createProjectManager(options: {
   homePath: string;
   runCommand?: CommandRunner;
   now?: () => string;
+  ownerDatabase?: () => Kysely<any> | null | undefined;
+  runtimeSlot?: string;
+  folderProjectLimit?: number;
 }) {
   const homePath = resolve(options.homePath);
   const commandRunner = options.runCommand ?? defaultRunCommand;
@@ -397,8 +374,24 @@ export function createProjectManager(options: {
     env: commandOptions.env ?? env,
   });
   const registry = createProjectRegistry({ homePath });
+  const runtimeSlot = options.runtimeSlot ?? "primary";
+
+  const cloner = createGithubProjectCloner({ homePath, runCommand, env });
+
+  const { registerLegacyFolder, ...folderProjects } = createFolderProjectMetadata({
+    homePath, runtimeSlot, now: options.now, folderProjectLimit: options.folderProjectLimit,
+    hasDatabase: () => Boolean(options.ownerDatabase?.()),
+    lock: createProjectFolderLock(options.ownerDatabase ?? (() => null)),
+    readProject: async slug => {
+      const record = await registry.peekConfig<ProjectConfig | Omit<ProjectConfig, "kind">>(slug);
+      return record ? normalizeProjectConfig(homePath, record) : null;
+    },
+    isManagedContainer: path => isManagedProjectContainer(homePath, path),
+  });
 
   return {
+    ...folderProjects,
+    cloneRepositoryToFolder: cloner.cloneRepositoryToFolder,
     async createProject(input: {
       url?: string;
       slug?: string;
@@ -473,7 +466,7 @@ export function createProjectManager(options: {
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
         const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope, ...policy });
-        return withProjectLock(slug, async () => {
+        const create = () => withProjectLock(slug, async (): Promise<Result<{ project: ProjectConfig }> | Failure> => {
           if (await registry.hasTombstone(slug)) {
             return genericError(409, "slug_conflict", "Project slug already exists");
           }
@@ -487,6 +480,7 @@ export function createProjectManager(options: {
             description,
             slug,
             kind: "folder",
+            folderRuntimeSlot: options.ownerDatabase?.() ? runtimeSlot : undefined,
             // Persist the fully resolved path: session launches use the stored
             // localPath as cwd/sandbox root without rerunning these checks, so
             // a symlink ancestor repointed at a protected subtree later must
@@ -514,6 +508,11 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
+        return options.ownerDatabase
+          ? registerLegacyFolder({
+            path: relative(realHomePath, realLocalPath), ownerScope, slug,
+          }, create)
+          : create();
       }
       if (mode === "scratch") {
         const name = input.name?.trim() || input.slug?.trim() || "";
@@ -629,23 +628,7 @@ export function createProjectManager(options: {
         await mkdir(stagingRoot, { recursive: true });
 
         try {
-          await runCommand(
-            "git",
-            ["clone", ...(input.branch ? ["--branch", input.branch] : []), "--", github.cloneUrl, stagingPath],
-            {
-              cwd: stagingRoot,
-              timeout: CLONE_TIMEOUT_MS,
-              env: {
-                ...env,
-                // Clone only the canonical SSH URL. Owner Git URL rewrites
-                // must not bypass the account and host checked above.
-                GIT_CONFIG_GLOBAL: "/dev/null",
-                GIT_ALLOW_PROTOCOL: "ssh",
-                GIT_SSH_COMMAND: githubDeveloperSshCommand(homePath),
-                GIT_TERMINAL_PROMPT: "0",
-              },
-            },
-          );
+          await cloner.cloneInto(github.cloneUrl, stagingPath, stagingRoot, input.branch);
           if (!await pathExists(stagingPath)) {
             await mkdir(stagingPath, { recursive: true });
           }

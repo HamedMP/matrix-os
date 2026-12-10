@@ -4,7 +4,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
-import { findStudioSession, interruptStudioTerminal, patchStudioSessionUiState } from "@desktop/renderer/src/lib/studio-terminal-host";
+import { findStudioSession, interruptStudioTerminal, mkdirStudioFolder, patchStudioSessionUiState } from "@desktop/renderer/src/lib/studio-terminal-host";
+import { AppError } from "@desktop/renderer/src/lib/errors";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 
 afterEach(() => { useConnection.setState({ api: null }); vi.restoreAllMocks(); });
 
@@ -36,5 +38,22 @@ describe("studio terminal host adapter (Electron)", () => {
     useConnection.setState({ api: api as never });
     await patchStudioSessionUiState("tws_a:tt_1", { pinned: true });
     expect(api.patch).toHaveBeenCalledWith("/api/terminal/workspaces/tws_a/tabs/tt_1/ui-state", { pinned: true, baseRevision: 3 });
+  });
+
+  // Slice 1d inline New folder: the mkdir New project uses, on the row's Matrix computer. Faults: This Mac/SSH sent to a
+  // gateway, home sent as an empty parent, the abort signal dropped, a non-canonical answer or raw error reaching the row.
+  it("makes a folder with mkdir on the row's Matrix computer only, and returns the route's code on refusal", async () => {
+    const signal = new AbortController().signal;
+    await expect(mkdirStudioFolder({ computerId: "local", name: "x", parent: "", requestId: "req_folder_1" }, signal)).resolves.toEqual({ ok: false, code: "other_computer" });
+    const api = { post: vi.fn().mockResolvedValueOnce({ path: "code/pantry-ai" }).mockResolvedValueOnce({ path: "/etc" }).mockRejectedValueOnce(new AppError("server", { detail: "folder_conflict" })) };
+    useConnection.setState({ api: api as never, runtimeSlot: "primary" } as never);
+    const id = studioComputerIdForSlot("primary");
+    await expect(mkdirStudioFolder({ computerId: id, name: "pantry-ai", parent: "code", requestId: "req_folder_2" }, signal)).resolves.toEqual({ ok: true, folder: "code/pantry-ai" });
+    expect(api.post).toHaveBeenCalledWith("/api/projects/mkdir", { name: "pantry-ai", parent: "code", clientRequestId: "req_folder_2" }, expect.objectContaining({ signal }));
+    await expect(mkdirStudioFolder({ computerId: id, name: "x", parent: "", requestId: "req_folder_3" }, signal)).resolves.toEqual({ ok: false, code: null });
+    expect(api.post.mock.calls[1]![1]).toEqual({ name: "x", clientRequestId: "req_folder_3" });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(mkdirStudioFolder({ computerId: id, name: "x", parent: "code", requestId: "req_folder_4" }, signal)).resolves.toEqual({ ok: false, code: "folder_conflict" });
+    await expect(mkdirStudioFolder({ computerId: "ssh:box", name: "x", parent: "", requestId: "req_folder_5" }, signal)).resolves.toEqual({ ok: false, code: "other_computer" });
   });
 });

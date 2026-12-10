@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateAcademy } from '../../../packages/platform/src/database/migrations/academy.js';
+import { migrateAcademy } from '../../../packages/platform/src/academy/migration.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
 import { bootstrapTeamOrgDatabase } from '../../../packages/platform/src/team/database.js';
 import { createOrgAcademy, registerOrgAcademyOperations, type AcademyOrgDatabase } from '../../../packages/platform/src/academy/org-academy.js';

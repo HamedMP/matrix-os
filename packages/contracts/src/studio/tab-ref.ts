@@ -25,9 +25,34 @@ const PARAM_KEY = /^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
 const PARAM_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const PARAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Bounded built-in params (≤ 8 keys; values a safe slug or a UUID), e.g. `{ organizationId }` for `__team__`. */
-export const StudioBuiltinParamsSchema = z.record(z.string().regex(PARAM_KEY), z.string().max(80).refine((v) => PARAM_SLUG.test(v) || PARAM_UUID.test(v), "Invalid param value"))
-  .refine((params) => Object.keys(params).length <= 8, "At most 8 params");
+const MAX_HOME_RELATIVE_FOLDER = 1024;
+
+/**
+ * A canonical folder relative to the owner's home: "" (home) or "/"-separated segments with no leading "/", no empty,
+ * "." or ".." part, no backslash, NUL or control character, at most 1024 characters. The one rule for folder paths in
+ * tab refs and in UI replies (`safeHomeRelativeFolder` in @matrix-os/ui/studio uses it).
+ */
+export function isHomeRelativeFolderPath(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  if (value === "") return true;
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this refuses.
+  if (value.length > MAX_HOME_RELATIVE_FOLDER || value.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(value)) return false;
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+function isBuiltinParamValue(key: string, value: string): boolean {
+  // Exactly one key carries a folder (the folder page, `__folder__`); every other key stays a slug or a UUID.
+  if (key === "path") return isHomeRelativeFolderPath(value);
+  return value.length <= 80 && (PARAM_SLUG.test(value) || PARAM_UUID.test(value));
+}
+
+/**
+ * Bounded built-in params (≤ 8 keys): a safe slug or a UUID, e.g. `{ organizationId }` for `__team__`, except `path`,
+ * a canonical home-relative folder (`isHomeRelativeFolderPath`).
+ */
+export const StudioBuiltinParamsSchema = z.record(z.string().regex(PARAM_KEY), z.string().max(MAX_HOME_RELATIVE_FOLDER))
+  .refine((params) => Object.keys(params).length <= 8, "At most 8 params")
+  .refine((params) => Object.entries(params).every(([key, value]) => isBuiltinParamValue(key, value)), "Invalid param value");
 export type StudioBuiltinParams = z.infer<typeof StudioBuiltinParamsSchema>;
 
 const SafeId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
@@ -53,7 +78,8 @@ export function studioTabKey(ref: StudioTabRef): string {
     case "computer": return `computer|${ref.computerId}`;
     case "project": return `project|${ref.computerId}|${ref.projectId}`;
     case "builtin": {
-      const params = ref.params ? Object.keys(ref.params).sort().map((k) => `${k}=${ref.params![k]}`).join("&") : "";
+      // Values are URI-encoded so a folder named "a&path=b" can't collide; slugs and UUIDs encode to themselves.
+      const params = ref.params ? Object.keys(ref.params).sort().map((k) => `${k}=${encodeURIComponent(ref.params![k]!)}`).join("&") : "";
       return `builtin|${ref.computerId}|${ref.path}|${ref.instance ?? ""}|${params}`;
     }
     default: {

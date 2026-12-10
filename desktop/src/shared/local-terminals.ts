@@ -2,6 +2,7 @@
 // The renderer names terminals and sends keystrokes; it never sees the
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
+import { TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
@@ -55,7 +56,7 @@ export const SshTargetSchema = z.string().min(1).max(255).regex(SSH_TARGET_PATTE
 export const LOCAL_MACHINES_MAX = 64;
 /**
  * How to reach a machine beyond its target (spec 2706 layer 7): a port, an
- * identity file on this Mac (a path, never its contents), a jump host, or
+ * identity file on this computer (a path, never its contents), a jump host, or
  * Tailscale SSH. The main process builds the ssh command from these; the
  * renderer never sends a command.
  */
@@ -138,6 +139,8 @@ export const LocalTerminalFactSchema = z.strictObject({
   /** What runs in it now and where (sanitized, short), for the row's second line. */
   program: z.string().max(64).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   folder: z.string().max(96).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
+  /** Current directory on This Computer, relative to its own home. */
+  currentFolder: TerminalCurrentFolderSchema.omit({ incarnation: true }).optional(),
 });
 export type LocalTerminalFact = z.infer<typeof LocalTerminalFactSchema>;
 const FactsSchema = z.array(LocalTerminalFactSchema).max(LOCAL_TERMINAL_FACTS_MAX);
@@ -219,7 +222,7 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: Unavailable }),
     ]),
   },
-  // Which coding agents This Mac's own login shell can start, for the "+" menu (Figma 25.1).
+  // Which coding agents This computer's own login shell can start, for the "+" menu (Figma 25.1).
   "local-terminal:agents": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [
@@ -274,7 +277,7 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: z.enum([...UNAVAILABLE, "rate-limited"]) }),
     ]),
   },
-  // This Mac's tailnet peers, for one-click Add machine; Tailscale missing, stopped or logged out says so.
+  // This computer's tailnet peers, for one-click Add machine; Tailscale missing, stopped or logged out says so.
   "local-terminal:tailscale-peers": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [

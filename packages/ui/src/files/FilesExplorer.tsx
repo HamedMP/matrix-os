@@ -25,10 +25,11 @@ import {
   WifiOff,
 } from "lucide-react";
 import { FilesTrashView } from "./FilesTrash";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMinuteClock } from "../chat/use-minute-clock";
 import type { FileEntry } from "@matrix-os/contracts";
-import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFilePath, parentFilePath } from "./file-presentation";
-import type { FilesComputer } from "./files-provider";
+import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, formatRelativeDay, joinFilePath, parentFilePath } from "./file-presentation";
+import type { FilesComputer, FilesErrorCode } from "./files-provider";
 import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSelection } from "./selection-model";
 import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
 import { useNewFolderRequest, type FilesExplorerRequest } from "./use-new-folder-request";
@@ -55,6 +56,14 @@ import { Button } from "../Button";
 export const FILES_ROW_HEIGHT = 28;
 /** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. files.css drops Kind and Size when the list is narrow. */
 const FILES_LIST_COLUMNS = "var(--files-list-columns, minmax(0,1fr) 90px 70px 110px)";
+const FOLDER_PAGE_COLUMNS = "minmax(0,1fr) 110px 110px 70px";
+
+/**
+ * The list's look: the Files window (Figma 36.1: NAME, KIND, SIZE, MODIFIED) or the Folder page (Figma 99.1: Name,
+ * Kind, Modified, Size, with "Today 10:12" dates). Read by the header and rows, set by FilesExplorer's listStyle.
+ */
+type FilesListStyle = "window" | "folder-page";
+const FilesListStyleContext = createContext<FilesListStyle>("window");
 
 export interface FilesLocation {
   computerId: string;
@@ -73,8 +82,14 @@ export interface FilesExplorerProps {
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
   variant?: "window" | "panel";
+  /** The list's look: the Files window (default) or the Folder page (Figma 99.1). */
+  listStyle?: FilesListStyle;
+  /** Keeps navigation inside this folder (the Folder page's Files tab): nothing above it opens. */
+  rootPath?: string;
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
+  /** Starts a computer that isn't running (Electron's This computer: WS-3 startComputer('local')); no button without it. */
+  onStartComputer?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
   /** `ws9_file_transfer_kill`: Copy/Move to another computer is not offered. */
@@ -164,6 +179,7 @@ function FileRow({
   onOpen,
   rename,
   tags,
+  now,
 }: {
   entry: FileEntry;
   selected: boolean;
@@ -173,7 +189,10 @@ function FileRow({
   onOpen: () => void;
   rename?: { commit: (next: string) => void; cancel: () => void } | null;
   tags?: readonly FileTag[];
+  /** The list's shared clock (Folder page relative dates). */
+  now?: number;
 }) {
+  const folderPage = useContext(FilesListStyleContext) === "folder-page";
   return (
     <div
       role="row"
@@ -183,7 +202,7 @@ function FileRow({
       className="grid cursor-default select-none items-center px-3 text-[13px]"
       style={{
         height: FILES_ROW_HEIGHT,
-        gridTemplateColumns: FILES_LIST_COLUMNS,
+        gridTemplateColumns: folderPage ? FOLDER_PAGE_COLUMNS : FILES_LIST_COLUMNS,
         background: selected ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined,
         opacity: dimmed ? 0.5 : 1,
       }}
@@ -199,8 +218,13 @@ function FileRow({
         <GitMarker status={entry.gitStatus} />
       </span>
       <span role="gridcell" data-file-meta="" className="truncate opacity-65">{fileKindLabel(entry)}</span>
-      <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
-      <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatModified(entry.modified)}</span>
+      {folderPage ? <>
+        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatRelativeDay(entry.modified, now)}</span>
+        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
+      </> : <>
+        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
+        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatModified(entry.modified)}</span>
+      </>}
     </div>
   );
 }
@@ -222,6 +246,9 @@ function FilesList({
   renaming?: { name: string; commit: (next: string) => void; cancel: () => void } | null;
   tagsByName?: Readonly<Record<string, FileTag[]>>;
 }) {
+  const folderPage = useContext(FilesListStyleContext) === "folder-page";
+  // One clock per list (ticks each minute only on the Folder page), so rows never read Date.now() while rendering.
+  const now = useMinuteClock(folderPage);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 600 });
   const order = useMemo(() => entries.map((entry) => entry.name), [entries]);
@@ -277,9 +304,11 @@ function FilesList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-files-list="" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
-      <div role="row" data-files-list-header="" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
-        style={{ height: 26, gridTemplateColumns: FILES_LIST_COLUMNS, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-        <span role="columnheader">Name</span><span role="columnheader">Kind</span><span role="columnheader">Size</span><span role="columnheader">Modified</span>
+      <div role="row" data-files-list-header="" className={`grid shrink-0 items-center border-b px-3 text-[11px] font-medium opacity-55 ${folderPage ? "" : "uppercase tracking-wide"}`}
+        style={{ height: 26, gridTemplateColumns: folderPage ? FOLDER_PAGE_COLUMNS : FILES_LIST_COLUMNS, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        <span role="columnheader">Name</span><span role="columnheader">Kind</span>
+        {folderPage ? <><span role="columnheader">Modified</span><span role="columnheader">Size</span></>
+          : <><span role="columnheader">Size</span><span role="columnheader">Modified</span></>}
       </div>
       <div
         ref={scrollRef}
@@ -295,6 +324,7 @@ function FilesList({
               <FileRow
                 key={entry.name}
                 entry={entry}
+                now={now}
                 dimmed={dimmed}
                 selected={selection.selected.includes(entry.name)}
                 focused={selection.focus === entry.name}
@@ -314,8 +344,10 @@ function FilesList({
 }
 
 /** Shared folder-error copy for the window and the right-panel tree. */
-export function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+export function errorCopy(code: FilesErrorCode, computer: FilesComputer): { headline: string; body: string } {
   switch (code) {
+    case "excluded":
+      return { headline: "Files doesn't show this folder", body: `It's one of the private folders Files leaves out on ${computer.name}, like keys and passwords.` };
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
     case "no_access":
@@ -400,7 +432,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", listStyle = "window", rootPath, onReconnect, onStartComputer, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   // The view picked in this folder. Held in state (not only in the preferences store) so the React
@@ -433,7 +465,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   const visibleSelection = useMemo(() => reconcileSelection(selection, order), [order, selection]);
   const selectedEntry = visibleSelection.selected.length === 1 ? entries.find((entry) => entry.name === visibleSelection.selected[0]) ?? null : null;
 
+  // A home folder page ('' root) is unbounded below; any other root bounds to itself and what it holds.
+  const insideRoot = (path: string) => !rootPath || path === rootPath || path.startsWith(`${rootPath}/`);
   const go = (next: FilesLocation) => {
+    if (!insideRoot(next.path)) return;
     setCollection(null);
     if (next.computerId === location.computerId && next.path === location.path) return;
     setHistory((current) => ({ back: [...current.back.slice(-49), location], forward: [] }));
@@ -523,7 +558,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     open,
   });
   const startNewFolder = useNewFolderRequest({
-    computers, location, listing: listing.status, go, refresh: () => setReloadKey((key) => key + 1), newFolder: actions.newFolder,
+    computers, location, listing, go, newFolder: actions.newFolder,
+    onFail: actions.showNotice,
   });
   // A new request is handled once (adjusting state while rendering, not in an effect): it navigates, or
   // for New folder resolves the project's folder first and then starts the inline New folder there.
@@ -533,6 +569,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     if (computers.some((candidate) => candidate.id === request.location.computerId)) {
       if (request.action === "new-folder") startNewFolder(request);
       else go(request.location);
+    } else {
+      // Not one of this Files' computers: say so (This computer's provider is Phase 2), never open somewhere else.
+      actions.showNotice(request.location.computerId === "local" ? "This computer's files aren't in Files yet." : "That computer isn't available in Files.");
     }
   }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
@@ -620,6 +659,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     </div>
   );
   return (
+    <FilesListStyleContext.Provider value={listStyle}>
     <div
       className={`flex h-full min-h-0 w-full text-[13px] ${variant === "window" ? "flex-col" : ""}`}
       data-files-explorer={variant}
@@ -639,7 +679,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
         }
         if ((event.metaKey || event.ctrlKey) && event.key === "[") { event.preventDefault(); back(); }
         else if ((event.metaKey || event.ctrlKey) && event.key === "]") { event.preventDefault(); forward(); }
-        else if ((event.metaKey || event.ctrlKey) && event.key === "ArrowUp" && location.path) {
+        else if ((event.metaKey || event.ctrlKey) && event.key === "ArrowUp" && location.path && location.path !== rootPath) {
           event.preventDefault();
           go({ computerId: computer.id, path: parentFilePath(location.path) });
         }
@@ -735,6 +775,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                   if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
                 }}
               />
+            ) : computer.provider === null && computer.kind === "this_mac" ? (
+              // This computer reads through its local gateway; when that isn't running, say so (never show another computer).
+              <FilesState icon={<Server size={28} />} headline="This computer isn't running" body="Start This computer to browse its files here."
+                action={onStartComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => onStartComputer(computer)}>Start This computer</Button> : undefined} />
             ) : computer.provider === null && computer.kind === "cloud" ? (
               <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (
@@ -814,6 +858,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       </section>
       </div>
     </div>
+    </FilesListStyleContext.Provider>
   );
 }
 

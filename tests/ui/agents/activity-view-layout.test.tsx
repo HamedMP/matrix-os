@@ -274,7 +274,9 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
     clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn() };
   const open = vi.fn();
-  render(<AgentsPage store={store} onOpen={open} device="test" />);
+  render(<AgentsPage store={store} onOpen={open} device="test" onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
   fireEvent.click(filters.getByRole("button", { name: /^Stalled( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Stalled · 1" })).toHaveAttribute("aria-pressed", "true");
