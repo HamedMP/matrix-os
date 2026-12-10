@@ -101,6 +101,20 @@ describe("fan-out search", () => {
 });
 
 describe("QuickTerminalSearch", () => {
+  it.each([
+    ["Linux x86_64", "Ctrl+Enter"],
+    ["Win32", "Ctrl+Enter"],
+    ["MacIntel", "⌘↵"],
+  ])("labels the split shortcut for %s", (platform, shortcut) => {
+    const platformMock = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      render(<QuickTerminalSearch computers={[]} onOpen={() => undefined} onClose={() => undefined} />);
+      expect(screen.getByText(new RegExp(shortcut.replace("+", "\\+") + " open in split"))).toBeTruthy();
+    } finally {
+      platformMock.mockRestore();
+    }
+  });
+
   it("groups results by computer, and Enter attaches while ⌘Enter opens a split", async () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();
