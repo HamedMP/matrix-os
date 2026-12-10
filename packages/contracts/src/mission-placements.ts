@@ -4,7 +4,8 @@ import { MatrixComputerRuntimeSlotSchema } from '#contract-primitives';
 export const PLACEMENT_PATH = '/internal/mission/placements';
 export const PLACEMENT_TICKET_HEADER = 'x-matrix-placement-ticket';
 export const MAX_PLACEMENTS = 64;
-export const placementOperation = (name: string) => name === 'agents.fleet.get' || name === 'agents.goals.create';
+const placementOperations = ['agents.fleet.get', 'agents.goals.create', 'agents.goals.list', 'agents.goals.get'];
+export const placementOperation = (name: string) => placementOperations.includes(name);
 export const PlacementRowsSchema = z.array(z.strictObject({
   runtimeSlot: MatrixComputerRuntimeSlotSchema, label: z.string().min(1).max(64),
   availability: z.enum(['available', 'starting', 'unavailable']),
