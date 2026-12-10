@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
+import { isPublicationPending, PUBLICATION_PENDING } from "../store/publication-settlement.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
 interface Options {
@@ -21,6 +22,8 @@ const failures = {
   unavailable: { error: "App integrations are unavailable" },
   conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
 } as const;
+/** The app's Store install or update is not settled yet (isPublicationPending). */
+const pendingPublication = { error: "This app is still being installed or updated", code: PUBLICATION_PENDING } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
 export function createAppCapabilityRoutes(options: Options): Hono {
@@ -46,6 +49,9 @@ export function createAppCapabilityRoutes(options: Options): Hono {
     if (requests >= 120 || inFlight >= 8) return context.json({ error: "App integrations are busy" }, 429);
     requests++; inFlight++;
     try {
+      // A Store install or update of this app that is not settled may still be taken back: until
+      // then the app acts on nothing, whatever its grant says (the grant is part of what comes back).
+      if (await isPublicationPending(options.homePath, app)) return context.json(pendingPublication, 409);
       const access = await readAppCapabilityAccess(options.homePath, app);
       if (input.kind === "capabilities") return context.json({
         version: 1,
