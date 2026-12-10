@@ -3,6 +3,8 @@
 import { useGettingStartedBlocker } from "@matrix-os/ui";
 import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import type { AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
+import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 import { createPortal } from "react-dom";
 import { ArrowLeft } from "lucide-react";
 import Image from "next/image";
@@ -177,6 +179,8 @@ interface SettingsProps {
   defaultSection?: SettingsSectionInputId;
   /** A new explicit link is actionable even while the same panel is open. */
   navigationRequestId?: number;
+  navigationOptions?: StudioSettingsOptions;
+  consumeNavigationOptions?: (options: StudioSettingsOptions) => void;
   /** The caller named `defaultSection` (even Agents & providers), so an inactive plan does not redirect it to Billing. */
   sectionExplicit?: boolean;
   lockedSection?: SettingsSectionInputId;
@@ -235,6 +239,8 @@ function SettingsFrame({
   onOpenChange,
   defaultSection = "agents-providers",
   navigationRequestId = 0,
+  navigationOptions,
+  consumeNavigationOptions,
   sectionExplicit = false,
   lockedSection,
   closeDisabled = false,
@@ -373,8 +379,13 @@ function SettingsFrame({
 
   useGettingStartedBlocker(open || mounted);
 
+  const poolRequest = useMemo<AccountPoolNavigationRequest | null>(() => {
+    if (!open || !navigationOptions?.pool || !consumeNavigationOptions) return null;
+    return { pool: navigationOptions.pool, consume: () => consumeNavigationOptions(navigationOptions) };
+  }, [open, navigationOptions, consumeNavigationOptions]);
   const studioContext = {
     open, mobile, billingActive, billingMode,
+    poolRequest,
     onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
     onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
   };

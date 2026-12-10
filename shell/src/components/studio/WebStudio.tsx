@@ -74,7 +74,8 @@ export interface WebStudioProps extends WebStudioStartupProps {
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
   useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
-  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId,
+    settingsOptions, consumeSettingsOptions, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const layout = useWebStudioShell((s) => s.layout);
@@ -290,11 +291,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       usePreviewWindow.getState().openFile(path, { authority, mode: "source", focus: true });
       open("Preview", "__preview-window__");
     },
-    openSettings(pageId) {
+    openSettings(pageId, options) {
       // A named page opens that page (Studio ids, as on Electron; e.g. 'runtime' is Web's Computers). Unknown or
       // absent ids open Settings generically.
       const section = pageId ? settingsSectionForPage(pageId) : null;
-      if (section && isSettingsSectionId(section)) openSettings(section);
+      if (section && isSettingsSectionId(section)) openSettings(section, options);
       else openSettings();
     },
     openRightPanel(tab) {
@@ -508,6 +509,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         defaultSection={settingsDefaultSection}
         sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
+        navigationOptions={settingsOptions}
+        consumeNavigationOptions={consumeSettingsOptions}
         studioSlots={settingsTakeover ? studioSlots : undefined}
         onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}
         onOpenProviderTerminalSession={(sessionId, target?: { gateway: string }) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId, target); }}

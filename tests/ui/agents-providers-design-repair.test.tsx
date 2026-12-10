@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { AccountPoolCard, type AccountPoolClient } from "@matrix-os/ui/ai-accounts";
+import { AccountPoolNavigationContext } from "../../packages/ui/src/ai-accounts/account-pool-navigation";
 
 afterEach(cleanup);
 function fixture(): ProviderSettingsSnapshot {
@@ -16,6 +18,35 @@ function claudeProps() {
   Object.assign(p.snapshot.harnesses[0]!, { id: "claude", harness: "claude", displayName: "Claude" });
   return p;
 }
+
+it("opens and focuses the requested harness pool, even when another pool is already open", async () => {
+  const client: AccountPoolClient = {
+    get: vi.fn(async (harness) => ({ harness, revision: 0, onLimit: "ask", autoContinue: false, members: [] })),
+    candidates: vi.fn().mockResolvedValue([]), update: vi.fn(), remove: vi.fn(),
+  };
+  const first = { pool: "codex" as const, consume: vi.fn() };
+  const second = { pool: "opencode" as const, consume: vi.fn() };
+  const agentProps = props();
+  const view = (request: typeof first | typeof second | null) => (
+    <AccountPoolNavigationContext.Provider value={request}>
+      <AgentsProvidersView {...agentProps} studioRoutes studioAccounts={<AccountPoolCard client={client} />} />
+    </AccountPoolNavigationContext.Provider>
+  );
+  const rendered = render(view(first));
+  expect(await screen.findByRole("button", { name: "Harness: Codex" })).toHaveFocus();
+  await waitFor(() => expect(client.get).toHaveBeenLastCalledWith("codex", expect.any(AbortSignal)));
+  expect(first.consume).toHaveBeenCalled();
+  rendered.rerender(view(second));
+  expect(await screen.findByRole("button", { name: "Harness: OpenCode" })).toHaveFocus();
+  await waitFor(() => expect(client.get).toHaveBeenLastCalledWith("opencode", expect.any(AbortSignal)));
+  expect(second.consume).toHaveBeenCalled();
+  rendered.rerender(view(null));
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  expect(screen.queryByRole("button", { name: "Harness: OpenCode" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Accounts", exact: true })).toHaveFocus();
+  expect(client.update).not.toHaveBeenCalled();
+});
+
 it("keeps unsupported Codex subscription setup absent on legacy computers", () => {
  const p=props(); render(<AgentsProvidersView {...p}/>);
  fireEvent.click(screen.getByRole("button",{name:/^Codex/}));

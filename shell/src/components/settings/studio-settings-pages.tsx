@@ -1,6 +1,7 @@
 "use client";
 
 import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
+import { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
 import {
   Bell,
   CableIcon,
@@ -26,6 +27,7 @@ import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 export interface ShellSettingsContext {
   open: boolean;
   mobile: boolean;
+  poolRequest?: AccountPoolNavigationRequest | null;
   billingActive: boolean | null;
   billingMode: "settings" | "provisioning" | "device-setup" | "add-computer";
   onBillingCheckoutIntent?: (selection: ComputerSetupSelection) => boolean | void;
@@ -54,7 +56,9 @@ const PAGES: SettingsPage[] = [
         const host = ctx(context);
         return (
           <SettingsComputerBoundary>
-            <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            <AccountPoolNavigationContext.Provider value={host.poolRequest ?? null}>
+              <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            </AccountPoolNavigationContext.Provider>
           </SettingsComputerBoundary>
         );
       };

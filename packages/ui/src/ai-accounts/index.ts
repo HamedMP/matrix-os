@@ -1,4 +1,5 @@
 export * from "./AccountPoolCard.js";
+export { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "./account-pool-navigation.js";
 export * from "./pool-client.js";
 export * from "./SwitchToast.js";
 export * from "./NoAccountsDialog.js";
