@@ -44,6 +44,8 @@ it("wires the shared Appearance page to the Electron stores and session", async 
   fireEvent.click(within(wallpaper).getByRole("button", { name: "Wallpaper: Dawn" }));
   await waitFor(() => expect(send.mock.calls.some(([url, init]) => new URL(url).pathname === "/api/settings/desktop" && init?.method === "PATCH"
     && String(init.body).includes("matrix-dawn.webp"))).toBe(true));
+  // Off the Mac (jsdom's platform), Rex material reads 'macOS app only'.
+  expect(screen.getByText("macOS app only")).toBeTruthy();
   fireEvent.click(screen.getByText("More"));
   expect(screen.getByText("Zoom")).toBeTruthy();
 });

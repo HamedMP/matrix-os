@@ -86,6 +86,8 @@ export * from "./shell/StudioPaneHeader.js";
 export * from "./shell/use-terminal-navigation-keys.js";
 export * from "./shell/use-next-needing-you-command.js";
 export * from "./model/next-needing-you.js";
+export * from "./shell/inline-create.js";
+export * from "./shell/git-url.js";
 export * from "./shell/use-sidebar-agents.js";
 export * from "./shell/use-studio-chord-keys.js";
 export * from "./shell/terminal-pane-menu.js";

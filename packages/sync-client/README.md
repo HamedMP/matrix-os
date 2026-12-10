@@ -63,6 +63,7 @@ matrix run -it -- codex   # creates a tab in the current project's workspace
 matrix run -it --project main -- gh auth login
 matrix shell list         # list tabs grouped by project
 matrix shell connect --project main --tab <tab-id>
+matrix open .             # open the current folder in the Matrix desktop app
 matrix forward 5173       # forward a Matrix computer dev server to local loopback
 matrix mcp serve          # expose Matrix computers to a coding agent over stdio
 matrix peers              # list connected peers
@@ -74,6 +75,9 @@ matrix logout             # clear local credentials
 ```
 
 All three bin entries are installed: `matrix`, `matrixos`, `mos`.
+
+`matrix open [path]` defaults to the current directory and prints the Matrix app
+link if the operating system cannot open it.
 
 Use `matrix shell connect --project <project> --tab <tab-id>` rather than
 running `zellij attach` directly when handing a live tab between Matrix OS
