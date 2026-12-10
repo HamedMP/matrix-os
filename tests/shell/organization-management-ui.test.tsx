@@ -324,6 +324,7 @@ describe("web organization settings", () => {
       const settings = render(<OrganizationSection />);
       const team = renderHook(() => useTeamActiveOrganization());
       await waitFor(() => expect(team.result.current?.organizationId).toBe(northwind.organizationId));
+      expect(await screen.findByRole("heading", { name: northwind.name })).toBeTruthy();
       fireEvent.click(await screen.findByRole("button", { name: acme.name }));
       await waitFor(() => expect(team.result.current?.organizationId).toBe(acme.organizationId));
       expect(screen.getByRole("heading", { name: acme.name })).toBeTruthy();

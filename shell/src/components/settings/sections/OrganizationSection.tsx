@@ -153,7 +153,7 @@ export default function OrganizationSection() {
   // On the local preview door the platform authenticates the read. Clerk supplies
   // neither an active organization nor a user for account-management actions.
   const doorDirectory = Boolean(origin) && isLocalOrganizationPreview(userId, clerkOrganization?.id);
-  const { listing, previewOrganization, scope } = useDirectoryWithLocalPreview(doorDirectory, "only", userId ?? null, refreshKey);
+  const { listing, previewOrganization, scope } = useDirectoryWithLocalPreview(doorDirectory, userId ?? null, refreshKey);
   const refresh = useCallback(() => {
     if (doorDirectory) refreshPreviewDirectory();
     setRefreshKey((current) => current + 1);
