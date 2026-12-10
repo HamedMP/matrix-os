@@ -1802,6 +1802,7 @@ export async function createGateway(config: GatewayConfig) {
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
     appAiRoutes: appAiRuntime.routeRuntime,
+    readApiPublicKey: publicApiGate.apiPublicKey,
     managedCredit: bindFleetCredit(fundedAiRuntimeConfig, process.env.MATRIX_RUNTIME_SLOT ?? "primary", providerSettingsStore),
     organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));

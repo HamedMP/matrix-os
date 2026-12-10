@@ -65,6 +65,8 @@ export interface StudioV2StartupContext {
   appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
   managedCredit?: import("../agents/mission/operations.js").MissionCreditSource;
+  /** Platform API signing public key from the gateway's host snapshot, including rotations. */
+  readApiPublicKey?: () => Promise<string | null | undefined>;
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
