@@ -198,7 +198,7 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
   const visible = computerId ? all.filter((item) => item.computerId === computerId) : all;
   const spanned = new Set(visible.flatMap((item) => (item.computerId ? [item.computerId] : [])));
   const chips = spanned.size >= 2;
-  const sections = Object.fromEntries(INBOX_SECTION_IDS.map((id) => {
+  const sectionFor = (id: InboxSectionId): InboxSection => {
     const sorted = sortSection(id, visible.filter((item) => item.section === id));
     const items = sorted.slice(0, limit).map(({ section: _section, projectKey: _projectKey, ...item }): InboxItem => {
       const age = relativeAge(item.since ?? undefined, now);
@@ -208,8 +208,12 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
         ...(chips && item.computerId ? { computerChip: labels.get(item.computerId) ?? item.computerId } : {}),
       };
     });
-    return [id, { id, label: SECTION_LABELS[id], items, total: sorted.length }];
-  })) as Record<InboxSectionId, InboxSection>;
+    return { id, label: SECTION_LABELS[id], items, total: sorted.length };
+  };
+  // Spelled out (not Object.fromEntries + a cast) so a new section id fails to compile until it is listed here.
+  const sections: Record<InboxSectionId, InboxSection> = {
+    "needs-you": sectionFor("needs-you"), review: sectionFor("review"), snoozed: sectionFor("snoozed"), settled: sectionFor("settled"),
+  };
   const waiting = visible.filter((item) => item.section === "needs-you" || item.section === "review");
   return {
     sections,
