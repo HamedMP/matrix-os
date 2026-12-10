@@ -6,7 +6,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ComputersPage, OfflineCard, SETUP_CHECKLIST } from "@matrix-os/ui/studio";
+import { ComputersPage, OfflineCard, SETUP_CHECKLIST, StudioSidebar } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
 
@@ -20,6 +20,13 @@ describe("This computer copy", () => {
   it("the empty Computers page names This computer", () => {
     render(<ComputersPage computers={[]} addChoices={[]} onAdd={vi.fn()} onOpen={vi.fn()} onReconnect={vi.fn()} onRemove={vi.fn()} />);
     expect(screen.getByText("Add This computer, an SSH server or a Matrix computer.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/This Mac/);
+  });
+
+  it("the sidebar's no-computers card offers Use This computer", () => {
+    render(<StudioSidebar computers={[]} rows={[]} selection="all" signedIn search="" onSearch={vi.fn()} split={0.4} onSelect={vi.fn()} onOpen={vi.fn()} onToggle={vi.fn()}
+      onAddComputer={vi.fn()} onUseThisMac={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Use This computer" })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/This Mac/);
   });
 
