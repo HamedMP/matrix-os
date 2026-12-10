@@ -19,12 +19,26 @@ vi.mock("../../packages/ui/src/compute-onboarding/default-client.js", async (loa
   computeNodesClient: () => fixture,
 }));
 
-const { studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
+const { studioCommands, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
 const { useConnectionHealth } = await import("../../shell/src/hooks/useConnectionHealth");
 await import("../../shell/src/components/studio/studio-registrations");
 const { WebComputersPage } = await import("../../shell/src/components/studio/WebComputersPage");
 
 afterEach(() => { cleanup(); flags.clear(); });
+
+it("opens the selected Web computer's Import chats settings from the growth palette command", () => {
+  const command = studioCommands.get("growth-import-chats");
+  expect(command?.title).toBe("Import chats");
+  expect(command?.flag).toBe("studio_v2_growth");
+  const openSettings = vi.fn();
+  const unbind = studioHost.bind({ openTab: vi.fn(), openSettings });
+  try {
+    command!.run();
+    expect(openSettings).toHaveBeenCalledExactlyOnceWith("chat-import");
+  } finally {
+    unbind();
+  }
+});
 
 describe("Web Computers page", () => {
   it("is registered as the __computers__ surface", () => {
