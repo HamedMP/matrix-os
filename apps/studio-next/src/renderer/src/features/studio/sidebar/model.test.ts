@@ -195,6 +195,26 @@ describe("lenses, then by status (Hamed 14:3x, Figma 97.2) — the default", () 
     const flat = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, data(), ui());
     expect(flat.some((row) => row.type === "status")).toBe(false);
   });
+
+  it("an open header is quiet when its subheaders carry the counts; collapsed or flat, it shows its count", () => {
+    expect(rows.find((row) => row.key === "group:space:primary:factory")).toMatchObject({ quiet: true });
+    const closed = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ isOpen: (key, fallback) => (key === "group:space:primary:factory" ? false : fallback) }));
+    expect(closed.find((row) => row.key === "group:space:primary:factory")).not.toHaveProperty("quiet");
+    const flat = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, data(), ui());
+    expect(flat.find((row) => row.key === "group:space:primary:factory")).not.toHaveProperty("quiet");
+  });
+
+  it("a header names its computer only when another group has the same name (two 'main' spaces)", () => {
+    const twin = data();
+    twin.spaces.push({ id: "build:main", computer: "build", name: "factory", color: "magenta", local: false });
+    twin.items.push(item("t:build:other", { computer: "build", space: "build:main" }));
+    const lens = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, twin, ui());
+    expect(lens.find((row) => row.key === "group:space:primary:factory")).toMatchObject({ meta: "Main computer" });
+    expect(lens.find((row) => row.key === "group:space:build:main")).toMatchObject({ meta: "build-server" });
+    expect(lens.find((row) => row.key === "group:space:primary:support")).not.toHaveProperty("meta");
+    const projects = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "project" }, data(), ui());
+    expect(projects.find((row) => row.key === "group:project:primary:mos")).not.toHaveProperty("meta");
+  });
 });
 
 describe("search and status chips (95.4)", () => {

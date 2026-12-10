@@ -104,7 +104,8 @@ export type SidebarRow =
   | { type: "sub"; key: string; label: string; computer: string }
   | { type: "project"; key: string; project: SbProject; selected: boolean; count: number }
   | { type: "divider"; key: string }
-  | { type: "group"; key: string; label: string; icon: GroupIcon; meta?: string; color?: SpaceColor; letter?: string; bucket?: StatusBucket; open: boolean; count: number; scope?: Scope }
+  /** `quiet`: the open group's status subheaders carry the counts, so the header shows none (97.2). */
+  | { type: "group"; key: string; label: string; icon: GroupIcon; meta?: string; color?: SpaceColor; letter?: string; bucket?: StatusBucket; open: boolean; count: number; scope?: Scope; quiet?: true }
   | { type: "status"; key: string; status: StatusBucket; label: string; count: number; offset: number }
   | ({ type: "item"; key: string; item: SbItem; expandable: boolean; open: boolean; tag?: SbSpace; chip?: string } & TreeBits)
   | ({ type: "split"; key: string; split: SbSplit; status: AgentStatus; count: number; open: boolean } & TreeBits)
@@ -465,10 +466,20 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
   const byKey = new Map(all.map((entry) => [entry.key, entry]));
   const anchor = (entry: SbItem): SbItem => byKey.get(firstPane.get(entry.key) ?? entry.key) ?? entry;
 
+  // A header names its computer only when another group has the same name ("main" on two computers);
+  // otherwise it stays quiet, as in 97.2.
+  const named = (list: readonly { name: string }[]) => {
+    const counts = new Map<string, number>();
+    for (const entry of list) counts.set(entry.name.toLowerCase(), (counts.get(entry.name.toLowerCase()) ?? 0) + 1);
+    return (name: string, slot: string | null) => ((counts.get(name.toLowerCase()) ?? 0) > 1 ? labelOf(slot) : undefined);
+  };
+
   if (config.groupBy === "space") {
     // 97.2 Space lens: each space (any computer), then Unsorted.
+    const where = named(data.spaces);
     for (const space of data.spaces) {
-      groups.push({ key: `group:space:${space.id}`, label: space.name, icon: "space", color: space.color, scope: { kind: "space", id: space.id }, members: visible.filter((entry) => anchor(entry).space === space.id) });
+      const meta = where(space.name, space.computer);
+      groups.push({ key: `group:space:${space.id}`, label: space.name, icon: "space", color: space.color, ...(meta ? { meta } : {}), scope: { kind: "space", id: space.id }, members: visible.filter((entry) => anchor(entry).space === space.id) });
     }
     groups.push({ key: "group:space:none", label: "Unsorted", icon: "none", members: visible.filter((entry) => !anchor(entry).space || !data.spaces.some((space) => space.id === anchor(entry).space)) });
   } else if (config.groupBy === "status") {
@@ -481,8 +492,10 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
       groups.push({ key: `group:computer:${computer.slot}`, label: computer.label, icon: "computer", scope: { kind: "computer", id: computer.slot }, members: visible.filter((entry) => anchor(entry).computer === computer.slot) });
     }
   } else if (config.groupBy === "project") {
+    const where = named(data.projects);
     for (const project of data.projects) {
-      groups.push({ key: `group:project:${project.id}`, label: project.name, icon: "project", letter: project.letter, ...(labelOf(project.computer) ? { meta: labelOf(project.computer)! } : {}), scope: { kind: "project", id: project.id }, members: visible.filter((entry) => anchor(entry).project === project.id) });
+      const meta = where(project.name, project.computer);
+      groups.push({ key: `group:project:${project.id}`, label: project.name, icon: "project", letter: project.letter, ...(meta ? { meta } : {}), scope: { kind: "project", id: project.id }, members: visible.filter((entry) => anchor(entry).project === project.id) });
     }
     groups.push({ key: "group:project:none", label: "Unsorted", icon: "none", members: visible.filter((entry) => !anchor(entry).project || !data.projects.some((project) => project.id === anchor(entry).project)) });
   } else {
@@ -530,6 +543,7 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
       type: "group", key: group.key, label: group.label, icon: group.icon, open, count: group.members.length,
       ...(group.meta ? { meta: group.meta } : {}), ...(group.letter ? { letter: group.letter } : {}), ...(group.scope ? { scope: group.scope } : {}),
       ...(group.color ? { color: group.color } : {}), ...(group.bucket ? { bucket: group.bucket } : {}),
+      ...(thenBy && open ? { quiet: true as const } : {}),
     });
     // 97.2: rows name their computer only when the group spans more than one.
     const spans = new Set(group.members.map((entry) => entry.computer)).size > 1;

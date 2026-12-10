@@ -36,7 +36,7 @@ export function RowIcon({ icon, label, onClick, always = false, buttonRef }: { i
       title={label}
       onClick={(event) => { event.stopPropagation(); onClick(event); }}
       onDoubleClick={(event) => event.stopPropagation()}
-      className={cx("flex size-[18px] shrink-0 items-center justify-center rounded-[4px] text-text-muted hover:bg-sidebar-selected hover:text-text-primary", !always && "hidden group-focus-within:flex group-hover:flex")}
+      className={cx("flex size-[18px] shrink-0 items-center justify-center rounded-[4px] text-text-muted hover:bg-sidebar-selected hover:text-text-primary", !always && "hidden group-hover:flex group-focus-visible:flex group-has-[:focus-visible]:flex")}
     >
       <Icon icon={icon} size={14} />
     </button>
@@ -71,17 +71,19 @@ function Rollup({ status, count }: { status: AgentStatus; count: number }) {
   );
 }
 
-export function ComputerRow({ row, onToggle, onAdd, onMenu }: {
-  row: Extract<SidebarRow, { type: "computer" }>; onToggle(all: boolean): void; onAdd(event: MouseEvent): void; onMenu(event: MouseEvent): void;
+export function ComputerRow({ row, onToggle, onAdd, onMenu, onOpenTab }: {
+  row: Extract<SidebarRow, { type: "computer" }>; onToggle(all: boolean): void; onAdd(event: MouseEvent): void; onMenu(event: MouseEvent): void; onOpenTab?(): void;
 }) {
-  const { computer, open, rollup } = row;
+  const { computer, open, rollup, spaces } = row;
   const offline = computer.health === "offline";
+  // Failed counts as needs you (Hamed 14:3x), so a collapsed header stays short enough for its name.
+  const attention = rollup.needsYou + rollup.failed;
   return (
     <div
       role="treeitem"
       aria-level={1}
       aria-expanded={open}
-      aria-label={`${computer.label}${!open && rollup.needsYou ? `, ${rollup.needsYou} need you` : ""}${!open && rollup.failed ? `, ${rollup.failed} failed` : ""}`}
+      aria-label={`${computer.label}${!open && attention ? `, ${attention} need you` : ""}${!open && rollup.working ? `, ${rollup.working} working` : ""}`}
       tabIndex={0}
       onClick={(event) => onToggle(event.altKey)}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(event.altKey); } }}
@@ -91,14 +93,15 @@ export function ComputerRow({ row, onToggle, onAdd, onMenu }: {
       <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
       <Icon icon={computerGlyph(computer.kind)} size={14} className="shrink-0 text-text-primary" />
       <span className="type-small-medium min-w-px flex-1 truncate text-text-primary">{computer.label}</span>
-      {/* 95.13: a collapsed computer keeps what needs you, what failed and what works. */}
+      {/* 95.13: a collapsed computer keeps what needs you and what works, plus how many spaces it holds. */}
       {!open ? (
         <>
-          <Rollup status="needs-you" count={rollup.needsYou} />
-          <Rollup status="failed" count={rollup.failed} />
+          <Rollup status="needs-you" count={attention} />
           <Rollup status="working" count={rollup.working} />
+          {spaces ? <span className="type-caption shrink-0 text-text-faint group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden" title={`${spaces} space${spaces === 1 ? "" : "s"}`}>{spaces}</span> : null}
         </>
       ) : null}
+      {onOpenTab ? <RowIcon icon={ExternalLink} label={`Open ${computer.label} in a tab`} onClick={onOpenTab} /> : null}
       {!offline ? <RowIcon always icon={Plus} label={`New on ${computer.label}`} onClick={onAdd} /> : null}
       <Dot tone={computer.health === "online" ? "done" : computer.health === "offline" ? "idle" : "working"} size={7} />
     </div>
@@ -167,7 +170,7 @@ export function SpaceRow({ row, renaming, onSelect, onOpenTab, onMenu, onRename,
       {!renaming ? (
         <>
           {badge ? <span className="type-caption-medium flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-tint-needs-you px-1 text-tint-text-needs-you group-hover:hidden">{badge}</span> : null}
-          {meta ? <span className="type-caption shrink-0 whitespace-nowrap text-text-faint group-focus-within:hidden group-hover:hidden">{meta}</span> : null}
+          {meta ? <span className="type-caption shrink-0 whitespace-nowrap text-text-faint group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden">{meta}</span> : null}
           {space.local ? <span className="sr-only">Kept on this device</span> : null}
           <RowIcon icon={ExternalLink} label={`Open ${space.name} in a tab`} onClick={onOpenTab} />
           <RowIcon icon={Ellipsis} label={`${space.name} actions`} onClick={onMenu} buttonRef={menuRef} />
@@ -196,8 +199,8 @@ export function ProjectRow({ row, onSelect, onOpenTab, onMenu }: { row: Extract<
     >
       <LetterTile letter={project.letter} />
       <span className={cx(selected ? "type-body-medium" : "type-body", "min-w-px flex-1 truncate text-text-primary")}>{project.name}</span>
-      {project.behind ? <span className="type-caption shrink-0 text-text-faint group-focus-within:hidden group-hover:hidden">↓{project.behind}</span> : null}
-      {count ? <span className="type-caption shrink-0 text-text-muted group-focus-within:hidden group-hover:hidden">{count}</span> : null}
+      {project.behind ? <span className="type-caption shrink-0 text-text-faint group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden">↓{project.behind}</span> : null}
+      {count ? <span className="type-caption shrink-0 text-text-muted group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden">{count}</span> : null}
       <RowIcon icon={ExternalLink} label={`Open ${project.name} in a tab`} onClick={onOpenTab} />
       <RowIcon icon={Ellipsis} label={`${project.name} actions`} onClick={onMenu} />
     </div>
@@ -241,8 +244,9 @@ export function GroupRow({ row, onToggle, onOpenTab, onMenu }: { row: Extract<Si
         : row.icon === "status" && row.bucket ? <StatusGlyph status={BUCKET_GLYPH[row.bucket]} size={12} />
         : <Icon icon={GROUP_ICON[row.icon] ?? Folder} size={14} className="shrink-0 text-text-primary" />}
       <span className="type-body-medium min-w-px flex-1 truncate text-text-primary">{row.label}</span>
-      <span className="type-caption shrink-0 whitespace-nowrap text-text-faint group-focus-within:hidden group-hover:hidden">{row.meta ?? row.count}</span>
-      {onOpenTab ? <RowIcon icon={ExternalLink} label={`Open ${row.label} in a tab`} onClick={onOpenTab} /> : null}
+      {row.meta || !row.quiet ? <span className="type-caption shrink-0 whitespace-nowrap text-text-faint group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden">{row.meta ?? row.count}</span> : null}
+      {/* 97.2: every scoped header shows its ↗; it only waits for hover when a meta or count sits there. */}
+      {onOpenTab ? <RowIcon icon={ExternalLink} label={`Open ${row.label} in a tab`} onClick={onOpenTab} always={Boolean(row.quiet && !row.meta)} /> : null}
       {onMenu ? <RowIcon icon={Ellipsis} label={`${row.label} actions`} onClick={onMenu} /> : null}
     </div>
   );

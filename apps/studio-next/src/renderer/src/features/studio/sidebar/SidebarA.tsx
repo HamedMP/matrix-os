@@ -151,6 +151,7 @@ export function OptionASidebar() {
             onToggle={(all) => toggleComputer(row.computer.slot, all)}
             onAdd={(event) => { pickerAnchor.current = event.currentTarget as HTMLElement; setPicker(row.computer.slot); }}
             onMenu={(event) => setMenu({ kind: "computer", slot: row.computer.slot, at: at(event) })}
+            onOpenTab={() => openScope(ctx(), { kind: "computer", id: row.computer.slot }, row.computer.label, row.computer.slot)}
           />
         );
       case "space":

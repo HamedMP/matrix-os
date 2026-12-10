@@ -144,7 +144,7 @@ function ScopedView({ tab, scope, data, active }: { tab: Tab; scope: Scope; data
   return (
     <div className="flex min-h-0 flex-1 bg-surface-sunken">
       <div className="flex w-[300px] shrink-0 flex-col gap-px overflow-y-auto rounded-br-lg bg-surface-chrome px-2 pt-3 pb-3">
-        <div className="flex h-6 items-center gap-2 px-2">
+        <div className="flex h-6 shrink-0 items-center gap-2 px-2">
           {space ? <SpaceSquare color={space.color} /> : scope.kind === "computer" && computer ? <Icon icon={computerGlyph(computer.kind)} size={14} className="text-text-primary" /> : <LetterTile letter={title.charAt(0)} />}
           <span className="type-body-medium min-w-0 truncate text-text-primary">{title}</span>
           <button
@@ -158,15 +158,17 @@ function ScopedView({ tab, scope, data, active }: { tab: Tab; scope: Scope; data
             <Icon icon={Bookmark} size={12} className={pinned ? "fill-current" : ""} />
           </button>
         </div>
-        <p className="type-caption truncate px-2 pb-2 text-text-faint">{subtitle}</p>
-        <div role="group" aria-label="Show" className="flex flex-wrap gap-1 px-1 pb-2">
+        {/* shrink-0: in a long list the truncated subtitle would otherwise collapse under the chips. */}
+        <p className="type-caption shrink-0 truncate px-2 pb-2 text-text-faint">{subtitle}</p>
+        {/* 95.12: the four chips sit on one line in the 300px list. */}
+        <div role="group" aria-label="Show" className="flex shrink-0 flex-wrap gap-1 px-1 pb-2">
           {([["all", "All", items.length], ["agent", "Agents", counts.agent], ["terminal", "Terminals", counts.terminal], ["chat", "Chats", counts.chat]] as const).map(([id, label, count]) => (
             <button
               key={id}
               type="button"
               aria-pressed={filter === id}
               onClick={() => setFilter(id)}
-              className={cx("type-small flex h-6 items-center gap-1 rounded-full border px-2.5", filter === id ? "border-transparent bg-tint-info text-tint-text-info" : "border-border-default bg-surface-base text-text-primary hover:bg-sidebar-hover")}
+              className={cx("type-small flex h-6 items-center gap-1 rounded-full border px-2 whitespace-nowrap", filter === id ? "border-transparent bg-tint-info text-tint-text-info" : "border-border-default bg-surface-base text-text-primary hover:bg-sidebar-hover")}
             >
               {label} <span className={filter === id ? "" : "text-text-faint"}>{count}</span>
             </button>
