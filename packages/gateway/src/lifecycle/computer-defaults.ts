@@ -1,41 +1,23 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { sql, type Kysely } from "kysely";
+import { sql } from "kysely";
 import {
   ComputerDefaultsSchema, INITIAL_COMPUTER_DEFAULTS, UpdateComputerDefaultsSchema, type ComputerDefaults,
 } from "@matrix-os/contracts/lifecycle";
-import { lifecycleFlagOn, type FlagReader } from "./gate.js";
+import { ownerSettingsGuard, type OwnerSettingsOptions } from "./owner-settings-guard.js";
 
 const path = "/api/studio/computer-defaults";
 const columns = sql`COALESCE(computer_id::text, 'primary') AS "defaultComputer",
   keep_agents_running AS "keepAgentsRunning", revision`;
 
 /** Owner Main is the common authority for Web and Desktop, even while another computer is selected. */
-export function createComputerDefaultsRoutes(options: {
-  ownerDb?: Kysely<any>;
-  runtimeOwnerId?: string;
-  getOwnerId(c: Context): string | null;
-  isInteractiveOwner?: (c: Context) => boolean;
-  env?: NodeJS.ProcessEnv;
-  flagOn?: FlagReader;
-}) {
+export function createComputerDefaultsRoutes(options: OwnerSettingsOptions) {
   const routes = new Hono();
   const db = options.ownerDb;
   let ready: Promise<unknown> | undefined;
 
-  routes.use(path, async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")
-      || (options.env?.MATRIX_RUNTIME_SLOT ?? "primary") !== "primary"
-      || options.env?.MATRIX_SUBSTRATE === "owned" || !db || !options.runtimeOwnerId) {
-      return c.json({ error: "unavailable" }, 503);
-    }
-    const owner = options.getOwnerId(c);
-    if (!owner) return c.json({ error: "unauthorized" }, 401);
-    if (owner !== options.runtimeOwnerId || !options.isInteractiveOwner?.(c)) {
-      return c.json({ error: "forbidden" }, 403);
-    }
-    ready ??= db.transaction().execute(async tx => {
+  routes.use(path, ownerSettingsGuard(options), async (_c, next) => {
+    ready ??= db!.transaction().execute(async tx => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('studio_computer_defaults'))`.execute(tx);
       await sql`CREATE TABLE IF NOT EXISTS studio_computer_defaults (
         owner TEXT PRIMARY KEY, computer_id UUID, keep_agents_running BOOLEAN NOT NULL,
