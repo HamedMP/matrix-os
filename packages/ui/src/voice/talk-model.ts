@@ -13,6 +13,8 @@ export interface TalkCaption {
 
 export interface TalkState {
   open: boolean;
+  /** Renderer-only ownership of a specific interview mount. Never serialized to the gateway. */
+  interviewOwner?: symbol;
   phase: TalkPhase;
   sessionId: string | null;
   epoch: number;
@@ -57,7 +59,7 @@ export function talkError(code: TalkError["code"], retryable = true): TalkError 
 }
 
 export type TalkEvent =
-  | { type: "open"; turnMode: TalkState["turnMode"]; persona?: VoicePersonaId }
+  | { type: "open"; turnMode: TalkState["turnMode"]; persona?: VoicePersonaId; interviewOwner?: symbol }
   | { type: "session"; sessionId: string; epoch: number }
   | { type: "frame"; frame: VoiceServerFrame }
   | { type: "buffering"; value: boolean }
@@ -107,7 +109,8 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
 export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
   switch (event.type) {
     case "open":
-      return { ...INITIAL_TALK_STATE, open: true, phase: "connecting", turnMode: event.turnMode, persona: event.persona ?? state.persona };
+      return { ...INITIAL_TALK_STATE, open: true, phase: "connecting", turnMode: event.turnMode, persona: event.persona ?? state.persona,
+        ...(event.interviewOwner ? { interviewOwner: event.interviewOwner } : {}) };
     case "session":
       return state.open ? { ...state, sessionId: event.sessionId, epoch: event.epoch, lastSeq: 0 } : state;
     case "frame":

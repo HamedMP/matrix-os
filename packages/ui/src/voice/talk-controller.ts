@@ -175,15 +175,18 @@ export function createTalkController({ transport, audio, store, surface, onLevel
      * Starts talk, or an owner interview (Her onboarding) when `interview` names a
      * brief WS-7 registered: same ticket, socket and answer path as respondents.
      */
-    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string } } = {}): Promise<void> {
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string; rendererOwner?: symbol } } = {}): Promise<void> {
       const saved = defaults();
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
-      store.dispatch({ type: "open", turnMode, persona });
-      await teardown();
+      store.dispatch({ type: "open", turnMode, persona,
+        ...(options.interview?.rendererOwner ? { interviewOwner: options.interview.rendererOwner } : {}) });
+      const closing = teardown();
       const mine = generation;
+      await closing;
+      if (mine !== generation) return;
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
       try {
@@ -275,8 +278,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;
       sendFrame({ type: "end", reason: "user" });
-      await teardown();
-      store.dispatch({ type: "close" });
+      const closing = teardown();
+      const mine = generation;
+      await closing;
+      if (mine === generation) store.dispatch({ type: "close" });
       if (sessionId) await transport.endSession(sessionId).catch((error: unknown) => console.warn("[voice] end failed:", error instanceof Error ? error.name : typeof error));
     },
     isActive: () => store.getState().open,

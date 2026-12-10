@@ -50,6 +50,7 @@
 .her-interview-status .matrix-voice-wave { display: flex; align-items: center; gap: 3px; }
 .her-interview-status .matrix-voice-wave > span { width: 3px; border-radius: 2px; }
 .her-stage--interview-live > .her-noted { padding-bottom: 24px; }
+.her-interview-cue { margin-top: 12px; }
 .her-stage--interview .her-footer { padding-bottom: 12px; flex-wrap: wrap; }
 @media (max-width: 620px) {
   .her-root--voice .her-topbar { gap: 8px; }

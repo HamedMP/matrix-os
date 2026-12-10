@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Mic } from "lucide-react";
 import type { BrainNotedChip, BrainOnboardingState } from "@matrix-os/contracts/brain";
+import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { NotedChips } from "./NotedChips.js";
 import { VoiceWaveform } from "../voice/VoiceWaveform.js";
 import { useTalkLevels } from "../voice/talk-levels.js";
@@ -28,14 +29,15 @@ export function LifeInterview({ session, busy, onAnswer, onNoted, onDone, voice 
   onDone(): void;
 }) {
   const [text, setText] = useState("");
+  const [confirmVoiceStop, setConfirmVoiceStop] = useState(false);
   const typingInput = useRef<HTMLTextAreaElement>(null);
   const focusTyping = useRef(false);
   useEffect(() => {
-    if (!voice?.talking && focusTyping.current && typingInput.current) {
+    if (!voice?.talking && !busy && focusTyping.current && typingInput.current) {
       focusTyping.current = false;
       typingInput.current.focus();
     }
-  }, [voice?.talking]);
+  }, [voice?.talking, busy]);
   const question = [...session.transcript].reverse().find((turn) => turn.role === "matrix")?.text ?? "";
   const lastPerson = [...session.transcript].reverse().find((turn) => turn.role === "person");
   const send = () => {
@@ -43,6 +45,11 @@ export function LifeInterview({ session, busy, onAnswer, onNoted, onDone, voice 
     if (!value || busy) return;
     onAnswer(value);
     setText("");
+  };
+  const switchToTyping = () => {
+    focusTyping.current = true;
+    setConfirmVoiceStop(false);
+    voice?.onStop();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); }
@@ -77,11 +84,23 @@ export function LifeInterview({ session, busy, onAnswer, onNoted, onDone, voice 
         </div>
       )}
       <NotedChips noted={session.noted} disabled={busy} onChange={onNoted} />
-      {voice?.talking && <InterviewVoiceStatus phase={voice.phase} label={voice.label} />}
-      <div className="her-footer">
-        {voice?.talking && <button type="button" className="her-button" onClick={() => { focusTyping.current = true; voice.onStop(); }}>Type instead</button>}
+      {voice?.talking ? (
+        <>
+          <InterviewVoiceStatus phase={voice.phase} label={voice.label} />
+          {voice.phase === "listening" && <p className="her-footnote her-interview-cue">Say “that’s it” to submit your answer.</p>}
+          <div className="her-footer">
+            <button type="button" className="her-button" onClick={() => setConfirmVoiceStop(true)}>Type instead</button>
+          </div>
+          <StudioDialog open={confirmVoiceStop} onClose={() => setConfirmVoiceStop(false)} title="Switch to typing?"
+            description="Say “that’s it” before switching to submit your answer. If you stop now, any unsubmitted words will be lost."
+            footer={<>
+              <button type="button" className="her-button her-button--primary" onClick={() => setConfirmVoiceStop(false)}>Keep talking</button>
+              <button type="button" className="her-button" onClick={switchToTyping}>Stop and type</button>
+            </>} />
+        </>
+      ) : <div className="her-footer">
         <button type="button" className="her-button her-button--primary" disabled={busy || session.noted.length === 0} onClick={onDone}>That's it</button>
-      </div>
+      </div>}
     </div>
   );
 }

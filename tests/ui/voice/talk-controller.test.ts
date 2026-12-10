@@ -123,6 +123,24 @@ describe("talk controller", () => {
     expect(transport.endSession).toHaveBeenCalledWith("vs_one");
   });
 
+  it("does not close the next Talk session when the prior interview takes time to stop", async () => {
+    const { controller, mic, store, transport } = setup();
+    const owner = Symbol("Her interview");
+    await controller.start(undefined, undefined, { interview: { briefId: "her-onboarding", rendererOwner: owner } });
+    expect(store.getState().interviewOwner).toBe(owner);
+    expect(transport.createSession).toHaveBeenLastCalledWith({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "her-onboarding" }, expect.any(AbortSignal));
+    let releaseMic!: () => void;
+    vi.mocked(mic.stop).mockImplementationOnce(() => new Promise<void>((resolve) => { releaseMic = resolve; }));
+    const closingInterview = controller.stop();
+    await controller.start();
+    releaseMic();
+    await closingInterview;
+
+    expect(store.getState()).toMatchObject({ open: true, phase: "connecting" });
+    expect(store.getState().interviewOwner).toBeUndefined();
+    expect(transport.createSession).toHaveBeenLastCalledWith({ mode: "talk", turnMode: "hands_free", surface: "web_desktop" }, expect.any(AbortSignal));
+  });
+
   it("starts with the saved mode and voice, and never barges in when interrupt-by-speaking is off", async () => {
     const { controller, store, socket, say, playback } = setup({ defaults: () => ({ turnMode: "push_to_talk", persona: "ember", interruptBySpeaking: false }) });
     await controller.start();

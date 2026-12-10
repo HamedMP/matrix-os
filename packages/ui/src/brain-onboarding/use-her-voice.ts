@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useActiveTalkController } from "../voice/use-talk-host.js";
-import { useTalk } from "../voice/talk-store.js";
+import { talkStore, useTalk } from "../voice/talk-store.js";
 import { talkPhaseLabel } from "../voice/talk-model.js";
 import type { OnboardingClient } from "./onboarding-client.js";
 
@@ -12,15 +12,18 @@ const REFRESH_MS = 1_500;
  * typed-only and no talk button shows. While talking, the session is refreshed so turns the gateway
  * makes from voice answers (chips, next question) appear.
  */
-export function useHerVoice(client: OnboardingClient, refresh: () => Promise<void>) {
+export function useHerVoice(client: Pick<OnboardingClient, "voice">, refresh: () => Promise<void>) {
   const controller = useActiveTalkController();
   const [briefId, setBriefId] = useState<string | null>(null);
-  const phase = useTalk((state) => state.phase);
-  const label = useTalk(talkPhaseLabel);
+  const [interviewOwner] = useState(() => Symbol("Her interview"));
   const open = useTalk((state) => state.open);
-  const locality = useTalk((state) => state.audioLocality);
-  const caption = useTalk((state) => [...state.captions].reverse().find((entry) => entry.who === "you") ?? null);
-  const error = useTalk((state) => state.error);
+  const owned = useTalk((state) => state.interviewOwner === interviewOwner);
+  const phase = useTalk((state) => state.interviewOwner === interviewOwner ? state.phase : "idle");
+  const label = useTalk((state) => state.interviewOwner === interviewOwner ? talkPhaseLabel(state) : "");
+  const locality = useTalk((state) => state.interviewOwner === interviewOwner ? state.audioLocality : null);
+  const caption = useTalk((state) => state.interviewOwner === interviewOwner
+    ? [...state.captions].reverse().find((entry) => entry.who === "you") ?? null : null);
+  const error = useTalk((state) => state.interviewOwner === interviewOwner ? state.error : null);
 
   useEffect(() => {
     let cancelled = false;
@@ -31,7 +34,7 @@ export function useHerVoice(client: OnboardingClient, refresh: () => Promise<voi
     return () => { cancelled = true; };
   }, [client]);
 
-  const talking = open && phase !== "ended" && phase !== "error" && phase !== "idle";
+  const talking = owned && open && phase !== "ended" && phase !== "error" && phase !== "idle";
   useEffect(() => {
     if (!talking) return;
     const timer = setInterval(() => { void refresh(); }, REFRESH_MS);
@@ -39,14 +42,16 @@ export function useHerVoice(client: OnboardingClient, refresh: () => Promise<voi
   }, [talking, refresh]);
 
   const start = useCallback(async () => {
-    if (!controller || !briefId) return;
-    await controller.start(undefined, undefined, { interview: { briefId } });
-  }, [controller, briefId]);
-  const stop = useCallback(async () => { await controller?.stop(); }, [controller]);
-  useEffect(() => () => { if (talking) void controller?.stop(); }, [controller, talking]);
+    if (!controller || !briefId || talkStore.getState().open) return;
+    await controller.start(undefined, undefined, { interview: { briefId, rendererOwner: interviewOwner } });
+  }, [controller, briefId, interviewOwner]);
+  const stop = useCallback(async () => {
+    if (talkStore.getState().interviewOwner === interviewOwner) await controller?.stop();
+  }, [controller, interviewOwner]);
+  useEffect(() => () => { void stop(); }, [stop]);
 
   return {
-    available: Boolean(controller && briefId),
+    available: Boolean(controller && briefId && (!open || owned)),
     talking, phase, label, locality, error,
     caption: caption ? { text: caption.text, provisional: caption.provisional } : null,
     start, stop,
