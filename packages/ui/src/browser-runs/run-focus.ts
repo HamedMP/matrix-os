@@ -51,24 +51,55 @@ export interface BrowserUrlRequest {
 }
 
 const MAX_URL_LISTENERS = 32;
+const BROWSER_URL_REQUEST_TTL_MS = 10_000;
 let pendingUrl: BrowserUrlRequest | null = null;
+let pendingUrlExpiresAt = 0;
+let pendingUrlTimer: ReturnType<typeof setTimeout> | null = null;
 let urlSeq = 0;
 const urlListeners = new Set<() => void>();
+
+function clearPendingUrlTimer(): void {
+  if (pendingUrlTimer !== null) {
+    clearTimeout(pendingUrlTimer);
+    pendingUrlTimer = null;
+  }
+}
 
 function notifyUrlListeners(): void {
   for (const listener of urlListeners) listener();
 }
 
 export function requestBrowserUrl(url: string, computerId: string): void {
+  clearPendingUrlTimer();
   urlSeq += 1;
-  pendingUrl = { url, computerId, seq: urlSeq };
+  const seq = urlSeq;
+  pendingUrl = { url, computerId, seq };
+  pendingUrlExpiresAt = Date.now() + BROWSER_URL_REQUEST_TTL_MS;
+  pendingUrlTimer = setTimeout(() => {
+    pendingUrlTimer = null;
+    if (pendingUrl?.seq !== seq) return;
+    pendingUrl = null;
+    pendingUrlExpiresAt = 0;
+    notifyUrlListeners();
+  }, BROWSER_URL_REQUEST_TTL_MS);
   notifyUrlListeners();
 }
 
 export function consumeRequestedBrowserUrl(seq: number): void {
   if (pendingUrl?.seq !== seq) return;
+  clearPendingUrlTimer();
   pendingUrl = null;
+  pendingUrlExpiresAt = 0;
   notifyUrlListeners();
+}
+
+function getPendingBrowserUrl(): BrowserUrlRequest | null {
+  if (pendingUrl && Date.now() >= pendingUrlExpiresAt) {
+    clearPendingUrlTimer();
+    pendingUrl = null;
+    pendingUrlExpiresAt = 0;
+  }
+  return pendingUrl;
 }
 
 export function useRequestedBrowserUrl(): BrowserUrlRequest | null {
@@ -78,7 +109,7 @@ export function useRequestedBrowserUrl(): BrowserUrlRequest | null {
       urlListeners.add(listener);
       return () => { urlListeners.delete(listener); };
     },
-    () => pendingUrl,
+    getPendingBrowserUrl,
     () => null,
   );
 }
