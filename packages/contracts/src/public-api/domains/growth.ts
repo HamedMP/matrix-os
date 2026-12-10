@@ -5,11 +5,16 @@ import type { PublicApiBinding } from "#public-api/bindings";
 import { RunShareIdSchema, RunShareLinksSchema } from "#growth/run-share";
 
 export const SCOPES = {
+  "growth.availability.read": { tier: "ordinary", title: "Check growth tools on your computer", warning: "", humanOnly: true },
   "growth.runShares.read": { tier: "ordinary", title: "Read your public run links", warning: "", humanOnly: true },
   "growth.runShares.revoke": { tier: "ordinary", title: "Revoke a public run link", warning: "", humanOnly: true },
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const OPERATIONS = {
+  "growth.availability.get": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.availability.read",
+    input: z.strictObject({}), output: z.strictObject({ enabled: z.literal(true), exportImports: z.literal(false) }),
+  },
   "growth.runShares.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.runShares.read",
     input: z.strictObject({}), output: RunShareLinksSchema,
@@ -21,6 +26,7 @@ export const OPERATIONS = {
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const BINDINGS = {
+  "growth.availability.get": { title: "Check growth tools on your computer", stability: "beta", grantableTo: [], http: true },
   "growth.runShares.list": { title: "List your public run links", stability: "beta", grantableTo: [], http: true },
   "growth.runShares.revoke": { title: "Revoke a public run link", stability: "beta", grantableTo: [], http: true },
 } as const satisfies Record<string, PublicApiBinding>;

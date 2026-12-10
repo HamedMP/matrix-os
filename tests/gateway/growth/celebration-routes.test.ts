@@ -135,6 +135,7 @@ describe('gateway growth routes', () => {
   it('fails closed when no owner is configured, except for the unauthenticated local-development principal', async () => {
     const hono = await app({ MATRIX_FLAGS: 'all' }, 'user_ava', []);
     expect((await hono.request('/api/growth/milestones')).status).toBe(403);
+    await growth.close();
     const local = await app({ MATRIX_FLAGS: 'all' }, null, []);
     expect((await local.request('/api/growth/milestones')).status).toBe(200);
   });

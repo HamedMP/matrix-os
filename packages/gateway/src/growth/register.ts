@@ -9,6 +9,7 @@ import { attachActivationDetector, createActivationDetector } from './activation
 import { bootstrapFirstRun, createFirstRunService } from './first-run.js';
 import { registerRunShareRoutes, type ProductAnalytics } from './run-share-routes.js';
 import { registerRunShareOperations } from './run-share-operations.js';
+import { registerGrowthAvailability } from './availability-operation.js';
 import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
@@ -262,12 +263,14 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     }
   });
 
+  const stopGrowthAvailability = registerGrowthAvailability({ env, ownerIds, enabled: growthEnabled });
   const stopRunShareOperations = registerRunShareOperations({ ownerIds, enabled: growthEnabled, platform, log });
   return {
     milestones,
     creditBalanceUsd,
     async close() {
       stopRunShareOperations();
+      stopGrowthAvailability();
       detach?.();
       await milestones.close();
     },
