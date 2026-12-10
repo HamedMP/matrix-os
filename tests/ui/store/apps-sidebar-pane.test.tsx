@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { AppWindow } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recentAppsPaneList } from "../../../packages/ui/src/store/apps-pane-recent.js";
 import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
@@ -166,7 +167,7 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     const newApp = vi.fn();
     const dispose = registerStoreAppsPane(host, source({ newApp }));
     const action = createActions.get("store.new-app");
-    expect(action).toMatchObject({ label: "New app", flag: STORE_STUDIO_FLAG });
+    expect(action).toMatchObject({ label: "New app", flag: STORE_STUDIO_FLAG, icon: AppWindow });
     action!.run();
     expect(newApp).toHaveBeenCalledTimes(1);
     dispose();
