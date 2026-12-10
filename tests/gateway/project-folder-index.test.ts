@@ -113,4 +113,19 @@ describe("folder project path index", () => {
     expect((await postTarget("three")).status).toBe(409);
   });
 
+
+  it("fails closed when the owner gateway cannot enforce its quota", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-folder-index-unavailable-"));
+    onTestFinished(() => rm(homePath, { recursive: true, force: true }));
+    await mkdir(join(homePath, "project"));
+    const manager = createProjectManager({ homePath, ownerDatabase: () => null });
+    const app = createWorkspaceRoutes({ homePath, projectManager: manager, getOwnerScope: () => ownerScope });
+    const result = await app.request("/api/projects", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "folder", name: "Project", path: "project" }),
+    });
+    expect(result.status).toBe(503);
+    expect((await manager.listManagedProjects({ ownerScope })).projects).toHaveLength(0);
+  });
+
 });

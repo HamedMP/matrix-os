@@ -508,7 +508,7 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
-        return options.ownerDatabase?.()
+        return options.ownerDatabase
           ? registerLegacyFolder({
             path: relative(realHomePath, realLocalPath), ownerScope, slug,
           }, create)
