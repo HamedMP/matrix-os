@@ -72,14 +72,23 @@ export async function createNativeCodexSettings(options: { consent?: boolean; no
   await writeProviderJsonAtomic(join(homePath, "system/ai-providers/settings.json"), config);
   let identity: NativeCodexIdentity = "signed_in";
   const reads: Array<{ includeUsage?: boolean }> = [];
+  // A slow identity read the test completes by hand: `started` settles when the read begins.
+  let gate: { started: () => void; released: Promise<void> } | undefined;
+  const slowRead = async () => {
+    if (!gate) return;
+    gate.started();
+    await gate.released;
+  };
   const native: CodexNativeAccountMetadataReader = async (readOptions) => {
     reads.push({ includeUsage: readOptions?.includeUsage });
+    await slowRead();
     if (identity === "hangs") return await new Promise<never>(() => {});
     if (identity === "fails") throw new Error("native identity unavailable");
     return identity === "signed_in" ? metadata : null;
   };
   native.observeIdentity = async () => {
     reads.push({ includeUsage: false });
+    await slowRead();
     if (identity === "hangs") return await new Promise<never>(() => {});
     if (identity === "fails") throw new Error("native identity unavailable");
     return identity === "signed_in" ? { state: "observed", metadata } : { state: "signed_out", metadata: null };
@@ -89,6 +98,14 @@ export async function createNativeCodexSettings(options: { consent?: boolean; no
   return {
     store, homePath, now, reads,
     setIdentity(next: NativeCodexIdentity) { identity = next; },
+    /** Holds every identity read until `release()`; `started` resolves once a read is in flight. */
+    slowIdentity() {
+      let started!: () => void;
+      let release!: () => void;
+      const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+      gate = { started, released: new Promise<void>((resolve) => { release = resolve; }) };
+      return { started: startedPromise, release };
+    },
     async close() { await rm(homePath, { recursive: true, force: true }); },
   };
 }
