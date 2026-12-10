@@ -72,6 +72,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     setTab(filter === "needs-you" ? "activity" : "running");
     setRunningView(command === "space-tree" ? "tree" : command === "swarm-list" ? "list" : "cards");
     setSelecting(command === "send-to-several");
+    if (command === "new-task") setTasking(true);
     store.runningCommand?.select(null);
   }, [command, store, onBack]);
   const loadProjects = useCallback(async (computerId: string, signal: AbortSignal) =>

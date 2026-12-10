@@ -33,7 +33,7 @@ export interface AgentsInboxComputer {
 export type ActivityReviewTarget = { computerId: string; itemId: string };
 export type RunningCommand = "space-tree" | "swarm-list" | "send-to-several";
 export type AgentsStatusFilter = "working" | "needs-you";
-type PageCommand = RunningCommand | AgentsStatusFilter;
+type PageCommand = RunningCommand | AgentsStatusFilter | "new-task";
 
 export interface AgentsInboxStore {
   /** A toast can select a row before the host mounts its Agents page. Scoped to this store and owner. */
