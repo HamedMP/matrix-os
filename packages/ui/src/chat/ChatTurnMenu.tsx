@@ -5,10 +5,14 @@ import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { formatShortcut, isMacPlatform } from "../studio/primitives/primitive-model.js";
 
 type TurnAction = "revert" | "fork" | "copy";
+export type TurnActionSource = "keyboard" | "menu";
 
 export interface ChatTurnMenuProps {
-  /** The host's existing rewind to this turn. */
-  onRevert?: () => void;
+  /**
+   * The host's existing rewind to this turn. `keyboard` is the menu-local ⌘⌫ (hosts confirm it with an Undo toast);
+   * `menu` is a pick from the open menu, which keeps the inline "Rewound N messages · Undo" marker only.
+   */
+  onRevert?: (source: TurnActionSource) => void;
   /** The host's existing side chat, reading the chat only up to this turn. */
   onForkSide?: () => void;
   onCopy?: () => Promise<void> | void;
@@ -47,12 +51,12 @@ function editableTarget(target: EventTarget): boolean {
 export function ChatTurnMenu({ onRevert, onForkSide, onCopy, children, menuZIndex }: ChatTurnMenuProps) {
   const [open, setOpen] = useState(false);
   const mac = isMacPlatform();
-  const handlers: Record<TurnAction, (() => unknown) | undefined> = { revert: onRevert, fork: onForkSide, copy: onCopy };
-  const run = (action: TurnAction) => {
+  const handlers: Record<TurnAction, ((source: TurnActionSource) => unknown) | undefined> = { revert: onRevert, fork: onForkSide, copy: onCopy };
+  const run = (action: TurnAction, source: TurnActionSource) => {
     const handler = handlers[action];
     if (!handler) return;
     setOpen(false);
-    const settle = async () => { await handler(); };
+    const settle = async () => { await handler(source); };
     settle().catch((error: unknown) => {
       console.warn(`[chat] Turn ${action} failed:`, error instanceof Error ? error.name : "UnknownError");
     });
@@ -66,7 +70,7 @@ export function ChatTurnMenu({ onRevert, onForkSide, onCopy, children, menuZInde
     if (action === "copy" && !open && selection && !selection.isCollapsed) return;
     event.preventDefault();
     event.stopPropagation();
-    run(action);
+    run(action, "keyboard");
   };
   const items = ITEMS.filter((item) => handlers[item.action]);
   if (!items.length) return <>{children}</>;
@@ -86,7 +90,7 @@ export function ChatTurnMenu({ onRevert, onForkSide, onCopy, children, menuZInde
             style={{ ...(menuZIndex === undefined ? {} : { zIndex: menuZIndex }), background: "var(--bg-overlay)",
               borderColor: "var(--border-default)", boxShadow: "var(--shadow-2)" }}>
             {items.map(({ action, label, shortcut, icon }) => (
-              <DropdownMenu.Item key={action} onSelect={() => run(action)}
+              <DropdownMenu.Item key={action} onSelect={() => run(action, "menu")}
                 aria-keyshortcuts={shortcut.replace("Mod", mac ? "Meta" : "Control")}
                 className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-[var(--bg-hover)]"
                 style={{ color: "var(--text-primary)" }}>

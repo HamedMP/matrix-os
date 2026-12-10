@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { localTerminalNoticeText } from "../terminal-window/local-terminal-notices";
 import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
   buildSessionTree, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
   useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarRow, type TabView,
@@ -16,6 +17,8 @@ import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useFirstRun } from "./first-run-store";
+import { useFirstTerminalLook } from "./use-first-terminal-look";
+import { FirstTerminalLookStep } from "./FirstTerminalLookStep";
 import { localStudioComputers } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
 
@@ -59,7 +62,7 @@ function useFirstAgents(wanted: boolean): readonly FirstAgentOption[] | null {
   return agents;
 }
 
-function LocalPane({ id, active }: { id: string; active: boolean }) {
+function LocalPane({ id, active, focused, paneTheme }: { id: string; active: boolean; focused: boolean; paneTheme?: XtermThemeOptions }) {
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
     const created = createPaneAttachManager();
@@ -68,7 +71,7 @@ function LocalPane({ id, active }: { id: string; active: boolean }) {
     return () => created.dispose();
   }, []);
   if (!manager) return null;
-  return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={active} followAppTheme />;
+  return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={focused} followAppTheme paneTheme={paneTheme} />;
 }
 
 export interface SignedOutStudioProps { onSignIn: () => void; onAddSsh: () => void }
@@ -80,6 +83,8 @@ export interface SignedOutStudioProps { onSignIn: () => void; onAddSsh: () => vo
 export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   const isFlagOn = useDesktopFlagLookup();
+  const showTerminalLooks = isFlagOn("studio_v2_terminals");
+  const firstLook = useFirstTerminalLook(showTerminalLooks);
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
   const local = useLocalTerminals();
@@ -93,6 +98,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const [search, setSearch] = useState("");
   const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
   const [startingAgent, setStartingAgent] = useState<LocalTerminalAgent | null>(null);
+  const [lookTerminalId, setLookTerminalId] = useState<string | null>(null);
   useStudioRootAttributes(true, undefined, useDesktopStudioMaterial());
   useStudioActiveViewMarker(true);
 
@@ -108,7 +114,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
       computer: { name: machine ?? computers[0]!.label, kind: machine ? "ssh" : "local", connection: "connected" },
     };
   });
-  const wantsAgentPrompt = tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const wantsLook = showTerminalLooks && lookTerminalId !== null && activeId === lookTerminalId && firstLook.selection === null;
+  const wantsAgentPrompt = !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
   const firstAgents = useFirstAgents(wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
@@ -121,7 +128,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const newTerminal = async (machine?: string) => {
     lastMachine.current = machine;
     const id = await local.create(machine ? { machine } : {});
-    if (id) openTerminal(machine ? `${machine}/${id}` : id);
+    if (!id) return;
+    if (!machine && showTerminalLooks && !checklistFacts.includes("terminal-opened")) setLookTerminalId(id);
+    openTerminal(machine ? `${machine}/${id}` : id);
   };
   // L3.1: the first agent runs in its own visible tab; the fact is recorded only once that tab exists.
   const startAgent = async (agent: LocalTerminalAgent) => {
@@ -196,10 +205,12 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
                   <SetupChecklist facts={checklistFacts} />
                 </div>
               ) : tabs.map((tab) => (
-                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}>
-                  <LocalPane id={tab.id} active={tab.id === activeId} />
+                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}
+                  inert={wantsLook || undefined} style={wantsLook ? { visibility: "hidden" } : undefined}>
+                  <LocalPane id={tab.id} active={tab.id === activeId} focused={tab.id === activeId && !wantsLook} paneTheme={firstLook.theme} />
                 </div>
               ))}
+              {wantsLook ? <FirstTerminalLookStep look={firstLook} onSkip={() => setLookTerminalId(null)} /> : null}
               {wantsAgentPrompt && firstAgents ? (
                 <FirstAgentPrompt
                   computerLabel={computers[0]!.label}

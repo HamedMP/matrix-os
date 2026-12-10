@@ -9,11 +9,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
+// The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
+const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  function HostProbe() {
+    hostProbe.inbox.push(useContext(StudioInboxContext));
+    hostProbe.scope.push(useContext(StudioScopePageContext));
+    return null;
+  }
   function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
@@ -22,7 +29,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     const back = useStudioPageBack();
     if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
     // The real Inbox surface, so the host's StudioInboxContext is exercised.
-    if (isStudioInboxRef(tab.studioRef)) return <StudioInboxSurface />;
+    if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
@@ -581,6 +588,23 @@ describe("Electron Studio root", () => {
     }
     const localCalls = () => vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create");
 
+    // fid-harness 25.1 (t1jb ruling): the tab-bar + is L7.1's New… menu, and its New terminal opens the agent chooser
+    // in place (useDesktopTerminalChooser, 859b2bb41e), with Electron's ⌘T on the plain Shell row. Faults: New terminal
+    // starting a bare shell with no choice on Electron while Web offers it, or the chooser missing the Shell row.
+    it("the tab-bar New… menu's New terminal opens the agent chooser on This computer", async () => {
+      const { restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:agents" ? { status: "unavailable" } : { value: null }) as never);
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
+        expect(shell).toHaveTextContent(/⌘T|Ctrl\+T/);
+        expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
     it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockClear();
@@ -707,8 +731,8 @@ describe("Electron Studio root", () => {
     });
 
     // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
-    // row under that row's computer (Folder only on Electron: its new-terminal path takes no folder yet), never the New
-    // project dialog; Esc closes it.
+    // row under that row's computer (Folder, and Terminal since createStudioTerminalInFolder), never the New project
+    // dialog; Esc closes it.
     it("a computer row's New folder opens the inline row under that row's computer", async () => {
       const { restore } = await setup({ status: "ready", id: "t9" });
       const { useUi } = await import("@desktop/renderer/src/stores/ui");
@@ -723,7 +747,7 @@ describe("Electron Studio root", () => {
         await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
         expect(useUi.getState().createProjectOpen).toBe(false);
         const row = screen.getByRole("group", { name: `New in ${name}` });
-        expect(within(row).queryByRole("radiogroup")).toBeNull();
+        expect(within(within(row).getByRole("radiogroup")).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Folder", "Terminal"]);
         expect(within(row).getByText("~/projects/")).toBeInTheDocument();
         expect(within(row).getByText(`↵ create on ${name} · esc cancel`)).toBeInTheDocument();
         await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
@@ -849,6 +873,28 @@ describe("Electron Studio root", () => {
       unbind();
       useTerminalAgentEvents.setState({ tabs: {} } as never);
       useShellSessions.setState({ sessions: [] } as never);
+    }
+  });
+
+  // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
+  // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
+  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+      const before = { inbox: hostProbe.inbox.at(-1), scope: hostProbe.scope.at(-1) };
+      hostProbe.inbox.length = 0;
+      hostProbe.scope.length = 0;
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "a" } });
+      expect(hostProbe.inbox.length).toBeGreaterThan(0);
+      expect(before.inbox).toBeTruthy();
+      expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
+      expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+    } finally {
+      unbind();
     }
   });
 
