@@ -2,7 +2,8 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppsSidebarPane, recentAppsPaneList, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
+import { recentAppsPaneList } from "../../../packages/ui/src/store/apps-pane-recent.js";
+import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
 import { registerStoreAppsPane } from "../../../packages/ui/src/store/apps-pane-registration.js";
 import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 import { STORE_STUDIO_FLAG } from "../../../packages/ui/src/store/studio-registrations.js";
