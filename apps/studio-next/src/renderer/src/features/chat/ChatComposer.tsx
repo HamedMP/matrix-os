@@ -6,7 +6,7 @@ import { useClient } from "@/platform/client";
 import { notify } from "@/platform/notifications";
 import { allCommands, useRunCommand } from "@/shell/commands";
 import { sizeLabel, useAttachments } from "./attachments";
-import { defaultSelection, instanceById, PERMISSION_LABEL, routeId, selectionForRoute } from "./catalog";
+import { accessContext, defaultSelection, instanceById, PERMISSION_LABEL, routeId, selectionForRoute } from "./catalog";
 import { ModelPicker } from "./ModelPicker";
 import { RunOnMenu } from "./RunOnMenu";
 import { chatApi, useChatStore } from "./store";
@@ -95,7 +95,8 @@ export function ChatComposer({ state, slot, computerLabel, active, busy, running
   const accessAnchor = useRef<HTMLSpanElement>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const { attachments, draft, setDraft, selection, choose, access, permissionModes } = state;
+  const { attachments, draft, setDraft, selection, choose, access, permissionModes, instance } = state;
+  const accessItem = access ? accessContext(access, instance?.supports.approvals ?? false) : undefined;
 
   useEffect(() => {
     if (!active) return;
@@ -186,9 +187,9 @@ export function ChatComposer({ state, slot, computerLabel, active, busy, running
             />
           </>
         )}
-        contextEnd={access ? (
+        contextEnd={access && accessItem ? (
           <span ref={accessAnchor} className="inline-flex">
-            <ComposerContext icon={ShieldCheck} label={PERMISSION_LABEL[access] ?? access} title="Who approves commands" onClick={() => setAccessOpen((open) => !open)} />
+            <ComposerContext icon={ShieldCheck} label={accessItem.label} title={accessItem.title} onClick={() => setAccessOpen((open) => !open)} />
             <Menu anchor={accessAnchor} open={accessOpen} onClose={() => setAccessOpen(false)} label="Access" side="top" align="end" width={200}>
               {permissionModes.map((mode) => (
                 <MenuItem key={mode} role="menuitemradio" checked={mode === access} onSelect={() => { state.setPermissionMode(mode); setAccessOpen(false); }}>

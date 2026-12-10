@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { defaultSelection, effortOption, harnessLogins, harnessOf, KEYLESS_NOTE, normalizeCatalogWire, pickerGroups, routeId, selectionForRoute } from "./catalog";
+import { accessContext, defaultSelection, effortOption, harnessLogins, harnessOf, KEYLESS_NOTE, normalizeCatalogWire, pickerGroups, routeId, selectionForRoute } from "./catalog";
 
 const supports = {
   rootChat: true, resume: true, cancellation: true, attachments: [], tools: [], approvals: true, userInput: false,
@@ -113,5 +113,20 @@ describe("normalizeCatalogWire", () => {
 
   it("passes non-catalog values through", () => {
     expect(normalizeCatalogWire(null)).toEqual({ wire: null, keyless: [] });
+  });
+});
+
+describe("accessContext", () => {
+  it("names the access mode when the harness can ask before commands", () => {
+    expect(accessContext("supervised", true)).toEqual({ label: "Ask before commands", title: "Who approves commands" });
+    expect(accessContext("full_access", true)).toEqual({ label: "Full access", title: "Who approves commands" });
+  });
+  it("doesn't promise approvals a harness can't ask for (OpenCode on supervised)", () => {
+    const context = accessContext("supervised", false);
+    expect(context.label).toBe("No approvals");
+    expect(context.title).toMatch(/can't ask before commands/);
+  });
+  it("keeps full access as is when the harness has no approvals", () => {
+    expect(accessContext("full_access", false).label).toBe("Full access");
   });
 });

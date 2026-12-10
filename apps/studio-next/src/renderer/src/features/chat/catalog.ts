@@ -195,3 +195,14 @@ export const PERMISSION_LABEL: Record<string, string> = {
   full_access: "Full access",
   default: "Default access",
 };
+
+/**
+ * The access item under the composer. A harness without approvals (OpenCode on QA) still lists
+ * "supervised", but nothing can ask: say so instead of promising "Ask before commands".
+ */
+export function accessContext(access: string, supportsApprovals: boolean): { label: string; title: string } {
+  if (access === "supervised" && !supportsApprovals) {
+    return { label: "No approvals", title: "This harness can't ask before commands in Studio yet. A command that needs a yes may stall." };
+  }
+  return { label: PERMISSION_LABEL[access] ?? access, title: "Who approves commands" };
+}
