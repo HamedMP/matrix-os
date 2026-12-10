@@ -1,8 +1,11 @@
 import { sql, type Kysely } from 'kysely';
 import {
-  ComputerIdentityRecordSchema, MAX_COMPUTER_IDENTITIES,
-  type ComputerIdentityChoice, type ComputerIdentityRecord, type ComputerIdentitySetInput,
+  ComputerIdentityNamedRecordSchema, MAX_COMPUTER_IDENTITIES,
+  type ComputerIdentityChoice, type ComputerIdentityNamedRecord, type ComputerIdentityNamedSetInput,
 } from '@matrix-os/contracts/studio';
+
+type ComputerIdentityRecord = ComputerIdentityNamedRecord;
+type ComputerIdentitySetInput = ComputerIdentityNamedSetInput;
 
 export interface ComputerIdentitiesTable {
   owner: string;
@@ -27,7 +30,7 @@ const COLUMNS = ['computer_id', 'color', 'emoji', 'icon', 'name', 'revision'] as
 /** A stored row as the contract shape, or null when it no longer validates (one bad row never blanks the list). */
 function toRecord(row: Row): ComputerIdentityRecord | null {
   const identity = row.color === null ? null : row.icon !== null ? { color: row.color, icon: row.icon } : { color: row.color, emoji: row.emoji };
-  const parsed = ComputerIdentityRecordSchema.safeParse({ computerId: row.computer_id, identity, name: row.name, revision: row.revision });
+  const parsed = ComputerIdentityNamedRecordSchema.safeParse({ computerId: row.computer_id, identity, name: row.name, revision: row.revision });
   return parsed.success ? parsed.data : null;
 }
 

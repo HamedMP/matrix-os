@@ -13,4 +13,12 @@ describe("client.computers.identity", () => {
     expect(platform).toHaveBeenCalledWith("computers.identity.list", {}, undefined);
     expect(platform).toHaveBeenCalledWith("computers.identity.set", { computerId: "computer:primary", identity: null, baseRevision: 0 }, undefined);
   });
+
+  it("reaches the named operations that carry computer names", async () => {
+    const platform = vi.fn(async (operation: string) => (operation === "computers.identity.named.list" ? { items: [] } : { computerId: "computer:primary", identity: null, name: "Lab", revision: 1 }));
+    const client = createMatrixClient({ platformUrl: "", gatewayTransport: { call: vi.fn() }, platformTransport: { call: platform }, auth: { kind: "session" } });
+    expect(await client.computers.identity.named.list({})).toEqual({ items: [] });
+    expect(await client.computers.identity.named.set({ computerId: "computer:primary", name: "Lab", baseRevision: 0 })).toMatchObject({ name: "Lab" });
+    expect(platform).toHaveBeenCalledWith("computers.identity.named.set", { computerId: "computer:primary", name: "Lab", baseRevision: 0 }, undefined);
+  });
 });
