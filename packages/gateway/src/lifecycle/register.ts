@@ -1,5 +1,7 @@
 import { createComputerDefaultsRoutes } from "./computer-defaults.js";
 import { createStudioPreferencesRoutes } from "./studio-preferences.js";
+import { createHarnessHomeResource } from "./harness-home.js";
+import { readNativeHarnessHomes, type HarnessHomeRuntime, type NativeHarnessHomes } from "./native-harness-homes.js";
 import { isInteractiveOwnerPrincipal } from "../request-principal.js";
 import type { Context, Hono } from "hono";
 import type { StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
@@ -19,6 +21,7 @@ import { lifecycleFlagOn, type FlagReader } from "./gate.js";
 
 /** WS-4 calls this at the next turn boundary after a limit (spec 2792 LC-19, decision D20). */
 export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "lifecycle.accountSwitch" };
+export const HARNESS_HOME_PORT: StudioV2Port<HarnessHomeRuntime> = { id: "lifecycle.harnessHome" };
 /** WS-4 provides session counts and idle sessions for the computer-full dialog (spec 2792 LC-24). */
 /** WS-2 provides it (decision D25); same id and shape as its token. */
 export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
@@ -52,9 +55,20 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   creditBalanceUsd?: () => Promise<number | null>;
   /** Product analytics (LC-23): enums, counts and booleans only. */
   capture?: (event: string, properties: Record<string, string | number | boolean>) => void;
-}): { close(): void; switcher: AccountSwitchPort } {
+  nativeHarnessHomes?: () => Promise<NativeHarnessHomes | null>;
+}): { close(): void; switcher: AccountSwitchPort; harnessHome: HarnessHomeRuntime } {
   app.route("/", createComputerDefaultsRoutes(options));
   app.route("/", createStudioPreferencesRoutes(options));
+  const runtimeIdentity = () => ({
+    machineId: options.env?.MATRIX_MACHINE_ID ?? null, runtimeSlot: options.env?.MATRIX_RUNTIME_SLOT ?? "primary",
+  });
+  const nodeRuntime = runtimeIdentity().runtimeSlot.startsWith("owned-");
+  const installedCapability = Boolean(options.nativeHarnessHomes || (nodeRuntime
+    && (options.env?.MATRIX_NATIVE_HARNESS_HOME || options.env?.MATRIX_MANAGED_HARNESS_HOME)));
+  const readHomes = options.nativeHarnessHomes ?? (() => nodeRuntime
+    ? readNativeHarnessHomes(options.env ?? {}) : Promise.resolve(null));
+  const harnessHome = createHarnessHomeResource({ ...options, runtimeIdentity, supportsNativeHome: async () => (await readHomes()) !== null });
+  app.route("/", harnessHome.routes);
   const usageSummary = createUsageSummaryRoutes(options);
   app.route("/", usageSummary.routes);
   app.route("/", createSignOutReadinessRoutes({
@@ -166,6 +180,24 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   resetSweep.unref?.();
   return {
     switcher,
+    harnessHome: {
+      async resolve() {
+        if (!installedCapability || !await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) {
+          return { state: "legacy" };
+        }
+        try {
+          const preference = await harnessHome.read();
+          if (!preference.supported) return { state: "unavailable" };
+          const homes = await readHomes();
+          return homes
+            ? { state: "ready", home: preference.useMyHomeFolder ? homes.native : homes.managed, revision: preference.revision }
+            : { state: "unavailable" };
+        } catch (error: unknown) {
+          console.warn("[harness-home] Launch preference unavailable:", error instanceof Error ? error.name : "UnknownError");
+          return { state: "unavailable" };
+        }
+      },
+    },
     close() {
       clearInterval(sweep);
       clearInterval(resetSweep);
@@ -203,5 +235,6 @@ export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<
     env: ctx.env as NodeJS.ProcessEnv,
   });
   ctx.ports.provide(ACCOUNT_SWITCH_PORT, registered.switcher);
+  ctx.ports.provide(HARNESS_HOME_PORT, registered.harnessHome);
   return { close: registered.close };
 }
