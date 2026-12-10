@@ -9,6 +9,7 @@ import {
   useSidebarCollapsed,
   scopeNewMenu,
   useSidebarThenBy, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, type StudioInboxHost,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
@@ -312,8 +313,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, sidebarComputers, sidebarAgents, collapsed, search]);
+  // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
+  const sidebarSources = useMemo(() => ({ computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, sidebarAgents]);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -377,6 +381,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
   useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
+  // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
+  const inboxHost: StudioInboxHost = { sources: sidebarSources, onOpen: (item) => openRow(item.row) };
+  const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
+  const openInbox = () => { openStudioInbox(); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
   const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {
@@ -433,6 +441,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       />}
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <StudioPageBackContext.Provider value={backFromPage}>
+      <StudioInboxContext.Provider value={inboxHost}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
@@ -477,6 +486,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioInboxContext.Provider>
       </StudioPageBackContext.Provider>
     </MasterChatsChromeProvider>
   );
@@ -544,6 +554,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
+            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: openInbox }}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
