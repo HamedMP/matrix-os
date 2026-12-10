@@ -2,7 +2,8 @@ import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-pu
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
-import { pushDevicesView, registerPushDeviceRoutes } from "./push-devices/index.js";
+import { createExpoPushClientFromEnv, createRelayCallerGuard, pushDevicesView, registerNotificationRelayRoutes,
+  registerPushDeviceRoutes, type ExpoPushClient } from "./push-devices/index.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
 import { createPreviewDriveRoutes, type PreviewDriveIntegration } from './preview-drive-routes.js';
@@ -273,6 +274,8 @@ export function getGatewayUrlForHandle(handle: string): string {
 
 export function createApp(deps: {
   db: PlatformDB;
+  /** Spec 652 C3: the platform's Expo client; defaults to Expo's service. Tests inject a fake. */
+  expoPush?: ExpoPushClient;
   atsDb?: AtsDB;
   docker?: Dockerode;
   orchestrator: Orchestrator;
@@ -711,6 +714,9 @@ export function createApp(deps: {
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
   // Spec 652 C1: phone push registrations belong to the platform and never reach a computer.
   registerPushDeviceRoutes(app, { db: pushDevicesView(db), clerk: clerkAuth });
+  // Spec 652 C3: computers relay attention pushes to their owner's listed phones.
+  registerNotificationRelayRoutes(app, { db: pushDevicesView(db), expo: deps.expoPush ?? createExpoPushClientFromEnv(appEnv),
+    guard: createRelayCallerGuard(db, platformSecret) });
   const browserApprovals = registerBrowserChatApprovalRoutes(app, { platformSecret, env: appEnv, lookup: deps.browserApprovalMachineLookup });
   app.shutdownBrowserApprovals = browserApprovals.close;
 

@@ -11,5 +11,6 @@
   "tests/gateway/slack-rule-revocation.test.ts",
   "tests/gateway/slack-rule-tools.test.ts",
   "tests/gateway/slack-rules.test.ts",
-  "tests/platform/push-devices-postgres.test.ts"
+  "tests/platform/push-devices-postgres.test.ts",
+  "tests/platform/push-relay-postgres.test.ts"
 ]
