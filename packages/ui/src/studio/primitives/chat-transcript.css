@@ -44,7 +44,7 @@
 .st-approval-summary { grid-area: summary; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 20px; background: var(--bg-sunken, #f3f2f0); color: var(--text-primary, #171717); }
 .st-approval-pre { margin: 8px 0 0; white-space: pre-wrap; font-family: inherit; }
 .st-approval-actions { grid-area: actions; position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.st-approval-btn { height: 28px; border-radius: 10px; padding: 0 10px; border: 0; font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer; }
+.st-approval-btn { height: var(--studio-size-control, 28px); border-radius: 10px; padding: 0 10px; border: 0; font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer; }
 .st-approval-btn[data-variant="primary"] { background: var(--text-primary, #171717); color: var(--bg-overlay, #fff); }
 .st-approval-btn[data-variant="ghost"] { background: transparent; color: var(--text-primary, #171717); }
 .st-approval-btn[data-variant="secondary"] { background: var(--bg-sunken, #f3f2f0); color: var(--text-primary, #171717); }
@@ -213,7 +213,7 @@
   font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking);
 }
 .chat-archive-page[data-studio] .chat-archive-search {
-  width: 220px; height: 28px; padding: 0 8px; gap: 6px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md, 8px);
+  width: 220px; height: var(--studio-size-control, 28px); padding: 0 8px; gap: 6px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md, 8px);
   box-shadow: none; color: var(--studio-text-faint); font: var(--studio-text-body);
 }
 .chat-archive-page[data-studio] .chat-archive-search svg { width: 14px; height: 14px; }

@@ -3,6 +3,7 @@ import { ChevronDown, Monitor } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useComputerBinding } from "../../computers/computer-binding.js";
 import { assignComputerIdentities } from "../../studio/computers/computer-identity.js";
+import { computerIdentityStore, useComputerIdentityState } from "../../studio/computers/computer-identity-store.js";
 import { ComputerMark } from "../../studio/primitives/ComputerMark.js";
 import { RUN_ON_STARTED_CHAT, type ChatRunOnChoice } from "./chat-run-on.js";
 import { ChatRunOnMenu, type ChatRunOnComputer } from "./ChatRunOnMenu.js";
@@ -28,7 +29,11 @@ export function ChatRunOnControl({ computers, currentId, currentLabel, chatStart
   const boundId = binding.status === "bound" ? binding.binding.computerId : undefined;
   const selectedId = boundId && computers.some((computer) => computer.id === boundId) ? boundId : currentId;
   const ids = computers.map((computer) => computer.id).join("\n");
-  const identities = useMemo(() => assignComputerIdentities(ids ? ids.split("\n") : []), [ids]);
+  const { entries: identityEntries } = useComputerIdentityState();
+  const identities = useMemo(() => {
+    const list = ids ? ids.split("\n") : [];
+    return assignComputerIdentities(list, computerIdentityStore.stored(list, identityEntries));
+  }, [ids, identityEntries]);
   const name = computers.find((computer) => computer.id === selectedId)?.name ?? currentLabel;
   if (!name) return null;
   if (computers.length === 0) {

@@ -20,8 +20,8 @@ const MAX_SEGMENTS = 32;
 
 const SidebarFields = {
   groupBy: z.enum(["space", "project", "computer", "status", "folder"]),
-  /** Lenses (Figma 97.2): within a group, subheaders Needs you · Running · Idle · Done, or none. */
-  thenBy: z.enum(["status", "none"]),
+  /** Lenses (Figma 97.2): within a group, subheaders by status (Needs you · Running · Idle · Done), by folder, or none. */
+  thenBy: z.enum(["status", "folder", "none"]),
   // Zones pinned | live | idle; the earlier ids stay valid so saved configs keep loading.
   sections: z.array(z.strictObject({ kind: z.enum(["pinned", "live", "idle", "spaces", "scoped-list", "chats"]), collapsed: z.boolean().optional() })).max(8),
   decorations: z.strictObject({

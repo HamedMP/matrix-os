@@ -13,8 +13,10 @@ describe("computer display names", () => {
     expect(displayComputerName("Hamed's Build Box")).toBe("Hamed's Build Box");
   });
 
-  it("names this device 'This Mac' or 'This computer'", () => {
-    expect(localComputerLabel("MacIntel")).toBe("This Mac");
+  // Hamed 15:2x (t14m): the local computer is 'This computer' on every OS; the OS shows only as an icon or subtitle.
+  it("names this device 'This computer' on every OS", () => {
+    expect(localComputerLabel("MacIntel")).toBe("This computer");
+    expect(localComputerLabel("Win32")).toBe("This computer");
     expect(localComputerLabel("Linux x86_64")).toBe("This computer");
   });
 

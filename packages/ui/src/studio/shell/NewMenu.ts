@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { FolderGit2, MessageSquare, Terminal } from "lucide-react";
+import { FolderOpen, FolderPlus, GitBranch, MessageSquare, Terminal } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
 import { createActions, visibleEntries, type CreateAction } from "../registry/registries.js";
 import type { MenuEntry, MenuSection } from "./Menu.js";
@@ -10,17 +10,34 @@ export interface NewMenuHostAction { run: () => void; shortcut?: string }
 
 /**
  * The host's own New… items. New agent session is not one: WS-4 registers it (createAction group "start"), so a host
- * slot could only duplicate its row and id.
+ * slot could only duplicate its row and id. Hamed 14:4x: projects are folders, so "New project" is gone; New folder and
+ * Open folder… open the sidebar's inline create row (Figma 99.2).
  */
 export interface NewMenuHostActions {
   isFlagOn: (flag: string) => boolean;
   newChat?: NewMenuHostAction;
   newTerminal?: NewMenuHostAction;
-  newProject?: NewMenuHostAction;
+  /** "New folder": the inline create row in folder mode. Supersedes Files' registered New folder in this menu. */
+  newFolder?: NewMenuHostAction;
+  /** "Open folder…": Choose a folder… (only when the host has a picker) and From a Git URL (the inline row's git-url mode). */
+  openFolder?: { choose?: NewMenuHostAction; fromGitUrl?: NewMenuHostAction };
 }
+
+/** Files' own New folder (opens Files): the host's inline New folder replaces it in this menu. */
+const FILES_NEW_FOLDER_ID = "files.new-folder";
 
 function hostEntry(id: string, label: string, icon: MenuEntry["icon"], action: NewMenuHostAction | undefined): MenuEntry[] {
   return action ? [{ id, label, icon, shortcut: action.shortcut, onSelect: action.run }] : [];
+}
+
+function openFolderEntry(openFolder: NewMenuHostActions["openFolder"]): MenuEntry[] {
+  const children = [
+    ...hostEntry("open-folder-choose", "Choose a folder…", FolderOpen, openFolder?.choose),
+    ...hostEntry("open-folder-git-url", "From a Git URL", GitBranch, openFolder?.fromGitUrl),
+  ];
+  // "Open folder… ›" promises a folder picker: with none, the clone stands alone (same id, so a "+" still scopes it).
+  if (!openFolder?.choose) return openFolder?.fromGitUrl ? hostEntry("open-folder-git-url", "Clone from a Git URL…", GitBranch, openFolder.fromGitUrl) : [];
+  return children.length > 0 ? [{ id: "open-folder", label: "Open folder…", icon: FolderOpen, onSelect: () => undefined, children }] : [];
 }
 
 function registeredEntry(action: CreateAction): MenuEntry {
@@ -30,13 +47,13 @@ function registeredEntry(action: CreateAction): MenuEntry {
 
 /**
  * Figma L7.1 New… menu (3184:125248): start work (chat, terminal, then registered start actions such as New agent
- * session), make things (project plus owners' create actions) and files. Only items with a real action appear; empty
- * sections are dropped.
+ * session), make things (New folder, Open folder…, then owners' create actions) and files. Only items with a real action
+ * appear; empty sections are dropped.
  */
-export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newProject }: NewMenuHostActions): MenuSection[] {
+export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, openFolder }: NewMenuHostActions): MenuSection[] {
   const registered = useRegistry(createActions);
   return useMemo(() => {
-    const visible = visibleEntries(registered, isFlagOn);
+    const visible = visibleEntries(registered, isFlagOn).filter((action) => !(newFolder && action.id === FILES_NEW_FOLDER_ID));
     const sections: MenuSection[] = [
       { id: "start", items: [
         ...hostEntry("new-chat", "New chat", MessageSquare, newChat),
@@ -44,16 +61,25 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newProject 
         ...visible.filter((action) => action.group === "start").map(registeredEntry),
       ] },
       { id: "create", items: [
-        ...hostEntry("new-project", "New project", FolderGit2, newProject),
+        ...hostEntry("new-folder", "New folder", FolderPlus, newFolder),
+        ...openFolderEntry(openFolder),
         ...visible.filter((action) => (action.group ?? "create") === "create").map(registeredEntry),
       ] },
       { id: "file", items: visible.filter((action) => action.group === "file").map(registeredEntry) },
     ];
     return sections.filter((section) => section.items.length > 0);
-  }, [registered, isFlagOn, newChat, newTerminal, newProject]);
+  }, [registered, isFlagOn, newChat, newTerminal, newFolder, openFolder]);
 }
 
-/** The New… menu for one place (a sidebar computer's "+"): the named items run the place's own handler instead. */
+function scopeEntry(item: MenuEntry, scoped: Readonly<Record<string, () => void>>): MenuEntry {
+  const children = item.children?.map((child) => scopeEntry(child, scoped));
+  return { ...item, ...(scoped[item.id] ? { onSelect: scoped[item.id]! } : {}), ...(children ? { children } : {}) };
+}
+
+/**
+ * The New… menu for one place (a sidebar computer's or folder's "+"): the named items, submenu children included
+ * (`open-folder-git-url`), run the place's own handler instead.
+ */
 export function scopeNewMenu(sections: readonly MenuSection[], scoped: Readonly<Record<string, () => void>>): MenuSection[] {
-  return sections.map((section) => ({ ...section, items: section.items.map((item) => (scoped[item.id] ? { ...item, onSelect: scoped[item.id]! } : item)) }));
+  return sections.map((section) => ({ ...section, items: section.items.map((item) => scopeEntry(item, scoped)) }));
 }

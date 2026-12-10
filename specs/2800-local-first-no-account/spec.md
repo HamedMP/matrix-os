@@ -1,118 +1,166 @@
 # 2800: Matrix with no account (local-first first run)
 
-Status: Draft for Hamed's approval · Owner: fid-team (first-run/auth) · Program: Studio v2 (`specs/2780-studio-v2-program`) · Linear: ENG-756 (program; a child ticket is created on approval)
-Coordinating: matrix-node (t1jc, local computer supervisor), WS-15 (t1j6, platform auth, identity linking), WS-3 (t1gx, shell entry), WS-5 (Chat on the selected computer)
+Status: Approved (Hamed 2026-12-10 15:1x; section 11) · r2 revised after WS-15 and matrix-node reviews: `studio-v2-swarm/reviews/ws15-2800-local-first.md`, `reviews/matrix-node-review-of-2800-local-first.md`) · Owner: fid-team (first-run/auth) · Program: Studio v2 (`specs/2780-studio-v2-program`) · Linear: ENG-756 (a child ticket on approval)
+Coordinating: matrix-node (t1jc: launch contract, Rust supervisor), WS-15 (t1j6: platform auth, local-owner principal, linking), WS-3 (t1gx: shell entry), WS-5 (Chat on the selected computer). Gateway local-profile code: owner to be named by t14m (section 12).
 
-Decision (Hamed, 2026-12-10 14:5x, via t14m): the app works without sign-up and with no user. It starts on the computer it runs on (Electron: This Mac as a full local computer with terminals, chats, agents and projects). Everything else is progressive: adding computers, cloud computers, teams, sync and sharing ask for sign-in only at that moment.
+Decision (Hamed, 2026-12-10 14:5x, via t14m): the app works without sign-up and with no user. It starts on the computer it runs on (Electron: This computer as a full local computer with terminals, chats, agents and projects). Everything else is progressive: adding computers, cloud computers, teams, sync and sharing ask for sign-in only at that moment.
 
 Builds on, does not replace:
-- `2781-studio-shell` R31–R36 (account-free first run, Welcome 3a.1, signed-out Studio 3a.6, Sign in later 3a.7/3a.8 with nothing lost). This spec makes R32's promise true: today signed-out Studio has only herdr-core terminals and no gateway behind "projects and coding agents".
-- `2798-compute-and-import` §3.4–3.6 (matrix-node; the same TypeScript gateway in a slim loopback profile; Chat runs on the selected computer; Chats live per computer). 2798 binds This Mac through an enrolled `owned-*` slot, so it needs an account; this spec adds the account-free phase before enrollment.
-- `2707-owned-machines` (enrollment, per-machine tokens, G5 "keep my data when connecting") and the existing self-host rekey (`packages/gateway/src/startup/owner-identity-rekey.ts`, `distro/customer-vps/host-bin/matrix-connect.mjs`).
+- `2781-studio-shell` R31–R36 (account-free first run, Welcome 3a.1, signed-out Studio 3a.6, Sign in later 3a.7/3a.8 with nothing lost). Today signed-out Studio has only herdr-core terminals; this spec puts a real computer behind it.
+- `2798-compute-and-import` §3.4–3.6 (matrix-node; the same TypeScript gateway in a slim loopback profile; Chat runs on the selected computer; Chats live per computer; 93.6 harness home). 2798 binds This computer through an enrolled `owned-*` slot, which needs an account; this spec adds the account-free phase before it.
+- `2707-owned-machines` (enrollment, per-machine tokens, G5 keep-data connect) and the self-host rekey (`packages/gateway/src/startup/owner-identity-rekey.ts`).
 
 ## 1. Goal and non-goals
 
-Goal: a new user downloads Electron, opens it, and does real work on This Mac (terminals, Chat with the harnesses installed there, agent runs, projects, files, Settings › Agents & providers) without creating an account. Signing in later adds cloud and collaboration on top and loses nothing.
+Goal: download Electron, open it, and do real work on This computer (terminals, Chat with the harnesses installed there, agent runs, projects, files, Settings › Agents & providers) with no account. Signing in later adds cloud and collaboration and loses nothing.
 
-Non-goals (v1): Web without any server (a browser cannot run the gateway); an always-on public endpoint for the local computer; offline use of Matrix AI credit; multi-user local computers.
+Non-goals (v1): Web without a server; any network endpoint for the local computer; offline Matrix AI credit; multi-user local computers; unlinking after a committed link (no reverse transition).
 
 ## 2. Journey (no account)
 
-1. Open Electron, no session. `FirstRunGate` shows Welcome (3a.1): **Use this Mac** (default), Add an SSH server, Get a Matrix computer. Only the third asks for an account (2781 R31, unchanged).
-2. Use this Mac: Electron main starts the **local computer** (section 4) and opens Studio with This Mac as a full computer. The status bar says "Not signed in" (6.6). No sign-in card blocks anything; a quiet card offers "Sign in to sync" (3a.6).
-3. The user opens terminals, starts Claude/Codex/OpenCode/Pi from the first-agent card (L3.1), chats with a local harness, creates projects (L5 New project on This Mac), opens files, sets up providers. All of it is stored on This Mac.
-4. Restart the app: everything is back (tabs, chats, projects); running terminals and agents survived (herdr-core keeps them; "updates never stop agents").
-5. Later the user picks something that needs an account (section 3). The Sign in dialog (3a.7/3a.8, device flow) explains what they get; Cancel keeps working locally. After sign-in, This Mac is linked to the account (section 6) and Matrix computers, teams and sync appear beside it.
+1. Open Electron with no session: Welcome (3a.1): **Use this computer** (default), Add an SSH server, Get a Matrix computer. Only the third asks for an account (2781 R31).
+2. Use this computer: the supervisor (section 4) starts the local computer; Studio opens with This computer as a full computer, "Not signed in" in the status bar (6.6) and a quiet "Sign in to sync" card (3a.6).
+3. The user opens terminals, starts Claude/Codex/OpenCode/Pi from the first-agent card (L3.1), chats with a local harness using its own login, creates projects (L5), opens files and sets up providers. All of it is stored on This computer.
+4. Restart the app: tabs, chats, projects and history are back. Terminals keep running (herdr-core). Chat turns or agent runs that were in flight are marked **interrupted** and offer Retry/Resume (section 9); scheduled jobs and channels resume when the gateway is back.
+5. Later the user picks something that needs an account (section 3): the Sign in dialog (3a.7/3a.8, device flow) states what it unlocks and remembers the intent; after sign-in that intent resumes. Cancel returns to the same local place with drafts intact. Linking (section 6) is a separate, explicit step.
 
-Windows and Linux: the same, labelled "This computer".
+Every OS (macOS, Windows, Linux) is the same: the local computer is **"This computer"** (Hamed 15:2x); the OS shows only as an icon or subtitle.
 
-## 3. What works locally, and where sign-in is asked
+## 3. Local features and sign-in entry points
 
 | Feature | No account | Sign-in asked when |
 | --- | --- | --- |
 | Terminals, SSH machines (herdr-core) | Yes (works today) | never |
-| Chat with harnesses installed on This Mac (own API keys or the harness's own login) | Yes (local gateway, 2798 §3.6) | never |
-| Agents: runs, goals, approvals on This Mac | Yes | never |
+| Chat with harnesses installed on This computer (own keys or the harness's own login) | Yes | never |
+| Agents: runs, goals, approvals on This computer | Yes | never |
 | Projects, New project (scratch, clone with local git/gh), Files | Yes | never |
-| Settings › Agents & providers for This Mac | Yes (local V3 snapshot) | never |
-| Apps, Desktop/Canvas views on This Mac | Yes, if the local gateway serves them (phase 2) | never |
+| Settings › Agents & providers for This computer | Yes (local V3 snapshot) | never |
+| Apps, Desktop/Canvas views on This computer | Phase 2 | never |
 | Matrix AI (managed, funded credit) | No | choosing a Matrix AI route |
-| Cloud Matrix computer, Add a computer (another machine), compute nodes | No | Get a Matrix computer / Add a computer |
-| Teams, organizations, invites, sharing, public links | No | opening Team, Share, Invite |
-| Sync across devices, Mobile, Web access to This Mac | No | Sync / pair a phone / open on Web |
-| Store installs and publishing, billing | No | install a paid app, publish, checkout |
-| Analytics and flags | Local defaults only (2781 Q8 still open) | n/a |
+| Cloud Matrix computer, Add a computer, compute nodes | No | Get a Matrix computer / Add a computer |
+| Teams, organizations, invites, sharing, public links | No | Team, Share, Invite |
+| Sync across devices, Mobile, Web access to This computer | No | Sync, Pair a phone, Open on Web |
+| Store purchases and publishing, billing | No | buying, publishing, checkout |
 
-Rule for every "No" row: the entry point stays visible, and selecting it opens the Sign in dialog with one sentence on what it unlocks. Nothing is hidden behind a dead control.
+Rules:
+- Every "No" entry point stays visible and opens the same Sign in dialog with its one-line reason and a resumable intent. Nothing is a dead control.
+- The server denies managed credit, teams, public sharing and sync until an authorized platform session exists (defence in depth; the UI is not the gate).
+- Local harness credentials stay in the local gateway under their existing provider policies.
+- Signing in or linking never triggers checkout, publishing or any other consequential action by itself.
 
-## 4. The local computer (architecture)
+## 4. The local computer
 
-The local computer is the **same TypeScript gateway** that runs on every Matrix computer (2798 decision; no forked logic), started on This Mac in a **local profile**:
+### 4.1 Process model
 
-- **Supervisor (v1): Electron main.** Electron spawns the gateway with its bundled Node (`ELECTRON_RUN_AS_NODE`), as t3code does, so the first run needs no installer. When matrix-node is installed and the user enrolls (after sign-in), matrix-node takes over supervision through a handover that never stops running agents (2798 update rule). matrix-node (t1jc) owns the shared launch contract (env, health, handover) so there is one supervisor protocol.
-- **Database: one owner Postgres, embedded.** Hamed asked for PGlite (Postgres compiled to WASM, the same Kysely dialect and migrations; the gateway already runs ~184 test files on `kysely-pglite`). The constitution says "Kysely/Postgres only; never add alternative embedded databases". PGlite is Postgres, not an alternative database, but it is embedded. **Decision needed (D1 below).** Alternative: bundle native Postgres supervised by matrix-node (2798 §3.4 :221), which needs an installer and ~100 MB. Data lives in `<userData>/matrix-home/` (MATRIX_HOME) and `<userData>/matrix-home/system/pglite/`.
-- **Identity: a local owner.** On first launch Electron creates `local-<uuid v4>` and stores it with `safeStorage`. The gateway runs as a trusted single-user computer: `MATRIX_SELF_HOSTED=1`, `MATRIX_USER_ID=local-<uuid>` (the existing `configured-container` principal, `request-principal.ts:138-179`), `MATRIX_RUNTIME_SLOT=local`. No Clerk, no platform call.
-- **Transport:** the gateway binds `127.0.0.1` on a random port. A bootstrap secret goes over an inherited fd (never argv/env), and Electron main exchanges it for the bearer token. The renderer never holds the token: it calls This Mac through a main-process proxy (the same pattern 2798 :239 sets for enrolled nodes), and Studio's computers store gets This Mac as `{ id: "local", kind: "local", connection }` with a real api client, so Chat/Agents/Projects use the same code paths they use for any computer.
-- **Renderer changes (WS-3, fid-team):** `stores/connection.ts` gains a local api for This Mac while signed out; Chat, Agents and Projects take the selected computer's client instead of assuming `platformHost` (2798 §3.6 already requires this). Signed-out Studio's rail (`SignedOutStudio.tsx:22`, `["studio"]`) grows to the local features in section 3.
+The local computer is the **same TypeScript gateway** every Matrix computer runs (2798; no forked logic) in a **local profile**, plus **one** herdr-core.
+
+- **Supervisor v1: Electron main** (D2). It spawns the gateway with its bundled Node (`ELECTRON_RUN_AS_NODE`), so the first run needs no installer. That keeps Electron's RunAsNode fuse on (any local process could then run the signed app as plain Node with its macOS permissions); D6 records the decision.
+- **One herdr-core.** Electron's herdr-core holds the user's terminals. When matrix-node later takes over, it adopts that core and never starts a second (matrix-node already leaves a core of another version alone).
+- **Data folder outside the app folder** (matrix-node defines it in the launch contract): macOS `~/Library/Application Support/Matrix/home`, Linux `$XDG_DATA_HOME/matrix/home` (default `~/.local/share/matrix/home`), Windows `%LOCALAPPDATA%\Matrix\home`. The same path for every app channel and for the node, resolved from the OS account database (not `$HOME`), like the harness home; directory `0700`. Never under Electron `userData`, so a node or a canary build finds the same computer.
+- **Single writer.** The running gateway's supervisor holds `<home>/.supervisor.lock`; the supervisor record is `<home>/.supervisor.json` (`0600`). A second app copy or OS session sees "Matrix is already running on this computer", not a start failure.
+
+### 4.2 Launch contract (one protocol for Electron and matrix-node)
+
+- **Environment:** an allow-list only (profile, data folder, local owner id, runtime slot, harness-home variables), never the parent's environment, so Electron's own env cannot carry dev flags. No secrets in env or argv.
+- **Bootstrap:** a single-use secret on an inherited descriptor; the gateway exits if it is not claimed within 10 s.
+- **Parent death:** the gateway exits when that descriptor reaches EOF (macOS has no parent-death signal; without this an Electron crash leaves a gateway holding the lock).
+- **Health:** `starting`, `migrating`, `ready`, `failing`, so a long first migration is not a failure. The health probe is the only unauthenticated route and exposes no owner state.
+- **Exit codes:** `3` = do not restart (bad flags, lock held, corrupt data), matching matrix-node's supervisor.
+- **Transport:** a Unix socket in a 0700 directory (a named pipe with an owner-only ACL on Windows) rather than loopback TCP (D5). A private socket is not reachable by other local accounts or browsers, which removes the Host/rebinding and port-race problems instead of defending against them. If TCP is chosen: loopback only (IPv4; `::1` refused unless explicit), `Host` and WebSocket `Origin` checked, constant-time bearer compare, rate-limited failures.
+- **Handover (Electron → matrix-node, after sign-in and pairing):** one persisted supervisor record in `matrix-home` decides who supervises; ordered steps: node installed and paired → grant held → record set to `handover` → Electron stops its gateway (releases the lock) → node starts its gateway on the same folder → Electron's proxy re-resolves socket and token from the node and WebSockets reconnect → Electron confirms `ready` → record set to `matrix-node`. Any failure before the last step resets the record to `electron` and Electron restarts its gateway. A crash mid-way is resolved by the record at the next start.
+
+### 4.3 Identity and authority
+
+- **Local owner id:** `local-<uuid v4>` (validated with the real UUID v4 validator), created on first start and stored in the data folder (`<home>/system/local-owner.json`), not only in `safeStorage`, so a lost keychain entry cannot orphan the data. `safeStorage` holds only the bearer.
+- **Runtime slot:** a distinct `local` slot type in `@matrix-os/contracts` (the existing `OwnedMachineRuntimeSlotSchema` requires `owned-` + 8 hex and must not be loosened). Every per-computer record keys on it until linking moves it (section 6).
+- **Local-owner principal (WS-15):** the gateway marks a request as `local-owner` only after the local-profile bearer and the private transport are verified. It is not the `configured-container` principal (which `isInteractiveOwnerPrincipal` excludes on purpose): the interactive-owner guard accepts `local-owner` for explicitly local owner actions (provider writes, Agents owner actions, Chat, projects), and Clerk/platform-backed operations keep requiring platform identity. Requests with an absent or wrong token, foreign transport, or conflicting forwarded identity are refused, on HTTP and WebSocket alike.
+- **Harness home (D7, WS-15 direction agreed):** in the verified private local supervisor profile, the supervisor bootstrap supplies the native and Matrix-managed home pair for the actual non-root OS user and the `local` slot; the gateway rechecks both directories with the exact OS user and path checks of 93.6. The native home is the default for ordinary harnesses (so local Chat sees the harness's own login), with the Matrix-managed home as the alternative. The capability comes from the local bearer, the private transport and the verified supervisor together, never from an environment value alone. After linking, the normal full-computer grant rule applies. Isolated credential profiles keep precedence in both phases.
+- **Renderer:** never holds the bearer. Electron main proxies an allow-list of routes to the local gateway; Studio's computers store gets This computer as `{ id: "local", kind: "local", connection }` with a real client, so Chat, Agents and Projects use the same code paths as any computer (2798 §3.6 already requires per-computer clients). The bearer and bootstrap secret are not inherited by harness or terminal processes the gateway starts.
+
+### 4.4 Database (D1)
+
+One owner Postgres, embedded. Hamed asked for PGlite: Postgres compiled to WASM, the same Kysely dialect and migrations; the gateway already runs ~184 test files on `kysely-pglite`. The constitution says "Kysely/Postgres only; never add alternative embedded databases": PGlite is Postgres but it is embedded, so D1 needs an explicit decision and a constitution note. Alternative: native Postgres bundled and supervised by matrix-node (2798 §3.4), which needs an installer.
+
+**Spike before D1 is final:** PGlite is one connection in one process (migration CLIs, sync agents must go through the gateway); behaviour after a hard kill mid-write; every extension the migrations use; whether a WASM heap cap is enforceable; first-boot time for all migrations against the health states.
 
 ## 5. Web
 
-- **app.matrix-os.com** stays account-first: it is a cloud product (2781 Q6 confirmed). Signed out it shows sign-in, then 81.4 (free cloud computer).
-- **Self-hosted Web** already works without the platform: `scripts/install-server.sh` sets `MATRIX_SELF_HOSTED`, a `self-host-*` owner, a random `MATRIX_AUTH_TOKEN`, loopback Postgres and `MATRIX_BIND_HOST=127.0.0.1`; the shell skips Clerk (`shell/src/proxy.ts:198`). This spec only aligns its copy and first-run with Electron's.
-- **Web to the Electron local computer:** not in v1 (no open network). Phase 2: "Open in browser" on This Mac serves the shell on loopback with a one-time token handed by Electron main; access from another device needs sign-in and the 2707 tunnel.
+- **app.matrix-os.com** stays account-first (cloud product; 2781 Q6). Signed out: sign-in, then 81.4.
+- **Self-hosted Web** already works without the platform (`scripts/install-server.sh`: `MATRIX_SELF_HOSTED`, `self-host-*` owner, random token, loopback Postgres, `MATRIX_BIND_HOST=127.0.0.1`; the shell skips Clerk). Only copy and first-run alignment.
+- **Browser to the Electron local computer:** not in v1. Phase 2 (D3): "Open in browser" with a one-time token from Electron main over loopback; another device needs sign-in and the 2707 tunnel.
 
-## 6. Linking local data to an account (merge, no loss)
+## 6. Linking local data to an account (strict cutover)
 
-1. The user signs in (device flow, 3a.7/3a.8). Nothing changes on This Mac until linking finishes; Cancel or a failure leaves the local computer untouched.
-2. Electron enrolls This Mac as an owned machine (2707 / 2798 node session), receiving `ownerId`, `machineId` and `runtimeSlot owned-xxxxxxxx`.
-3. The gateway restarts in place (agents keep running in herdr-core) with `MATRIX_USER_ID=<account id>` and `MATRIX_PREVIOUS_USER_ID=local-<uuid>`.
-4. The existing transactional rekey (`owner-identity-rekey.ts`) moves every owner/user/actor/`*_by` column from the old id to the account id once, with per-column savepoints that keep conflicting rows under the old id rather than deleting them, and a marker table so it never runs twice. **Change:** accept `^local-[0-9a-f-]{36}$` alongside `^self-host-`; nothing else in the algorithm changes.
-5. This Mac then appears in the account's fleet as an owned computer with its chats, projects and history; other devices see it through 2707 routing.
-6. Second account on the same Mac: refused in v1 ("This Mac is linked to <email>"); unlinking keeps data under the local owner (reverse rekey is out of scope; documented).
+Linking is an explicit, retryable cutover. Until it commits, This computer keeps working as the local owner with all its data; after it commits there is no automatic way back (unlinking is a non-goal).
+
+1. **Sign in** (device flow). Nothing changes locally.
+2. **Enroll (D8: explicit approval):** sign-in alone leaves This computer local. Electron drives `matrix-node pair` and `host request` (the machine identity is the node's Ed25519 key, 2798). The linking screen shows the specific machine; one explicit **Link this computer** confirmation submits the owner's approval through the existing authenticated enrollment route, bound to the current enrollment generation and the pending machine's verified key. A signed-in session, a claimed same-machine status or a stale approval never grants remote reach (no ambient auto-approval). The platform returns `ownerId`, `machineId`, `runtimeSlot owned-xxxxxxxx` and the enrollment generation.
+3. **Validate** the enrollment result against the existing local owner id, machine, new owner, runtime slot and generation; anything that does not match stops here.
+4. **Stage:** write the new binding as pending; quiesce owner writes (new runs refused with "Linking this computer…"); wait for gateway-owned runs to finish (up to 5 min, then ask: wait longer, or interrupt and resume them after linking).
+5. **Move (strict local-link mode)** over an explicit **inventory of authoritative owner keys** (not the generic column matcher alone): owner/user/actor/`*_by` columns, bare `owner` fields (Studio preferences, computer defaults, harness-home storage), revisioned preferences, Chat checkpoints and nested identity references in JSON, plus owner ids in files under `<home>`. The runtime slot and machine id move with them (per-computer records: Chats, 93.6 home choice).
+   - **Files first, staged:** new file contents are written beside the originals and verified; nothing is replaced yet.
+   - **One database transaction** moves every database key and records the pending **file manifest** (staged path → target path) with the committed owner move and the completion marker. In strict mode a conflict aborts the transaction: nothing is committed, the staged files are discarded and the local binding stays.
+   - **Finish files from the journal:** after the commit, atomic replacements (rename) are applied from the manifest before anything is published or any new write is accepted.
+   - Self-host linking keeps its current behaviour (compatible).
+6. **Publish:** only after the commit and the journaled file replacements, the gateway restarts in place under the account (terminals stay in herdr-core; interrupted runs resume per section 9), the supervisor record and binding switch, and This computer appears in the account's fleet.
+7. **Recovery:** an interruption **before** the commit returns to the intact standalone state (staged files discarded) and the same operation can be retried. An interruption **after** the commit recovers forward: the next start finishes the file manifest and publication; it never re-applies the rekey or serves a mixed-ownership state.
+
+A computer already linked to another account refuses a second account in v1 ("This computer is linked to <email>").
 
 ## 7. Security architecture
 
-- **Auth matrix:** every local gateway route requires the bearer from the bootstrap exchange; the renderer reaches routes only through Electron main's proxy. WebSocket routes use the same token via the main process. Public and webhook routes are not mounted in the local profile.
-- **No open network:** the gateway refuses to start in the local profile unless bound to loopback; it rejects requests whose `Host` is not `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding) and sends no CORS allow headers.
-- **Dev flags are fatal:** the local profile refuses to start if `MATRIX_DEV_APP_AUTH_BYPASS` or `MATRIX_AUTH_ALLOW_INSECURE_DEV` is set (today the latter skips auth without a NODE_ENV check, `auth.ts:471-474`).
-- **Secrets:** provider keys stay in the gateway's existing owner storage on This Mac; no platform secrets exist locally; the local owner id and token are in `safeStorage`.
-- **Errors:** generic messages to the renderer, details in the local gateway log; no paths or provider names in UI errors.
-- **Linking:** the rekey runs only with a platform-verified enrollment result in hand; the platform never receives local data during linking.
+- **Auth matrix:** every route requires the bootstrap-exchanged bearer over the private transport, except the health probe (section 4.2). The renderer reaches routes only through Electron main's allow-listed proxy. Public, webhook and channel-ingress routes are not mounted in the local profile.
+- **No network:** private socket (D5); if TCP, the loopback/Host/Origin/rate-limit rules in 4.2.
+- **Boot gate:** the local profile refuses to start, before listening, if `MATRIX_DEV_APP_AUTH_BYPASS` or `MATRIX_AUTH_ALLOW_INSECURE_DEV` is set (today the latter skips auth without a NODE_ENV check, `auth.ts:471-474`).
+- **Principals:** `local-owner` only after bearer + transport verification; `configured-container` with `MATRIX_SELF_HOSTED=1` never treats a request without the bearer as the owner.
+- **Secrets:** provider keys stay in the gateway's owner storage; no platform secrets locally; the bearer in `safeStorage`, never inherited by child processes.
+- **Errors:** generic to the renderer, details in the local log; no paths or provider names in UI errors.
+- **Linking:** runs only with a validated enrollment result; the platform receives no local data during linking.
+- **RunAsNode fuse (D6):** recorded decision for v1, revisited when matrix-node ships its own Node runtime and gateway bundle.
 
-## 8. Integration wiring (startup)
+## 8. Integration wiring (startup and quit)
 
-Electron main, signed out and `studio_v2_first_run` on: resolve or create the local owner → ensure `<userData>/matrix-home` → spawn gateway (local profile, PGlite path, loopback, fd bootstrap) → wait for `/health` (timeout 20 s, then a "This Mac couldn't start" card with Retry and log path) → expose the main-process proxy → renderer's computers store adds This Mac with a live client. Quit leaves herdr-core sessions running and stops the gateway after in-flight requests (5 s).
+Electron main, signed out, `studio_v2_first_run` on: read the supervisor record (start only if `electron` or absent) → resolve or create the local owner → take the `matrix-home` lock → spawn the gateway (allow-listed env, descriptor bootstrap, private socket) → follow health (`starting`/`migrating` keep a progress card; `failing` or 60 s without `ready` shows "This computer couldn't start Matrix" with Retry and Open log) → expose the proxy → the computers store adds This computer.
+
+Quit: herdr-core terminals keep running. The gateway stops after in-flight requests (5 s): Chat turns and agent runs in flight are interrupted (section 9), cron jobs and channels stop and resume on the next start, queued runs stay queued.
 
 ## 9. Failure modes and resources
 
 | Case | Behaviour |
 | --- | --- |
-| Gateway won't start / crashes | Card on This Mac: "This Mac couldn't start Matrix." Retry, Open log. Terminals still work (herdr-core is separate). Up to 5 automatic restarts with backoff. |
-| PGlite data corrupt or migration fails | Gateway stays down; the data folder is kept and backed up before any migration; card offers Retry and Export. Never auto-delete. |
-| Port in use | Pick another random port. |
-| Disk full | Writes fail with a plain message; nothing is truncated. |
-| Linking fails mid-way | The marker is not written; the rekey transaction rolls back; local stays as it was; retry is safe. |
-| App update while agents run | herdr-core keeps them; the gateway restarts on the new version and reattaches. |
+| Gateway won't start / crashes | Card on This computer with Retry and Open log; terminals still work. Up to 5 automatic restarts with backoff; the count resets after 10 min healthy; after the fifth the card stays until Retry. |
+| In-flight Chat turn or agent run when the gateway stops (quit, crash, link, handover) | Marked interrupted with the existing Retry/Fork recovery; harnesses with protected native resume resume, others restart from the last checkpoint. Not hidden, never silently re-sent. |
+| Lock held | "Matrix is already running on this computer" (another copy or session). |
+| Migration fails or data is corrupt | Gateway stays down (exit 3), data kept, a backup is taken before each migration (the last 3 kept), card offers Retry and Export. Never auto-delete. |
+| Linking interrupted or conflicting | Strict mode rolls back; the local binding stays; retry is safe (section 6). |
+| Disk full | Writes fail with a plain message; nothing truncated. |
 
-Resources: one gateway process; PGlite memory capped (configurable, default 256 MB); logs rotated (5 × 10 MB); temp imports cleaned by the existing gateway TTLs.
+Resources: one gateway and one herdr-core; PGlite memory capped if the spike shows it is enforceable (default 256 MB); logs rotated (5 × 10 MB); backups capped at 3; import temp files cleaned by existing gateway TTLs.
 
 ## 10. Acceptance checks
 
-- Fresh macOS profile, no account: Use this Mac → a Claude (or Codex) Chat on This Mac answers using the local harness login; a scratch project is created and opens a terminal in its repo; an agent run completes; all of it survives an app restart.
-- Every "No" row in section 3 opens the Sign in dialog with its sentence; Cancel returns to the same place.
-- Sign in, link: chats, projects and runs created signed out now belong to the account (owner columns rekeyed), This Mac appears in the fleet, nothing is lost; a terminal started before sign-in is the same PID afterwards.
-- Security: a request from another host or with a foreign `Host` header is refused; the local profile with a dev bypass flag set refuses to start.
-- Windows/Linux: the same journey with "This computer".
+- Fresh macOS profile, no account: Use this computer → a Claude (or Codex) Chat on This computer answers through the harness's own local login; a scratch project opens a terminal in its repo; an agent run completes; after an app restart the history is there.
+- Restart during work: a herdr terminal keeps the same PID; an in-progress Chat turn and an agent run each show their recorded outcome (interrupted with Retry/Resume, or resumed).
+- Every account-required entry point opens the same signed-out dialog with its reason; after sign-in the intent resumes; Cancel keeps the active local computer and draft. The server denies managed credit, teams, public sharing and sync without a platform session.
+- Linking: the happy path moves chats, projects, runs, preferences, per-computer records and owner-bearing files to the account and slot; a seeded conflict aborts and leaves everything local; an interruption before the commit returns to the standalone state and retries cleanly; an interruption after the commit finishes the file manifest on the next start without re-running the rekey; a revisioned preference and a Chat checkpoint survive with the right owner; a terminal started before sign-in has the same PID after.
+- Security: HTTP and WebSocket with no token, a wrong token, a foreign transport/Host/Origin, or a conflicting forwarded identity are refused; the local profile with a dev bypass flag exits 3 before listening; the health probe shows no owner state.
+- macOS, Windows and Linux: the same journey, always named "This computer".
 
-## 11. Decisions needed (Hamed)
+## 11. Decisions (Hamed, 2026-12-10 15:1x, via t14m; all recommendations approved)
 
-- **D1 Database:** PGlite in the local profile (recommended: it is Postgres, same schema and migrations, no installer) with a constitution note, or bundled native Postgres via matrix-node.
-- **D2 Supervisor:** Electron main supervises the local gateway until matrix-node is installed and enrolled (recommended), or require matrix-node from the first run.
-- **D3 Web to This Mac:** loopback "Open in browser" in phase 2 (recommended), or never without sign-in.
-- **D4 Analytics/flags signed out:** local defaults with no events until sign-in (recommended; closes 2781 Q8), or anonymous events.
+- **D1 Database:** PGlite in the local profile, after the phase 0 spike. Constitution note: PGlite is Postgres (same Kysely dialect, schema and migrations), embedded for the account-free local computer only; hosted and enrolled computers keep server Postgres.
+- **D2 Supervisor:** Electron main supervises until matrix-node is installed and enrolled.
+- **D3 Browser to This computer:** one-time-token loopback "Open in browser", phase 2.
+- **D4 Analytics/flags signed out:** local defaults, no events until sign-in (closes 2781 Q8).
+- **D5 Transport:** private Unix socket in a 0700 directory / owner-only named pipe on Windows.
+- **D6 RunAsNode fuse:** on for v1, revisited when matrix-node bundles its own Node runtime and gateway.
+- **D7 Harness home without a grant:** as agreed with WS-15 (section 4.3).
+- **D8 Enrollment approval at linking:** explicit "Link this computer" confirmation (WS-15).
+- **D9 Files root for This computer:** the user's real home (`~`), excluding `~/.ssh`, keychains (`~/Library/Keychains` on macOS, the Secret Service/kwallet stores on Linux), `MATRIX_HOME` (`<home>` from section 4.1) and matrix-node's config/state. Enforced server-side in the gateway's path resolution for every file route (read, write, list, search, upload, share), not only hidden in the UI; a request into an excluded path is refused like any path outside the root.
 
 ## 12. Ownership and phases
 
-- Phase 1 (this spec's core): local profile flags and loopback/Host enforcement in the gateway (matrix-node + WS-15), PGlite owner DB boot (matrix-node), Electron supervisor and main-process proxy (fid-team with matrix-node), local client in the computers store and Chat/Agents/Projects on This Mac (WS-3, WS-5, fid-team), signed-out rail and sign-in entry points (fid-team).
-- Phase 2: linking (WS-15: rekey `local-` ids, enrollment handover with matrix-node), Apps/Desktop on the local gateway, Web loopback.
-- Surfaces: Electron Desktop (primary), Web Desktop/Canvas (self-hosted only, copy alignment), Mobile N/A (needs an account by design: pairing).
+- **Phase 0:** PGlite spike (D1 inputs).
+- **Phase 1:** gateway local profile: boot gate, private transport, health states, `local-owner` principal, `local` slot type, PGlite boot, D9 Files root (gateway local-profile owner: fid-team; WS-15 for the principal and slot; matrix-node for the launch contract); launch contract (matrix-node defines, both supervisors implement); Electron supervisor, lock, proxy allow-list and signed-out shell (fid-team); local client in the computers store and Chat/Agents/Projects on This computer (WS-3, WS-5); sign-in entry points and server-side gating (fid-team, WS-15).
+- **Phase 2:** strict linking with the owner-key inventory and slot/machine move (WS-15, with gateway owner); handover to matrix-node and core adoption (matrix-node, fid-team); Apps/Desktop on the local gateway; browser loopback.
+- Surfaces: Electron Desktop (primary), Web Desktop/Canvas (self-hosted only, copy alignment), Mobile N/A (pairing needs an account by design).

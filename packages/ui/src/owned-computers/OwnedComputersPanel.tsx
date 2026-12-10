@@ -1,8 +1,9 @@
 "use client";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
+import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
-import { ChevronRight, Ellipsis, Plus, Server } from "lucide-react";
+import { ChevronRight, Ellipsis, Plus } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 import { ComputerDetailView, RemoveComputerDialog } from "./ComputerDetailView";
@@ -380,7 +381,8 @@ function OwnedComputerRow({
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
-        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        {/* Figma section 89: the computer's mark, as the sidebar shows it, and the way to change it. */}
+        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={computer.name} />
         <div className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{computer.name}</span>
           <p className="mt-1 truncate text-xs opacity-70">

@@ -81,7 +81,7 @@
   width: 320px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 12px 6px; overflow: auto;
   border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-base);
 }
-.st-sc-branch { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 2px 0 8px; }
+.st-sc-branch { display: flex; align-items: center; gap: 6px; height: var(--studio-size-control, 28px); padding: 0 2px 0 8px; }
 .st-sc-branch-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 .st-sc-branch-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .st-sc-branch-sync { font: var(--studio-text-caption); color: var(--studio-text-faint); }
@@ -110,7 +110,7 @@
 .st-sc-panel-branch { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; flex: none; border-bottom: 1px solid var(--studio-border-default); }
 .st-sc-panel-branch-text { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-sc-panel-list { list-style: none; margin: 0; padding: 0 0 4px; border-bottom: 1px solid var(--studio-border-default); }
-.st-sc-panel-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; }
+.st-sc-panel-row { display: flex; align-items: center; gap: 8px; height: var(--studio-size-row, 28px); padding: 0 12px; }
 .st-sc-panel-row .st-sc-file { padding: 0; height: 24px; gap: 8px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
 .st-sc-panel-row .st-sc-counts { font: var(--studio-text-caption); gap: 8px; }
 .st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }

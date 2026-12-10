@@ -1,49 +1,42 @@
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
-import { COMPUTER_COLORS, type ComputerColor } from "../computers/computer-identity.js";
-import type { SidebarConfig } from "./sidebar-config.js";
-import {
-  computerMeta, SIDEBAR_ROW_CAP, type SidebarGroupKind, type SidebarRow, type SidebarSpace, type SidebarSpaceKind, type TreeChat, type TreeComputer, type TreeSession,
-} from "./session-tree.js";
+import type { ComputerColor } from "../computers/computer-identity.js";
+import { sidebarPinnedItemKeys, sidebarPinnedScopes, sidebarZones, type SidebarModelConfig, type SidebarPinnedScope } from "./sidebar-config.js";
+import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, type TreeSession } from "./session-tree.js";
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
+import { computerForest, type ForestItem, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  computerForest, filterForest, forestActive, pushForest, type ForestItem, type ForestRowContext, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource,
-} from "./sidebar-forest.js";
+  builder, filterItem, isIdle, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, pushList, type Builder, type Ctx, type Item,
+} from "./sidebar-items.js";
+import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
+import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
+import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
- * Sidebar option A (requests/sidebar-option-a.md; Figma 95.1 `3566:282258`, Group by 95.1b `3566:282657`):
- * `buildSidebarModel(config, sources, state)` turns the declarative config and today's host data into the rows both
- * hosts render. Pure: the same input always yields the same rows.
+ * Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, many chats 97.7):
+ * `buildSidebarModel(config, sources, state)` turns the owner's sidebar config and the hosts' data into ONE list of
+ * three zones, the rows both hosts render. Pure: the same input always yields the same rows.
  *
- * Decisions (slice 1):
- * - Spaces per computer, in this order: user spaces (WS-1 contract, none yet), Herdr spaces (read-only: adopted
- *   workspaces and discovered terminals, one per Herdr session › space), repo-bound spaces (one per project), then a
- *   catch-all "Terminals" space holding every terminal in no other space (listed only when it has terminals).
- * - A terminal goes to its user space, else its Herdr space, else its project's space, else "Terminals".
- * - Chats: a chat with a project goes to that project's space/group; chats with no scope (all of today's chats) are
- *   listed in their own "All chats" group after the selected space's list (Space), under the current (first) computer
- *   (Computer), in "No project" (Project), or in "Chats" (Folder).
- * - The default space is the first space with items on the first computer that has one, else the first space.
- * - Idle shelf: items untouched for `idleShelfDays` (never working or needs-you) sit in a shelf at the end of their
- *   group. The shelf is closed by default; its key in the collapse store means OPEN (inverted), so the shared
- *   collapse memory needs no new store.
+ * - Pinned: pinned scopes (space, project, computer, folder) and pinned items, in pin order.
+ * - Live: every terminal, agent and chat, grouped by the lens (sidebar-lens.ts), with Then by: Status shelves.
+ * - Idle Nd+: items untouched for `idleShelfDays` with nothing running or needing you; collapsed by default.
+ * Each item appears once. Idle/Done chats older than 7 days leave the sidebar (they stay on the Chats page).
  *
- * Slice 2 (sidebar-forest.ts): agents hold their subagents and terminals, splits hold their panes, in every grouping;
- * the item is placed by its anchor terminal. Herdr: the Space grouping lists one space per Herdr session › space with
- * the native tabs as groups inside; the other groupings list one "Herdr · <session>" group per session with a sub-group
- * per space.
+ * Span rules: a computer chip on rows only when their group spans 2+ computers (chats have no computer and no chip);
+ * a swarm whose workers run on other computers stays nested under its coordinator, except in the Computer lens where
+ * each worker sits under its own computer with `linkTo` back to the coordinator; an offline computer's rows are dimmed.
+ * Slice 2's nesting (agents › subagents › terminals, split › panes, read-only Herdr) is kept in every lens.
  */
 
 export { sidebarTerminalKey } from "./sidebar-forest.js";
-export const sidebarSpaceKey = (computerId: string, spaceId: string) => `sp:${computerId}:${spaceId}`;
+export { sidebarFolderLabel } from "./sidebar-lens.js";
+export { SIDEBAR_CHAT_EXPANDED, SIDEBAR_CHAT_PREVIEW, SIDEBAR_CHAT_RECENT_DAYS } from "./sidebar-items.js";
 export const sidebarChatKey = (chatId: string) => `chat:${chatId}`;
 export const sidebarComputerKey = (computerId: string) => `c:${computerId}`;
 
-/** The catch-all space's id, and the projectId terminal rows outside a project carry (row menus read it). */
-export const TERMINALS_SPACE_ID = "__terminals__";
-const LOOSE_PROJECT_ID = "__loose__";
-const DAY_MS = 86_400_000;
+/** Bounds on chats read per build (the hosts already page; this only stops a runaway list). */
+const MAX_CHATS = 5_000;
 
 export interface SidebarTerminalSource {
   /** Canonical `workspaceId:tabId` (Electron This Mac/SSH: the local address). */
@@ -55,8 +48,17 @@ export interface SidebarTerminalSource {
   incarnation?: string;
   ref?: StudioTabRef;
   projectId?: string | null;
-  /** Start folder (relative to home; "" or null is home). */
+  /** Launch folder (relative to home; "" is home; null or absent is unknown). Kept for recovery and as the fallback. */
   cwd?: string | null;
+  /**
+   * Where it is now (WS-1 live cwd), already matched by the host (incarnation on gateways, native address on This
+   * Computer); null or absent = unknown. Folder grouping and folder names prefer it; display only.
+   */
+  currentFolder?: string | null;
+  /** Its pull request, when known (an open one puts it on Review). No source sends it yet. */
+  pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); no source sends them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
@@ -71,9 +73,17 @@ export interface SidebarTerminalSource {
   herdrTab?: string | null;
   /** Manual user-space assignment (WS-1 `terminal.tabs.moveToSpace`); null until that contract lands. */
   spaceId?: string | null;
+  /** Every user space holding it (WS-1 multi-membership, not yet sent); wins over `spaceId`. */
+  spaceIds?: readonly string[] | null;
+  /** The checkout (worktree) it runs in; absent is the project's main checkout. */
+  checkout?: string | null;
 }
 
-export interface SidebarProjectSource { id: string; name: string; branch?: string; repo?: string }
+export interface SidebarProjectSource {
+  id: string; name: string; branch?: string; repo?: string;
+  /** Its root folder on this computer (home-relative, "" = home), when known: the Project lens groups folders under it. */
+  folder?: string | null;
+}
 export interface SidebarUserSpaceSource { id: string; name: string; color?: ComputerColor; repo?: string }
 
 export interface SidebarComputerSource {
@@ -83,6 +93,8 @@ export interface SidebarComputerSource {
   connection: MachineConnection;
   meta?: string;
   stale?: boolean;
+  /** When an offline computer was last seen (ISO); its Computer lens group shows it. No host sends it yet. */
+  lastSeen?: string | null;
   projects: readonly SidebarProjectSource[];
   terminals: readonly SidebarTerminalSource[];
   /** User-created spaces (WS-1 `terminal.spaces.list`); empty until that lands. */
@@ -94,10 +106,15 @@ export interface SidebarComputerSource {
 }
 
 export interface SidebarChatSource extends TreeChat {
-  /** Defaults to the first (current) computer. */
+  /** The computer it ran on, if any; chats have no computer in the Computer lens (their own Chats group). */
   computerId?: string;
   projectId?: string | null;
   updatedAt?: string | null;
+  /** A delegated or sub chat's parent (agent node or chat). No chat source sends it yet, so nothing nests. */
+  parentId?: string | null;
+  pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); WS-5 does not send them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
 }
 
 export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource } from "./sidebar-forest.js";
@@ -111,40 +128,14 @@ export interface SidebarSources {
 }
 
 export interface SidebarModelState {
-  /** The selected space's key (`sp:<computerId>:<spaceId>`); the host keeps it. */
-  selectedSpace?: string | null;
   collapsed?: Readonly<Record<string, boolean>>;
   filter?: string;
   cap?: number;
 }
 
 export interface SidebarModel {
-  /** Space grouping only: computers › spaces for the top pane. */
-  spaces: SidebarRow[];
-  /** The list: the selected space's items, or every group of the other groupings. */
+  /** One list: Pinned, Live (grouped by the lens), Idle Nd+. */
   rows: SidebarRow[];
-  selectedSpaceKey: string | null;
-}
-
-type Item =
-  | { kind: "node"; key: string; computer: SidebarComputerSource; node: ForestItem; title: string; status: StudioStatusKind; updatedAt?: string | null }
-  | { kind: "chat"; key: string; chat: SidebarChatSource; title: string; status: StudioStatusKind; updatedAt?: string | null };
-
-const ACTIVE: ReadonlySet<StudioStatusKind> = new Set(["working", "needs-you"]);
-
-function hash(value: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < value.length; i++) {
-    h ^= value.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
-
-const spaceColor = (computerId: string, spaceId: string): ComputerColor => COMPUTER_COLORS[hash(`${computerId}\u0000${spaceId}`) % COMPUTER_COLORS.length]!;
-
-function matches(filter: string, ...values: Array<string | undefined | null>): boolean {
-  return values.some((value) => value?.toLowerCase().includes(filter));
 }
 
 function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[]): Item[] {
@@ -155,444 +146,165 @@ function chatItem(chat: SidebarChatSource): Item {
   return { kind: "chat", key: sidebarChatKey(chat.id), chat, title: chat.title, status: chat.status, updatedAt: chat.updatedAt };
 }
 
-const isActive = (item: Item) => (item.kind === "node" ? forestActive(item.node) : ACTIVE.has(item.status));
-
-/** The item narrowed to the search (a node keeps its matching children), or null. */
-function filterItem(ctx: Ctx, item: Item): Item | null {
-  if (!ctx.filter) return item;
-  if (item.kind === "chat") return matches(ctx.filter, item.title) ? item : null;
-  const node = filterForest(item.node, ctx.filter);
-  return node ? { ...item, node } : null;
-}
-
-function treeComputer(computer: SidebarComputerSource): TreeComputer {
-  return { id: computer.id, label: computer.label, kind: computer.kind, connection: computer.connection, ...(computer.meta ? { meta: computer.meta } : {}), ...(computer.stale ? { stale: true } : {}), projects: [] };
-}
-
-function computerRow(computer: SidebarComputerSource, expanded: boolean): SidebarRow {
-  const running = computer.terminals.filter((t) => ACTIVE.has(t.status)).length;
-  const tree = treeComputer(computer);
-  return { type: "computer", key: sidebarComputerKey(computer.id), depth: 0, computer: tree, running, meta: computerMeta(tree, running), expanded };
-}
-
-/** "~", "~/projects/x", or an absolute path as-is. */
-export function sidebarFolderLabel(cwd: string | null | undefined): string {
-  const trimmed = (cwd ?? "").trim().replace(/\/+$/, "");
-  if (!trimmed || trimmed === "~") return "~";
-  if (trimmed.startsWith("/") || trimmed.startsWith("~/")) return trimmed;
-  return `~/${trimmed.replace(/^\.\//, "")}`;
-}
-
-interface Builder {
-  rows: SidebarRow[];
-  push: (row: SidebarRow) => boolean;
-  capped: () => boolean;
-}
-
-function builder(cap: number): Builder {
-  const rows: SidebarRow[] = [];
-  let capped = false;
-  return {
-    rows,
-    push: (row) => {
-      if (rows.length >= cap) { capped = true; return false; }
-      rows.push(row);
-      return true;
-    },
-    capped: () => capped,
-  };
-}
-
-interface Ctx {
-  config: SidebarConfig;
-  now: number;
-  filter: string;
-  collapsed: Readonly<Record<string, boolean>>;
-  projectNames: Map<string, ReadonlyMap<string, string>>;
-}
-
-function rowContext(ctx: Ctx, computer: SidebarComputerSource): ForestRowContext {
-  let projects = ctx.projectNames.get(computer.id);
-  if (!projects) {
-    projects = new Map(computer.projects.map((project) => [project.id, project.name]));
-    ctx.projectNames.set(computer.id, projects);
+/**
+ * A swarm across computers: an agent whose parent node runs on another computer joins its parent's subtree (as a
+ * subagent), or, in the Computer lens, stays at the top of its own computer with a link to the coordinator. Parent
+ * cycles across computers keep the first item processed at the top.
+ */
+function adoptAcrossComputers(items: readonly Item[], link: boolean): Item[] {
+  const byNode = new Map<string, { item: ForestItem; top: Item }>();
+  for (const top of items) {
+    if (top.kind !== "node") continue;
+    const walk = (node: ForestItem) => {
+      if (node.node && !byNode.has(node.node.nodeId)) byNode.set(node.node.nodeId, { item: node, top });
+      node.children.forEach(walk);
+    };
+    walk(top.node);
   }
-  return { looseProjectId: LOOSE_PROJECT_ID, projects };
+  const adopt = new Map<Item, { item: ForestItem; top: Item }>();
+  for (const top of items) {
+    const parentId = top.kind === "node" ? top.node.node?.parentNodeId : null;
+    if (!parentId || top.kind !== "node") continue;
+    const parent = byNode.get(parentId);
+    if (!parent || parent.top === top || parent.item.computerId === top.node.computerId) continue;
+    adopt.set(top, parent);
+  }
+  for (const child of [...adopt.keys()]) {
+    const seen = new Set<Item>();
+    for (let current = adopt.get(child)?.top; current && !seen.has(current); current = adopt.get(current)?.top) {
+      if (current === child) { adopt.delete(child); break; }
+      seen.add(current);
+    }
+  }
+  if (adopt.size === 0) return [...items];
+  const rootOf = (item: Item): Item => {
+    let current = item;
+    const seen = new Set<Item>();
+    while (adopt.has(current) && !seen.has(current)) { seen.add(current); current = adopt.get(current)!.top; }
+    return current;
+  };
+  if (link) {
+    return items.map((item) => {
+      if (!adopt.has(item) || item.kind !== "node") return item;
+      const root = rootOf(item);
+      return { ...item, node: { ...item.node, role: "subagent" as const }, linkTo: { label: root.title, key: root.key } };
+    });
+  }
+  for (const [child, parent] of adopt) {
+    if (child.kind !== "node") continue;
+    child.node.role = "subagent";
+    parent.item.children.push(child.node);
+  }
+  return items.filter((item) => !adopt.has(item));
 }
 
-const isIdle = (ctx: Ctx, item: Item): boolean => {
-  if (isActive(item) || !item.updatedAt) return false;
-  const at = Date.parse(item.updatedAt);
-  return Number.isFinite(at) && ctx.now - at >= ctx.config.idleShelfDays * DAY_MS;
+const isOffline = (computer: SidebarComputerSource) => computer.connection === "offline" || computer.connection === "unavailable";
+
+const SPACE_ID = /(?:user|proj|herdr):.+$/;
+
+/** A pinned scope as a Pinned row, or null when it no longer resolves (a removed computer or project). */
+function scopeRow(sources: SidebarSources, pin: SidebarPinnedScope): SidebarRow | null {
+  const key = `pin:${pin.kind}:${pin.id}`;
+  switch (pin.kind) {
+    case "computer": {
+      const computer = sources.computers.find((entry) => entry.id === pin.id);
+      return computer ? { type: "scope", key, depth: 1, scope: { kind: "computer", id: computer.id }, label: computer.label, kindLabel: "computer" } : null;
+    }
+    case "project": {
+      const lower = pin.id.toLowerCase();
+      const project = sources.computers.flatMap((computer) => computer.projects).find((entry) => entry.id === pin.id || entry.name.toLowerCase() === lower);
+      return project ? { type: "scope", key, depth: 1, scope: { kind: "project", id: project.id }, label: project.name, kindLabel: "project" } : null;
+    }
+    case "folder":
+      return { type: "scope", key, depth: 1, scope: { kind: "folder", id: pin.id }, label: sidebarFolderLabel(pin.id), kindLabel: "folder" };
+    default: {
+      // A space id (`user:…`, `proj:…`, `herdr:…`) or a slice 1 space key (`sp:<computer>:<space id>`).
+      const id = SPACE_ID.exec(pin.id)?.[0] ?? pin.id;
+      const [kind, ...rest] = id.split(":");
+      const value = rest.join(":");
+      let label = id;
+      if (kind === "user") label = sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
+      else if (kind === "proj") label = sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
+      else if (kind === "herdr") label = rest.at(-1) ?? id;
+      return { type: "scope", key, depth: 1, scope: { kind: "space", id }, label, kindLabel: "space" };
+    }
+  }
+}
+
+/** Renders a zone's body into its own builder, so an empty zone gets no header. */
+function zoneBody(cap: number, render: (inner: Builder) => void): Builder {
+  const inner = builder(Math.max(0, cap));
+  render(inner);
+  return inner;
+}
+
+const spans = (items: readonly Item[]) => {
+  const computers = new Set<string>();
+  for (const item of items) itemComputers(item, computers);
+  return computers.size >= 2;
 };
 
-/** One item's rows at `depth`: a chat row, or a node with its children. */
-function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number): boolean {
-  if (item.kind === "chat") {
-    const { id, title, status, meta, ref } = item.chat;
-    return b.push({ type: "chat", key: item.key, depth, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false });
-  }
-  return pushForest(b.push, item.node, depth, { collapsed: ctx.collapsed, filtering: Boolean(ctx.filter), row: rowContext(ctx, item.computer) });
-}
-
-/** A group's items at `depth`, its idle ones in a closed-by-default shelf at the end. */
-function pushItems(ctx: Ctx, b: Builder, parentKey: string, items: readonly Item[], depth = 1): boolean {
-  const active = items.filter((item) => !isIdle(ctx, item));
-  const idle = items.filter((item) => isIdle(ctx, item));
-  for (const item of active) if (!pushItem(ctx, b, item, depth)) return false;
-  if (idle.length === 0) return true;
-  const key = `g:idle:${parentKey}`;
-  // Inverted: a key in the collapse store means the shelf is open.
-  const expanded = Boolean(ctx.collapsed[key]) || Boolean(ctx.filter);
-  if (!b.push({ type: "group", key, depth, group: "idle", label: `Idle ${ctx.config.idleShelfDays}d+`, count: idle.length, collapsible: true, expanded })) return false;
-  if (expanded) for (const item of idle) if (!pushItem(ctx, b, item, depth + 1)) return false;
-  return true;
-}
-
-interface GroupSpec { key: string; group: SidebarGroupKind; label: string; items: Item[]; computers: Set<string>; projectId?: string }
-
-function pushGroups(ctx: Ctx, b: Builder, groups: readonly GroupSpec[], labelOf: (computerId: string) => string | undefined): void {
-  for (const spec of groups) {
-    const hit = !ctx.filter || matches(ctx.filter, spec.label);
-    const items = hit ? spec.items : spec.items.flatMap((item) => filterItem(ctx, item) ?? []);
-    if (items.length === 0) continue;
-    const expanded = !ctx.collapsed[spec.key] || Boolean(ctx.filter);
-    const only = spec.computers.size === 1 ? labelOf([...spec.computers][0]!) : undefined;
-    const computerId = spec.computers.size === 1 ? [...spec.computers][0] : undefined;
-    if (!b.push({
-      type: "group", key: spec.key, depth: 0, group: spec.group, label: spec.label, count: items.length, collapsible: true, expanded,
-      ...(only ? { meta: only } : {}), ...(computerId ? { computerId } : {}), ...(spec.projectId ? { projectId: spec.projectId } : {}),
-    })) return;
-    if (expanded && !pushItems(ctx, b, spec.key, items)) return;
-  }
-}
-
-// ── Herdr ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-interface HerdrPlace { session: string; spaceId: string; spaceName: string | null; tabId: string | null; tabName: string | null }
-
-/** Where a node sits in Herdr (adopted terminal or discovered one), or null for an ordinary item. */
-function herdrPlace(item: Item): HerdrPlace | null {
-  if (item.kind !== "node") return null;
-  const h = item.node.herdr;
-  if (h) return { session: h.session, spaceId: h.spaceId ?? "__none__", spaceName: h.spaceName, tabId: h.tabId, tabName: h.tabName };
-  const anchor = item.node.anchor;
-  if (anchor?.herdrSession) {
-    return { session: anchor.herdrSession, spaceId: anchor.herdrSpaceId ?? anchor.herdrSpace ?? "__none__", spaceName: anchor.herdrSpace ?? null, tabId: anchor.herdrTabId ?? null, tabName: anchor.herdrTab ?? null };
-  }
-  return null;
-}
-
-/** Herdr's own order of sessions and spaces (discovery), so adopted-only spaces never jump ahead. */
-function herdrRank(computer: SidebarComputerSource): (session: string, spaceId: string) => number {
-  const rank = new Map<string, number>();
-  for (const session of computer.herdr?.sessions ?? []) {
-    for (const terminal of session.terminals) {
-      const key = `${session.session}\u0000${terminal.spaceId ?? "__none__"}`;
-      if (!rank.has(key)) rank.set(key, rank.size);
-    }
-  }
-  return (session, spaceId) => rank.get(`${session}\u0000${spaceId}`) ?? Number.MAX_SAFE_INTEGER;
-}
-
-const herdrSessionLabel = (session: string) => `Herdr · ${session}`;
-const herdrSpaceLabel = (place: HerdrPlace) => place.spaceName ?? (place.spaceId === "__none__" ? "No space" : place.spaceId);
-
-/** Items of one Herdr space, grouped by their native tab (items with no tab first). */
-function pushHerdrTabs(ctx: Ctx, b: Builder, parentKey: string, items: readonly Item[], depth: number): boolean {
-  const loose = items.filter((item) => !herdrPlace(item)?.tabId);
-  if (!pushItems(ctx, b, parentKey, loose, depth)) return false;
-  const tabs = new Map<string, { label: string; items: Item[] }>();
-  for (const item of items) {
-    const place = herdrPlace(item);
-    if (!place?.tabId) continue;
-    const entry = tabs.get(place.tabId) ?? { label: place.tabName ?? `Tab ${place.tabId}`, items: [] };
-    entry.items.push(item);
-    tabs.set(place.tabId, entry);
-  }
-  for (const [tabId, tab] of tabs) {
-    const key = `g:htab:${parentKey}:${tabId}`;
-    const expanded = !ctx.collapsed[key] || Boolean(ctx.filter);
-    if (!b.push({ type: "group", key, depth, group: "herdr-tab", label: tab.label, count: tab.items.length, collapsible: true, expanded })) return false;
-    if (expanded && !pushItems(ctx, b, key, tab.items, depth + 1)) return false;
-  }
-  return true;
-}
-
-/** Non-Space groupings: one "Herdr · <session>" group per session, a sub-group per space, native tabs kept in order. */
-function pushHerdrGroups(ctx: Ctx, b: Builder, computer: SidebarComputerSource, items: readonly Item[], depth: number, meta?: string): boolean {
-  const sessions = new Map<string, Map<string, { place: HerdrPlace; items: Item[] }>>();
-  for (const item of items) {
-    const place = herdrPlace(item);
-    if (!place) continue;
-    const spaces = sessions.get(place.session) ?? new Map();
-    const space = spaces.get(place.spaceId) ?? { place, items: [] };
-    space.items.push(item);
-    spaces.set(place.spaceId, space);
-    sessions.set(place.session, spaces);
-  }
-  const rank = herdrRank(computer);
-  for (const [session, spaces] of sessions) {
-    const key = `g:herdr:${computer.id}:${session}`;
-    const ordered = [...spaces.values()].sort((a, b) => rank(session, a.place.spaceId) - rank(session, b.place.spaceId));
-    const visible = ordered.map((space) => ({ ...space, items: ctx.filter && !matches(ctx.filter, herdrSpaceLabel(space.place)) ? space.items.flatMap((item) => filterItem(ctx, item) ?? []) : space.items }))
-      .filter((space) => space.items.length > 0);
-    if (visible.length === 0) continue;
-    const expanded = !ctx.collapsed[key] || Boolean(ctx.filter);
-    const count = visible.reduce((sum, space) => sum + space.items.length, 0);
-    if (!b.push({ type: "group", key, depth, group: "herdr", label: herdrSessionLabel(session), count, collapsible: true, expanded, computerId: computer.id, ...(meta ? { meta } : {}) })) return false;
-    if (!expanded) continue;
-    for (const space of visible) {
-      const spaceKey = `g:hspace:${computer.id}:${session}:${space.place.spaceId}`;
-      const open = !ctx.collapsed[spaceKey] || Boolean(ctx.filter);
-      if (!b.push({ type: "group", key: spaceKey, depth: depth + 1, group: "herdr-space", label: herdrSpaceLabel(space.place), count: space.items.length, collapsible: true, expanded: open, computerId: computer.id })) return false;
-      if (open && !pushHerdrTabs(ctx, b, spaceKey, space.items, depth + 2)) return false;
-    }
-  }
-  return true;
-}
-
-// ── Group by Space ─────────────────────────────────────────────────────────────────────────────────────────────
-
-interface SpaceBucket { space: Omit<SidebarSpace, "count" | "running">; items: Item[] }
-
-function computerSpaces(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[]): { buckets: SpaceBucket[]; projectBucket: Map<string, SpaceBucket> } {
-  const user = new Map<string, SpaceBucket>();
-  for (const space of (computer.spaces ?? []).slice(0, 200)) {
-    const id = `user:${space.id}`;
-    user.set(space.id, { space: { id, name: space.name, kind: "user", color: space.color ?? spaceColor(computer.id, id), readOnly: false, ...(space.repo ? { meta: space.repo } : {}) }, items: [] });
-  }
-  const herdr = new Map<string, SpaceBucket>();
-  const projects = new Map<string, SpaceBucket>();
-  for (const project of computer.projects) {
-    const id = `proj:${project.id}`;
-    const meta = project.repo && project.repo !== project.name ? project.repo : project.branch;
-    projects.set(project.id, { space: { id, name: project.name, kind: "project", color: spaceColor(computer.id, id), readOnly: true, projectId: project.id, ...(meta ? { meta } : {}) }, items: [] });
-  }
-  const loose: SpaceBucket = { space: { id: TERMINALS_SPACE_ID, name: "Terminals", kind: "terminals" satisfies SidebarSpaceKind, color: spaceColor(computer.id, TERMINALS_SPACE_ID), readOnly: true }, items: [] };
-  const herdrBucket = (id: string, name: string, meta: string): SpaceBucket => {
-    let bucket = herdr.get(id);
-    if (!bucket) {
-      bucket = { space: { id, name, kind: "herdr", color: spaceColor(computer.id, id), readOnly: true, meta }, items: [] };
-      herdr.set(id, bucket);
-    }
-    return bucket;
+export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
+  const ctx: Ctx = {
+    config, now: sources.now, filter: state.filter?.trim().toLowerCase() ?? "", collapsed: state.collapsed ?? {}, projectNames: new Map(),
+    labels: new Map(sources.computers.map((computer) => [computer.id, computer.label])),
+    offline: new Set(sources.computers.filter(isOffline).map((computer) => computer.id)),
+    shelves: new Map(),
   };
-  const rank = herdrRank(computer);
-  const herdrRanks = new Map<string, number>();
-  for (const item of nodeItems(computer, agents)) {
-    if (item.kind !== "node") continue;
-    const anchor = item.node.anchor;
-    const assigned = anchor?.spaceId ? user.get(anchor.spaceId) : undefined;
-    if (assigned) { assigned.items.push(item); continue; }
-    const place = herdrPlace(item);
-    if (place) {
-      herdrBucket(`herdr:${place.session}:${place.spaceId}`, `${herdrSessionLabel(place.session)} › ${herdrSpaceLabel(place)}`, "Herdr").items.push(item);
-      herdrRanks.set(`herdr:${place.session}:${place.spaceId}`, rank(place.session, place.spaceId));
-      continue;
-    }
-    // Slice 1: an adopted label with no session (older hosts) still gets its own read-only space.
-    if (anchor?.herdrSpace) { herdrBucket(`herdr:${anchor.herdrSpace}`, anchor.herdrSpace, "Herdr").items.push(item); continue; }
-    const project = anchor?.projectId ? projects.get(anchor.projectId) : undefined;
-    (project ?? loose).items.push(item);
-  }
-  const herdrSpaces = [...herdr.values()].sort((a, b) => (herdrRanks.get(a.space.id) ?? Number.MAX_SAFE_INTEGER) - (herdrRanks.get(b.space.id) ?? Number.MAX_SAFE_INTEGER));
-  const buckets = [...user.values(), ...herdrSpaces, ...projects.values(), ...(loose.items.length > 0 ? [loose] : [])];
-  return { buckets, projectBucket: projects };
-}
-
-function buildSpaces(ctx: Ctx, sources: SidebarSources, state: SidebarModelState, cap: number): SidebarModel {
-  const firstComputer = sources.computers[0]?.id;
-  const perComputer = sources.computers.map((computer) => ({ computer, ...computerSpaces(computer, sources.agents ?? []) }));
-  const globalChats: Item[] = [];
-  for (const chat of sources.chats ?? []) {
-    const owner = perComputer.find((entry) => entry.computer.id === (chat.computerId ?? firstComputer));
-    const bucket = chat.projectId ? owner?.projectBucket.get(chat.projectId) : undefined;
-    if (bucket) bucket.items.push(chatItem(chat));
-    else globalChats.push(chatItem(chat));
-  }
-  // Which spaces stay visible under the search, and which of their items show.
-  interface Visible { computer: SidebarComputerSource; bucket: SpaceBucket; key: string; items: Item[] }
-  const visible: Visible[] = [];
-  const shownComputers: Array<{ computer: SidebarComputerSource; spaces: Visible[] }> = [];
-  for (const entry of perComputer) {
-    const computerHit = !ctx.filter || matches(ctx.filter, entry.computer.label);
-    const spaces: Visible[] = [];
-    for (const bucket of entry.buckets) {
-      const hit = computerHit || matches(ctx.filter, bucket.space.name);
-      const items = hit ? bucket.items : bucket.items.flatMap((item) => filterItem(ctx, item) ?? []);
-      if (!hit && items.length === 0) continue;
-      spaces.push({ computer: entry.computer, bucket, key: sidebarSpaceKey(entry.computer.id, bucket.space.id), items });
-    }
-    if (!computerHit && spaces.length === 0) continue;
-    shownComputers.push({ computer: entry.computer, spaces });
-    visible.push(...spaces);
-  }
-  const chats = globalChats.filter((item) => !ctx.filter || matches(ctx.filter, item.title));
-  const selected = visible.find((space) => space.key === state.selectedSpace)
-    ?? visible.find((space) => space.items.length > 0)
-    ?? visible[0]
-    ?? null;
-
-  const top = builder(cap);
-  for (const { computer, spaces } of shownComputers) {
-    const expanded = !ctx.collapsed[sidebarComputerKey(computer.id)] || Boolean(ctx.filter);
-    if (!top.push(computerRow(computer, expanded))) break;
-    if (!expanded) continue;
-    for (const space of spaces) {
-      const running = space.bucket.items.filter(isActive).length;
-      if (!top.push({ type: "space", key: space.key, depth: 1, computerId: computer.id, space: { ...space.bucket.space, count: space.bucket.items.length, running }, selected: space.key === selected?.key })) break;
-    }
-  }
-  if (top.capped()) top.rows.push({ type: "cap", key: "cap:spaces", depth: 0, shown: top.rows.length });
-
-  const list = builder(cap);
-  if (selected) {
-    const pinned = takePinned(ctx, [...selected.items, ...chats]);
-    pushPinned(ctx, list, pinned);
-    const rest = selected.items.filter((item) => !pinned.some((pin) => pin.key === item.key));
-    if (list.push({ type: "group", key: `g:in:${selected.key}`, depth: 0, group: "in-space", label: `In ${selected.bucket.space.name}`, count: rest.length, collapsible: false, expanded: true, computerId: selected.computer.id, ...(selected.bucket.space.projectId ? { projectId: selected.bucket.space.projectId } : {}) })) {
-      if (selected.bucket.space.kind === "herdr") pushHerdrTabs(ctx, list, selected.key, rest, 1);
-      else pushItems(ctx, list, selected.key, rest);
-    }
-    // ui-review: chats have no space yet, so they get their own "All chats" group instead of looking space-owned.
-    const restChats = chats.filter((item) => !pinned.some((pin) => pin.key === item.key));
-    if (restChats.length > 0) pushGroups(ctx, list, [{ key: "g:chats", group: "chats", label: "All chats", items: restChats, computers: new Set() }], () => undefined);
-  } else if (chats.length > 0) {
-    pushGroups(ctx, list, [{ key: "g:chats", group: "chats", label: "Chats", items: chats, computers: new Set() }], () => undefined);
-  }
-  if (list.capped()) list.rows.push({ type: "cap", key: "cap", depth: 0, shown: list.rows.length });
-  return { spaces: top.rows, rows: list.rows, selectedSpaceKey: selected?.key ?? null };
-}
-
-/** Items whose key is pinned in the config, in pin order. */
-function takePinned(ctx: Ctx, items: readonly Item[]): Item[] {
-  if (ctx.config.pins.length === 0) return [];
-  const byKey = new Map(items.map((item) => [item.key, item]));
-  return ctx.config.pins.flatMap((key) => {
-    const item = byKey.get(key);
-    const shown = item ? filterItem(ctx, item) : null;
-    return shown ? [shown] : [];
-  });
-}
-
-function pushPinned(ctx: Ctx, b: Builder, pinned: readonly Item[]): void {
-  if (pinned.length === 0) return;
-  const key = "g:pinned";
-  const expanded = !ctx.collapsed[key] || Boolean(ctx.filter);
-  if (!b.push({ type: "group", key, depth: 0, group: "pinned", label: "Pinned", count: pinned.length, collapsible: true, expanded })) return;
-  if (expanded) for (const item of pinned) if (!pushItem(ctx, b, item, 1)) return;
-}
-
-function allItems(sources: SidebarSources): { nodes: Item[]; chats: Item[] } {
-  return {
-    nodes: sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])),
-    chats: (sources.chats ?? []).map(chatItem),
-  };
-}
-
-const notPinned = (pinned: readonly Item[]) => (item: Item) => !pinned.some((pin) => pin.key === item.key);
-
-function buildComputer(ctx: Ctx, sources: SidebarSources, cap: number): SidebarModel {
-  const b = builder(cap);
-  const { nodes, chats } = allItems(sources);
-  const pinned = takePinned(ctx, [...nodes, ...chats]);
-  pushPinned(ctx, b, pinned);
-  const firstComputer = sources.computers[0]?.id;
-  for (const computer of sources.computers) {
-    const computerHit = !ctx.filter || matches(ctx.filter, computer.label);
-    const own = [
-      ...nodes.filter((item) => item.kind === "node" && item.computer.id === computer.id),
-      ...chats.filter((item) => item.kind === "chat" && (item.chat.computerId ?? firstComputer) === computer.id),
-    ].filter(notPinned(pinned));
-    const herdrItems = own.filter((item) => herdrPlace(item));
-    const plain = own.filter((item) => !herdrPlace(item));
-    const items = computerHit ? plain : plain.flatMap((item) => filterItem(ctx, item) ?? []);
-    const herdrShown = computerHit ? herdrItems : herdrItems.flatMap((item) => filterItem(ctx, item) ?? []);
-    if (!computerHit && items.length === 0 && herdrShown.length === 0) continue;
-    const key = sidebarComputerKey(computer.id);
-    const expanded = !ctx.collapsed[key] || Boolean(ctx.filter);
-    if (!b.push(computerRow(computer, expanded))) break;
-    if (expanded && !pushItems(ctx, b, key, items)) break;
-    if (expanded && !pushHerdrGroups({ ...ctx, filter: computerHit ? "" : ctx.filter }, b, computer, herdrShown, 1)) break;
-    if (b.capped()) break;
-  }
-  if (b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
-  return { spaces: [], rows: b.rows, selectedSpaceKey: null };
-}
-
-function pushAllHerdr(ctx: Ctx, b: Builder, sources: SidebarSources, items: readonly Item[]): void {
-  for (const computer of sources.computers) {
-    const own = items.filter((item) => item.kind === "node" && item.computer.id === computer.id);
-    if (own.length > 0 && !pushHerdrGroups(ctx, b, computer, own, 0, sources.computers.length > 1 ? computer.label : undefined)) return;
-  }
-}
-
-function buildProject(ctx: Ctx, sources: SidebarSources, cap: number): SidebarModel {
-  const b = builder(cap);
-  const { nodes, chats } = allItems(sources);
-  const pinned = takePinned(ctx, [...nodes, ...chats]);
-  pushPinned(ctx, b, pinned);
-  const firstComputer = sources.computers[0]?.id;
-  const groups = new Map<string, GroupSpec>();
-  const projectName = new Map<string, string>();
-  for (const computer of sources.computers) {
-    for (const project of computer.projects) {
-      projectName.set(`${computer.id}\u0000${project.id}`, project.name);
-      const key = `g:project:${project.name.toLowerCase()}`;
-      if (!groups.has(key)) groups.set(key, { key, group: "project", label: project.name, items: [], computers: new Set(), projectId: project.id });
-    }
-  }
-  const none: GroupSpec = { key: "g:no-project", group: "no-project", label: "No project", items: [], computers: new Set() };
-  const place = (item: Item, computerId: string | undefined, projectId: string | null | undefined) => {
-    const name = computerId && projectId ? projectName.get(`${computerId}\u0000${projectId}`) : undefined;
-    const spec = name ? groups.get(`g:project:${name.toLowerCase()}`)! : none;
-    spec.items.push(item);
-    if (computerId) spec.computers.add(computerId);
-  };
-  const rest = nodes.filter(notPinned(pinned));
-  for (const item of rest) if (item.kind === "node" && !herdrPlace(item)) place(item, item.computer.id, item.node.anchor?.projectId);
-  for (const item of chats) if (item.kind === "chat" && notPinned(pinned)(item)) place(item, item.chat.computerId ?? firstComputer, item.chat.projectId);
-  const labelOf = (id: string) => sources.computers.find((computer) => computer.id === id)?.label;
-  pushGroups(ctx, b, [...groups.values(), none], labelOf);
-  pushAllHerdr(ctx, b, sources, rest.filter((item) => herdrPlace(item)));
-  if (b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
-  return { spaces: [], rows: b.rows, selectedSpaceKey: null };
-}
-
-function buildFolder(ctx: Ctx, sources: SidebarSources, cap: number): SidebarModel {
-  const b = builder(cap);
-  const { nodes, chats } = allItems(sources);
-  const pinned = takePinned(ctx, [...nodes, ...chats]);
-  pushPinned(ctx, b, pinned);
-  const groups = new Map<string, GroupSpec>();
-  const rest = nodes.filter(notPinned(pinned));
-  for (const item of rest) {
-    if (item.kind !== "node" || herdrPlace(item)) continue;
-    const label = sidebarFolderLabel(item.node.anchor?.cwd);
-    const key = `g:folder:${label}`;
-    const spec = groups.get(key) ?? { key, group: "folder" as const, label, items: [], computers: new Set<string>() };
-    spec.items.push(item);
-    spec.computers.add(item.computer.id);
-    groups.set(key, spec);
-  }
-  const chatGroup: GroupSpec = { key: "g:chats", group: "chats", label: "Chats", items: chats.filter(notPinned(pinned)), computers: new Set() };
-  const labelOf = (id: string) => sources.computers.find((computer) => computer.id === id)?.label;
-  pushGroups(ctx, b, [...groups.values(), chatGroup], labelOf);
-  pushAllHerdr(ctx, b, sources, rest.filter((item) => herdrPlace(item)));
-  if (b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
-  return { spaces: [], rows: b.rows, selectedSpaceKey: null };
-}
-
-export function buildSidebarModel(config: SidebarConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
-  const ctx: Ctx = { config, now: sources.now, filter: state.filter?.trim().toLowerCase() ?? "", collapsed: state.collapsed ?? {}, projectNames: new Map() };
   const cap = state.cap ?? SIDEBAR_ROW_CAP;
-  switch (config.groupBy) {
-    case "computer": return buildComputer(ctx, sources, cap);
-    case "project": return buildProject(ctx, sources, cap);
-    case "folder": return buildFolder(ctx, sources, cap);
-    default: return buildSpaces(ctx, sources, state, cap);
+  const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])), config.groupBy === "computer");
+  const chats = (sources.chats ?? []).slice(0, MAX_CHATS).map(chatItem);
+  const everything = [...nodes, ...chats];
+  const byKey = new Map(everything.map((item) => [item.key, item]));
+  const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
+  const pinned = new Set(pinKeys);
+  const recent = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item));
+  const idle = recent.filter((item) => isIdle(ctx, item));
+  const idleSet = new Set(idle);
+  const live = recent.filter((item) => !idleSet.has(item));
+
+  const b = builder(cap);
+  let capped = false;
+  const emit = (zone: "pinned" | "live" | "idle", label: string, count: number, collapsedByDefault: boolean, inner: Builder) => {
+    if (inner.rows.length === 0 || capped) return;
+    const key = `z:${zone}`;
+    const expanded = ctx.filter ? true : collapsedByDefault ? Boolean(ctx.collapsed[key]) : !ctx.collapsed[key];
+    if (!b.push({ type: "zone", key, depth: 0, zone, label, count, expanded })) { capped = true; return; }
+    if (expanded) for (const row of inner.rows) if (!b.push(row)) { capped = true; return; }
+    if (expanded && inner.capped()) capped = true;
+  };
+
+  for (const { zone, collapsed } of sidebarZones(config)) {
+    if (capped) break;
+    if (zone === "pinned") {
+      const items = pinKeys.flatMap((key) => filterItem(ctx, byKey.get(key)!) ?? []);
+      const scopes = sidebarPinnedScopes(config).flatMap((pin) => scopeRow(sources, pin) ?? [])
+        .filter((row) => !ctx.filter || (row.type === "scope" && matches(ctx.filter, row.label)));
+      const chips = spans(items);
+      const inner = zoneBody(cap - b.rows.length - 1, (z) => {
+        for (const row of scopes) if (!z.push(row)) return;
+        for (const item of items) if (!pushItem(ctx, z, item, 1, { chips })) return;
+      });
+      emit("pinned", "Pinned", scopes.length + items.length, collapsed, inner);
+    } else if (zone === "live") {
+      const lens = lensGroups(ctx, sources, live, chats);
+      const inner = zoneBody(cap - b.rows.length - 1, (z) => {
+        for (const group of lens.groups) if (!pushGroup(ctx, z, group)) return;
+        for (const computer of sources.computers) {
+          const own = lens.herdr.filter((item) => item.kind === "node" && item.computer.id === computer.id);
+          if (own.length > 0 && !pushHerdrGroups(ctx, z, computer, own, 0, sources.computers.length > 1 ? computer.label : undefined)) return;
+        }
+        if (lens.unsorted) pushGroup(ctx, z, lens.unsorted);
+      });
+      emit("live", "Live", live.length, collapsed, inner);
+    } else {
+      const items = idle.flatMap((item) => filterItem(ctx, item) ?? []);
+      const inner = zoneBody(cap - b.rows.length - 1, (z) => { pushList(ctx, z, items, 1, "z:idle", { chips: spans(items) }); });
+      emit("idle", `Idle ${config.idleShelfDays}d+`, items.length, collapsed, inner);
+    }
   }
+  if (capped || b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
+  return { rows: b.rows };
 }
 
 /** Live process for a terminal (both hosts' presence): the agent running in it and the foreground program. */
@@ -602,11 +314,13 @@ export type SidebarLiveProcess = (sessionName: string) => { agent?: string | nul
 export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLabel">, live?: SidebarLiveProcess): SidebarComputerSource {
   const projectKeys = new Map<string, string>();
   const projects: SidebarProjectSource[] = [];
+  const folders = projectHomeFolders(input.projects, input.sessions);
   for (const project of input.projects) {
     if (project.archivedAt) continue;
     projectKeys.set(project.slug, project.slug);
     if (project.id) projectKeys.set(project.id, project.slug);
-    projects.push({ id: project.slug, name: project.name, ...(project.defaultBranch ? { branch: project.defaultBranch } : {}) });
+    const folder = folders.get(project.slug);
+    projects.push({ id: project.slug, name: project.name, ...(project.defaultBranch ? { branch: project.defaultBranch } : {}), ...(folder !== undefined ? { folder } : {}) });
   }
   const terminals = input.sessions.map((session): SidebarTerminalSource => {
     const status = sessionStatus(session);
@@ -615,10 +329,11 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
     const presence = live?.(session.name);
     const agent = presence?.agent ?? session.agent ?? null;
     const program = presence?.program?.name ?? null;
+    const currentFolder = sidebarLiveFolder(session.incarnation, session.currentFolder);
     return {
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
-      ...(program ? { process: program } : {}),
+      ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),
       ...(meta ? { meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     };
   });
@@ -632,12 +347,16 @@ export function sidebarComputerFromTree(tree: TreeComputer): SidebarComputerSour
   for (const project of tree.projects) {
     if (!project.loose) projects.push({ id: project.id, name: project.name, ...(project.meta ? { branch: project.meta } : {}) });
     const projectId = project.loose ? null : project.id;
-    const sessions = [...project.sessions, ...(project.workspaces ?? []).flatMap((workspace) => workspace.sessions)];
-    for (const session of sessions) {
+    const sessions = [
+      ...project.sessions.map((session) => ({ session, checkout: null as string | null })),
+      ...(project.workspaces ?? []).flatMap((workspace) => workspace.sessions.map((session) => ({ session, checkout: workspace.name }))),
+    ];
+    for (const { session, checkout } of sessions) {
       terminals.push({
         id: session.id, title: session.title, status: session.status, kind: session.kind, projectId,
         ...(session.meta ? { meta: session.meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.ref ? { ref: session.ref } : {}),
         ...(session.agent ? { agent: session.agent } : {}), ...(session.process ? { process: session.process } : {}),
+        ...(checkout ? { checkout } : {}),
       });
     }
   }

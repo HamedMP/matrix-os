@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { AppOrigin } from "@matrix-os/contracts/store";
 import { Plus } from "lucide-react";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 import { SidebarItem } from "../studio/shell/SidebarRows.js";
@@ -14,8 +15,11 @@ export interface AppsPaneApp {
   detail?: string;
   /** Org apps: the member's role on the app; Admin shows as a pill (Figma 3b.8). */
   role?: AppsPaneRole;
-  /** Matrix ships it (manifest author "system"): it can be Recently used, never Mine (Figma 3b.8). */
-  builtIn?: boolean;
+  /**
+   * Where the app came from (`GET /api/apps` origin): only "owner" apps are Mine; Matrix's own and Store
+   * installs can be Recently used, never Mine (Figma 3b.8, Codex r10 P2-5). Absent counts as the owner's.
+   */
+  origin?: AppOrigin;
 }
 
 export type AppsPaneRole = "admin" | "editor" | "member" | "viewer";
@@ -122,6 +126,55 @@ function AppSection({ label, apps, first, row, onOpen }: { label: string; apps: 
   );
 }
 
+/** Mine: the owner's own apps, with its loading, error and empty states (always shown). */
+function MineSection({ list, owned, mine, search, first, row, onOpen }: {
+  list: AppsPaneList; owned: number; mine: readonly AppsPaneApp[]; search: string; first: number; row: Row; onOpen(app: AppsPaneApp): void;
+}) {
+  const needle = search.trim();
+  let body;
+  if (list.status === "error") {
+    body = (
+      <p className="mxst-apps-pane__note" role="alert">
+        Your apps couldn&apos;t load.{" "}
+        <Button variant="ghost" size="sm" onClick={list.retry}>Try again</Button>
+      </p>
+    );
+  } else if (list.status === "loading") {
+    body = <p className="mxst-apps-pane__note" aria-busy="true">Loading apps…</p>;
+  } else if (mine.length === 0) {
+    body = <p className="mxst-apps-pane__note">{needle && owned > 0 ? `No apps match “${needle}”` : "Apps you make show up here."}</p>;
+  } else {
+    body = mine.map((app, i) => <AppRow key={app.id} app={app} index={first + i} row={row} onOpen={onOpen} />);
+  }
+  return (
+    <div role="group" aria-label="Mine" className="mxst-apps-pane__group">
+      <SectionHeader label="Mine" />
+      {body}
+    </div>
+  );
+}
+
+/** Org apps, grouped by the org's teams; `first` is the tree index of the first row. Nothing when empty. */
+function OrgSection({ groups, first, row, onOpen }: { groups: readonly AppsPaneGroup[]; first: number; row: Row; onOpen(app: AppsPaneApp): void }) {
+  if (groups.length === 0) return null;
+  let next = first;
+  return (
+    <div role="group" aria-label="Org apps" className="mxst-apps-pane__group">
+      <SectionHeader label="Org apps" />
+      {groups.map(group => {
+        const start = next;
+        next += group.items.length;
+        return (
+          <div key={group.name} role="group" aria-label={group.name}>
+            <span className="mxst-apps-pane__team" aria-hidden="true">{group.name}</span>
+            {group.items.map((app, i) => <AppRow key={app.id} app={app} index={start + i} row={row} onOpen={onOpen} />)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Figma 3b.8 / 79.1 left column: the Studio Apps sidebar. Search apps, New app, Matrix Store, then
  * Recently used, Mine, Org apps (by org team) and Shared with me. Only Mine always shows (with its
@@ -136,7 +189,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const items = list.status === "ready" ? list.items : null;
-  const owned = useMemo(() => (items ?? []).filter(app => !app.builtIn), [items]);
+  const owned = useMemo(() => (items ?? []).filter(app => (app.origin ?? "owner") === "owner"), [items]);
   const mine = useMemo(() => matching(owned, needle), [owned, needle]);
   const recent = useMemo(() => matching(readyItems(recentList), needle), [recentList, needle]);
   const shared = useMemo(() => matching(readyItems(sharedList), needle), [sharedList, needle]);
@@ -146,12 +199,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const lead = source.newApp ? 2 : 1;
   const mineFirst = lead + recent.length;
   const orgFirst = mineFirst + (list.status === "ready" ? mine.length : 0);
-  const orgStarts: number[] = [];
-  let sharedFirst = orgFirst;
-  for (const group of orgGroups) {
-    orgStarts.push(sharedFirst);
-    sharedFirst += group.items.length;
-  }
+  const sharedFirst = orgFirst + orgGroups.reduce((n, group) => n + group.items.length, 0);
   const { tree, row } = useRovingRows(sharedFirst + shared.length);
   const open = (app: AppsPaneApp) => source.openApp(app);
   return (
@@ -165,33 +213,10 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
         ) : null}
         <SidebarItem label="Matrix Store" meta="browse and install" selected={storeOpen} lead={<StoreGlyph />} {...row(lead - 1, onOpenStore)} />
         <AppSection label="Recently used" apps={recent} first={lead} row={row} onOpen={open} />
-        <div role="group" aria-label="Mine" className="mxst-apps-pane__group">
-          <SectionHeader label="Mine" />
-          {list.status === "error" ? (
-            <p className="mxst-apps-pane__note" role="alert">
-              Your apps couldn&apos;t load.{" "}
-              <Button variant="ghost" size="sm" onClick={list.retry}>Try again</Button>
-            </p>
-          ) : list.status === "loading" ? (
-            <p className="mxst-apps-pane__note" aria-busy="true">Loading apps…</p>
-          ) : mine.length === 0 ? (
-            <p className="mxst-apps-pane__note">{needle && owned.length > 0 ? `No apps match “${search.trim()}”` : "Apps you make show up here."}</p>
-          ) : mine.map((app, i) => <AppRow key={app.id} app={app} index={mineFirst + i} row={row} onOpen={open} />)}
-        </div>
-        {orgGroups.length > 0 ? (
-          <div role="group" aria-label="Org apps" className="mxst-apps-pane__group">
-            <SectionHeader label="Org apps" />
-            {orgGroups.map((group, g) => (
-              <div key={group.name} role="group" aria-label={group.name}>
-                <span className="mxst-apps-pane__team" aria-hidden="true">{group.name}</span>
-                {group.items.map((app, i) => <AppRow key={app.id} app={app} index={orgStarts[g]! + i} row={row} onOpen={open} />)}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <MineSection list={list} owned={owned.length} mine={mine} search={search} first={mineFirst} row={row} onOpen={open} />
+        <OrgSection groups={orgGroups} first={orgFirst} row={row} onOpen={open} />
         <AppSection label="Shared with me" apps={shared} first={sharedFirst} row={row} onOpen={open} />
       </div>
     </div>
   );
 }
-

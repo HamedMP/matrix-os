@@ -7,6 +7,9 @@
 // to hide Chat tabs, pinned, agent, cwd, updatedAt).
 import { getGatewayUrl } from "@/lib/gateway";
 
+/** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
+export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
+
 const API_TIMEOUT_MS = 10_000;
 
 async function readGatewayJson(path: string): Promise<unknown> {
@@ -19,14 +22,41 @@ function tabUrl(workspaceId: string, tabId: string, suffix = ""): string {
   return `${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`;
 }
 
-/** `GET /api/terminal/workspaces`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed request. */
+/**
+ * `GET /api/terminal/workspaces?cwd=live`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed
+ * request. `cwd=live` (WS-1) adds each owner tab's incarnation-bound `currentFolder`; a gateway without it ignores it.
+ */
 export function readStudioTerminalWorkspaces(): Promise<unknown> {
-  return readGatewayJson("/api/terminal/workspaces");
+  return readGatewayJson("/api/terminal/workspaces?cwd=live");
 }
 
 /** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */
 export function readStudioProjects(): Promise<unknown> {
   return readGatewayJson("/api/workspace/projects");
+}
+
+/** A read that is null when the route is absent (404: Herdr import off until MATRIX_HERDR_IMPORT=1); throws otherwise. */
+async function readOptionalGatewayJson(path: string): Promise<unknown> {
+  const response = await fetch(`${getGatewayUrl()}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  return response.json();
+}
+
+/**
+ * Herdr inventory for the sidebar's read-only Herdr group (parse with `parseSidebarHerdr`): discovered sessions
+ * (`GET /api/terminal/herdr-import`) and adopted workspaces (`?scopes=herdr`). Either is null when unavailable; a
+ * failed read is logged and null, so the sidebar never shows a Herdr error.
+ */
+export async function readStudioHerdrInventory(): Promise<{ discovered: unknown; adopted: unknown }> {
+  const read = (path: string) => readOptionalGatewayJson(path).catch((error: unknown) => {
+    console.warn("[studio] Herdr inventory read failed:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  });
+  const discovered = await read("/api/terminal/herdr-import");
+  // No Herdr import here: skip the adopted list too (it would only repeat the plain workspaces).
+  if (discovered === null) return { discovered: null, adopted: null };
+  return { discovered, adopted: await read("/api/terminal/workspaces?scopes=herdr") };
 }
 
 /** `PATCH …/tabs/:tab` rename at `baseRevision`; throws when the gateway refuses it. */

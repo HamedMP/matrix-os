@@ -36,7 +36,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   // gateway's strict workspace parser never receives them.
   z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({ includeHerdr: z.literal(true).optional() }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
-  z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({ includeCwd: z.literal(true).optional() }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListHerdrImport"), input: z.object({}).strict() }).strict(),
   // Herdr import phase 3c (spec 2772): adopt a Herdr space minus a checklist; un-adopt never kills.
   z.object({ ...RequestBase, operation: z.literal("AdoptHerdrTerminals"), input: z.object({

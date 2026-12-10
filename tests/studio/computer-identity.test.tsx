@@ -43,6 +43,18 @@ describe("status bar computer marks", () => {
     render(<FleetStatus health={{ ...health, text: "Main computer" } as never} marks={marks.slice(0, 1)} />);
     expect(screen.getByText("Main computer").closest(".st-status-item")).not.toHaveTextContent("🐇");
   });
+
+  // Figma section 89 (3435:237907): one computer reads its name with its kind's icon (a cloud for a Matrix computer),
+  // then the active tab's branch. Fault: the stack/server icon for one computer, the branch missing.
+  it("one computer shows its kind icon, then the active tab's branch", async () => {
+    const { FleetStatus, STUDIO_COMPUTER_ICONS } = await import("@matrix-os/ui/studio");
+    const health = { tone: "ok" as const, text: "Main computer", reconnecting: 0, offline: 0, total: 1, healthy: true, kind: "matrix" as const };
+    const { container } = render(<FleetStatus health={health} branch="fix-ci" />);
+    const item = screen.getByText("Main computer").closest(".st-status-item")!;
+    const cloud = render(<STUDIO_COMPUTER_ICONS.matrix />).container.querySelector("svg")!;
+    expect(item.querySelector("svg")?.getAttribute("class")).toBe(cloud.getAttribute("class"));
+    expect(container).toHaveTextContent("fix-ci");
+  });
 });
 
 describe("sidebar computer marks", () => {

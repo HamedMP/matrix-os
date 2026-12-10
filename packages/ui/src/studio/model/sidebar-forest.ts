@@ -1,5 +1,6 @@
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, TreeSession } from "./session-tree.js";
+import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar option A slice 2 (requests/sidebar-option-a.md "Row seam"; Figma 95.1 `3566:282258`, 95.14 `3592:731`):
@@ -49,6 +50,10 @@ export interface SidebarAgentSource {
   live?: boolean;
   meta?: string;
   updatedAt?: string | null;
+  /** Its pull request, when known (an open one puts it on Review). */
+  pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); WS-4 does not send them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
 }
 
 /** A Studio terminal tab the user split (Web TerminalApp pane trees, Electron studio-pane-trees). */
@@ -90,6 +95,10 @@ export interface ForestTerminal {
   ref?: TreeSession["ref"];
   projectId?: string | null;
   cwd?: string | null;
+  /** The folder it is in now (home-relative, "" = home), already matched by the host; null or absent = unknown. */
+  currentFolder?: string | null;
+  pr?: SidebarPrFact | null;
+  lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
   agent?: string | null;
   process?: string | null;
@@ -99,6 +108,10 @@ export interface ForestTerminal {
   herdrTabId?: string | null;
   herdrTab?: string | null;
   spaceId?: string | null;
+  /** Every user space holding it (WS-1 multi-membership); wins over `spaceId` when set. */
+  spaceIds?: readonly string[] | null;
+  /** The checkout (worktree) it runs in; null or absent is the project's main checkout. */
+  checkout?: string | null;
 }
 
 export interface ForestComputer {

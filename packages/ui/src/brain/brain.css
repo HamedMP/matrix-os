@@ -156,7 +156,7 @@
 [data-studio-v2] .mxb-root--studio .mxb-empty__title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); margin-bottom: -8px; }
 [data-studio-v2] .mxb-root--studio .mxb-empty__body { max-width: 340px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
 [data-studio-v2] .mxb-root--studio .mxb-empty__actions { gap: 8px; margin: 0; }
-[data-studio-v2] .mxb-root--studio .mxb-empty__actions .mxb-button { height: 28px; padding: 0 10px; border-radius: var(--studio-radius-md); font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+[data-studio-v2] .mxb-root--studio .mxb-empty__actions .mxb-button { height: var(--studio-size-control, 28px); padding: 0 10px; border-radius: var(--studio-radius-md); font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
 [data-studio-v2] .mxb-root--studio .mxb-empty__actions .mxb-button:not(.mxb-button--primary) { border-color: var(--studio-border-strong); background: var(--studio-surface-base); }
 
 .mxb-button {
@@ -207,7 +207,7 @@
 /* Sidebar views and index footer (A1, A6). */
 .mxb-sidebar__nav { display: flex; flex-direction: column; gap: 1px; padding: 8px 8px 0; }
 .mxb-nav {
-  display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px;
+  display: flex; align-items: center; gap: 8px; height: var(--studio-size-row, 28px); padding: 0 8px;
   border: 0; border-radius: 6px; background: transparent; color: var(--mxb-text);
   font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }

@@ -20,7 +20,7 @@
 .st-model-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 2px; }
 .st-model-chips::-webkit-scrollbar { display: none; }
 .st-model-picker .st-model-chip {
-  display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  display: inline-flex; flex: none; align-items: center; gap: 6px; height: var(--studio-size-control, 28px); padding: 0 10px;
   border: 1px solid var(--studio-border-default, var(--border-default)); border-radius: var(--studio-radius-full, 999px);
   font: var(--studio-text-body-medium, 500 13px/18px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
 }
@@ -78,7 +78,7 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px;
   border-radius: var(--studio-radius-md, 8px); background: var(--studio-surface-sunken, var(--bg-sunken));
 }
-.st-model-picker .st-model-segment { height: 28px; border-radius: 6px; color: var(--studio-text-muted, var(--text-secondary)); }
+.st-model-picker .st-model-segment { height: var(--studio-size-control, 28px); border-radius: 6px; color: var(--studio-text-muted, var(--text-secondary)); }
 .st-model-picker .st-model-segment[aria-checked="true"] {
   background: var(--studio-surface-raised, var(--bg-surface)); color: var(--studio-text-primary, var(--text-primary));
   box-shadow: var(--studio-shadow-card, 0 1px 2px #0000000a);

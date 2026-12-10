@@ -19,7 +19,7 @@ export function createDesktopBrowserPreviewSource(options: {
       const computerId = context.computerId;
       // A Matrix computer's dev server loads through that computer, exactly as the routed Browser loads it.
       if (computerId?.startsWith("computer:")) return <EmbedHost kind="browser" url={url} route={computerId.slice("computer:".length)} active />;
-      // There is no browser route to an SSH computer yet; loading this Mac's localhost would show the wrong page.
+      // There is no browser route to an SSH computer yet; loading this computer's localhost would show the wrong page.
       if (computerId?.startsWith("ssh:")) return <p className="p-4 text-sm">Studio can't preview pages on SSH computers yet. Open this port from a terminal on that computer.</p>;
       return <EmbedHost kind="browser" url={url} active />;
     },

@@ -6,7 +6,7 @@ import type { AgentsInboxStore, AgentsStatusFilter } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
 import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
-import { countsAsNeedsYou, runningInventory } from "./inbox-model.js";
+import { countsAsNeedsYou, isPreventedWait, isWatchdogAlert, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
@@ -90,7 +90,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const subtitle = showAgentTotal && runningCount !== null ? `${runningCount} ${across}` : `${goals}${across}`;
   const activityScope = hostedActivity ? scope : undefined;
   const activityComputers = activityScope ? [activityScope] : computers;
-  const allRead = activityComputers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
+  const activityItems = tab === "activity" ? activityComputers.flatMap(computer => Object.values(computer.items)) : [];
+  const watchdogActivity = hostedActivity && activityItems.some(item =>
+    (statusFilter !== "needs-you" || countsAsNeedsYou(item.kind)) && (isWatchdogAlert(item) || isPreventedWait(item)));
   const activeTab = tab === "races" ? "running" : tab;
   const launchComputer = (activeTab === "running" || hostedActivity ? scope : null) ?? computers.find(computer => store.clientFor(computer.computerId));
   const spawnComputer = launchComputer?.computerId ?? null;
@@ -119,7 +121,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     ] }] : [];
 
   const raceTip = tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null;
-  const markRead = tab === "activity" && !allRead ? <Button tone="studio" variant="ghost" size="sm"
+  const markRead = !watchdogActivity && activityItems.some(item => !item.readAt) ? <Button tone="studio" variant="ghost" size="sm"
     onClick={() => {
       if (activityScope) void store.markAllRead(device, activityScope.computerId);
       else void store.markAllRead(device);

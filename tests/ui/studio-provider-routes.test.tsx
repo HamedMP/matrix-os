@@ -403,6 +403,25 @@ it("shows discovered harnesses with version · path and sets a path", async () =
   expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
 });
 
+// Lead qa14: once discovery has answered, a harness the snapshot still has as 'Checking installation' settles (not
+// found → Not installed, found → Installed) on 93.6 and 93.7. Fault: a spinner next to 'Not found on PATH'.
+it("settles Checking installation from discovery on both tables", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  data.harnesses[0] = { ...harness, installState: "unknown", enabled: false, version: null };
+  data.harnessDiscovery = { state: "ready", revision: 1, canSetPath: false, harnesses: [
+    { id: harness.harness, displayName: "x", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  expect(within(routes).queryByText("Checking installation")).toBeNull();
+  expect(within(routes).getAllByText("Not installed").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).queryByText("Checking installation")).toBeNull();
+});
+
 // t14m 93.6: the This Mac card sits below the harness table and above Defaults, and leaves with the table.
 it("places the computer card above Defaults", () => {
   render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}

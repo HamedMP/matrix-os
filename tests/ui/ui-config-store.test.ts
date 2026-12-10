@@ -77,3 +77,26 @@ describe("ui-config store", () => {
     expect(store.getSnapshot().config).toMatchObject({ groupBy: "space" });
   });
 });
+
+describe("ui-config store: functional patches", () => {
+  it("recomputes a functional patch on the fresh config after a conflict, so another device's pin survives", async () => {
+    const server = fakeServer();
+    const store = createUiConfigStore(createSdkUiConfigSource(server.client, { events: () => () => undefined, target: server.target }), "sidebar");
+    store.start();
+    await settle();
+    // Another device pins a space after this host last read.
+    server.elsewhere({ pins: [{ kind: "space", id: "sp:main:other" }] });
+    const addMine = (current: { pins: Array<{ kind: string; id: string }> }) => ({ pins: [...current.pins, { kind: "space", id: "sp:main:mine" }] });
+    expect(await store.patch(addMine as never)).toEqual({ ok: true });
+    expect(store.getSnapshot().config.pins.map((pin) => pin.id)).toEqual(["sp:main:other", "sp:main:mine"]);
+  });
+
+  it("a functional patch that returns null changes nothing", async () => {
+    const server = fakeServer();
+    const store = createUiConfigStore(createSdkUiConfigSource(server.client, { events: () => () => undefined, target: server.target }), "sidebar");
+    store.start();
+    await settle();
+    expect(await store.patch(() => null)).toEqual({ ok: true });
+    expect(server.client.studio.ui.patch).not.toHaveBeenCalled();
+  });
+});

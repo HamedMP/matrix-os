@@ -40,10 +40,10 @@ describe("computer_identities", () => {
   it("commits the first choice at revision 1 and the next against it", async () => {
     const r = repo();
     expect(await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 }))
-      .toEqual({ status: "committed", state: { computerId: main, identity: { color: "cyan", emoji: "🦊" }, revision: 1 } });
+      .toEqual({ status: "committed", state: { computerId: main, identity: { color: "cyan", emoji: "🦊" }, name: null, revision: 1 } });
     expect(await r.set(alice, { computerId: main, identity: { color: "cyan", icon: "server" }, baseRevision: 1 }))
       .toMatchObject({ status: "committed", state: { identity: { color: "cyan", icon: "server" }, revision: 2 } });
-    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "cyan", icon: "server" }, revision: 2 }]);
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "cyan", icon: "server" }, name: null, revision: 2 }]);
   });
 
   it("of two first choices for one computer exactly one commits", async () => {
@@ -61,7 +61,7 @@ describe("computer_identities", () => {
     await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
     await r.set(alice, { computerId: main, identity: { color: "pink", emoji: "🦊" }, baseRevision: 1 });
     expect(await r.set(alice, { computerId: main, identity: { color: "lime", emoji: "🐸" }, baseRevision: 1 })).toEqual({ status: "conflict" });
-    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🦊" }, revision: 2 }]);
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🦊" }, name: null, revision: 2 }]);
   });
 
   // WS-15 P1: a reset must never reuse a revision, or a write read before it lands after it.
@@ -70,13 +70,13 @@ describe("computer_identities", () => {
     await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
     expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 0 })).toEqual({ status: "conflict" });
     expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 1 }))
-      .toEqual({ status: "committed", state: { computerId: main, identity: null, revision: 2 } });
-    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, revision: 2 }]);
+      .toEqual({ status: "committed", state: { computerId: main, identity: null, name: null, revision: 2 } });
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, name: null, revision: 2 }]);
     expect(await r.set(alice, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 2 }))
       .toMatchObject({ status: "committed", state: { revision: 3 } });
     // Auto on a computer that never had a choice stores nothing.
     expect(await r.set(alice, { computerId: node, identity: null, baseRevision: 0 }))
-      .toEqual({ status: "committed", state: { computerId: node, identity: null, revision: 0 } });
+      .toEqual({ status: "committed", state: { computerId: node, identity: null, name: null, revision: 0 } });
     expect(await r.list(alice)).toHaveLength(1);
   });
 
@@ -87,7 +87,7 @@ describe("computer_identities", () => {
     await r.set(alice, { computerId: main, identity: null, baseRevision: 1 });
     await r.set(alice, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 2 });
     expect(await r.set(alice, { computerId: main, identity: { color: "lime", emoji: "🐸" }, baseRevision: 1 })).toEqual({ status: "conflict" });
-    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🐙" }, revision: 3 }]);
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🐙" }, name: null, revision: 3 }]);
   });
 
   it("refuses a delayed first choice after another client chose and reset", async () => {
@@ -95,7 +95,7 @@ describe("computer_identities", () => {
     await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
     await r.set(alice, { computerId: main, identity: null, baseRevision: 1 });
     expect(await r.set(alice, { computerId: main, identity: { color: "lime", emoji: "🐸" }, baseRevision: 0 })).toEqual({ status: "conflict" });
-    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, revision: 2 }]);
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, name: null, revision: 2 }]);
   });
 
   it(`refuses a new computer beyond ${MAX_COMPUTER_IDENTITIES} per owner, and still updates existing ones`, async () => {
@@ -121,16 +121,16 @@ describe("computer_identities", () => {
   it("drops a stored row it can't read instead of failing the whole list", async () => {
     await sql`INSERT INTO computer_identities (owner, computer_id, color, emoji, icon, revision, updated_at)
       VALUES (${alice}, ${main}, 'mauve', '🐇', NULL, 1, now()), (${alice}, ${node}, 'pink', '🐙', NULL, 1, now())`.execute(db.kysely);
-    expect(await repo().list(alice)).toEqual([{ computerId: node, identity: { color: "pink", emoji: "🐙" }, revision: 1 }]);
+    expect(await repo().list(alice)).toEqual([{ computerId: node, identity: { color: "pink", emoji: "🐙" }, name: null, revision: 1 }]);
   });
 
   it("keeps owners apart for list, export and erase", async () => {
     const r = repo();
     await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
     await r.set(bob, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 0 });
-    expect(await r.list(bob)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🐙" }, revision: 1 }]);
+    expect(await r.list(bob)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🐙" }, name: null, revision: 1 }]);
     expect(await exportComputerIdentitiesOwner(db.kysely as never, alice)).toEqual([
-      expect.objectContaining({ computer_id: main, color: "cyan", emoji: "🦊", icon: null, revision: 1 }),
+      expect.objectContaining({ computer_id: main, color: "cyan", emoji: "🦊", icon: null, name: null, revision: 1 }),
     ]);
     await eraseComputerIdentitiesOwner(db.kysely as never, alice);
     expect(await r.list(alice)).toEqual([]);
@@ -139,6 +139,31 @@ describe("computer_identities", () => {
 });
 
 // WS-15 P2: the store's own migration scope on the real startup path, and a gen-1 table upgraded in place.
+// Hamed (2026-12-10): computer names are easy to change and stored with the identity (owner-global, synced).
+describe("computer names", () => {
+  it("stores a name on its own, next to an icon, and keeps each when the other changes", async () => {
+    const r = repo();
+    expect(await r.set(alice, { computerId: main, name: "Build box", baseRevision: 0 }))
+      .toEqual({ status: "committed", state: { computerId: main, identity: null, name: "Build box", revision: 1 } });
+    expect(await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 1 }))
+      .toEqual({ status: "committed", state: { computerId: main, identity: { color: "cyan", emoji: "🦊" }, name: "Build box", revision: 2 } });
+    // Auto restores the icon's default and keeps the name; clearing the name keeps the icon.
+    expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 2 })).toMatchObject({ state: { identity: null, name: "Build box", revision: 3 } });
+    await r.set(alice, { computerId: main, identity: { color: "pink", icon: "server" }, baseRevision: 3 });
+    expect(await r.set(alice, { computerId: main, name: null, baseRevision: 4 })).toMatchObject({ state: { identity: { color: "pink", icon: "server" }, name: null, revision: 5 } });
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", icon: "server" }, name: null, revision: 5 }]);
+  });
+
+  it("trims names and refuses blank, overlong or control-character ones, and a write that changes nothing", () => {
+    const input = APP_OS_OPERATIONS["computers.identity.set"].input;
+    expect(input.parse({ computerId: main, name: "  Lab  ", baseRevision: 0 })).toMatchObject({ name: "Lab" });
+    for (const name of ["", "   ", "x".repeat(65), "Evil\u001b[2J", "a\nb"]) {
+      expect(input.safeParse({ computerId: main, name, baseRevision: 0 }).success).toBe(false);
+    }
+    expect(input.safeParse({ computerId: main, baseRevision: 0 }).success).toBe(false);
+  });
+});
+
 describe("computer-identities migration", () => {
   it("is created by platform startup under its own marker, and a restart moves no marker", async () => {
     const { runPlatformStartupMigrations } = await import("../../packages/platform/src/database/run-migrations.js");
@@ -163,7 +188,9 @@ describe("computer-identities migration", () => {
     await migrateComputerIdentities(db.kysely as never);
     const r = repo();
     expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 1 })).toMatchObject({ status: "committed", state: { revision: 2 } });
-    await expect(sql`INSERT INTO computer_identities VALUES (${alice}, ${node}, 'cyan', NULL, NULL, 1, now())`.execute(db.kysely))
+    // Gen 3: the upgraded table holds names too.
+    expect(await r.set(alice, { computerId: main, name: "Build box", baseRevision: 2 })).toMatchObject({ state: { name: "Build box", revision: 3 } });
+    await expect(sql`INSERT INTO computer_identities (owner, computer_id, color, emoji, icon, revision, updated_at) VALUES (${alice}, ${node}, 'cyan', NULL, NULL, 1, now())`.execute(db.kysely))
       .rejects.toMatchObject({ code: "23514" });
   });
 });
