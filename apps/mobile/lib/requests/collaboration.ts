@@ -230,6 +230,19 @@ export function declineCollaborationInvitation(
   return scoped(token, scopeId, DeclinedSchema, "POST", `/api/collaboration/invitations/${id}/decline`, body);
 }
 
+const GrantActivatedSchema = z.looseObject({ state: z.literal("active") });
+
+/**
+ * Accepts a first-open team grant (Figma 100.7). The platform derives the pending
+ * grant the accept-only session may act on; the body is empty. There is no grant
+ * decline route yet, so phones offer Accept only (ENG-767 §19, WS-11/WS-15).
+ */
+export function acceptCollaborationGrant(token: string, scopeId: string, grantId: string) {
+  const scope = CollaborationIdSchema.parse(scopeId);
+  const grant = CollaborationIdSchema.parse(grantId);
+  return scoped(token, scope, GrantActivatedSchema, "POST", `/api/collaboration/scopes/${scope}/grants/${grant}/accept`, {});
+}
+
 export function fetchCollaborationScope(token: string, scopeId: string) {
   const id = CollaborationIdSchema.parse(scopeId);
   return scoped(token, id, CollaborationScopeSchema, "GET", `/api/collaboration/scopes/${id}`);
