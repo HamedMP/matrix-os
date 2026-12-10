@@ -101,6 +101,7 @@ export function createCanonicalTerminalLaunch(options: {
     let admittedIncarnation: string | undefined, settlementToken: string | undefined;
     let dispatchSettled = false;
     let nativeSession: TerminalNativeSessionFacts | null = null;
+    let nativeSessionObservation: "pending" | "observed" | "invalidated" = "pending";
     async function settle(outcome: "never-dispatched" | "settled" | "uncertain", attach: boolean) {
       if (!expectedHost || !admittedIncarnation || !settlementToken) throw new TerminalRuntimeError("unavailable");
       const token = settlementToken; settlementToken = undefined; // One attempt, including response loss.
@@ -138,10 +139,15 @@ export function createCanonicalTerminalLaunch(options: {
       ...(!prepared && input.managedLaunch.harness === "claude" ? {
         async nativeSessionStarted(observation: TerminalNativeSessionObservation | null, signal: AbortSignal) {
           if (!privateCurrent() || signal.aborted) return;
-          nativeSession = null;
-          if (!observation) return;
+          if (!observation) {
+            nativeSession = null;
+            nativeSessionObservation = "invalidated";
+            return;
+          }
+          if (nativeSessionObservation !== "pending") return;
+          nativeSessionObservation = "observed";
           const fact = await boundedOperation(() => claudeNativeSessionFacts(observation, options.homePath), 1000, signal);
-          if (privateCurrent() && !signal.aborted) nativeSession = fact;
+          if (privateCurrent() && !signal.aborted && nativeSessionObservation === "observed") nativeSession = fact;
         },
       } : {}),
     };

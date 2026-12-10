@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+// Sidebar slice 5 (fid-shell; Figma 97.3 space page, 97.5 computer page): the shared pages a group header's ↗ opens as
+// scoped tabs, their builtin surfaces (`__space__`, `__computer__`) and openers.
+// Faults detected: breadcrumbs or header not naming the scope; items not under their shelf subheaders; a row with no
+// accessible name, no Open, or an Open that doesn't reach the host's row opener; attention actions missing or acting on
+// the wrong item; Show more not opening a capped shelf; the linked project's Open shown with no host opener (a dead
+// button); a removed scope or an empty one rendering a blank card instead of the house empty state; the list leaking into
+// session replay; stats or ports showing numbers no source reports; the computer page's space links not opening the
+// space page; openers building refs the tab contract rejects or that two spaces share; the surfaces not registered; the
+// ↗ predicate offering kinds no page exists for.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { StudioTabRefSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import {
+  buildComputerPageModel, buildSpacePageModel, canOpenStudioScope, DEFAULT_SIDEBAR_CONFIG, openStudioComputerPage, openStudioScope, openStudioSpacePage,
+  registerStudioBuiltins, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, StudioComputerPage, StudioComputerPageSurface, StudioScopePageContext,
+  SidebarTree, StudioSpacePage, StudioSpacePageSurface, studioHost, studioScopeOpener, studioScopeToken, tabSurfaces,
+  type SidebarComputerSource, type SidebarModelConfig, type SidebarRow, type SidebarSources, type StudioScopePageHost,
+} from "@matrix-os/ui/studio";
+
+beforeAll(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => undefined;
+  Element.prototype.scrollIntoView = () => undefined;
+});
+afterEach(cleanup);
+
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const CONFIG: SidebarModelConfig = { ...DEFAULT_SIDEBAR_CONFIG, thenBy: "status" };
+const REF = { kind: "terminal" as const, computerId: "computer:main", workspaceId: "w", tabId: "t1", incarnation: "i1" };
+const MAIN: SidebarComputerSource = {
+  id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected",
+  projects: [{ id: "matrix-os", name: "matrix-os", folder: "code/matrix-os" }],
+  terminals: [
+    { id: "w:t1", title: "worker-1", status: "needs-you", projectId: "matrix-os", updatedAt: ago(4), lifecycle: { item: REF } },
+    { id: "w:t2", title: "gateway logs", status: "working", projectId: "matrix-os", updatedAt: ago(9) },
+  ],
+};
+const BUILD: SidebarComputerSource = {
+  id: "computer:build", label: "build-server", kind: "owned", connection: "connected",
+  projects: [{ id: "matrix-os", name: "matrix-os" }],
+  terminals: [{ id: "b:t1", title: "api-soak", status: "failed", meta: "exited 1", projectId: "matrix-os", updatedAt: ago(60) }],
+};
+const SOURCES: SidebarSources = { computers: [MAIN, BUILD], now: NOW };
+const spaceModel = (sources = SOURCES) => buildSpacePageModel(CONFIG, sources, "proj:matrix-os");
+
+describe("StudioSpacePage", () => {
+  it("names the space in the breadcrumbs and header, and lists its items under shelves out of session replay", () => {
+    render(<StudioSpacePage model={spaceModel()} onOpen={vi.fn()} />);
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(crumbs).toHaveTextContent("Home›Spaces›matrix-os");
+    expect(within(crumbs).getByText("matrix-os")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "matrix-os" })).toBeInTheDocument();
+    expect(screen.getByText("Space · 3 items on 2 computers · bound to matrix-os")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Items in matrix-os" });
+    expect(list.closest(".ph-no-capture")).not.toBeNull();
+    expect(within(list).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Needs you2", "Working1"]);
+    const api = within(list).getByRole("listitem", { name: "api-soak, failed, build-server" });
+    expect(within(api).getByText("build-server")).toBeInTheDocument();
+  });
+
+  it("opens a row through the host, and acts on its attention item", () => {
+    const onOpen = vi.fn();
+    const onAttention = vi.fn();
+    render(<StudioSpacePage model={spaceModel()} onOpen={onOpen} onAttention={onAttention} />);
+    const worker = screen.getByRole("listitem", { name: /^worker-1/ });
+    fireEvent.click(within(worker).getByRole("button", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ type: "session", key: "t:computer:main:w:t1" }));
+    fireEvent.click(within(worker).getByRole("button", { name: "worker-1" }));
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(worker).getByRole("button", { name: "Archive" }));
+    expect(onAttention).toHaveBeenCalledWith(REF, { type: "archive" });
+    // A row with no attention item offers no attention actions.
+    expect(within(screen.getByRole("listitem", { name: /^gateway logs/ })).queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
+  it("shows the linked project (Open only with a host opener), how items get in, and the settings", () => {
+    const onOpenFolder = vi.fn();
+    const { rerender } = render(<StudioSpacePage model={spaceModel()} onOpen={vi.fn()} />);
+    const linked = screen.getByRole("region", { name: "Linked project" });
+    expect(linked).toHaveTextContent("matrix-os");
+    expect(linked).toHaveTextContent("2 computers");
+    expect(within(linked).queryByRole("button")).toBeNull();
+    rerender(<StudioSpacePage model={spaceModel()} onOpen={vi.fn()} onOpenFolder={onOpenFolder} />);
+    fireEvent.click(within(screen.getByRole("region", { name: "Linked project" })).getByRole("button", { name: "Open project matrix-os" }));
+    expect(onOpenFolder).toHaveBeenCalledWith({ computerId: "computer:main", path: "code/matrix-os" });
+    expect(screen.getByRole("region", { name: "How items get here" })).toHaveTextContent("Repo ruleNew terminals started in ~/code/matrix-os, on any computer");
+    const settings = screen.getByRole("region", { name: "Settings" });
+    expect(settings).toHaveTextContent("Project space");
+    expect(settings).toHaveTextContent("Any computer");
+    expect(settings).toHaveTextContent("Not pinned");
+  });
+
+  it("uses the house empty states for a space that is gone and one with nothing live", () => {
+    const { rerender } = render(<StudioSpacePage model={null} onOpen={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "This space is gone" })).toBeInTheDocument();
+    rerender(<StudioSpacePage model={spaceModel({ ...SOURCES, computers: [{ ...MAIN, terminals: [] }, { ...BUILD, terminals: [] }] })} onOpen={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "Nothing live in matrix-os" })).toBeInTheDocument();
+  });
+});
+
+describe("StudioComputerPage", () => {
+  const model = () => buildComputerPageModel(CONFIG, SOURCES, "computer:main");
+
+  it("names the computer, shows the facts it has and no made-up stats or ports", () => {
+    render(<StudioComputerPage model={model()} onOpen={vi.fn()} />);
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Home›Computers›Main computer");
+    expect(screen.getByRole("heading", { level: 1, name: "Main computer" })).toBeInTheDocument();
+    const health = screen.getByRole("region", { name: "Health" });
+    expect(health).toHaveTextContent("ConnectionOnline");
+    expect(health).toHaveTextContent("Terminals2");
+    expect(health).toHaveTextContent("Needs you1");
+    expect(health).not.toHaveTextContent(/CPU|Memory|Disk/);
+    expect(screen.getByRole("region", { name: "Ports" })).toHaveTextContent("Not reported yet");
+  });
+
+  it("lists what runs here with space links, projects checked out and spaces with items here", () => {
+    const onOpen = vi.fn();
+    const onOpenSpace = vi.fn();
+    render(<StudioComputerPage model={model()} onOpen={onOpen} onOpenSpace={onOpenSpace} />);
+    const list = screen.getByRole("list", { name: "On Main computer" });
+    expect(list.closest(".ph-no-capture")).not.toBeNull();
+    const worker = within(list).getByRole("listitem", { name: /^worker-1/ });
+    fireEvent.click(within(worker).getByRole("button", { name: "Space matrix-os" }));
+    expect(onOpenSpace).toHaveBeenCalledWith("proj:matrix-os");
+    expect(screen.getByRole("region", { name: "Projects checked out here" })).toHaveTextContent("matrix-os~/code/matrix-os");
+    fireEvent.click(within(screen.getByRole("region", { name: "Spaces with items here" })).getByRole("button", { name: /matrix-os/ }));
+    expect(onOpenSpace).toHaveBeenLastCalledWith("proj:matrix-os");
+  });
+
+  it("says a removed computer was removed", () => {
+    render(<StudioComputerPage model={null} onOpen={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "This computer was removed" })).toBeInTheDocument();
+  });
+});
+
+describe("scope page surfaces and openers", () => {
+  const host = (extra: Partial<StudioScopePageHost> = {}): StudioScopePageHost => ({ sources: SOURCES, config: CONFIG, onOpen: vi.fn(), ...extra });
+  const spaceRef: StudioTabRef = { kind: "builtin", computerId: "local", path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken("proj:matrix-os") } };
+  const computerRef: StudioTabRef = { kind: "builtin", computerId: "computer:main", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("computer:main") } };
+
+  it("registers both surfaces with the Studio builtins", () => {
+    registerStudioBuiltins();
+    expect(tabSurfaces.get(`builtin:${STUDIO_SPACE_PAGE_PATH}`)?.component).toBe(StudioSpacePageSurface);
+    expect(tabSurfaces.get(`builtin:${STUDIO_COMPUTER_PAGE_PATH}`)?.component).toBe(StudioComputerPageSurface);
+  });
+
+  it("the openers open contract-valid scoped tabs through the bound host, one per scope", () => {
+    const openTab = vi.fn();
+    const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
+    try {
+      openStudioSpacePage({ spaceId: "proj:matrix-os", title: "matrix-os" });
+      openStudioSpacePage({ spaceId: "herdr:computer:main:work:s1", computerId: "computer:main" });
+      openStudioComputerPage({ computerId: "computer:main", title: "Main computer" });
+      openStudioComputerPage({ computerId: "node:abc" });
+      expect(openTab.mock.calls.map(([ref]) => ref)).toEqual([
+        spaceRef,
+        { kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken("herdr:computer:main:work:s1") } },
+        computerRef,
+        { kind: "builtin", computerId: "local", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("node:abc") } },
+      ]);
+      expect(openTab.mock.calls.map(([, options]) => options?.title)).toEqual(["matrix-os", "s1", "Main computer", "Computer"]);
+      for (const [ref] of openTab.mock.calls) expect(StudioTabRefSchema.safeParse(ref).success).toBe(true);
+      openTab.mockClear();
+      openStudioScope({ kind: "space", id: "proj:matrix-os" }, SOURCES);
+      openStudioScope({ kind: "computer", id: "computer:build" }, SOURCES);
+      expect(openTab.mock.calls.map(([ref, options]) => [ref.path, options?.title])).toEqual([[STUDIO_SPACE_PAGE_PATH, "matrix-os"], [STUDIO_COMPUTER_PAGE_PATH, "build-server"]]);
+    } finally {
+      unbind();
+    }
+  });
+
+  it("offers ↗ only for scopes with a page, and the sidebar hides the rest (no dead buttons)", () => {
+    expect(canOpenStudioScope({ kind: "space", id: "proj:x" })).toBe(true);
+    expect(canOpenStudioScope({ kind: "computer", id: "computer:main" })).toBe(true);
+    for (const kind of ["project", "folder", "status", "unsorted", "chats"] as const) expect(canOpenStudioScope({ kind, id: "x" })).toBe(false);
+    const onOpenScope = vi.fn();
+    const rows: SidebarRow[] = [
+      { type: "group", key: "g:space", depth: 0, group: "space", label: "factory", collapsible: true, expanded: false, scope: { kind: "space", id: "proj:factory" } },
+      { type: "group", key: "g:project", depth: 0, group: "project", label: "matrix-os", collapsible: true, expanded: false, scope: { kind: "project", id: "matrix-os" } },
+      { type: "scope", key: "pin:project", depth: 1, scope: { kind: "project", id: "matrix-os" }, label: "matrix-os", kindLabel: "project" },
+    ];
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} onOpenScope={onOpenScope} canOpenScope={canOpenStudioScope} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open factory" }));
+    expect(onOpenScope).toHaveBeenCalledWith({ kind: "space", id: "proj:factory" });
+    expect(screen.queryByRole("button", { name: "Open matrix-os" })).toBeNull();
+    // A pinned project scope with no page here does nothing when activated.
+    fireEvent.click(screen.getByRole("treeitem", { name: "matrix-os, project" }));
+    expect(onOpenScope).toHaveBeenCalledTimes(1);
+  });
+
+  // Hosts wire the ↗ through one opener: space and computer pages here, project and folder pages through fid-team's
+  // folder page. Fault: a project/folder ↗ shown with no folder page opener, or with no known folder (a dead button), or
+  // opening the wrong computer's folder.
+  it("studioScopeOpener opens spaces and computers here, and projects and folders through the folder page when known", () => {
+    const openFolder = vi.fn();
+    const openTab = vi.fn();
+    const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
+    try {
+      const withoutFolders = studioScopeOpener(SOURCES);
+      expect(withoutFolders.canOpen({ kind: "project", id: "matrix-os" })).toBe(false);
+      const opener = studioScopeOpener(SOURCES, { openFolder });
+      expect(opener.canOpen({ kind: "space", id: "proj:matrix-os" })).toBe(true);
+      expect(opener.canOpen({ kind: "project", id: "matrix-os" })).toBe(true);
+      expect(opener.canOpen({ kind: "folder", id: "~/code/site" })).toBe(true);
+      expect(opener.canOpen({ kind: "folder", id: "/etc" })).toBe(false);
+      expect(opener.canOpen({ kind: "project", id: "unknown" })).toBe(false);
+      expect(opener.canOpen({ kind: "unsorted", id: "unsorted" })).toBe(false);
+      opener.open({ kind: "project", id: "matrix-os" });
+      opener.open({ kind: "folder", id: "~" });
+      expect(openFolder.mock.calls).toEqual([[{ computerId: "computer:main", path: "code/matrix-os" }], [{ computerId: "computer:main", path: "" }]]);
+      opener.open({ kind: "computer", id: "computer:build" });
+      expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ path: STUDIO_COMPUTER_PAGE_PATH }), { title: "build-server" });
+    } finally {
+      unbind();
+    }
+  });
+
+  it("offer New terminal only where the host can start one", () => {
+    const newTerminal = vi.fn();
+    const { rerender } = render(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(newTerminal).toHaveBeenCalledWith({ computerId: "computer:main", projectId: "matrix-os" });
+    const buildRef: StudioTabRef = { kind: "builtin", computerId: "local", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("computer:build") } };
+    rerender(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioComputerPageSurface tabRef={buildRef} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("heading", { level: 1, name: "build-server" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+  });
+
+  it("render the host's pages from its sources, Show more in place, and say where they live without a host", () => {
+    const chats = Array.from({ length: 8 }, (_, index) => ({ id: `c${index}`, title: `idea ${index}`, status: "idle" as const, projectId: "matrix-os", computerId: "computer:main", updatedAt: ago(30 + index) }));
+    const sources = { ...SOURCES, chats };
+    const { rerender } = render(<StudioScopePageContext.Provider value={host({ sources })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("heading", { level: 1, name: "matrix-os" })).toBeInTheDocument();
+    expect(screen.queryByRole("listitem", { name: /^idea 7/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+    expect(screen.getByRole("listitem", { name: /^idea 7/ })).toBeInTheDocument();
+    rerender(<StudioScopePageContext.Provider value={host()}><StudioComputerPageSurface tabRef={computerRef} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("heading", { level: 1, name: "Main computer" })).toBeInTheDocument();
+    rerender(<StudioSpacePageSurface tabRef={spaceRef} />);
+    expect(screen.getByRole("region", { name: "Open this space in Studio" })).toBeInTheDocument();
+    rerender(<StudioComputerPageSurface tabRef={computerRef} />);
+    expect(screen.getByRole("region", { name: "Open this computer in Studio" })).toBeInTheDocument();
+  });
+});

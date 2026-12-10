@@ -1,0 +1,93 @@
+import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
+import { Button } from "../../Button.js";
+import type { SpacePageModel, SpaceIntakeRule } from "../model/scope-pages.js";
+import { EmptyState } from "./EmptyState.js";
+import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader, plural } from "./ScopePageChrome.js";
+import { ScopePageRows, type ScopeRowsActions } from "./ScopePageRows.js";
+
+/**
+ * Figma 97.3 Space page (`3603:280788`): a space's items across computers under the Then by Status shelves (computer
+ * chips at 2+ computers, "+N" for items in other spaces), its linked project, how items get in, and its settings. The
+ * model comes from the sidebar's own sources (`buildSpacePageModel`); rows open through the host's sidebar opener.
+ */
+
+export interface StudioSpacePageProps extends ScopeRowsActions {
+  model: SpacePageModel | null;
+  /** Opens the linked project's folder page; without it the project shows no Open (no dead button). */
+  onOpenFolder?: (target: { computerId: string; path: string }) => void;
+  /** New terminal in this space (its project's folder); hidden when the host can't start one here. */
+  onNewTerminal?: () => void;
+}
+
+const INTAKE_ICONS: Record<SpaceIntakeRule["id"], typeof GitBranch> = { "repo-rule": GitBranch, herdr: Layers, "by-hand": Plus };
+
+const colorName = (color: string) => `${color.charAt(0).toUpperCase()}${color.slice(1)}`;
+
+function spaceSubline(model: SpacePageModel): string {
+  const where = model.facts.computers > 0 ? ` on ${plural(model.facts.computers, "computer")}` : "";
+  return ["Space", `${plural(model.facts.items, "item")}${where}`, model.facts.boundTo ? `bound to ${model.facts.boundTo}` : ""].filter(Boolean).join(" · ");
+}
+
+export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions }: StudioSpacePageProps) {
+  if (!model) {
+    return (
+      <div className="st-scope-page">
+        <ScopeCrumbs trail={["Home", "Spaces"]} />
+        <EmptyState icon={Layers} title="This space is gone" description="Nothing holds it any more: its project or Herdr space was removed. Close this tab." />
+      </div>
+    );
+  }
+  const project = model.linkedProject;
+  const folder = project?.folder;
+  return (
+    <div className="st-scope-page">
+      <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
+      <ScopeHeader
+        lead={<span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
+        title={model.label}
+        subline={spaceSubline(model)}
+        actions={onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : undefined}
+      />
+      <div className="st-scope-grid">
+        <div className="st-scope-main">
+          <ScopeCard title="Items" count={model.facts.items} aside="Then by: status">
+            {model.rows.length === 0 ? (
+              <EmptyState icon={Terminal} title={`Nothing live in ${model.label}`} description="Terminals, agents and chats in this space show here, from every computer." />
+            ) : (
+              <ScopePageRows label={`Items in ${model.label}`} rows={model.rows} attention={model.attention} {...actions} />
+            )}
+          </ScopeCard>
+        </div>
+        <aside className="st-scope-aside">
+          <ScopeCard title="Linked project">
+            {project ? (
+              <ul className="st-scope-facts">
+                <ScopeFact icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name}
+                  detail={[plural(project.computers, "computer"), project.branch].filter(Boolean).join(" · ")}
+                  action={folder && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder(folder)}>Open</Button> : undefined} />
+              </ul>
+            ) : <p className="st-scope-quiet">No project is linked to this space.</p>}
+          </ScopeCard>
+          <ScopeCard title="How items get here">
+            {model.intake.length > 0 ? (
+              <ul className="st-scope-facts">
+                {model.intake.map((rule) => {
+                  const Icon = INTAKE_ICONS[rule.id];
+                  return <ScopeFact key={rule.id} icon={<Icon strokeWidth={1.75} />} label={rule.label} detail={rule.detail} />;
+                })}
+              </ul>
+            ) : <p className="st-scope-quiet">Nothing adds items here on its own yet.</p>}
+          </ScopeCard>
+          <ScopeCard title="Settings">
+            <ul className="st-scope-facts">
+              <ScopeFact icon={<SquarePlus strokeWidth={1.75} />} label="Kind" detail={model.settings.kind} />
+              {model.settings.color ? <ScopeFact icon={<span className="st-space-square" data-color={model.settings.color} />} label="Color" detail={colorName(model.settings.color)} /> : null}
+              <ScopeFact icon={<Monitor strokeWidth={1.75} />} label="Computers" detail={model.settings.computers} />
+              <ScopeFact icon={<Bookmark strokeWidth={1.75} />} label="Pinned" detail={model.settings.pinned ? "In the sidebar" : "Not pinned"} />
+            </ul>
+          </ScopeCard>
+        </aside>
+      </div>
+    </div>
+  );
+}

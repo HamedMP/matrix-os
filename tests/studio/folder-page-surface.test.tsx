@@ -83,6 +83,14 @@ describe("FolderPageSurface", () => {
     expect(screen.getByText("files of code/kiki-tools")).toBeInTheDocument();
   });
 
+  it("a host with no folder-terminal path shows no Open terminal here, rather than opening one elsewhere", async () => {
+    const h = host();
+    delete (h as Partial<StudioFolderPageHost>).openTerminal;
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Open terminal here" })).toBeNull();
+  });
+
   it("without a host (outside Studio) says where the folder page lives", () => {
     render(<FolderPageSurface tabId="t" tabRef={ref} active />);
     expect(screen.getByRole("heading", { name: "Open this folder in Studio" })).toBeInTheDocument();

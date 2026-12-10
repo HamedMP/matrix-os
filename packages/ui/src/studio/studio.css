@@ -2,6 +2,7 @@
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
 @import "./shell/inbox.css";
+@import "./shell/scope-page.css";
 @import "../terminal/secret-finding/secret-finding.css";
 @import "./primitives/work-steps.css";
 @import "./primitives/chat-transcript.css";

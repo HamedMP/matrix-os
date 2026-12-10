@@ -99,10 +99,12 @@ function ItemIcon({ item }: { item: InboxItem }) {
 }
 
 /** Where a row sits, which decides its attention actions. */
-type AttentionPlace = "waiting" | "snoozed" | "settled" | "archive";
+export type StudioAttentionPlace = "waiting" | "snoozed" | "settled" | "archive";
+type AttentionPlace = StudioAttentionPlace;
 
-function AttentionActions({ item, place, onAction }: { item: InboxItem; place: AttentionPlace; onAction: InboxAttentionView["onAction"] }) {
-  const run = (action: AttentionAction) => () => onAction(item, action);
+/** A row's attention buttons (Snooze ▸ / Wake / Unsettle / Archive / Unarchive) for its place: the Inbox and the scope pages. */
+export function StudioAttentionActions({ place, onAction }: { place: StudioAttentionPlace; onAction: (action: AttentionAction) => void }) {
+  const run = (action: AttentionAction) => () => onAction(action);
   const archive = <Button tone="studio" size="sm" variant="outline" onClick={run({ type: "archive" })}><Archive aria-hidden strokeWidth={1.75} />Archive</Button>;
   switch (place) {
     case "waiting": {
@@ -127,7 +129,7 @@ interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actions
 function InboxRow({ item, onOpen, actionsFor, attention }: RowProps) {
   const hosted = actionsFor?.(item) ?? [];
   const actions: readonly InboxAction[] = hosted.length > 0 ? hosted : item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
-  const shelf: ReactNode = attention && item.attentionRef ? <AttentionActions item={item} place={attention.place} onAction={attention.onAction} /> : null;
+  const shelf: ReactNode = attention && item.attentionRef ? <StudioAttentionActions place={attention.place} onAction={(action) => attention.onAction(item, action)} /> : null;
   // Context or a failure reason, never the age (the age stays on the right).
   const sub = inboxItemSubline(item).text;
   const name = [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");

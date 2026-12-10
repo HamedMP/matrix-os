@@ -20,7 +20,8 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface } = await import("@matrix-os/ui/studio");
+  const { webWindowRef } = await import("@/components/studio/web-studio-model");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -32,6 +33,9 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
         {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
         {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
+        {/* The real scope pages (slice 5), with the ref the window was opened with, so StudioScopePageContext is exercised. */}
+        {win.path === "__space__" ? <StudioSpacePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
+        {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
         {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
       </div>
@@ -46,10 +50,12 @@ const terminalSessions = [
   { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
   { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
 ];
+// This computer's projects (empty unless a test adds some).
+const terminalProjects = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 const openWebTerminalRef = vi.fn();
 const openNewWebTerminal = vi.fn();
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
-  useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
+  useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: terminalProjects.list, failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
   openNewWebTerminal: () => openNewWebTerminal(),
   openWebTerminalInFolder: vi.fn(async () => true),
@@ -502,6 +508,44 @@ describe("Web Studio", () => {
       expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     } finally {
       api.visualStatus = "idle";
+    }
+  });
+
+  // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Web, the space/computer tab not getting the
+  // host's sources (it would say "Open this … in Studio"), a page row not opening its terminal, a project ↗ with no
+  // known folder shown as a dead button, or a project ↗ not reaching fid-team's folder page.
+  it("a group header's ↗ opens the space or computer page from the sidebar's sources, and a project's ↗ its folder page", async () => {
+    const api = terminalSessions[0] as Record<string, unknown>;
+    Object.assign(api, { project: "kiki", cwd: "code/kiki" });
+    terminalProjects.list = [{ id: "p1", slug: "kiki", name: "kiki" }];
+    try {
+      useWebStudioShell.setState({ active: true });
+      const view = render(<WebViewHost />);
+      fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
+      expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__"]);
+      expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
+      openWebTerminalRef.mockClear();
+      fireEvent.click(within(screen.getByRole("list", { name: "Items in kiki" })).getByRole("button", { name: "Open" }));
+      expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
+      // Unsorted has no page: no ↗.
+      expect(screen.queryByRole("button", { name: "Open Unsorted" })).toBeNull();
+      await groupByComputer();
+      fireEvent.click(screen.getByRole("button", { name: "Open Main computer" }));
+      expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__", "__computer__"]);
+      expect(screen.getByRole("heading", { level: 1, name: "Main computer" })).toBeInTheDocument();
+      // The Project lens: no folder known for kiki yet, so no ↗; once its folder is known, ↗ opens the folder page.
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      expect(screen.queryByRole("button", { name: "Open kiki" })).toBeNull();
+      view.unmount();
+      terminalProjects.list = [{ id: "p1", slug: "kiki", name: "kiki", localPath: "/home/u/code/kiki" }];
+      render(<WebViewHost />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
+      expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__folder__");
+    } finally {
+      delete api.project;
+      delete api.cwd;
+      terminalProjects.list = [];
     }
   });
 

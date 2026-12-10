@@ -18,6 +18,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
+  openFolderPage, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -449,6 +450,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
     openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
   }), [open]);
+  // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
+  // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
+  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderPage });
+  const scopeHost: StudioScopePageHost = {
+    sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
+    openFolder: openFolderPage,
+    // Web starts terminals on the computer it serves.
+    canStartTerminal: (computerId) => computerId === COMPUTER_ID,
+    newTerminal: ({ projectId }) => {
+      const project = projectId ? terminals.projects.find((p) => p.id === projectId || p.slug === projectId) : undefined;
+      if (project) newTerminalInProject({ id: projectId!, name: project.name });
+      else newTerminal();
+    },
+  };
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
@@ -558,6 +574,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
+            onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
           />}
           </div>
         )}
@@ -572,6 +589,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <MasterChatsChromeProvider value={masterChrome}>
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
+            <StudioScopePageContext.Provider value={scopeHost}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -584,6 +602,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioScopePageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>
