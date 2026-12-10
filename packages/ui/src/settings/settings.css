@@ -586,6 +586,25 @@
 .mx-appearance__sources { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 0 12px; border-top: 1px solid var(--studio-border-default); }
 .mx-appearance__card-note { padding: 12px 0; }
 .mx-appearance__preview { padding: 10px; overflow: hidden; }
+/* Figma 3g.13 Live preview: miniature Studio (3b.1), all live Studio tokens. */
+.mx-mini-studio { display: grid; grid-template-columns: 14px 26% 1fr; height: 140px; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-chrome); }
+.mx-mini-studio__rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+.mx-mini-studio__rail span { width: 6px; height: 6px; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.6; }
+.mx-mini-studio__sidebar { display: flex; flex-direction: column; gap: 5px; padding: 8px 6px; }
+.mx-mini-studio__search { height: 8px; border-radius: 3px; background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__row { height: 5px; width: 80%; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.45; }
+.mx-mini-studio__row[data-active] { width: 92%; opacity: 1; background: var(--studio-text-primary); }
+.mx-mini-studio__main { display: flex; flex-direction: column; margin: 4px 4px 0 0; border: 1px solid var(--studio-border-default); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--studio-surface-base); overflow: hidden; }
+.mx-mini-studio__tabs { display: flex; gap: 3px; padding: 4px; border-bottom: 1px solid var(--studio-border-default); }
+.mx-mini-studio__tabs span { width: 34px; height: 8px; border-radius: 3px; background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__tabs span[data-active] { background: var(--studio-action-primary); }
+.mx-mini-studio__panes { display: grid; grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; }
+.mx-mini-studio__editor, .mx-mini-studio__terminal { display: flex; flex-direction: column; gap: 5px; padding: 8px; }
+.mx-mini-studio__editor span, .mx-mini-studio__terminal span { height: 4px; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.5; }
+.mx-mini-studio__terminal { border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken, var(--studio-surface-base)); }
+.mx-mini-studio__terminal i { width: 5px; height: 7px; background: var(--studio-action-primary); }
+.mx-mini-studio__statusbar { display: flex; justify-content: space-between; padding: 3px 6px; border-top: 1px solid var(--studio-border-default); }
+.mx-mini-studio__statusbar span { width: 40px; height: 4px; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.5; }
 .mx-appearance__more { border-top: 1px solid var(--studio-border-default); padding-top: 12px; }
 .mx-appearance__more summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--studio-text-muted); }
 .mx-appearance__more summary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; border-radius: 2px; }

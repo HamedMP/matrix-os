@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BUILTIN_VIEW_SUMMARIES, type ViewList } from "@matrix-os/contracts/view-registry";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
-import { FONT_OPTIONS, MONO_FONT_OPTIONS, getThemeVariant, getUnifiedTheme } from "@matrix-os/brand/themes";
-import { AppearanceControls, ThemePreview } from "@matrix-os/ui/appearance";
+import { getUnifiedTheme } from "@matrix-os/brand/themes";
+import { AppearanceControls } from "@matrix-os/ui/appearance";
 import { StudioAppearancePage, wallpaperTiles } from "@matrix-os/ui/settings";
 import { studioHost } from "@matrix-os/ui/studio";
 import type { ApiClient } from "../../../lib/api";
@@ -132,10 +132,7 @@ export default function StudioAppearanceSection() {
   }
 
   const currentView = active ? "studio" : lastNonStudioView === "canvas" ? "canvas" : "desktop";
-  const variant = appearance.editorVariant ?? getThemeVariant(appearance.themeId, appearance.resolvedMode, appearance.customTheme);
   const themeId = appearance.serverTheme?.themeId ?? appearance.themeId;
-  const font = (FONT_OPTIONS.find((option) => option.id === appearance.fontId) ?? FONT_OPTIONS[0]).family;
-  const mono = (MONO_FONT_OPTIONS.find((option) => option.id === appearance.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
   const controls = (pickers: boolean) => appearance.hydrated
     ? <AppearanceControls showThemePickers={pickers} showPreview={false} value={appearance} resolvedMode={appearance.resolvedMode}
       pending={appearance.pending} error={appearance.error} onChange={appearance.update} />
@@ -156,7 +153,7 @@ export default function StudioAppearanceSection() {
       material={isMac
         ? { state: { supported: true, enabled: appearance.translucentSidebar }, onChange: appearance.setTranslucentSidebar }
         : { state: { supported: false, enabled: false } }}
-      preview={{ label: `Studio view · ${getUnifiedTheme(themeId).name} theme`, content: <ThemePreview variant={variant} fontFamily={font} monoFamily={mono} /> }}
+      preview={{ label: `Studio view · ${getUnifiedTheme(themeId).name} theme` }}
       more={<>{controls(false)}<ZoomCard /></>}
     />
   );

@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BUILTIN_VIEW_SUMMARIES, type ViewList } from "@matrix-os/contracts/view-registry";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
-import { FONT_OPTIONS, MONO_FONT_OPTIONS, getThemeVariant, getUnifiedTheme } from "@matrix-os/brand/themes";
-import { ThemePreview } from "@matrix-os/ui/appearance";
+import { getUnifiedTheme } from "@matrix-os/brand/themes";
 import { StudioAppearancePage, wallpaperTiles } from "@matrix-os/ui/settings";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getShellMatrixClient } from "@/lib/matrix-client";
@@ -101,9 +100,6 @@ export function StudioAppearanceSection() {
   const currentView = active ? "studio" : lastNonStudioView === "canvas" ? "canvas" : "desktop";
   const background = config.background;
   const value = appearance.value;
-  const variant = getThemeVariant(value.themeId, appearance.resolvedMode, value.customTheme);
-  const font = (FONT_OPTIONS.find((option) => option.id === value.fontId) ?? FONT_OPTIONS[0]).family;
-  const mono = (MONO_FONT_OPTIONS.find((option) => option.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
 
   return (
     <StudioAppearancePage
@@ -119,8 +115,7 @@ export function StudioAppearanceSection() {
       view={{ value: currentView, onChange: (view) => setView(view) }}
       terminal={terminal.state.status === "unavailable" ? null : terminal}
       material={{ state: { supported: false, enabled: false } }}
-      preview={{ label: `Studio view · ${getUnifiedTheme(value.themeId).name} theme`,
-        content: <ThemePreview variant={variant} fontFamily={font} monoFamily={mono} /> }}
+      preview={{ label: `Studio view · ${getUnifiedTheme(value.themeId).name} theme` }}
       more={<>
         <ThemeSettings showThemePickers={false} showPreview={false} />
         <AppearanceSection only="background-dock" />
