@@ -42,6 +42,7 @@ export function menuCommands(isMac: boolean): Record<string, MenuCommand[]> {
       { id: "sidebar.toggle", label: "Toggle Sidebar", keys: "mod+b" },
       { id: "panel.toggle", label: "Toggle Right Panel", keys: "mod+j" },
       { id: "chat.history", label: "Chat History", keys: "mod+shift+h" },
+      { id: "source-control.changes", label: "Source Control Changes", keys: "mod+shift+g" },
     ],
     go: [
       { id: "attention.next", label: "Next Needs You", keys: "mod+shift+a" },
