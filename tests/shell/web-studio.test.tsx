@@ -101,6 +101,17 @@ async function pickView(title: string) {
   act(() => { fireEvent.click(option); });
 }
 
+/** Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; with no owner the switch lasts the session. */
+async function groupByComputer() {
+  const trigger = screen.getByRole("button", { name: /^Group by:/ });
+  await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+  await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Computer" })); });
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Group by: Computer" })).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+}
+
 describe("Web Studio", () => {
   // Keep the real WebStudio/window-manager/tab boundary; only pane content is a fixture.
   // Fault: Web tab activation/closing changes the selected panel without handing focus to its input.
@@ -269,7 +280,7 @@ describe("Web Studio", () => {
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
       fireEvent.click(appsTab());
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
@@ -327,13 +338,13 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -467,7 +478,7 @@ describe("Web Studio", () => {
   it("the sidebar is excluded from session replay", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.getByRole("tree", { name: "Spaces" }).closest(".ph-no-capture")).not.toBeNull();
+    expect(screen.getByRole("tree", { name: "Sessions" }).closest(".ph-no-capture")).not.toBeNull();
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
@@ -623,11 +634,12 @@ describe("Web Studio", () => {
     expect(bar).not.toHaveTextContent("1 computer");
   });
 
-  it("the status bar counts the paired machines the sidebar lists", () => {
+  it("the status bar counts the paired machines the sidebar lists", async () => {
     pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
+      await groupByComputer();
       expect(screen.getAllByText("build-box").length).toBeGreaterThan(0);
       expect(screen.getByText(/^2 computers/)).toBeInTheDocument();
     } finally {
@@ -731,6 +743,7 @@ describe("Web Studio", () => {
     HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
+    await groupByComputer();
     const plus = screen.getByRole("button", { name: "New in Main computer" });
     await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
     await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
