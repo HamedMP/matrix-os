@@ -85,3 +85,30 @@ it("returns from the report and restores it only for the same client", async () 
   expect(otherGet).not.toHaveBeenCalled();
   expect(screen.queryByTestId("welcome-report")).toBeNull();
 });
+
+it("reattaches across transport refreshes only in the same authenticated runtime", async () => {
+  const client = createSetupImportFixtureClient({ stepsToFinish: 5, latencyMs: 0 });
+  const refreshedGet = vi.fn(client.runs.get);
+  let namespace = { ...client, targets: async () => ({ items: await client.targets() }) };
+  let runtimeGeneration = 3;
+  bindSetupImportClient(() => namespace, () => runtimeGeneration);
+  const returnToApp = vi.fn();
+
+  const settings = openSettings(returnToApp);
+  await startImport();
+  await screen.findByRole("progressbar", { name: "Import progress" });
+  fireEvent.click(screen.getByRole("button", { name: "Background", exact: true }));
+  settings.unmount();
+
+  namespace = { ...namespace, runs: { ...namespace.runs, get: refreshedGet } };
+  const refreshed = openSettings(returnToApp);
+  await screen.findByRole("progressbar", { name: "Import progress" });
+  expect(refreshedGet).toHaveBeenLastCalledWith({ runId: "run-1" }, { signal: expect.any(AbortSignal) });
+  refreshed.unmount();
+
+  refreshedGet.mockClear();
+  runtimeGeneration += 1;
+  openSettings(returnToApp);
+  await screen.findByRole("button", { name: "Preview", exact: true });
+  expect(refreshedGet).not.toHaveBeenCalled();
+});
