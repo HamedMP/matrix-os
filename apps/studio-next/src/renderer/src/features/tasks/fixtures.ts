@@ -1,10 +1,15 @@
-/** FIXTURE (dev builds only, `?fixture=figma`): Tasks 3e.5 `3045:9368`. No computer serves assigned tasks yet. */
-export interface TaskItem { id: string; ref: string; title: string; project: string; state: string; source: "linear" | "github"; agent: { harness: string; status: "working" | "needs-you" } | null }
+import type { TaskRow, TaskSource } from "./data";
 
-export const FIXTURE_TASKS: TaskItem[] = [
-  { id: "t1", ref: "ENG-742", title: "Search terminal output across machines", project: "matrix-os", state: "In progress", source: "linear", agent: { harness: "claude", status: "working" } },
-  { id: "t2", ref: "ENG-733", title: "Desktop first run without an account", project: "matrix-os", state: "Todo", source: "linear", agent: null },
-  { id: "t3", ref: "ENG-732", title: "Studio view and Desktop UI polish", project: "matrix-os", state: "In progress", source: "linear", agent: { harness: "codex", status: "needs-you" } },
-  { id: "t4", ref: "#3761", title: "Sidebar rows lose status after reconnect", project: "matrix-os", state: "Open", source: "github", agent: null },
-  { id: "t5", ref: "ENG-724", title: "Kiki: pantry sync on mobile", project: "kiki", state: "Backlog", source: "linear", agent: null },
+/** FIXTURE (dev builds only, `?fixture=figma`): Tasks 3e.5 `3045:9368`. */
+export const FIXTURE_SOURCES: TaskSource[] = [
+  { id: "linear-ENG", kind: "linear", label: "Linear · ENG" },
+  { id: "github-matrix-os", kind: "github", label: "GitHub · matrix-os" },
+];
+
+export const FIXTURE_TASKS: TaskRow[] = [
+  { id: "t1", sourceId: "linear-ENG", key: "ENG-742", title: "Search terminal output across machines", project: "matrix-os", state: "In progress", agent: { agent: "claude", status: "working" } },
+  { id: "t2", sourceId: "linear-ENG", key: "ENG-733", title: "Desktop first run without an account", project: "matrix-os", state: "Todo", agent: null },
+  { id: "t3", sourceId: "linear-ENG", key: "ENG-732", title: "Studio view and Desktop UI polish", project: "matrix-os", state: "In progress", agent: { agent: "codex", status: "needs-you" } },
+  { id: "t4", sourceId: "github-matrix-os", key: "#3761", title: "Sidebar rows lose status after reconnect", project: "matrix-os", state: "Open", agent: null },
+  { id: "t5", sourceId: "linear-ENG", key: "ENG-724", title: "Kiki: pantry sync on mobile", project: "kiki", state: "Backlog", agent: null },
 ];
