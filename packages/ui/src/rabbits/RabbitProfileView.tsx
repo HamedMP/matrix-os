@@ -285,7 +285,14 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>
-      {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} {...(onOpenChat ? { onOpenChat } : {})} /> : null}
+      {view === "activity" ? <>
+        <p className="matrix-rabbit-run-location">
+          <HomeIcon kind={profile.home.kind} />
+          <span>Runs on {profile.home.label}</span>
+          {profile.home.kind === "local" ? <span className="matrix-rabbit-caption">Pauses when this computer sleeps</span> : null}
+        </p>
+        <ActivityTab client={client} rabbitId={rabbitId} {...(onOpenChat ? { onOpenChat } : {})} />
+      </> : null}
       {view === "triggers" ? <TriggersTab client={client} rabbitId={rabbitId} name={profile.name} /> : null}
       {view === "simple" ? <SimpleProfileView profile={profile} edit={state.edit} /> : null}
       {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} editing={editing} onOpenAutonomy={() => setAutonomyPage(true)} /> : null}

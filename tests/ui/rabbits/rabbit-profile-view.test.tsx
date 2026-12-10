@@ -499,6 +499,19 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     expect(detail.contains(document.activeElement)).toBe(false);
   });
 
+  it("names the real run computer and shows that local runs pause when it sleeps", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    vi.mocked(view.profile).mockResolvedValueOnce(profile(3, {
+      home: { computerId: "laptop", label: "Studio Laptop", kind: "local", dedicated: false },
+    }));
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(screen.getByText("Runs on Studio Laptop")).toBeTruthy();
+    expect(screen.getByText("Pauses when this computer sleeps")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
+  });
+
   it("opens a run from the keyboard to show its tool steps and approve the whole action it shows (FR-19, Codex r5 P1-6, r6 P0/P1-5/P2-2)", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
     const waiting = { taskId: "task_detail001", startedAt: at, tookMs: 1200, trigger: "chat" as const, status: "waiting_person" as const, pendingApproval: true };
