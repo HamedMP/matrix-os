@@ -68,6 +68,27 @@ describe("Desktop link panel", () => {
     expect(window.operator.invoke).not.toHaveBeenCalledWith("desktop-link:enable", expect.anything());
   });
 
+  it("clears the old account's paired computers and ignores a stale status response", async () => {
+    replies["desktop-link:status"] = {
+      available: true, computers: [{ slot: "primary", computerName: "Previous account", state: "off" }],
+    };
+    render(<Harness />);
+    expect(await screen.findByRole("button", { name: "Let Previous account use this device" })).toBeTruthy();
+
+    let resolveSignedOut!: (status: unknown) => void;
+    replies["desktop-link:status"] = new Promise(resolve => { resolveSignedOut = resolve; });
+    emit("auth:changed", { signedIn: false });
+    expect(screen.queryByText(/Previous account/)).toBeNull();
+
+    replies["desktop-link:status"] = { available: true, computers: [] };
+    emit("auth:changed", { signedIn: true, handle: "different-account" });
+    expect(await screen.findByRole("button", { name: "Pair this device with your computer…" })).toBeTruthy();
+    await act(async () => resolveSignedOut({
+      available: true, computers: [{ slot: "primary", computerName: "Previous account", state: "off" }],
+    }));
+    expect(screen.queryByText(/Previous account/)).toBeNull();
+  });
+
   it("reports when main cannot open pairing and lets the owner retry", async () => {
     replies["desktop-link:pair"] = { ok: false };
     render(<Harness />);

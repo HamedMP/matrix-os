@@ -579,6 +579,57 @@ describe("TerminalApp workspace contract", () => {
     }
   });
 
+  it("closes another linked tab while the first is waiting and deduplicates repeated clicks", async () => {
+    const workspaceId = desktopLinkWorkspaceId(DESKTOP_DEVICE_ID);
+    const endpoint = `/api/desktop-link/machines/${DESKTOP_DEVICE_ID}/terminals`;
+    const sessions = [
+      { id: "t2", tabId: SECOND_TAB_ID, title: "First Mac shell", status: null },
+      { id: "t3", tabId: THIRD_TAB_ID, title: "Second Mac shell", status: null },
+    ];
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    let allowFirst!: (response: Response) => void;
+    const first = new Promise<Response>(resolve => { allowFirst = resolve; });
+    const closeFirst = vi.fn(() => first);
+    const closeSecond = vi.fn(() => Response.json({ ok: true }));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "local-tab", sidebarOpen: true,
+        tabs: [
+          { id: "local-tab", label: "Local shell", paneTree: { type: "pane", id: "p1", cwd: "~", sessionId: REF_KEY } },
+          ...sessions.map(({ id, title, tabId }) => ({
+            id, label: title, paneTree: { type: "pane", id: `pane-${id}`, cwd: "~", sessionId: `${workspaceId}:${tabId}` },
+          })),
+        ],
+      });
+      if (url.endsWith("/api/desktop-link/machines")) return Response.json({
+        machineId: "4ab40e59-2f6e-4715-8d58-61b010b1cb14", machines: [DESKTOP_MACHINE],
+      });
+      if (url.endsWith(endpoint)) return Response.json({ workspaceId, sessions });
+      if (url.endsWith(`${endpoint}/t2/selected?tabId=${SECOND_TAB_ID}`) && init?.method === "DELETE") return closeFirst();
+      if (url.endsWith(`${endpoint}/t3/selected?tabId=${THIRD_TAB_ID}`) && init?.method === "DELETE") return closeSecond();
+      return fallback(input, init);
+    });
+    document.documentElement.setAttribute("data-theme-style", "win11");
+    try {
+      render(<TerminalApp />);
+      for (let turn = 0; turn < 8; turn += 1) await settle();
+      const firstClose = screen.getByRole("button", { name: "Close First Mac shell", exact: true });
+      fireEvent.click(firstClose);
+      fireEvent.click(firstClose);
+      fireEvent.click(screen.getByRole("button", { name: "Close Second Mac shell", exact: true }));
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(closeFirst).toHaveBeenCalledTimes(1);
+      expect(closeSecond).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("tab", { name: "Second Mac shell" })).toBeNull();
+      expect(screen.getByRole("tab", { name: "First Mac shell" })).toBeTruthy();
+      await act(async () => allowFirst(Response.json({ ok: true })));
+      expect(screen.queryByRole("tab", { name: "First Mac shell" })).toBeNull();
+    } finally {
+      document.documentElement.removeAttribute("data-theme-style");
+    }
+  });
+
   it("dismisses an ended linked tab without deleting when the exact desktop lists no matching terminal", async () => {
     const workspaceId = desktopLinkWorkspaceId(DESKTOP_DEVICE_ID);
     const fallback = vi.mocked(fetch).getMockImplementation()!;
