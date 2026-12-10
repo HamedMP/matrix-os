@@ -31,10 +31,11 @@ export function SearchAllPanel(props: {
   onOpen(target: SearchAllOpen): void;
   onClose(): void;
   onRetry?(): void;
+  initialQuery?: string;
   now?: number;
   cache?: FanoutCache;
 }): ReactElement {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialQuery ?? "");
   const [computer, setComputer] = useState<string>("all");
   const [lastDay, setLastDay] = useState(false);
   const [agentsOnly, setAgentsOnly] = useState(false);
@@ -120,7 +121,7 @@ export function SearchAllPanel(props: {
   }
 
   return (
-    <div role="dialog" aria-label="Search all terminal output" className="matrix-quick-terminal-search matrix-search-all">
+    <div role="dialog" aria-label="Search all terminal output" className="matrix-quick-terminal-search matrix-search-all ph-no-capture">
       <input
         autoFocus
         aria-label="Search all terminal output"

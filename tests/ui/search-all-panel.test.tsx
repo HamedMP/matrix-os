@@ -31,6 +31,19 @@ async function type(text: string) {
 }
 
 describe("SearchAllPanel", () => {
+  it("searches the palette query on open and masks the query and terminal output from replay", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const search = vi.fn(async () => result([hit(1, "deploy failed")]));
+    render(<SearchAllPanel initialQuery="deploy" computers={[{ slug: "main", label: "Main computer", search }]}
+      onOpen={() => undefined} onClose={() => undefined} now={NOW} />);
+    expect(screen.getByLabelText("Search all terminal output", { selector: "input" })).toHaveProperty("value", "deploy");
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(search).toHaveBeenCalledWith("deploy", expect.any(AbortSignal), {});
+    expect(screen.getByLabelText("Preview").closest(".ph-no-capture")).toBe(
+      screen.getByRole("dialog", { name: "Search all terminal output" }),
+    );
+  });
+
   it("filters by computer, last 24h, agents only", async () => {
     vi.useFakeTimers({ now: NOW });
     const main = vi.fn(async () => result([hit(1, "deploy failed")]));
