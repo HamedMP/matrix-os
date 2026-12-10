@@ -1,5 +1,7 @@
 import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { voiceOwnerFence } from "../voice/live/studio.js";
+import { resolve } from "node:path";
+import { createProjectManager } from "../project-manager.js";
 import { createListeningPortsLister, createStudioPortsRoutes } from "./listening-ports.js";
 
 /** Same id and shape as WS-2's feature gate (D25). */
@@ -16,6 +18,12 @@ export function studioV2FlagOn(ctx: StudioV2ModuleContext): () => Promise<boolea
   };
 }
 
+/** The owner's registered projects and their folders, for "vite · kiki" (Figma 17.3). */
+function ownerProjects(homePath: string) {
+  const projects = createProjectManager({ homePath });
+  return async () => (await projects.listManagedProjects()).projects.map((project) => ({ name: project.name.slice(0, 40), path: resolve(project.localPath) }));
+}
+
 /** Figma 17.3 Ports: `GET /api/studio/ports` for the status bar and the Browser preview. Owner only. */
 export async function startStudioPortsStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const isOwner = voiceOwnerFence(ctx);
@@ -23,7 +31,7 @@ export async function startStudioPortsStudio(ctx: StudioV2ModuleContext): Promis
     principal: (c) => ctx.optionalPrincipal(c),
     isOwner,
     flagOn: studioV2FlagOn(ctx),
-    list: createListeningPortsLister(),
+    list: createListeningPortsLister({ projects: ownerProjects(ctx.homePath) }),
   }));
   return {};
 }

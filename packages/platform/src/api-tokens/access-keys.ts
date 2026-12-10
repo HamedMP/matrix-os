@@ -68,7 +68,7 @@ export async function verifyPlatformApiAccessJwt(bearer: string, keys: ApiAccess
   }
 }
 
-export async function isApiAccessTokenLive(db: PlatformDB, claims: ApiAccessClaims): Promise<boolean> {
+export async function isApiAccessTokenLive(db: PlatformDB, claims: Pick<ApiAccessClaims, 'sub' | 'tid'>): Promise<boolean> {
   await ensureApiTokenSchema(db);
   const live = await sql<{ id: string }>`
     SELECT id FROM api_tokens

@@ -29,3 +29,34 @@ describe("openWebMasterChatFirst", () => {
     expect(switchConversation).not.toHaveBeenCalled();
   });
 });
+
+// Fault (t1jb + WS-3 receipt ws3-which-receipt-78d7d1c4ae-click): on a fresh QA start the inserted Chat tab read "Chat"
+// and held the latest ordinary conversation, because the master switch ran before the Chat list loaded under the
+// settled owner scope, and the scope change reset the selection to the latest Chat. The switch waits for that list.
+describe("useWebMasterChatFirst", () => {
+  it("waits for startup and a fresh Chat list, then opens the master chat once", async () => {
+    vi.resetModules();
+    const { renderHook } = await import("@testing-library/react");
+    const { useWindowManager: windows } = await import("../../shell/src/hooks/useWindowManager");
+    const { useWebMasterChatFirst } = await import("../../shell/src/components/studio/web-master-chat");
+    windows.setState({ windows: [win("t1", "__terminal__", 1)], focusedWindowId: "t1" });
+    const switchConversation = vi.fn();
+    const { rerender } = renderHook((props: { settled: boolean; fresh?: boolean; master: string | null }) =>
+      useWebMasterChatFirst({ startupSettled: props.settled, masterChatId: props.master, chat: { switchConversation, navigationFresh: props.fresh } }),
+    { initialProps: { settled: false, fresh: false, master: "chat_global" } });
+    rerender({ settled: true, fresh: false, master: "chat_global" });
+    rerender({ settled: true, fresh: undefined, master: "chat_global" });
+    rerender({ settled: true, fresh: true, master: null });
+    expect(switchConversation).not.toHaveBeenCalled();
+    expect(windows.getState().windows.some((entry) => entry.path === "__chat__")).toBe(false);
+    rerender({ settled: true, fresh: true, master: "chat_global" });
+    expect(switchConversation).toHaveBeenCalledTimes(1);
+    expect(switchConversation).toHaveBeenCalledWith("chat_global");
+    expect(windows.getState().windows[0]?.path).toBe("__chat__");
+    expect(windows.getState().focusedWindowId).toBe("t1");
+    // Once per start: a later list refresh or a closed and reopened Chat never forces the master chat back.
+    rerender({ settled: true, fresh: false, master: "chat_global" });
+    rerender({ settled: true, fresh: true, master: "chat_global" });
+    expect(switchConversation).toHaveBeenCalledTimes(1);
+  });
+});

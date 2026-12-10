@@ -25,7 +25,7 @@
 }
 [data-studio-v2] [data-browser-app] > [role="tablist"] > div:has(> [role="tab"][aria-selected="true"]) { border-color: var(--studio-border-default); }
 [data-studio-v2] [data-browser-app] [role="tab"] {
-  height: 28px; gap: 6px; padding: 0 4px 0 10px;
+  height: var(--studio-size-tab, 28px); gap: 6px; padding: 0 4px 0 10px;
   font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted);
 }
 [data-studio-v2] [data-browser-app] [role="tab"][aria-selected="true"] { color: var(--studio-text-primary); }

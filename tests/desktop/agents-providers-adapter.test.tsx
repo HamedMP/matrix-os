@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
+  ...await import("../../packages/ui/src/agents-providers/ThisComputerCard.js"),
+  ...await import("../../packages/ui/src/agents-providers/harness-catalog-rows.js"),
   ...await import("../../packages/ui/src/agents-providers/matrix-anthropic-connection-client.js"),
   ...await import("../../packages/ui/src/speech/browser-client.js"),
   ...await import("../../packages/ui/src/chat-usage/client.js"),

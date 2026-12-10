@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { AccountEventsHost, exhaustedDialogOptions } from "../../../packages/ui/src/ai-accounts/AccountEventsHost";
+import { ACCOUNT_EVENTS_POLL_MS, AccountEventsHost, exhaustedDialogOptions } from "../../../packages/ui/src/ai-accounts/AccountEventsHost";
 
 // Spec 2792 LC-19 (5.6, 5.6b). User outcome: a switch shows the toast with
 // Undo once; when no account is left, the owner is asked once how to go on.
@@ -78,5 +78,21 @@ describe("account events host", () => {
     await screen.findByRole("dialog");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep paused" })); });
     expect((c as { choose: ReturnType<typeof vi.fn> }).choose).toHaveBeenCalledWith(prompt([]).eventId, "keep_paused");
+  });
+
+  it("closes a prompt that the server retracts without answering it", async () => {
+    vi.useFakeTimers();
+    const exhausted = vi.fn().mockResolvedValueOnce([prompt(["keep_paused"])]).mockResolvedValue([]);
+    const choose = vi.fn();
+    try {
+      render(<AccountEventsHost client={client({ exhausted, choose })} now={() => NOW} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(ACCOUNT_EVENTS_POLL_MS); });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(choose).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

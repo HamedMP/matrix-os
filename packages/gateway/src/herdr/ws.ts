@@ -84,6 +84,15 @@ export function registerHerdrTerminalWebSocket(options: {
   maxViewersPerSession?: number;
   maxViewers?: number;
   now?: () => number;
+  /** Default `/ws/terminal/herdr`. */
+  path?: string;
+  /**
+   * Herdr import (spec 2772 phase 2): the adapter for this request's owner session, and a
+   * scope that keeps two sessions' terminals apart in live ownership. Default: `adapter`.
+   */
+  resolveAdapter?: (context: Context) => Promise<{ adapter: HerdrAdapter; scope: string } | null>;
+  /** Every viewer watches: no exclusive lease, so no input and no resize. */
+  observeOnly?: boolean;
 }) {
   const now = options.now ?? Date.now;
   const maxPerSession = options.maxViewersPerSession ?? DEFAULT_MAX_VIEWERS_PER_SESSION;
@@ -116,7 +125,7 @@ export function registerHerdrTerminalWebSocket(options: {
     for (const viewer of viewers.values()) if (viewer.sessionId === sessionId) viewer.sized(size);
   }
 
-  options.app.get(HERDR_TERMINAL_WS_PATH, options.upgradeWebSocket((c) => {
+  options.app.get(options.path ?? HERDR_TERMINAL_WS_PATH, options.upgradeWebSocket((c) => {
     const query = QuerySchema.safeParse({
       id: c.req.query("id"),
       workspaceId: c.req.query("workspaceId"),
@@ -132,6 +141,7 @@ export function registerHerdrTerminalWebSocket(options: {
     let sessionId: string | null = null;
     let ownershipKey: string | null = null;
     let attachment: HerdrAttachment | null = null;
+    let activeAdapter: HerdrAdapter | null = null;
     let attached = false;
     let closed = false;
     // The shell's terminal pane stays hidden until replay-end. herdr-core
@@ -244,12 +254,18 @@ export function registerHerdrTerminalWebSocket(options: {
         }
         const access = herdrOwnerAccess(principal, options.terminalOwnerIds);
         if (access !== "allowed") { fail(access === "unavailable" ? "unavailable" : "not_found", "Terminal unavailable"); return; }
-        const adapter = options.adapter;
-        if (!adapter) { fail("unavailable", "Terminal unavailable"); return; }
-        const { cols, rows, lease } = query.data;
+        if (!options.resolveAdapter && !options.adapter) { fail("unavailable", "Terminal unavailable"); return; }
+        const { cols, rows } = query.data;
+        const lease = options.observeOnly ? "observe" : query.data.lease;
         const named = query.data;
         if (viewers.size >= maxViewers) { fail("capacity", "Too many viewers", 1013); return; }
         void (async () => {
+          const resolved = options.resolveAdapter
+            ? await options.resolveAdapter(c)
+            : { adapter: options.adapter!, scope: "" };
+          if (!resolved) throw new HerdrAdapterError("not_found");
+          const { adapter, scope } = resolved;
+          activeAdapter = adapter;
           const listed = await adapter.list();
           // A core that cannot be listed says nothing about the terminal: retry, never end.
           if (!listed.available) throw new HerdrAdapterError("unavailable");
@@ -263,7 +279,7 @@ export function registerHerdrTerminalWebSocket(options: {
           viewers.set(viewerId, { sessionId: id, lastTouched: now(), close: (code, reason) => { closed = true; release(); ws.close(code, reason); }, sized });
           ref = herdrTerminalRef(id);
           const terminalRef = ref;
-          ownershipKey = `${principal.userId}:herdr:${id}`;
+          ownershipKey = `${principal.userId}:herdr:${scope ? `${scope}:` : ""}${id}`;
           const key = ownershipKey;
           options.terminalLiveOwnership.attach({
             key, viewerId, exclusive: lease === "exclusive", observe: lease !== "exclusive",
@@ -366,7 +382,7 @@ export function registerHerdrTerminalWebSocket(options: {
             if (attachment && options.terminalLiveOwnership.role(ownershipKey, viewerId) === "writer") {
               const applied = attachment.resize(frame.size.cols, frame.size.rows);
               if (applied && sessionId) {
-                options.adapter?.rememberSize(sessionId, frame.size);
+                activeAdapter?.rememberSize(sessionId, frame.size);
                 announceSize(sessionId, viewerId, frame.size);
               }
             }

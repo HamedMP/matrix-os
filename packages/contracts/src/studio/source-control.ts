@@ -67,13 +67,30 @@ export const StudioSourceControlCommitResponseSchema = z.strictObject({ commitId
 export const StudioSourceControlRemoteRequestSchema = z.strictObject(ProjectRef).refine(oneProject, ONE_PROJECT);
 export type StudioSourceControlProjectRef = { project?: string; slug?: string };
 
+/** The branch's open pull request (Figma 3h.1 "Pull request" row). */
+export const StudioSourceControlPullRequestSchema = z.strictObject({
+  number: z.number().int().min(1).max(10_000_000),
+  title: z.string().max(300),
+  /** Only an https link on github.com is ever sent. */
+  url: z.string().max(500).regex(/^https:\/\/github\.com\/[^\s]+$/).optional(),
+  draft: z.boolean().optional(),
+});
+export const StudioSourceControlPullRequestResponseSchema = z.strictObject({
+  pullRequest: StudioSourceControlPullRequestSchema.nullable(),
+  /** True when a pull request can be opened here: a GitHub project with a remote, on a branch. */
+  canOpen: z.boolean(),
+});
+export const StudioSourceControlCreatePullRequestResponseSchema = z.strictObject({ pullRequest: StudioSourceControlPullRequestSchema });
+
 /** Error codes the client may show; anything else reads as "Source control is unavailable". */
 export const StudioSourceControlErrorCodeSchema = z.enum([
   "not_a_project", "not_a_repository", "nothing_to_commit", "identity_missing", "no_remote",
   "push_rejected", "pull_conflict", "busy", "unavailable", "invalid_request",
+  "github_unavailable", "pull_request_exists",
 ]);
 
 export type StudioSourceControlStatus = z.infer<typeof StudioSourceControlStatusSchema>;
 export type StudioSourceControlFile = z.infer<typeof StudioSourceControlFileSchema>;
 export type StudioSourceControlDiff = z.infer<typeof StudioSourceControlDiffSchema>;
+export type StudioSourceControlPullRequest = z.infer<typeof StudioSourceControlPullRequestSchema>;
 export type StudioSourceControlErrorCode = z.infer<typeof StudioSourceControlErrorCodeSchema>;

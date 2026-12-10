@@ -32,6 +32,12 @@ const SafeProviderRefSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Z
  * run, and never stores the field.
  */
 const ObservedAtSchema = z.iso.datetime().optional();
+/** Window and reset exactly as the harness reported them; `resetsAt` is null unless parsed exactly. */
+export const ChatAccountLimitSchema = z.object({
+  window: z.enum(["5h", "week", "unknown"]),
+  resetsAt: z.iso.datetime().nullable(),
+}).strict();
+export type ChatAccountLimit = z.infer<typeof ChatAccountLimitSchema>;
 
 export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -122,6 +128,8 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     error: CanonicalChatSafeErrorSchema.optional(),
     provider: SafeProviderRefSchema.optional(),
     tokenUsage: AiTokenUsageSchema.optional(),
+    /** Internal only: the harness attested this failed Run stopped at an account usage limit. */
+    accountLimit: ChatAccountLimitSchema.optional(),
   }).strict(),
 ]);
 

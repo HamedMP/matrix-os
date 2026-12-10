@@ -3,7 +3,7 @@
 // Delete (idle only, as Web has no in-pane confirm yet). Faults detected: deleting a running agent without asking,
 // items on another computer's rows, dead items.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+import { buildRowMenu, sidebarRowMenus, studioHost, subscribeSidebarRename } from "@matrix-os/ui/studio";
 
 const openWebTerminalRef = vi.fn();
 const openWebTerminalBeside = vi.fn();
@@ -24,7 +24,7 @@ describe("Web terminal row menu", () => {
   // Lead (L10.2): Delete stays on a running agent's row and asks in its pane first (parity with Electron's End confirm).
   it("a running agent's Delete opens it and asks in its pane instead of ending it", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", title: "fix-ci", status: "active", agent: "claude", agentVisualStatus: "running" }]);
-    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Stop agent", "Delete"]);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Copy ID", "Stop agent", "Delete"]);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     sidebarRowMenus.get("web.session.delete")!.run(ctx);
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_1");
@@ -36,9 +36,9 @@ describe("Web terminal row menu", () => {
   it("groups like Figma: actions, then stop and delete", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
     const sections = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => section.items.map((item) => item.label));
-    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Stop agent", "Delete"]]);
+    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename", "Copy ID"], ["Stop agent", "Delete"]]);
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
-    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Delete"]]);
+    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename", "Copy ID"], ["Delete"]]);
   });
 
   // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
@@ -63,12 +63,44 @@ describe("Web terminal row menu", () => {
     expect(useWebEndTerminalRequest.getState().pending).toMatchObject({ terminalRef: "tws_a:tt_1", program: "codex" });
   });
 
+  // Hamed 2026-12-10: Rename edits the sidebar row in place; Copy ID copies the terminal's tab ID.
+  it("Rename starts the sidebar's inline edit and Copy ID copies the tab ID", async () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
+    const renames: string[] = [];
+    const stop = subscribeSidebarRename((id) => renames.push(id));
+    openWebTerminalRef.mockClear();
+    sidebarRowMenus.get("web.session.rename")!.run(ctx);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    stop();
+    expect(renames).toEqual(["tws_a:tt_1"]);
+    expect(openWebTerminalRef).not.toHaveBeenCalled();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    sidebarRowMenus.get("web.session.copy-id")!.run(ctx);
+    expect(writeText).toHaveBeenCalledWith("tt_1");
+  });
+
   it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
-    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Copy ID", "Delete"]);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     sidebarRowMenus.get("web.session.delete")!.run(ctx);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1", expect.objectContaining({ method: "DELETE" })));
+  });
+
+  // Launch item: a terminal whose agent hit a usage limit offers "Choose another account" after Rename.
+  it("Choose another account appears only for a limited terminal and opens its harness's pool", () => {
+    const presenceOf = (name: string) => (name === "tws_a:tt_1" ? { agent: "claude", status: "needs-you" as const, kind: "limit" as const, activity: null } : null);
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }], undefined, undefined, presenceOf);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Choose another account", "Copy ID", "Stop agent", "Delete"]);
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    sidebarRowMenus.get("web.session.account-pool")!.run(ctx);
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "claude" }]]);
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }], undefined, undefined, () => ({ agent: "claude", status: "working" as const, activity: null }));
+    expect(labels()).not.toContain("Choose another account");
+    expect(labels({ ...ctx, computerId: "computer:other" })).toEqual([]);
   });
 
   it("another computer's rows get nothing from this menu", () => {

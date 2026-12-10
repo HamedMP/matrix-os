@@ -28,6 +28,8 @@ export interface TerminalAgentStatusSource {
    * are the last facts it gave.
    */
   agentFacts?(): Promise<{ entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean }>;
+  /** Bypass cached and in-flight observations when verifying a physical terminal action. */
+  readFreshAgentFacts?(): Promise<{ entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean }>;
 }
 
 const MAX_SENT_TABS = 1_024;
@@ -101,6 +103,7 @@ export function createTerminalAgentStatusSource(options: {
 
   return {
     list,
+    readFreshAgentFacts: loadFacts,
     async agentFacts() {
       if (factsCached && now() - factsCached.at < ttlMs) return factsCached.value;
       factsInFlight ??= loadFacts().then((value) => {

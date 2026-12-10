@@ -50,7 +50,7 @@ describe("Codex 0.164 image output compatibility", () => {
       " }",
       "}",
     ].join("\n"));
-    const config = Buffer.from(JSON.stringify({ prompt: "Fixture", approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
+    const config = Buffer.from(JSON.stringify({ prompt: "Fixture", controlPath: eventPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
     const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"),
       eventPath, process.version.slice(1), process.execPath, fakePath, config], {
       cwd: home, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: join(home, ".codex") }, stdio: ["ignore", "ignore", "pipe"],

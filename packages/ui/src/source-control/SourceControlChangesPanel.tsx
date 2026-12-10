@@ -4,7 +4,7 @@ import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
-import { branchLine, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { branchLine, canOpenPullRequest, canPull, canPush, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlFileDiff } from "./SourceControlDiff.js";
 import { SourceControlAlert, SourceControlFileButton, SourceControlLoadError, SourceControlStatusLetter } from "./SourceControlParts.js";
@@ -37,8 +37,8 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
           <span className="st-sc-panel-branch-text">{branchLine(status)}</span>
           <span className="st-sc-spacer" />
           {/* Figma 83.7 shows Pull only; Push appears while commits wait, so a commit made here can be sent. */}
-          {port.push && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
-          {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
+          {canPush(port, status) && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
+          {canPull(port, status) ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}
       {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} notRepository={view.loadErrorKind === "not_a_repository"} onRetry={() => void view.refresh()} /> : null}
@@ -64,7 +64,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
                 <GitCommitHorizontal aria-hidden strokeWidth={1.75} />
                 {commitLabel(view.includedPaths.length)}
               </Button>
-              {port.createDraftPullRequest ? (
+              {status && canOpenPullRequest(port, status) ? (
                 <Button tone="studio" variant="outline" size="sm" disabled={!view.canCommit} onClick={() => void view.commit({ openPullRequest: true })}>
                   <GitPullRequest aria-hidden strokeWidth={1.75} />
                   Commit and open PR

@@ -1,4 +1,6 @@
 import type { Context, Hono } from "hono";
+import { createAppOsOwnerResolver } from "../../app-os/owner.js";
+import { isInteractiveOwnerPrincipal } from "../../request-principal.js";
 import { bodyLimit } from "hono/body-limit";
 import { MATRIX_MCP_RUN_CONTEXT_KEY } from "../../chat/matrix-mcp-launch.js";
 import { isPrivatePreviewHandle, PROJECT_SETUP_MCP_NAME_MAX_LENGTH } from "@matrix-os/contracts";
@@ -84,6 +86,7 @@ export function registerCustomMcpGatewayRoutes(
 
   const proxy = options.platformProxy;
   if (!proxy) return { stop() {}, listProjectSetupMcpServices: createProjectSetupMcpInventory() };
+  const resolveOwner = createAppOsOwnerResolver();
   const targetBase = `${proxy.internalPlatformUrl}/internal/containers/${encodeURIComponent(proxy.handle)}/mcp-servers`;
   const listProjectSetupMcpServices = createProjectSetupMcpInventory(options.clerkUserId
     ? { target: targetBase, token: proxy.token, ownerId: options.clerkUserId, fetcher: options.fetchInterviewInventory } : undefined);
@@ -99,7 +102,15 @@ export function registerCustomMcpGatewayRoutes(
   app.all(
     "/api/mcp-servers/*",
     bodyLimit({ maxSize: CUSTOM_MCP_PROXY_BODY_LIMIT }),
-    (context) => proxyCustomMcpRequest(context, proxy, targetBase),
+    (context) => {
+      if (context.req.method === "PATCH") {
+        const owner = resolveOwner(context);
+        if (!owner.ok || !isInteractiveOwnerPrincipal(context, owner.principal)) {
+          return context.json({ error: "Forbidden" }, owner.ok ? 403 : owner.status);
+        }
+      }
+      return proxyCustomMcpRequest(context, proxy, targetBase);
+    },
   );
   return { ...sync, listProjectSetupMcpServices };
 }

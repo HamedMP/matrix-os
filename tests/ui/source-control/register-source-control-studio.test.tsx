@@ -71,11 +71,12 @@ it("shows the changed-file count after Changes, before and after the tab is open
   registerSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() }, () => port);
   const { fireEvent, waitFor } = await import("@testing-library/react");
   const { rerender } = render(<RightPanelHost tabId="other" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
-  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes3"));
+  // The strip is icon tabs (t1jb, Figma 3b.14): the tab is named "Changes" and its badge reads the count.
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("3"));
   rerender(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
   fireEvent.change(await screen.findByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close" } });
   fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
-  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes"));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe(""));
 });
 
 // Fault (live QA, 3h.4): ⌘K "Source control" always opened on This Mac ("local"), which Web can't reach, so the

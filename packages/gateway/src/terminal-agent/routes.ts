@@ -58,6 +58,8 @@ export function createTerminalAgentRoutes(options: {
   projectAdmission: TerminalWorkspaceProjectAdmission;
   describeAgent?: TerminalAgents["describe"];
   hasOpenApproval?: (tab: TerminalTab) => Promise<boolean>;
+  /** Whether a workspace is an adopted Herdr space (spec 2772 herdr-import): owner-only, never preview. */
+  isAdoptedHerdrWorkspace?: (workspaceId: string) => Promise<boolean>;
 }): Hono {
   const app = new Hono();
   const mutationLimit = bodyLimit({
@@ -79,6 +81,13 @@ export function createTerminalAgentRoutes(options: {
     );
     if (access === "unavailable") return c.json({ error: "Terminal operation unavailable" }, 503);
     if (access === "not_found") return c.json({ error: "Terminal operation failed" }, 404);
+    // Admitted only through preview delegation: an adopted Herdr space is still the owner's alone,
+    // with or without project admission.
+    if (!herdr && options.isAdoptedHerdrWorkspace
+      && terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) !== "allowed"
+      && await options.isAdoptedHerdrWorkspace(c.req.param("workspaceId") ?? "")) {
+      return c.json({ error: "Terminal operation failed" }, 404);
+    }
     await next();
   }
 

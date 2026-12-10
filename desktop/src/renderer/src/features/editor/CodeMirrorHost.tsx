@@ -82,8 +82,10 @@ export default function CodeMirrorHost({ taskId, path }: { taskId: string; path:
   const themeId = useAppearance((s) => s.themeId);
   const themeMode = useAppearance((s) => s.resolvedMode);
   const customTheme = useAppearance((s) => s.customTheme);
+  // The painted theme (the account's when it's active); the local lookup only before the first paint.
+  const editorVariant = useAppearance((s) => s.editorVariant);
   const [themeCompartment] = useState(() => new Compartment());
-  const themeRef = useRef({ colors: getThemeEditorColors(themeId, themeMode, customTheme), dark: themeMode === "dark" });
+  const themeRef = useRef({ colors: editorVariant?.editor ?? getThemeEditorColors(themeId, themeMode, customTheme), dark: themeMode === "dark" });
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const fileRef = useRef<OpenedFile | null>(null);
@@ -95,9 +97,9 @@ export default function CodeMirrorHost({ taskId, path }: { taskId: string; path:
   const doSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   useEffect(() => {
-    themeRef.current = { colors: getThemeEditorColors(themeId, themeMode, customTheme), dark: themeMode === 'dark' };
+    themeRef.current = { colors: editorVariant?.editor ?? getThemeEditorColors(themeId, themeMode, customTheme), dark: themeMode === 'dark' };
     viewRef.current?.dispatch({ effects: themeCompartment.reconfigure(buildEditorTheme(themeRef.current.colors, themeRef.current.dark)) });
-  }, [themeId, themeMode, customTheme, themeCompartment]);
+  }, [editorVariant, themeId, themeMode, customTheme, themeCompartment]);
 
   useEffect(() => {
     if (!api || !hostRef.current) return;

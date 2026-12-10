@@ -12,6 +12,8 @@ import { computerAccessLine, preapprovalLine } from "./format.js";
 
 export interface AgentAccessSettingsProps {
   client: BrowserRunsClient;
+  /** Its own "Browser · Agent access" header; off under Settings › Browser's tabs, which title the page. */
+  heading?: boolean;
 }
 
 /** Figma 84.16 "Details ▸" disclosure built on Radix Collapsible (no native <details> arrow). */
@@ -32,7 +34,7 @@ function DetailsDisclosure({ children }: { children: ReactNode }) {
  * you, the routine pre-approvals, and the fixed egress rules in plain words. Owner session only; every
  * write replaces local state only after the server confirms.
  */
-export function AgentAccessSettings({ client }: AgentAccessSettingsProps) {
+export function AgentAccessSettings({ client, heading = true }: AgentAccessSettingsProps) {
   const access = useSectionResource((signal) => client.agentAccess.list({ signal }), "access:list");
   const preapprovals = useSectionResource((signal) => client.preapprovals.list({ signal }), "preapprovals:list");
   const [saving, setSaving] = useState<string | null>(null);
@@ -58,10 +60,12 @@ export function AgentAccessSettings({ client }: AgentAccessSettingsProps) {
 
   return (
     <section className="bu-settings st-root ph-no-capture" aria-label="Agent access" data-testid="browser-agent-access">
-      <header>
-        <h2 className="sx-title">Browser</h2>
-        <span className="sx-subtitle">Agent access</span>
-      </header>
+      {heading ? (
+        <header>
+          <h2 className="sx-title">Browser</h2>
+          <span className="sx-subtitle">Agent access</span>
+        </header>
+      ) : null}
       {error ? <p role="alert" className="bu-caption">{error}</p> : null}
 
       <div className="bu-card">

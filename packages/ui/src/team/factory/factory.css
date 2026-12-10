@@ -71,7 +71,7 @@
 .fx-form > div { display: flex; justify-content: flex-end; gap: 8px; }
 @container (max-width: 620px) { .fx-trigger-count { min-width: 0; } .fx-triggers li { flex-wrap: wrap; } .fx-trigger-title { min-width: 150px; } }
 .fx-linked { padding: 20px; }
-.fx-origin { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-md); color: var(--studio-text-muted); font: var(--studio-text-small); text-decoration: none; }
+.fx-origin { display: flex; align-items: center; gap: 6px; min-height: var(--studio-size-row, 28px); padding: 4px 10px; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-md); color: var(--studio-text-muted); font: var(--studio-text-small); text-decoration: none; }
 .fx-origin strong { color: var(--studio-text-primary); font-weight: 500; }
 .fx-origin .fx-mark { width: 14px; height: 14px; }
 .fx-linked .fx-summary { color: var(--studio-text-primary); font-size: 14px; margin: 12px 0 6px; }

@@ -81,7 +81,9 @@ class ControlledClaudeChild extends EventEmitter {
   }
 }
 
-export async function createClaudeSteerStreamHarness() {
+export async function createClaudeSteerStreamHarness(options: {
+  orchestrator?: Partial<ConstructorParameters<typeof CanonicalChatOrchestrator>[0]>;
+} = {}) {
   const owner = { type: "personal" as const, ownerId: "owner_claude_stream" };
   const principal = { userId: owner.ownerId, source: "jwt" as const };
   const chatId = "chat_claude_stream";
@@ -117,6 +119,7 @@ export async function createClaudeSteerStreamHarness() {
   const orchestrator = new CanonicalChatOrchestrator({ repository,
     catalog: { getCatalog: async () => catalog }, adapters: new CanonicalChatProviderRegistry([adapter]),
     executionRoots: { resolve: async () => root, revalidate: async () => root },
+    ...options.orchestrator,
   });
   const stream = createCanonicalChatEventStream({ repository });
   const app = new Hono();

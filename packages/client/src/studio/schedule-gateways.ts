@@ -40,9 +40,16 @@ export function createStudioScheduleGateway(request: StudioRequest) {
     controlRoutine: (routineId: string, body: { status: "active" | "paused"; baseRevision: number }) =>
       call(`/api/bot-routines/${seg(routineId)}/control`, post(body)),
     listCron: (signal?: AbortSignal) => call("/api/cron", {}, signal),
-    createCron: (body: { name: string; message: string; schedule: Record<string, unknown> }) => call("/api/cron", post(body)),
+    createCron: (body: {
+      name: string; message: string; schedule: Record<string, unknown>;
+      notify?: boolean; runAs?: { kind: "agent" | "rabbit" | "shell"; label: string; project: string | null };
+    }) => call("/api/cron", post(body)),
     pauseCron: (jobId: string, paused: boolean) =>
       call(`/api/cron/${seg(jobId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ paused }) }),
+    /** Spec 2796: `{ runs }` newest first, at most 100. Older gateways answer 404. */
+    cronRuns: (jobId: string, signal?: AbortSignal) => call(`/api/cron/${seg(jobId)}/runs`, {}, signal),
+    /** Spec 2796: runs the job now; `{ run }`. 409 while it runs, 429 when too many run at once. */
+    runCron: (jobId: string) => call(`/api/cron/${seg(jobId)}/run`, post({})),
   };
 }
 export type StudioScheduleGateway = ReturnType<typeof createStudioScheduleGateway>;

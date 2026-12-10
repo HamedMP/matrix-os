@@ -48,6 +48,8 @@ export function createStudioSourceControlGateway(request: StudioRequest) {
       post("commit", { ...project, message, ...(paths ? { paths: [...paths] } : {}) }),
     push: (project: StudioSourceControlProject) => post("push", { ...project }),
     pull: (project: StudioSourceControlProject) => post("pull", { ...project }),
+    pullRequest: (project: StudioSourceControlProject) => call(`/api/studio/source-control/pull-request?${query(project)}`, {}, READ_TIMEOUT_MS),
+    createPullRequest: (project: StudioSourceControlProject) => post("pull-request", { ...project }),
   };
 }
 export type StudioSourceControlGateway = ReturnType<typeof createStudioSourceControlGateway>;

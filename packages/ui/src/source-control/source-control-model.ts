@@ -1,5 +1,5 @@
 import { DANGER_TEXT_COLOR, WARNING_TEXT_COLOR } from "../status-text.js";
-import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlStatus } from "./source-control-port.js";
+import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlPort, SourceControlStatus } from "./source-control-port.js";
 
 export const SOURCE_CONTROL_STATUS_LABEL: Record<SourceControlFileStatus, string> = {
   M: "Modified",
@@ -106,4 +106,17 @@ export function pullRequestHref(url: string | undefined): string | null {
     if (error instanceof TypeError) return null;
     throw error;
   }
+}
+
+/** Push and Pull are offered only when the port has them and the repo can sync (a remote; an upstream to pull). */
+export function canPush(port: Pick<SourceControlPort, "push">, status: SourceControlStatus): boolean {
+  return Boolean(port.push) && status.sync?.push !== false;
+}
+export function canPull(port: Pick<SourceControlPort, "pull">, status: SourceControlStatus): boolean {
+  return Boolean(port.pull) && status.sync?.pull !== false;
+}
+
+/** "Create draft PR" / "Commit and open PR" only when the port can and the project can open one (GitHub, a remote). */
+export function canOpenPullRequest(port: Pick<SourceControlPort, "createDraftPullRequest">, status: SourceControlStatus): boolean {
+  return Boolean(port.createDraftPullRequest) && status.sync?.pullRequest !== false;
 }

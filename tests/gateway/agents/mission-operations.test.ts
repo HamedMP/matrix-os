@@ -132,7 +132,15 @@ describe("agents mission App OS operations", () => {
         if (subtitle === counted) expect(JSON.stringify(body)).not.toContain("Additional Computer");
         expect(fetchPlacement).toHaveBeenCalledTimes(1);
       }
-      await expectGoalLabels(named);
+      // This gateway fixture receives placement tickets only. Both computers are permitted,
+      // but it cannot count the workers on the sibling for either operation.
+      for (const [operation, selector] of [["agents.goals.list", {}], ["agents.goals.get", { goalId: id }]] as const) {
+        fetchPlacement.mockClear();
+        const incomplete = await post(operation, selector);
+        expect(incomplete.status).toBe(503);
+        expect(await incomplete.json()).toMatchObject({ ok: false, error: { code: "unavailable" } });
+        expect(fetchPlacement).toHaveBeenCalledTimes(1);
+      }
       const repository = createApiTokenRepository(platformDb);
       const { token } = await repository.create(OWNER, { name: "Primary only", bundle: "read_only", computers: ["primary"], expiresInDays: 1 }, "test");
       const access = await issueApiAccessJwt({ secret: signingKey, owner: OWNER, token });

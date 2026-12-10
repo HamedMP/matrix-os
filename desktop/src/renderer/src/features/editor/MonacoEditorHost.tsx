@@ -1,10 +1,10 @@
-import { getThemeVariant, MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
+import { MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
 import { monacoTheme } from "@matrix-os/brand/themes/editor";
 import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState } from "react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import { Button } from "../../design/primitives";
 import { toUserMessage } from "../../lib/errors";
-import { useAppearance } from "../../stores/appearance";
+import { editorThemeVariant, useAppearance } from "../../stores/appearance";
 import { useConnection } from "../../stores/connection";
 import type { FileResourceRef } from "@matrix-os/contracts";
 import { invoke } from "../../lib/operator";
@@ -97,8 +97,10 @@ export default function MonacoEditorHost({
   const appearanceThemeId = useAppearance((state) => state.themeId);
   const customTheme = useAppearance((state) => state.customTheme);
   const monoFontId = useAppearance((state) => state.monoFontId);
-  const appearanceRef = useRef({ appearanceThemeId, appearanceMode, customTheme, monoFontId });
-  useEffect(() => { appearanceRef.current = { appearanceThemeId, appearanceMode, customTheme, monoFontId }; }, [appearanceThemeId, appearanceMode, customTheme, monoFontId]);
+  // The painted theme (the account's when it's active); the local lookup only before the first paint.
+  const editorVariant = useAppearance((state) => state.editorVariant);
+  const appearanceRef = useRef({ appearanceThemeId, appearanceMode, customTheme, monoFontId, editorVariant });
+  useEffect(() => { appearanceRef.current = { appearanceThemeId, appearanceMode, customTheme, monoFontId, editorVariant }; }, [appearanceThemeId, appearanceMode, customTheme, monoFontId, editorVariant]);
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const fileRef = useRef<OpenedFile | null>(null);
@@ -166,9 +168,9 @@ export default function MonacoEditorHost({
     setMonacoState("pending");
     void import("monaco-editor").then((monaco) => {
       if (!current) return;
-      const { appearanceThemeId, appearanceMode, customTheme, monoFontId } = appearanceRef.current;
+      const { appearanceThemeId, appearanceMode, customTheme, monoFontId, editorVariant: painted } = appearanceRef.current;
       model = monaco.editor.createModel(contentRef.current, languageForPath(path));
-      monaco.editor.defineTheme("matrix-appearance", monacoTheme(getThemeVariant(appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
+      monaco.editor.defineTheme("matrix-appearance", monacoTheme(editorThemeVariant(painted, appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
       const editor = monaco.editor.create(host, {
         model,
         automaticLayout: true,
@@ -218,11 +220,11 @@ export default function MonacoEditorHost({
     editor.updateOptions({ fontFamily: MONO_FONT_OPTIONS.find(font => font.id === monoFontId)!.family });
     void import('monaco-editor').then(monaco => {
       if (!current) return;
-      monaco.editor.defineTheme('matrix-appearance', monacoTheme(getThemeVariant(appearanceThemeId, appearanceMode, customTheme), appearanceMode === 'dark'));
+      monaco.editor.defineTheme('matrix-appearance', monacoTheme(editorThemeVariant(editorVariant, appearanceThemeId, appearanceMode, customTheme), appearanceMode === 'dark'));
       monaco.editor.setTheme('matrix-appearance');
     }).catch(error => console.warn('[desktop-editor] Theme update failed:', error instanceof Error ? error.name : typeof error));
     return () => { current = false; };
-  }, [appearanceMode, appearanceThemeId, customTheme, monoFontId, monacoState]);
+  }, [appearanceMode, appearanceThemeId, customTheme, editorVariant, monoFontId, monacoState]);
 
   useEffect(() => {
     if (!active) return;

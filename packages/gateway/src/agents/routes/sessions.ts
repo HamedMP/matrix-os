@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { TerminalRefSchema, TerminalTabSchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { NodeIdSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
@@ -9,6 +10,10 @@ import { terminalAgentsError } from "../terminal-errors.js";
 const RenameSchema = z.object({ name: z.string().trim().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/), baseRevision: z.number().int().min(1) }).strict();
 const PinSchema = z.object({ pinned: z.boolean(), baseRevision: z.number().int().min(1) }).strict();
 const ArchiveSchema = z.object({ confirmStop: z.boolean().default(false) }).strict();
+const ArchiveTerminalSchema = TerminalRefSchema.extend({
+  incarnation: TerminalTabSchema.shape.incarnation.unwrap(),
+  confirmStop: z.boolean().default(false),
+}).strict();
 const ArchivedQuerySchema = z.object({ before: z.string().max(480).optional() }).strict();
 
 /** `agents.sessions.*` (SES-1, SES-2): the agent-session menu. Owner only; never a local-token or agent caller. */
@@ -65,6 +70,16 @@ export function createAgentsSessionRoutes(context: AgentsRouteContext): Hono {
       return c.json({ node: await services.sessions.pin(services.ownerId, nodeId(c), input.data.pinned, input.data.baseRevision) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "session pin");
+    }
+  });
+  app.post("/sessions/archive-terminal", small, async (c) => {
+    try {
+      const services = await human(c);
+      const input = ArchiveTerminalSchema.safeParse(await body(c));
+      if (!input.success) throw new AgentsError("invalid_request");
+      return c.json({ node: await services.sessions.archiveTerminal(services.ownerId, input.data) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, terminalAgentsError(error), "session archive terminal");
     }
   });
   app.post("/sessions/:nodeId/archive", small, async (c) => {

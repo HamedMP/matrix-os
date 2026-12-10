@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserPreferences } from "@matrix-os/contracts/browser-runs";
 import { BrowserSettingsTabs } from "../../packages/ui/src/browser-runs/BrowserSettingsTabs";
 import { browserRunsClientFor } from "../../packages/client/src/browser/runs-transport";
+import { BrowserSettingsPage, bindBrowserRunsClient, createBrowserRunsFixtureClient } from "../../packages/ui/src/browser-runs";
 
 /**
  * Figma 84.16: Settings › Browser is a tab strip (Profiles / Routing / Agent access / Downloads) that opens on
@@ -90,5 +91,27 @@ describe("BrowserSettingsTabs (84.16)", () => {
     render(<BrowserSettingsTabs client={clientWith(undefined)} agentAccess={<p>agent access content</p>} />);
     fireEvent.click(screen.getByRole("tab", { name: "Routing" }));
     expect(screen.getByText("Browser settings are unavailable on this computer")).toBeTruthy();
+  });
+});
+
+// QA 84.16 (t1jb): the tabs sat above a second "Browser · Agent access" heading. Figma has one "Browser" title,
+// above the tabs.
+describe("Settings › Browser page title (84.16)", () => {
+  it("has one Browser title, above the tabs, and no second heading inside Agent access", async () => {
+    let unbind = () => undefined as void;
+    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z") })); });
+    try {
+      render(<BrowserSettingsPage context={{} as never} />);
+      await screen.findByTestId("browser-agent-access");
+      const titles = screen.getAllByRole("heading", { name: "Browser" });
+      expect(titles).toHaveLength(1);
+      // The Studio page title style, not an ad-hoc size (UI review nit).
+      expect(titles[0]!.classList.contains("sx-title")).toBe(true);
+      const tabs = screen.getByRole("tablist", { name: "Browser settings" });
+      expect(titles[0]!.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByTestId("browser-agent-access").querySelector("header")).toBeNull();
+    } finally {
+      act(() => unbind());
+    }
   });
 });

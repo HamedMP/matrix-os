@@ -1,4 +1,5 @@
 import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
+import { ProviderHarnessDiscoverySchema } from "#provider-harness-discovery";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
@@ -437,6 +438,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(16),
   configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(6).optional(),
   harnessCatalog: z.array(ProviderHarnessCatalogEntrySchema).length(4),
+  harnessDiscovery: ProviderHarnessDiscoverySchema.optional(),
   modelProviders: z.array(ProviderModelProviderSchema).max(32),
   accessSources: z.array(ProviderAccessSourceSchema).max(64),
   accounts: z.array(ProviderAccountSchema).max(128),

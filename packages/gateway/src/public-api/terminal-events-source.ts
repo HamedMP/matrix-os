@@ -20,7 +20,8 @@ export function registerTerminalEventsSource(hub: TerminalEventHub, ownerIds: re
   function start() {
     // Listen through client disconnects so their cursors stay usable.
     subscription ??= hub.subscribe({
-      visible: (ref) => !isHerdrTerminalRef(ref),
+      // Neither Herdr terminals nor adopted Herdr spaces (spec 2772 herdr-import) reach the public API.
+      visible: (ref) => !isHerdrTerminalRef(ref) && !hub.isHerdrWorkspace?.(ref.workspaceId),
       send(frame) {
         if (frame.type === "heartbeat") subscription?.touch();
         if (frame.type !== "event") return;

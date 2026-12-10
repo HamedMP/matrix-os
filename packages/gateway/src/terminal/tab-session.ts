@@ -361,7 +361,7 @@ export function createTerminalTabSession(
     // A resync attaches to the same program the viewer was admitted to: the tab's
     // incarnation when this viewer attached. Without it there is no safe resync.
     const incarnation = relay
-      ? (await terminalWorkspaceRuntime.listWorkspaces().catch((error: unknown) => {
+      ? (await terminalWorkspaceRuntime.listWorkspaces({ includeHerdr: true }).catch((error: unknown) => {
         logBestEffortFailure("Terminal tab incarnation unavailable", error);
         return [];
       })).find((workspace) => workspace.id === terminalRef.workspaceId)?.tabs

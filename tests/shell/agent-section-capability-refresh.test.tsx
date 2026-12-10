@@ -18,7 +18,8 @@ const service = vi.hoisted(() => ({
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ isLoaded: true, userId: null, sessionId: null }) }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => service.gateway }));
 vi.mock("@/lib/ai-credit-checkout", () => ({ currentAiCreditRuntimeSlot: () => "primary", openWebAiCreditCheckout: vi.fn() }));
-vi.mock("@/lib/provider-settings-transport", () => ({
+vi.mock("@/lib/provider-settings-transport", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/provider-settings-transport")>(),
   createProviderSettingsTransport: () => ({ getSnapshot: service.getSnapshot, mutate: service.mutate }),
   openWebProviderAgentSetup: vi.fn(),
 }));
@@ -90,6 +91,7 @@ it("loads capabilities for a new Computer and aborts the old capability request"
   service.capabilities.mockImplementation(async (signal: AbortSignal) => { signals.push(signal); return []; });
   const view = render(<AgentSection automaticCreditRefreshEnabled />); await advance();
   service.gateway = "http://other.local";
+  await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
   view.rerender(<AgentSection automaticCreditRefreshEnabled />); await advance();
   expect(service.capabilities).toHaveBeenCalledTimes(2); expect(signals[0]!.aborted).toBe(true);
   await advance(20_000); expect(service.capabilities).toHaveBeenCalledTimes(2);

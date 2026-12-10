@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   parseUsageRecords,
+  createHistoryReports,
+  readUsageExport,
+  mergeFleetUsage,
   summarizeUsage,
   mergeUsageEvents,
 } from "../../packages/contracts/src/ai-usage/index";
@@ -176,4 +179,64 @@ it("does not count synthetic zero-token messages or missing counters as usage", 
       "f",
     ),
   ).toMatchObject({ events: [] });
+});
+
+it("reports observed response speeds identically in raw and indexed usage without charging the standard price for fast", () => {
+  const inputs = ["fast", "standard", undefined].map((speed, i) => {
+    const base = claude();
+    return { ...base, message: { ...base.message, id: "response-" + i,
+      usage: { ...base.message.usage, cache_creation_input_tokens: 0, speed } } };
+  });
+  const { events } = parseUsageRecords("claude", inputs, "source");
+  const raw = summarizeUsage(events, { days: 1, endDay: "2026-11-09", timeZone: "UTC" });
+  expect(raw.bySpeed).toEqual([
+    { speed: "standard", requests: 1, estimatedUsd: 0.000615, unpriced: 0 },
+    { speed: "fast", requests: 1, estimatedUsd: null, unpriced: 1 },
+  ]);
+  expect(raw.requests).toBe(3);
+  const builder = createHistoryReports(time, "UTC", new Date(time));
+  events.forEach(e => builder.push(e));
+  const history = { reports: builder.finish(), coverage: { machines: [], files: 1, bytes: 42, indexedBytes: 42,
+    oldest: time, newest: time, issues: 0, failedRoots: 0, indexedAt: time } };
+  const indexed = readUsageExport({ version: 1, events: [], history }).history!.reports.find(r => r.id === "30" && !r.agent)!.summary;
+  expect(indexed.bySpeed).toEqual(raw.bySpeed);
+  const fleet = mergeFleetUsage([{ computerId: "one", label: "Main", summary: indexed, observedAt: time, stale: false }]);
+  expect(fleet.summary.bySpeed).toEqual(raw.bySpeed);
+});
+
+it.each([
+  ["claude-opus-5", 0.00205],
+  ["claude-opus-5-5", 0.00162],
+  ["claude-fable-5-2", 0.00322],
+  ["claude-mythos-5-2", 0.00322],
+])("uses the published Fast API estimate for %s", (model, expected) => {
+  const base = claude();
+  const response = {
+    ...base,
+    message: { ...base.message, model, usage: { ...base.message.usage, cache_creation_input_tokens: 0, speed: "fast" } },
+  };
+  const { events } = parseUsageRecords("claude", [response], "test");
+  const report = summarizeUsage(events, { days: 1, endDay: "2026-11-09", timeZone: "UTC" });
+  expect(report.bySpeed).toEqual([{ speed: "fast", requests: 1, estimatedUsd: expected, unpriced: 0 }]);
+});
+
+it("breaks priced usage into token types and keeps unpriced requests outside cache savings", () => {
+  const { events } = parseUsageRecords("claude", [
+    claude(),
+    { ...claude(), message: { ...claude().message, id: "m2", usage: {
+      ...claude().message.usage,
+      cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 0 },
+    } } },
+  ], "source");
+  const raw = summarizeUsage(events, { days: 1, endDay: "2026-11-09", timeZone: "UTC" });
+  expect(raw.costByType).toEqual({ inputUsd: 0.0003, cacheReadUsd: 0.000015, cacheWriteUsd: 0.0000375,
+    outputUsd: 0.0003, cacheSavingsUsd: 0.0001275, requests: 1 });
+  expect(raw.unpriced).toBe(1);
+  const builder = createHistoryReports(time, "UTC", new Date(time));
+  for (const event of events) builder.push(event);
+  const history = { reports: builder.finish(), coverage: { machines: [], files: 1, bytes: 42, indexedBytes: 42,
+    oldest: time, newest: time, issues: 0, failedRoots: 0, indexedAt: time } };
+  const report = readUsageExport({ version: 1, events: [], history }).history!.reports.find(row => row.id === "30" && !row.agent)!;
+  expect(report.summary.costByType).toEqual(raw.costByType);
+  expect(mergeFleetUsage([{ computerId: "main", label: "Main", summary: report.summary, observedAt: time, stale: false }]).summary.costByType).toEqual(raw.costByType);
 });

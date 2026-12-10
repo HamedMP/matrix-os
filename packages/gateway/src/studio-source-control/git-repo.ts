@@ -8,6 +8,7 @@ import {
   type StudioSourceControlDiff,
   type StudioSourceControlErrorCode,
   type StudioSourceControlFile,
+  type StudioSourceControlPullRequest,
   type StudioSourceControlStatus,
 } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
@@ -111,21 +112,33 @@ export interface StudioSourceControl {
   commit(projectDir: string, message: string, paths?: readonly string[]): Promise<{ commitId: string }>;
   push(projectDir: string): Promise<void>;
   pull(projectDir: string): Promise<void>;
+  /** The checked-out branch ("detached" when none) and whether the repo has a remote. */
+  branchInfo(projectDir: string): Promise<{ branch: string; hasRemote: boolean }>;
+  /** Pushes the branch if needed, then opens a draft PR on `owner/repo` with the owner's `gh`. */
+  createPullRequest(projectDir: string, github: { owner: string; repo: string }): Promise<StudioSourceControlPullRequest>;
 }
+
+const GITHUB_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/(\d{1,8})$/;
 
 /**
  * Git for Studio Source control, run as the owner (their `~/.gitconfig` and GitHub login, never gateway
  * credentials). Every command has a timeout and an output cap; writes to one repo are serialized.
  */
-export function createStudioSourceControl(options: { homePath: string; gitCommand?: string }): StudioSourceControl {
+export function createStudioSourceControl(options: { homePath: string; gitCommand?: string; ghCommand?: string }): StudioSourceControl {
   const env: NodeJS.ProcessEnv = { ...githubOwnerEnvironment(resolve(options.homePath)), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C", GH_PROMPT_DISABLED: "1" };
   const gitCommand = options.gitCommand ?? "git";
+  const ghCommand = options.ghCommand ?? "gh";
   const locks = new Map<string, LockState>();
 
   function git(cwd: string, args: readonly string[], limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<GitResult> {
+    return exec(gitCommand, ["-c", "core.quotepath=off", "-c", "color.ui=false", ...args], cwd, limits);
+  }
+
+  function exec(command: string, args: readonly string[], cwd: string, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<GitResult> {
     const maxBytes = limits.maxBytes ?? SMALL_BYTES;
     return new Promise((done, fail) => {
-      const child = spawn(gitCommand, ["-c", "core.quotepath=off", "-c", "color.ui=false", ...args], {
+      const child = spawn(command, args, {
         cwd, env, stdio: ["ignore", "pipe", "pipe"], signal: AbortSignal.timeout(limits.timeoutMs ?? LOCAL_TIMEOUT_MS),
       });
       const out: Buffer[] = [];
@@ -290,20 +303,59 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     });
   }
 
+  /** Push the branch (setting its upstream the first time). Call inside the repo's lock. */
+  async function pushLocked(root: string, parsed: ParsedStatus): Promise<void> {
+    const remotes = (await must(root, ["remote"])).stdout.split("\n").map((name) => name.trim()).filter(Boolean);
+    if (remotes.length === 0 || parsed.branch === "detached") throw new SourceControlError("no_remote");
+    const target = remotes.includes("origin") ? "origin" : remotes[0]!;
+    const args = parsed.upstream ? ["push", "--porcelain"] : ["push", "--porcelain", "-u", target, "HEAD"];
+    const result = await git(root, args, { timeoutMs: NETWORK_TIMEOUT_MS });
+    if (result.code !== 0) {
+      if (/\[rejected\]|non-fast-forward|fetch first/i.test(result.stdout + result.stderr)) throw new SourceControlError("push_rejected");
+      console.warn("[studio-source-control] push failed", result.code);
+      throw new SourceControlError("unavailable");
+    }
+  }
+
   async function push(projectDir: string): Promise<void> {
     const root = await repoRoot(projectDir);
-    await withLock(root, async () => {
+    await withLock(root, async () => pushLocked(root, await readStatus(root)));
+  }
+
+  async function branchInfo(projectDir: string): Promise<{ branch: string; hasRemote: boolean }> {
+    const root = await repoRoot(projectDir);
+    const parsed = await readStatus(root);
+    return { branch: parsed.branch, hasRemote: (await must(root, ["remote"])).stdout.trim().length > 0 };
+  }
+
+  async function createPullRequest(projectDir: string, github: { owner: string; repo: string }): Promise<StudioSourceControlPullRequest> {
+    if (!GITHUB_NAME.test(github.owner) || !GITHUB_NAME.test(github.repo)) throw new SourceControlError("github_unavailable");
+    const root = await repoRoot(projectDir);
+    return withLock(root, async () => {
       const parsed = await readStatus(root);
-      const remotes = (await must(root, ["remote"])).stdout.split("\n").map((name) => name.trim()).filter(Boolean);
-      if (remotes.length === 0 || parsed.branch === "detached") throw new SourceControlError("no_remote");
-      const target = remotes.includes("origin") ? "origin" : remotes[0]!;
-      const args = parsed.upstream ? ["push", "--porcelain"] : ["push", "--porcelain", "-u", target, "HEAD"];
-      const result = await git(root, args, { timeoutMs: NETWORK_TIMEOUT_MS });
+      // gh would otherwise ask to push the branch first, and it cannot ask here.
+      if (!parsed.upstream || parsed.ahead > 0) await pushLocked(root, parsed);
+      else if ((await must(root, ["remote"])).stdout.trim().length === 0) throw new SourceControlError("no_remote");
+      const title = (await must(root, ["log", "-1", "--format=%s"])).stdout.trim().slice(0, 300);
+      let result: GitResult;
+      try {
+        result = await exec(ghCommand, ["pr", "create", "--repo", `${github.owner}/${github.repo}`, "--head", parsed.branch, "--draft", "--fill"], root, { timeoutMs: NETWORK_TIMEOUT_MS });
+      } catch (error: unknown) {
+        console.warn("[studio-source-control] gh unavailable", (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.name : typeof error));
+        throw new SourceControlError("github_unavailable");
+      }
       if (result.code !== 0) {
-        if (/\[rejected\]|non-fast-forward|fetch first/i.test(result.stdout + result.stderr)) throw new SourceControlError("push_rejected");
-        console.warn("[studio-source-control] push failed", result.code);
+        if (/already exists/i.test(result.stderr)) throw new SourceControlError("pull_request_exists");
+        if (/auth login|not logged in|authentication|HTTP 401|could not resolve to a repository/i.test(result.stderr)) throw new SourceControlError("github_unavailable");
+        console.warn("[studio-source-control] gh pr create failed", result.code);
         throw new SourceControlError("unavailable");
       }
+      const url = result.stdout.split("\n").map((line) => line.trim()).reverse().find((line) => PR_URL.test(line));
+      if (!url) {
+        console.warn("[studio-source-control] gh pr create answered without a PR link");
+        throw new SourceControlError("unavailable");
+      }
+      return { number: Number(PR_URL.exec(url)![1]), title, url, draft: true };
     });
   }
 
@@ -321,5 +373,5 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     });
   }
 
-  return { status, diff, commit, push, pull };
+  return { status, diff, commit, push, pull, branchInfo, createPullRequest };
 }

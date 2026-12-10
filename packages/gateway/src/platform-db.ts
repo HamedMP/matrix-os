@@ -1,3 +1,4 @@
+import type { McpServerDiagnostics } from "@matrix-os/contracts/public-api/mcp";
 import { revokeGoogleConnectedAccount } from './google-data/revoke-connected-account.js';
 import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integrations/pipedream-attempts/store.js";
 import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
@@ -222,6 +223,8 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
   createCustomMcpServer(input: CreateCustomMcpServerInput): Promise<CustomMcpServer>;
   listCustomMcpServers(userId: string): Promise<CustomMcpServer[]>;
   listCustomMcpOAuthServersForBroker(userId: string): Promise<CustomMcpServerBrokerRow[]>;
+  listCustomMcpDiagnostics(userId: string): Promise<Map<string, McpServerDiagnostics & { revision: number }>>;
+  recordCustomMcpDiagnostics(userId: string, id: string, data: McpServerDiagnostics & { revision: number }): Promise<void>;
   getCustomMcpServerForBroker(id: string, userId: string): Promise<CustomMcpServerBrokerRow | null>;
   getCustomMcpPresetForBroker(presetId: string, userId: string): Promise<CustomMcpServerBrokerRow | null>;
   updateCustomMcpServer(
@@ -411,6 +414,14 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         )
       `.execute(kysely);
       await sql`ALTER TABLE custom_mcp_servers ADD COLUMN IF NOT EXISTS preset_id TEXT`.execute(kysely);
+      await sql`
+        CREATE TABLE IF NOT EXISTS custom_mcp_retry_diagnostics (
+          server_id UUID PRIMARY KEY REFERENCES custom_mcp_servers(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          attempts INTEGER NOT NULL CHECK (attempts BETWEEN 1 AND 3),
+          last_error TEXT
+        )
+      `.execute(kysely);
 
       await sql`
         CREATE TABLE IF NOT EXISTS custom_mcp_run_leases (
@@ -814,6 +825,28 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         .where("auth_mode", "=", "oauth")
         .where("encrypted_credentials", "is not", null)
         .execute();
+    },
+
+    async listCustomMcpDiagnostics(userId) {
+      const result = await sql<McpServerDiagnostics & { id: string; revision: number }>`
+        SELECT s.id, d.revision, d.attempts, d.last_error AS "lastError"
+        FROM custom_mcp_servers s
+        JOIN custom_mcp_retry_diagnostics d ON d.server_id = s.id AND d.revision = s.revision
+        WHERE s.user_id = ${userId}
+        ORDER BY s.id LIMIT 100
+      `.execute(kysely);
+      return new Map(result.rows.map(({ id, ...data }) => [id, data]));
+    },
+
+    async recordCustomMcpDiagnostics(userId, id, data) {
+      await sql`
+        INSERT INTO custom_mcp_retry_diagnostics (server_id, revision, attempts, last_error)
+        SELECT id, revision, ${data.attempts}, ${data.lastError}
+        FROM custom_mcp_servers WHERE id = ${id} AND user_id = ${userId} AND revision = ${data.revision}
+        ON CONFLICT (server_id) DO UPDATE SET revision = excluded.revision,
+          attempts = excluded.attempts, last_error = excluded.last_error
+        WHERE custom_mcp_retry_diagnostics.revision <= excluded.revision
+      `.execute(kysely);
     },
 
     async getCustomMcpServerForBroker(id: string, userId: string): Promise<CustomMcpServerBrokerRow | null> {

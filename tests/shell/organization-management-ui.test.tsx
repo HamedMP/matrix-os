@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrganizationMcpVisibilityNotice } from "@matrix-os/ui";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
@@ -38,6 +38,7 @@ import OrganizationSection, {
 } from "../../shell/src/components/settings/sections/OrganizationSection";
 import { InviteMembersDialog } from "../../shell/src/components/organization/OrganizationDialogs";
 import { readOrganizationSelection } from "../../shell/src/lib/organization-selection";
+import { useTeamActiveOrganization } from "../../shell/src/components/organization/team-studio";
 
 const northwind: OrganizationManagementSummary = {
   organizationId: "org_northwind",
@@ -155,9 +156,16 @@ describe("web organization switcher", () => {
 
 describe("web organization settings", () => {
   it("renders the admin directory and pending invitations", () => {
-    render(<OrganizationSectionView organization={northwind} currentActorId="user_nima" members={members} invitations={invitations} onOpenInvite={() => undefined} />);
+    render(<OrganizationSectionView organization={{ ...northwind, name: "Matrix (dev)" }} currentActorId="user_nima" members={members} invitations={invitations} onOpenInvite={() => undefined} />);
 
-    expect(screen.getByRole("heading", { name: "Organization" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Organization" })).toBeNull();
+    expect(screen.getByText("MD")).toBeTruthy();
+    expect(screen.getByText("4 members · shared rabbits and apps")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sharing" })).toBeTruthy();
+    expect(screen.getByText("Not available yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "About organization sharing policies" })).toBeTruthy();
+    expect(screen.getByText("Members can see shared rabbits")).toBeTruthy();
+    expect(screen.getByText("Members can start agents on shared computers")).toBeTruthy();
     expect(screen.getByText(/Nima Boscarino/)).toBeTruthy();
     expect(screen.getByText("sam@example.com")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Invite members" })).toBeTruthy();
@@ -174,7 +182,7 @@ describe("web organization settings", () => {
   it("renders a member-safe view and leave confirmation", () => {
     render(<OrganizationSectionView organization={{ ...northwind, role: "org:member" }} currentActorId="user_ava" members={members} invitations={[]} onOpenInvite={() => undefined} />);
 
-    expect(screen.getByText("You’re a member of Northwind.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Northwind" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Invite members" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change logo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
@@ -284,6 +292,52 @@ describe("web organization settings", () => {
       await act(async () => { fireEvent.click(retry); });
       expect(screen.getByText("nima@example.com")).toBeTruthy();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a partial preview directory out of Team and Settings until retry provides a complete list", async () => {
+    clerkState.userId = null;
+    clerkState.organization = null;
+    document.documentElement.dataset.matrixDevOwnerInventory = "1";
+    let complete = false;
+    try {
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete, organizations: [northwind] } : path.endsWith("/members") ? { members } : { invitations: [] });
+      render(<OrganizationSection />);
+      const team = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(apiState.release.mock.calls.length).toBeGreaterThanOrEqual(2));
+      expect(team.result.current).toBeNull();
+      expect(apiState.get.mock.calls.every(([path]) => path === "/api/organizations")).toBe(true);
+      complete = true;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("nima@example.com")).toBeTruthy();
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(northwind.organizationId));
+    } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
+  });
+
+  it("keeps the Settings preview selection when Team is already open and when it reopens", async () => {
+    clerkState.userId = null;
+    clerkState.organization = null;
+    document.documentElement.dataset.matrixDevOwnerInventory = "1";
+    try {
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete: true, organizations: [northwind, acme] } : path.endsWith("/members") ? { members } : { invitations: [] });
+      const settings = render(<OrganizationSection />);
+      const team = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(northwind.organizationId));
+      expect(await screen.findByRole("heading", { name: northwind.name })).toBeTruthy();
+      fireEvent.click(await screen.findByRole("button", { name: acme.name }));
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(acme.organizationId));
+      expect(screen.getByRole("heading", { name: acme.name })).toBeTruthy();
+      settings.unmount();
+      team.unmount();
+      const reopened = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(reopened.result.current?.organizationId).toBe(acme.organizationId));
+      reopened.unmount();
+      apiState.get.mockResolvedValue({ complete: true, organizations: [northwind] });
+      const afterAccessLoss = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(afterAccessLoss.result.current?.organizationId).toBe(northwind.organizationId));
+      expect(clerkState.setActive).not.toHaveBeenCalled();
+    } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
   });
 
   it("reads the local door’s organization without Clerk and offers no management actions", async () => {
@@ -467,13 +521,32 @@ describe("Organization page switcher (Web Desktop and Web Canvas Settings)", () 
     expect(screen.getByText("nima@example.com")).toBeTruthy();
   });
 
+  it("uses Team's invite guidance when the account has no organization", async () => {
+    clerkState.organization = null;
+    apiState.get.mockResolvedValue({ complete: true, organizations: [] });
+    render(<OrganizationSection />);
+    expect(await screen.findByRole("heading", { name: "No organization" })).toBeTruthy();
+    expect(screen.getByText("Open an invite link to join.")).toBeTruthy();
+    expect(screen.queryByText(/Select an organization/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Choose organization|Switch organization/ })).toBeNull();
+    cleanup();
+    apiState.get.mockResolvedValue({ complete: false, organizations: [] });
+    render(<OrganizationSection />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't load all your organizations.");
+    expect(screen.queryByText("Open an invite link to join.")).toBeNull();
+    apiState.get.mockResolvedValue({ complete: true, organizations: [] });
+    fireEvent.click(retry);
+    expect(await screen.findByText("Open an invite link to join.")).toBeTruthy();
+  });
+
   // Fault: a user on Personal is told to use a title-bar switcher that no longer exists.
   it("offers the switcher in the no-organization state", async () => {
     clerkState.organization = null;
     organizationsRoute([northwind, acme]);
     render(<OrganizationSection />);
 
-    expect(await screen.findByText("Choose an organization with the switcher above to manage it here.")).toBeTruthy();
+    expect(await screen.findByText("Choose an organization to see its members and settings.")).toBeTruthy();
     expect(screen.queryByText(/title bar/)).toBeNull();
     const trigger = screen.getByRole("button", { name: "Switch organization, current organization Personal" });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });

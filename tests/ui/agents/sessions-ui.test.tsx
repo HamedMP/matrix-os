@@ -66,6 +66,49 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
       expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmStop: true }) }));
   });
 
+  it("offers Archive for live herdr presence without a recorded Agents node", async () => {
+    const workspaceId = "tws_" + "a".repeat(32);
+    const tabId = "tt_" + "b".repeat(32);
+    const incarnation = "ti_" + "c".repeat(32);
+    const sessions = webTerminalSessions({ workspaces: [{ id: workspaceId, tabs: [{ id: tabId, name: "Reported worker", status: "active", incarnation }] }] });
+    const computer = webStudioComputer({ id: "computer:preview", label: "QA Laptop", connected: true, sessions, projects: [], now: NOW });
+    const ctx = rowMenuContext({ type: "session", key: "row", depth: 2, computerId: computer.id, projectId: "__loose__", session: computer.projects[0]!.sessions[0]! })!;
+    const worker = node("host:" + workspaceId + ":" + tabId + ":" + incarnation, {
+      computerId: "host", workspaceId, tabId, state: "finished", archived: true, name: "Reported worker",
+    });
+    const snapshot = { ...emptyComputerInbox("preview", "QA Laptop"), nodesStatus: "ready" as const };
+    const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({ node: worker })));
+    const client = createAgentsClient({ request, socketUrl: () => "" });
+    const store = { subscribe: () => () => undefined, getSnapshot: () => [snapshot], clientFor: (slot: string) => slot === "preview" ? client : null };
+    let liveIncarnation = incarnation;
+    render(<SidebarAgentArchive store={store} rowComputerId={computer.id} runtimeSlot="preview"
+      readReportedAgentTitle={row => row.incarnation === liveIncarnation ? "Reported worker" : undefined} />);
+
+    const archive = sidebarRowMenus.get("agents.session.archive")!;
+    expect(archive.when?.(ctx)).toBe(true);
+    expect(archive.when?.({ ...ctx, id: "local:tab" })).toBe(false);
+    expect(archive.when?.({ ...ctx, computerId: "computer:primary" })).toBe(false);
+
+    act(() => archive.run?.(ctx));
+    expect(screen.getByRole("dialog", { name: "Stop and archive Reported worker?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(request).not.toHaveBeenCalled();
+
+    act(() => archive.run?.(ctx));
+    liveIncarnation = "ti_" + "d".repeat(32);
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("This session changed");
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    liveIncarnation = incarnation;
+    act(() => archive.run?.(ctx));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(request).toHaveBeenCalledExactlyOnceWith("/api/agents/sessions/archive-terminal",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ workspaceId, tabId, incarnation, confirmStop: true }) }));
+  });
+
   it("orders the menu like L10.2, hides absent interfaces, and drops Stop for a finished session", () => {
     const labels = (items: ReturnType<typeof sessionMenu>) => items.map((group) => group.map((item) => item.label));
     expect(sessionMenu(node("a")).flat().filter(item => item.destructive).map(item => item.action)).toEqual(["delete"]);

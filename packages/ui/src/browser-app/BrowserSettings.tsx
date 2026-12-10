@@ -39,9 +39,9 @@ export interface BrowserSettingsSource {
 /** One card per Settings › Browser tab (84.16); without a section, all three (Figma 20.7). */
 export type BrowserSettingsSection = "profiles" | "routing" | "downloads";
 
-const DEFAULT_ROUTE: Record<BrowserPreferences["defaultRoute"], string> = { project: "Project computer", this_mac: "This Mac", ask: "Ask each time" };
-const ROUTE_LOST: Record<BrowserPreferences["onRouteLost"], string> = { ask: "Stop and ask", this_mac: "Offer This Mac" };
-const SAVE_TO: Record<BrowserPreferences["saveDownloadsTo"], string> = { routing: "The routing computer", this_mac: "This Mac" };
+const DEFAULT_ROUTE: Record<BrowserPreferences["defaultRoute"], string> = { project: "Project computer", this_mac: "This computer", ask: "Ask each time" };
+const ROUTE_LOST: Record<BrowserPreferences["onRouteLost"], string> = { ask: "Stop and ask", this_mac: "Offer This computer" };
+const SAVE_TO: Record<BrowserPreferences["saveDownloadsTo"], string> = { routing: "The routing computer", this_mac: "This computer" };
 
 function Region({ label, children }: { label: string; children: ReactNode }) {
   return <div role="region" aria-label={label}>{children}</div>;
@@ -76,7 +76,8 @@ export function BrowserSettings({ source, section }: { source: BrowserSettingsSo
             {source.profiles.map((entry) => (
               <li key={entry.computerId} aria-label={entry.computerName} className="mx-settings-row">
                 <span className="opacity-70"><KindIcon kind={entry.kind} /></span>
-                <div className="mx-settings-row__text">
+                {/* Takes the free space so the name sits by its icon, not mid-row (QA 84.16). */}
+                <div className="mx-settings-row__text flex-1">
                   <span className="mx-settings-row__label">{entry.computerName}</span>
                   <span className="mx-settings-row__description">Profile “{entry.profile}”</span>
                 </div>
