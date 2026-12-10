@@ -91,6 +91,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
   const all = edges ?? [];
   const nodes = graphNodes(all, rabbits);
   const positions = layout(nodes);
+  const unlinked = rabbits.filter((rabbit) => !positions.has(`rabbit:${rabbit.rabbitId}`));
   const nameOf = (ref: GraphRef) => ref.kind === "person" ? ref.ref : byId.get(ref.ref)?.name ?? "A rabbit";
   const add = async (from: string, to: string, kind: RabbitRelationshipKind) => {
     if (!byId.has(from) || !byId.has(to) || from === to) return;
@@ -123,6 +124,18 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
     event.preventDefault();
     void add(from, rabbitId, "hands_off_to");
   };
+  const dragProps = (rabbitId: string) => ({
+    draggable: true,
+    onDragStart: (event: DragEvent) => startDrag(event, rabbitId),
+    onDragEnd: () => { dragSource.current = null; },
+    onDragOver: (event: DragEvent) => {
+      if (dragFrom(rabbitId)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "link";
+      }
+    },
+    onDrop: (event: DragEvent) => drop(event, rabbitId),
+  });
   const remove = async (edge: RabbitRelationship) => {
     try {
       await client.relationships.remove(edge.relationshipId);
@@ -161,18 +174,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
             const point = positions.get(node.key)!;
             const rabbit = node.ref.kind === "rabbit" ? byId.get(node.ref.ref) : undefined;
             return <span key={node.key} data-node={node.key} className="matrix-rabbit-graph-node" style={{ left: point.x, top: point.y }}
-              {...(rabbit ? {
-                draggable: true,
-                onDragStart: (event: DragEvent) => startDrag(event, rabbit.rabbitId),
-                onDragEnd: () => { dragSource.current = null; },
-                onDragOver: (event: DragEvent) => {
-                  if (dragFrom(rabbit.rabbitId)) {
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "link";
-                  }
-                },
-                onDrop: (event: DragEvent) => drop(event, rabbit.rabbitId),
-              } : {})}>
+              {...(rabbit ? dragProps(rabbit.rabbitId) : {})}>
               {rabbit ? <RabbitAvatar look={rabbit.look} size={40} /> : <span className="matrix-rabbit-graph-person" aria-hidden="true">{nameOf(node.ref).slice(0, 1).toUpperCase()}</span>}
               <span className="matrix-rabbit-graph-name">{nameOf(node.ref)}</span>
               <span className="matrix-rabbit-caption">{rabbit ? rabbit.career : "Person"}</span>
@@ -193,8 +195,21 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
           <dl>
             {LEGEND_ORDER.map((kind) => <div key={kind}><dt>{KIND_LABEL[kind].toLowerCase()}</dt><dd>{KIND_HINT[kind]}</dd></div>)}
           </dl>
-          {nodes.filter((node) => node.ref.kind === "rabbit").length > 1 ? (
+          {rabbits.length > 1 ? (
             <p className="matrix-rabbit-caption">Drag between rabbits to link hand-offs.</p>
+          ) : null}
+          {unlinked.length > 0 ? (
+            <details className="matrix-rabbit-graph-unlinked">
+              <summary>Unlinked rabbits</summary>
+              <ul>
+                {unlinked.map((rabbit) => (
+                  <li key={rabbit.rabbitId} data-node={`rabbit:${rabbit.rabbitId}`} {...dragProps(rabbit.rabbitId)}>
+                    <RabbitAvatar look={rabbit.look} size={24} />
+                    {rabbit.name}
+                  </li>
+                ))}
+              </ul>
+            </details>
           ) : null}
         </aside>
       </div>

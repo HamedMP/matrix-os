@@ -443,8 +443,12 @@
 .matrix-rabbit-relationships-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
 .matrix-rabbit-graph { position: relative; flex: none; max-width: 100%; border-radius: 14px; background: var(--muted); color: var(--border); overflow: hidden; }
 .matrix-rabbit-graph-node { position: absolute; transform: translate(-50%, -24px); display: inline-flex; flex-direction: column; align-items: center; width: 110px; gap: 2px; font-size: 12px; color: var(--foreground); text-align: center; }
-.matrix-rabbit-graph-node[draggable="true"] { cursor: grab; }
-.matrix-rabbit-graph-node[draggable="true"]:active { cursor: grabbing; }
+.matrix-rabbit-graph-node[draggable="true"], .matrix-rabbit-graph-unlinked li { cursor: grab; }
+.matrix-rabbit-graph-node[draggable="true"]:active, .matrix-rabbit-graph-unlinked li:active { cursor: grabbing; }
+.matrix-rabbit-graph-node[draggable="true"]::before { content: ""; position: absolute; inset: -8px; }
+.matrix-rabbit-graph-unlinked summary { cursor: pointer; }
+.matrix-rabbit-graph-unlinked ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.matrix-rabbit-graph-unlinked li { display: flex; align-items: center; gap: 8px; padding: 4px; color: var(--foreground); }
 .matrix-rabbit-graph-name { font-weight: 500; }
 .matrix-rabbit-graph-person { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--primary-accent, var(--ring)) 14%, var(--background)); color: var(--primary-accent, var(--ring)); font-weight: 600; }
 .matrix-rabbit-graph-edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
