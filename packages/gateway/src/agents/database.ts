@@ -11,6 +11,7 @@ type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type OptionalTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 
 export interface AgentEventsTable {
+  inbox_next_reping_at: OptionalTimestamp;
   owner_id: string;
   seq: ColumnType<string, never, never>;
   type: string;
@@ -22,6 +23,7 @@ export interface AgentEventsTable {
 }
 
 export interface AgentInboxItemsTable {
+  next_reping_at: OptionalTimestamp;
   id: string;
   owner_id: string;
   source: string;
@@ -783,6 +785,10 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
       ADD COLUMN board_spec_computer_id text,
       ADD CHECK ((board_spec_path IS NULL) = (board_spec_computer_id IS NULL))`.execute(trx);
     await sql`CREATE UNIQUE INDEX agent_spaces_board_request ON agent_spaces(owner_id, board_request_id)`.execute(trx);
+  } },
+  { version: 25, name: "stall_reping_deadlines", up: async (trx) => {
+    await sql`ALTER TABLE agent_inbox_items ADD COLUMN next_reping_at timestamptz`.execute(trx);
+    await sql`ALTER TABLE agent_events ADD COLUMN inbox_next_reping_at timestamptz`.execute(trx);
   } },
 ];
 

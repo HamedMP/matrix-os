@@ -34,6 +34,9 @@ export function ActivityWatchdogRow({ row, selected, now, progressAt, onSelect, 
   const tone = deadlock ? "failed" : "stalled";
   const last = progressAt ? new Date(progressAt) : null;
   const minutes = last ? Math.max(0, Math.floor((now - last.getTime()) / 60_000)) : null;
+  const repingMinutes = item.kind === "stalled" && item.state === "open" && !item.readAt
+    && item.nextRepingAt && row.lastSeenAt === undefined
+    ? Math.ceil((Date.parse(item.nextRepingAt) - now) / 60_000) : 0;
   const title = minutes === null ? item.preview || item.title : `No progress for ${minutes} min`;
   const age = formatAge(item.createdAt, now);
   const detected = agoText(age);
@@ -58,7 +61,7 @@ export function ActivityWatchdogRow({ row, selected, now, progressAt, onSelect, 
       <strong className="text-[13px] font-normal leading-[18px]">{deadlock ? item.title : title}</strong>
       <span className="text-xs" style={muted}>{last ? `Idle since ${formatActivityTime(last)}`
         : deadlock ? [item.preview, `Cycle detected ${detected}`].filter(Boolean).join(" · ")
-        : formatAge(item.updatedAt, now)}</span>
+        : formatAge(item.updatedAt, now)}{repingMinutes > 0 && ` · re-ping in ${repingMinutes}m.`}</span>
     </button>
     <div className="flex flex-wrap items-center gap-2">
       {deadlock ? <>{selected && <div className="contents" ref={cycleActionsRef} />}
