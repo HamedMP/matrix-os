@@ -7,6 +7,7 @@ import { useComputers } from "@/platform/use-computers";
 import { AddAccountDialog } from "../AddAccount";
 import { fetchChatDefaults, saveNewChatDefault, SettingsRequestError } from "../data/api";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref, useOwnerPrefs } from "../data/owner-prefs";
 import type { RouteRow } from "../data/model";
 import { useProviderMutation } from "../data/mutate";
 import { useProviderView, type ProviderView } from "../data/use-providers";
@@ -131,6 +132,7 @@ const TERMINAL_OPTIONS: SelectOption<string>[] = [
 
 function Defaults({ view }: { view: ProviderView }) {
   const prefs = useLocalPrefs();
+  useOwnerPrefs("computer-defaults");
   const [defaults, setDefaults] = useState<ChatDefaults | null>(null);
   useEffect(() => {
     if (view.fixture) return;
@@ -164,9 +166,17 @@ function Defaults({ view }: { view: ProviderView }) {
     <Section title="Defaults" className="mt-7">
       <Card>
         <SettingsRow title="New chats use" description={`Harness and model for ${formatKeys("mod+n", IS_MAC)}`} control={chatOptions.length ? <Select label="New chats use" value={chatValue} options={chatOptions} onChange={(value) => void setNewChat(value)} /> : <span className="type-small text-text-faint">No harness yet</span>} />
-        <SettingsRow title="New terminals start" description={`What runs when you press ${formatKeys("mod+t", IS_MAC)}`} control={<Select label="New terminals start" value={prefs.newTerminal} options={TERMINAL_OPTIONS} onChange={(value) => prefs.set("newTerminal", value)} />} />
-        <SettingsRow title="Ask before commands" description="Ask before shell commands outside project." control={<Switch label="Ask before commands" checked={prefs.askBeforeCommands} onChange={(value) => prefs.set("askBeforeCommands", value)} />} />
-        <SettingsRow title="Remember model per project" control={<Switch label="Remember model per project" checked={prefs.rememberModel} onChange={(value) => prefs.set("rememberModel", value)} />} />
+        {/* Nothing reads these three yet (⌘T always starts a shell; no permission or per-project model default
+            on the gateway), so they show only in the design fixture: studio-next-gaps.md "round 3 settings". */}
+        {view.fixture ? (
+          <>
+            <SettingsRow title="New terminals start" description={`What runs when you press ${formatKeys("mod+t", IS_MAC)}`} control={<Select label="New terminals start" value={prefs.newTerminal} options={TERMINAL_OPTIONS} onChange={(value) => prefs.set("newTerminal", value)} />} />
+            <SettingsRow title="Ask before commands" description="Ask before shell commands outside project." control={<Switch label="Ask before commands" checked={prefs.askBeforeCommands} onChange={(value) => prefs.set("askBeforeCommands", value)} />} />
+            <SettingsRow title="Remember model per project" control={<Switch label="Remember model per project" checked={prefs.rememberModel} onChange={(value) => prefs.set("rememberModel", value)} />} />
+          </>
+        ) : (
+          <SettingsRow title="Keep agents running when Matrix closes" description="Matrix computers and SSH servers only." control={<Switch label="Keep agents running when Matrix closes" checked={prefs.keepAgentsRunning} onChange={(value) => void saveOwnerPref("computer-defaults", { keepAgentsRunning: value })} />} />
+        )}
       </Card>
     </Section>
   );
