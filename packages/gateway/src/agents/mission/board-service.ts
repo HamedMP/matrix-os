@@ -1,4 +1,5 @@
 import { createJobComputerService } from "./job-computers.js";
+import { goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
 import { listBoardPrograms, resolveBoardProgram } from "./board-program.js";
 import { boardComputers, type BoardPlacements } from "./placement-inventory.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
@@ -146,8 +147,7 @@ export function createBoardService(deps: BoardServiceDeps) {
   const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
-  async function goalComputers(ownerId: string, rows: readonly Selectable<MissionGoalsTable>[], readPlacements?: () => Promise<BoardPlacements>) {
-    if (!rows.some(row => !row.subtitle && row.create_plan)) return [];
+  async function goalComputers(ownerId: string, readPlacements?: () => Promise<BoardPlacements>) {
     try {
       return await boardComputers(ownerId, deps.fleet, await readPlacements?.());
     } catch (error) {
@@ -189,7 +189,11 @@ export function createBoardService(deps: BoardServiceDeps) {
             .where(sql<boolean>`id::text = ${row.program_id}`).where("board_default", "=", true).executeTakeFirst();
           if (!wasDefault) throw new AgentsError("conflict");
         }
-        return toSummary(row, now(), targets ?? await goalComputers(ownerId, [row]));
+        const computers = targets ?? await goalComputers(ownerId);
+        const local = localWorkerComputer(deps.fleet, computers, placements !== undefined);
+        const count = await reader.selectFrom(goalWorkerCounts(ownerId, local).as("workers")).select("worker_count")
+          .where("goal_key", "=", row.id).executeTakeFirst();
+        return toSummary({ ...row, agent_count: count?.worker_count ?? 0 }, now(), computers);
       };
       const existing = await prior(db);
       if (existing && placements === undefined) return replay(db, existing);
@@ -213,19 +217,21 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalsListResponse> {
-      const programs = await listBoardPrograms(db, ownerId);
+      const computers = await goalComputers(ownerId, readPlacements);
+      const local = localWorkerComputer(deps.fleet, computers, Boolean(readPlacements));
+      const programs = await listBoardPrograms(db, ownerId, local);
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
       const limit = Math.min(input.limit ?? 50, 100);
       const after = input.cursor ? decodeGoalCursor(input.cursor) : null;
-      let page = db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
+      let page = db.selectFrom("mission_goals").leftJoin(goalWorkerCounts(ownerId, local).as("workers"), "workers.goal_key", "mission_goals.id")
+        .selectAll("mission_goals").select(goalWorkerCount.as("observed_count")).where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
       // Keyset paging on (updated_at, id), newest first, so no goal is skipped or repeated between pages.
       if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
       const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
       const at = now();
       const visible = rows.slice(0, limit);
-      const computers = await goalComputers(ownerId, visible, readPlacements);
-      const goals = visible.map(row => toSummary(row, at, computers));
+      const goals = visible.map(row => toSummary({ ...row, agent_count: row.observed_count }, at, computers));
       const last = rows.length > limit ? rows[limit - 1]! : null;
       // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
       const all = await db.selectFrom("mission_goals").select(["program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
@@ -247,15 +253,17 @@ export function createBoardService(deps: BoardServiceDeps) {
 
     async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalDetail> {
       const row = await goalRow(ownerId, goalId);
-      const goal = toSummary(row, now(), await goalComputers(ownerId, [row], readPlacements));
+      const computers = await goalComputers(ownerId, readPlacements);
+      const workers = row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, Boolean(readPlacements))) : null;
+      const goal = toSummary({ ...row, agent_count: workers?.count ?? row.agent_count }, now(), computers);
       const stall = row.stall as GoalDetail["stall"];
       return {
         goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
         context: [row.program_name, goal.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
         // MC-1.6: a stale GitHub read never shows a layer as passing.
         layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
-        children: (row.children as GoalDetail["children"]).slice(0, 50),
-        sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: iso(row.updated_at) },
+        children: workers?.children ?? (row.children as GoalDetail["children"]).slice(0, 50),
+        sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: workers ? workers.observedAt : iso(row.updated_at) },
         archive: await jobs.archive(ownerId, goalId),
       };
     },

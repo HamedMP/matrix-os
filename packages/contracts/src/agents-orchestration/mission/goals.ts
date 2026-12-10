@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { SpawnHarnessSchema } from "#agents-orchestration/spawn";
+import { NodeIdSchema, SpawnHarnessSchema } from "#agents-orchestration/spawn";
 
 /**
  * Mission control Board (spec 2782 mission-control.md, Figma 85.1, 85.2, 85.13). A goal is one tracked
@@ -101,7 +101,7 @@ export const GoalsListResponseSchema = z.strictObject({
 export type GoalsListResponse = z.infer<typeof GoalsListResponseSchema>;
 
 export const GoalChildSchema = z.strictObject({
-  nodeId: MissionId,
+  nodeId: NodeIdSchema,
   label: z.string().max(80),
   harness: z.string().max(32),
   state: z.enum(["working", "blocked", "finished_unread", "failed", "done"]),

@@ -1,3 +1,4 @@
+import { goalWorkerCount, goalWorkerCounts, type WorkerComputer } from "./goal-workers.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { AgentsError } from "../errors.js";
@@ -11,12 +12,12 @@ interface ProgramTotals {
   computers: number;
 }
 
-export async function listBoardPrograms(db: Kysely<MissionDatabase>, ownerId: string) {
+export async function listBoardPrograms(db: Kysely<MissionDatabase>, ownerId: string, computer: WorkerComputer | undefined) {
   // Count every target computer, but each goal and its agent count only once.
   const { rows } = await sql<ProgramTotals>`
     SELECT program_id, program_name, (count(*) FILTER (WHERE target.ordinal = 1))::int AS goals,
-      (sum(agent_count) FILTER (WHERE target.ordinal = 1))::int AS agents, count(DISTINCT target.id)::int AS computers
-    FROM mission_goals
+      (sum(${goalWorkerCount}) FILTER (WHERE target.ordinal = 1))::int AS agents, count(DISTINCT target.id)::int AS computers
+    FROM mission_goals LEFT JOIN ${goalWorkerCounts(ownerId, computer)} AS workers ON workers.goal_key = mission_goals.id
     CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(create_plan->'computerIds', jsonb_build_array(computer_id)))
       WITH ORDINALITY AS target(id, ordinal)
     WHERE owner_id = ${ownerId} AND archived_at IS NULL
