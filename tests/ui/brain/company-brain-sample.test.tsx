@@ -20,10 +20,26 @@ it("shows sample tool health and keeps a simulated reconnect inside the sample",
     render(<CompanyBrainSample page="company-health" onOpen={vi.fn()} />);
     const drive = screen.getByRole("row", { name: /Google Drive/ });
     expect(drive).toHaveTextContent("Paused");
-    fireEvent.click(within(drive).getByRole("button", { name: "Reconnect" }));
+    fireEvent.click(within(drive).getByRole("button", { name: "Reconnect Google Drive" }));
     expect(drive).toHaveTextContent("Healthy");
     expect(fetch).not.toHaveBeenCalled();
   } finally { fetch.mockRestore(); }
+});
+
+it("shows the B5 admin summary and preserves the connector context after assigning an owner", () => {
+  render(<CompanyBrainSample page="company-health" onOpen={vi.fn()} />);
+  expect(screen.getByText("Admin · 7 connected")).toBeVisible();
+  expect(screen.getByText("Drive paused until sync recovers.")).toBeVisible();
+  expect(within(screen.getByRole("row", { name: /GitHub/ })).getByText("310k")).toBeVisible();
+  const hubspot = screen.getByRole("row", { name: /HubSpot/ });
+  fireEvent.click(within(hubspot).getByRole("button", { name: "Assign an owner to HubSpot" }));
+  expect(within(hubspot).getByText("Jordan Lee")).toBeVisible();
+  expect(screen.getByText("Stores only DMs, @Matrix mentions, and threads. Context dropped.")).toBeVisible();
+  expect(screen.getByRole("list", { name: "Available to connect" })).toHaveTextContent("Microsoft Teams");
+  fireEvent.click(screen.getByRole("button", { name: "Add connector" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Add a sample connector" })).getByRole("button", { name: "Jira" }));
+  expect(screen.getByRole("row", { name: /Jira/ })).toHaveTextContent("Awaiting consent");
+  expect(screen.getByText("Admin · 7 connected")).toBeVisible();
 });
 
 it("shows only openable citations in the refusal example", () => {

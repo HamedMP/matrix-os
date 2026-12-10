@@ -1,0 +1,43 @@
+.mxc--health .mxc-top { padding-inline: 20px; }
+.mxc--health .mxc-top h1, .mxc--health .mxc-health-cards h2 { font-size: 13px; }
+.mxc--health .mxc-top > span { font-size: 12px; }
+.mxc-health-content { display: flex; flex-direction: column; gap: 16px; padding: 24px; min-width: 0; }
+.mxc-health-alert { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 12px 16px; border-radius: 10px; background: var(--studio-tint-failed); color: var(--studio-tint-text-failed); }
+.mxc-health-alert > svg { flex: none; color: var(--studio-text-muted); }
+.mxc-health-alert > div { line-height: 18px; }
+.mxc-health-alert strong { font-weight: 600; }
+.mxc--health .mxc-health-alert p { margin: 0; font-size: 12px; line-height: 16px; }
+.mxc-health-alert > button { margin-left: auto; }
+.mxc-health-content table { min-width: 920px; table-layout: fixed; }
+.mxc-health-col-connector { width: 150px; }
+.mxc-health-col-status { width: 150px; }
+.mxc-health-col-last-sync { width: 110px; }
+.mxc-health-col-permissions { width: 150px; }
+.mxc-health-col-items { width: 80px; }
+.mxc-health-col-errors { width: 60px; }
+.mxc-health-col-actions { width: 112px; }
+.mxc-health-content thead th { padding: 6px 0 6px 16px; font-size: 11px; font-weight: 500; line-height: 18px; letter-spacing: .04em; }
+.mxc-health-content tbody td, .mxc-health-content tbody th { padding: 10px 0 10px 16px; line-height: 18px; }
+.mxc-health-content tbody th { font-size: 13px; font-weight: 500; }
+.mxc-health-content .mxc-logo { width: 16px; height: 16px; flex: none; }
+.mxc-health-content .mxc-health-actions { padding-right: 16px; text-align: right; }
+.mxc-health-number { font-family: var(--studio-font-mono); }
+.mxc-health-number[data-errors="true"] { color: var(--studio-tint-text-failed); }
+.mxc-health-number[data-errors="false"] { color: var(--studio-text-faint); }
+.mxc-health-sync, .mxc-health-cards p { color: var(--studio-text-muted); }
+.mxc-health-status { display: inline-flex; align-items: center; gap: 8px; }
+.mxc-health-status > span { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--studio-status-idle); }
+.mxc-health-status:not([data-status="working"]) > span::before { content: ""; display: block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.mxc-health-status[data-status="done"] > span { color: var(--studio-status-done); }
+.mxc-health-status[data-status="failed"] > span { color: var(--studio-status-failed); }
+.mxc-health-status[data-status="needs-you"] > span { color: var(--studio-status-needs-you); }
+.mxc-health-status[data-status="working"] > span { color: var(--studio-status-info); }
+.mxc-health-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
+.mxc-health-cards .mxc-card { padding: 16px; }
+.mxc--health .mxc-health-cards h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.mxc--health .mxc-health-cards p { margin: 0; font-size: 12px; }
+.mxc-health-cards ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 0; margin: 0; }
+@media (max-width: 650px) {
+  .mxc-health-content { padding: 16px; }
+  .mxc-health-alert { flex-wrap: wrap; }
+}
