@@ -80,7 +80,15 @@ export interface SidebarSpanDecoration {
   failed?: true;
   /** The item's computer is offline: the row is dimmed. */
   offline?: true;
+  /** An open PR (the Review shelf): the row's status mark is the pull-request glyph (Figma 97.2). */
+  review?: true;
 }
+
+/**
+ * Slice 3 (ui-review): what a collapsed group, computer or agent row hides, for its accessible name only ("1 needs
+ * you, 3 working"); no visible badge (14:3x). Absent when the row is open or hides nothing.
+ */
+export interface SidebarRollupDecoration { rollup?: string }
 
 /** Sidebar option A slice 2: a WS-4 agent node shown as a row (Figma 95.1 `3566:282258`). */
 export interface SidebarNodeDecoration {
@@ -99,14 +107,14 @@ export interface SidebarPaneDecoration {
 }
 
 export type SidebarRow =
-  | {
+  | (SidebarRollupDecoration & {
       type: "computer"; key: string; depth: 0; computer: TreeComputer; running: number; meta: string; expanded: boolean;
       /** Computer lens: the ↗ page, and an offline computer's group dimmed with its last-seen time as meta. */
       scope?: SidebarScope; dimmed?: boolean;
-    }
+    })
   | { type: "project"; key: string; depth: 1; computerId: string; project: TreeProject; expanded: boolean }
   | { type: "workspace"; key: string; depth: 2; computerId: string; projectId: string; workspace: TreeWorkspace; expanded: boolean }
-  | (SidebarSpanDecoration & {
+  | (SidebarSpanDecoration & SidebarRollupDecoration & {
       type: "session"; key: string; depth: number; computerId: string; projectId: string; session: TreeSession;
       /** An agent row stands for its terminal: the host's `t:` key for that terminal selects it. */
       terminalKey?: string;
@@ -122,10 +130,10 @@ export type SidebarRow =
       inert?: boolean;
     })
   | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
-  | (Pick<SidebarSpanDecoration, "computerChip" | "failed"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
-  /** A zone (Pinned, Live, Idle Nd+): a quiet collapsible label. */
-  | { type: "zone"; key: string; depth: 0; zone: "pinned" | "live" | "idle"; label: string; count: number; expanded: boolean }
-  | {
+  | (Pick<SidebarSpanDecoration, "computerChip" | "failed" | "review"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
+  /** A zone (Pinned, Live): a quiet collapsible label. */
+  | { type: "zone"; key: string; depth: 0; zone: "pinned" | "live"; label: string; count: number; expanded: boolean }
+  | (SidebarRollupDecoration & {
       type: "group"; key: string; depth: number; group: SidebarGroupKind; label: string;
       /** Shown on shelves, zones' children and Herdr groups; lens group headers carry no count (no roll-up badge). */
       count?: number;
@@ -136,7 +144,7 @@ export type SidebarRow =
       /** A space's 10 px square accent. */
       color?: ComputerColor;
       dimmed?: boolean;
-    }
+    })
   /** A pinned scope (space, project, computer, folder) in the Pinned zone; it opens the scope's page. */
   | { type: "scope"; key: string; depth: number; scope: SidebarScope; label: string; kindLabel: string }
   /** Many chats: "Show more" / "Show less" for a shelf's chats past the preview (its key in the collapse store = open). */

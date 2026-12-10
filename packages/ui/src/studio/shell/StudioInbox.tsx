@@ -7,7 +7,7 @@ import { STUDIO_KIND_ICONS, STUDIO_STATUS_ICONS } from "../icon-map.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { platformShortcut } from "../model/shortcuts.js";
-import { buildInboxModel, INBOX_LIMIT, INBOX_TABS, type InboxItem, type InboxModel, type InboxSection, type InboxSectionId, type InboxTabId } from "../model/inbox-model.js";
+import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS, type InboxItem, type InboxModel, type InboxSection, type InboxSectionId, type InboxTabId } from "../model/inbox-model.js";
 import type { SidebarSources } from "../model/sidebar-model.js";
 import { registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
@@ -70,7 +70,8 @@ function ItemIcon({ item }: { item: InboxItem }) {
 function InboxRow({ item, onOpen, actionsFor }: { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"] }) {
   const hosted = actionsFor?.(item) ?? [];
   const actions: readonly InboxAction[] = hosted.length > 0 ? hosted : item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
-  const sub = item.failed ? item.reason ?? "Failed" : [item.parent ? `↳ ${item.parent}` : "", item.project ?? ""].filter(Boolean).join(" · ");
+  // Context or a failure reason, never the age (the age stays on the right).
+  const sub = inboxItemSubline(item).text;
   const name = [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");
   return (
     <li className="st-inbox-item" aria-label={name} data-failed={item.failed ? "true" : undefined}>

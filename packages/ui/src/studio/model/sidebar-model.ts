@@ -7,7 +7,7 @@ import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, typ
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
 import { computerForest, type ForestItem, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  builder, filterItem, isIdle, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, pushList, type Builder, type Ctx, type Item,
+  builder, filterItem, isSettled, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
@@ -16,12 +16,13 @@ import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js"
 /**
  * Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, many chats 97.7):
  * `buildSidebarModel(config, sources, state)` turns the owner's sidebar config and the hosts' data into ONE list of
- * three zones, the rows both hosts render. Pure: the same input always yields the same rows.
+ * two zones, the rows both hosts render. Pure: the same input always yields the same rows.
  *
  * - Pinned: pinned scopes (space, project, computer, folder) and pinned items, in pin order.
  * - Live: every terminal, agent and chat, grouped by the lens (sidebar-lens.ts), with Then by: Status shelves.
- * - Idle Nd+: items untouched for `idleShelfDays` with nothing running or needing you; collapsed by default.
- * Each item appears once. Idle/Done chats older than 7 days leave the sidebar (they stay on the Chats page).
+ * Each item appears once. The Idle Nd+ zone is retired (t14m): idle items stay on their group's Idle shelf; done items
+ * idle past `idleShelfDays` (or with a merged PR) settle via `effectiveAttention` and leave Live. Idle/Done chats older
+ * than 7 days leave the sidebar (they stay on the Chats page).
  *
  * Span rules: a computer chip on rows only when their group spans 2+ computers (chats have no computer and no chip);
  * a swarm whose workers run on other computers stays nested under its coordinator, except in the Computer lens where
@@ -264,14 +265,12 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
   const byKey = new Map(everything.map((item) => [item.key, item]));
   const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
   const pinned = new Set(pinKeys);
-  const recent = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item));
-  const idle = recent.filter((item) => isIdle(ctx, item));
-  const idleSet = new Set(idle);
-  const live = recent.filter((item) => !idleSet.has(item));
+  // Settled done items (idleShelfDays / merged PR) leave Live; idle items stay on their group's Idle shelf.
+  const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isSettled(ctx, item));
 
   const b = builder(cap);
   let capped = false;
-  const emit = (zone: "pinned" | "live" | "idle", label: string, count: number, collapsedByDefault: boolean, inner: Builder) => {
+  const emit = (zone: "pinned" | "live", label: string, count: number, collapsedByDefault: boolean, inner: Builder) => {
     if (inner.rows.length === 0 || capped) return;
     const key = `z:${zone}`;
     const expanded = ctx.filter ? true : collapsedByDefault ? Boolean(ctx.collapsed[key]) : !ctx.collapsed[key];
@@ -292,7 +291,7 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
         for (const item of items) if (!pushItem(ctx, z, item, 1, { chips })) return;
       });
       emit("pinned", "Pinned", scopes.length + items.length, collapsed, inner);
-    } else if (zone === "live") {
+    } else {
       const lens = lensGroups(ctx, sources, live, chats);
       const inner = zoneBody(cap - b.rows.length - 1, (z) => {
         for (const group of lens.groups) if (!pushGroup(ctx, z, group)) return;
@@ -303,10 +302,6 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
         if (lens.unsorted) pushGroup(ctx, z, lens.unsorted);
       });
       emit("live", "Live", live.length, collapsed, inner);
-    } else {
-      const items = idle.flatMap((item) => filterItem(ctx, item) ?? []);
-      const inner = zoneBody(cap - b.rows.length - 1, (z) => { pushList(ctx, z, items, 1, "z:idle", { chips: spans(items) }); });
-      emit("idle", `Idle ${config.idleShelfDays}d+`, items.length, collapsed, inner);
     }
   }
   if (capped || b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });

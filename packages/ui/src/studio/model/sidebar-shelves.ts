@@ -53,6 +53,27 @@ export function shelfRank(shelf: SidebarStatusShelf): number {
   return RANK[shelf];
 }
 
+/** Roll-up words per shelf, for a collapsed row's accessible name. */
+const ROLLUP_WORDS: Record<SidebarStatusShelf | "failed", string> = {
+  "needs-you": "needs you", failed: "failed", review: "in review", working: "working", idle: "idle", done: "done",
+};
+const ROLLUP_ORDER = ["needs-you", "failed", "review", "working", "idle", "done"] as const;
+
+/**
+ * Slice 3 (ui-review): "1 needs you, 3 working" from one entry per hidden item, in shelf order (a failed item counts
+ * as failed); undefined when nothing is hidden. Accessible names only: no visible roll-up badge (14:3x).
+ */
+export function sidebarRollup(entries: Iterable<{ status: StudioStatusKind; pr?: SidebarPrFact | null }>): string | undefined {
+  const counts = new Map<SidebarStatusShelf | "failed", number>();
+  for (const entry of entries) {
+    const { shelf, failed } = sidebarStatusShelf(entry.status, entry.pr);
+    const key = failed ? "failed" : shelf;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const parts = ROLLUP_ORDER.flatMap((key) => (counts.get(key) ? [`${counts.get(key)} ${ROLLUP_WORDS[key]}`] : []));
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
 export function shelfLabel(shelf: SidebarStatusShelf): string {
   return SIDEBAR_STATUS_SHELVES.find((entry) => entry.id === shelf)?.label ?? shelf;
 }

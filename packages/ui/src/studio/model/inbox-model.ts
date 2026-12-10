@@ -3,7 +3,7 @@ import { relativeAge } from "./current-computer.js";
 import type { SidebarRow } from "./session-tree.js";
 import { computerForest, forestRow, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
-import { sidebarChatKey, type SidebarChatSource, type SidebarSources } from "./sidebar-model.js";
+import { sidebarChatKey, type SidebarChatSource, type SidebarComputerSource, type SidebarSources } from "./sidebar-model.js";
 import { sidebarStatusShelf, type SidebarLifecycleFacts } from "./sidebar-shelves.js";
 
 /**
@@ -53,6 +53,8 @@ export interface InboxItem {
   /** "↳ reconnect-fix": the agent or swarm it belongs to. */
   parent?: string;
   project?: string;
+  /** The user space holding it ("space support"), when known. */
+  space?: string;
   agent?: string | null;
   /** When it started waiting (its last change), and that as "2m". */
   since: string | null;
@@ -109,6 +111,32 @@ function sectionOf(status: StudioStatusKind, pr: Parameters<typeof sidebarStatus
   return null;
 }
 
+/** An age ("16h") or a bare status word is not a failure reason; the age shows only at the row's right edge. */
+const NOT_A_REASON = /^(?:\d+[smhdw]|now|failed|needs you)$/i;
+
+function failureReason(meta: string | null | undefined): string | undefined {
+  const text = meta?.trim();
+  return text && !NOT_A_REASON.test(text) ? text : undefined;
+}
+
+/**
+ * The row's subline (Figma 97.9; slice 3 fix for QA d8f13809f0, where a failed chat read "16h"): a failed item gives its
+ * reason (with its space), else its context; anything else gives "↳ parent · project · space". Never the age.
+ */
+export function inboxItemSubline(item: Pick<InboxItem, "failed" | "reason" | "parent" | "project" | "space">): { text: string; failed: boolean } {
+  const space = item.space ? `space ${item.space}` : "";
+  const context = [item.parent ? `↳ ${item.parent}` : "", item.project ?? "", space].filter(Boolean).join(" · ");
+  if (!item.failed) return { text: context, failed: false };
+  const text = item.reason ? [item.reason, space].filter(Boolean).join(" · ") : context || "Failed";
+  return { text, failed: true };
+}
+
+/** The first user space holding a terminal (multi-membership first), by name. */
+function terminalSpace(computer: SidebarComputerSource, terminal: ForestItem["terminal"]): string | undefined {
+  const id = terminal?.spaceIds?.[0] ?? terminal?.spaceId;
+  return id ? computer.spaces?.find((space) => space.id === id)?.name : undefined;
+}
+
 /** Oldest first; unknown times last. */
 const byTimeAsc = (pick: (item: Candidate) => number | null) => (a: Candidate, b: Candidate) => (pick(a) ?? Number.MAX_SAFE_INTEGER) - (pick(b) ?? Number.MAX_SAFE_INTEGER);
 
@@ -146,13 +174,14 @@ function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
           const projectId = item.terminal?.projectId ?? null;
           const crossParent = !parent && item.node?.parentNodeId ? nodeTitles.get(`${item.node.runtimeSlot ?? ""}\u0000${item.node.parentNodeId}`) : undefined;
           const parentTitle = parent && parent.kind !== "split" ? parent.title : crossParent;
-          const reason = placed.failed ? (item.terminal?.meta ?? item.node?.meta) : undefined;
+          const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) : undefined;
+          const space = terminalSpace(computer, item.terminal);
           out.push({
             key: item.key, kind: item.kind === "agent" ? "agent" : "terminal", title: item.title, status: item.status, failed: placed.failed,
             row: placed.failed ? { ...row, failed: true } : row, inert: row.inert === true, computerId: computer.id,
             since: item.updatedAt ?? null, section: placed.section,
             agent: row.session.agent ?? null,
-            ...(reason ? { reason } : {}),
+            ...(reason ? { reason } : {}), ...(space ? { space } : {}),
             ...(parentTitle ? { parent: parentTitle } : {}),
             ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
             ...(lifecycle ? { lifecycle } : {}),
@@ -175,7 +204,7 @@ function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, now: nu
     key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId: chat.computerId ?? null,
     row: { type: "chat", key: sidebarChatKey(id), depth: 0, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false, ...(placed.failed ? { failed: true as const } : {}) },
     since: chat.updatedAt ?? null, section: placed.section,
-    ...(placed.failed && meta ? { reason: meta } : {}),
+    ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
     ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
     ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}),
   };
