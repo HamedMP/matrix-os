@@ -26,7 +26,7 @@ const DEVICE_KEY = /^device:[a-z0-9][a-z0-9-]{7,63}$/;
 
 /**
  * Which computer an identity belongs to: a Studio computer id (`computer:<slot>`, `ssh:<name>`), a paired compute
- * node (`node:<uuid>`), or This Mac on one device (`device:<id>`). The shared `local` id is refused: it names a
+ * node (`node:<uuid>`), or This computer on one device (`device:<id>`). The shared `local` id is refused: it names a
  * different machine on every device.
  */
 export const ComputerIdentityKeySchema = z.string().max(72).refine((value) =>

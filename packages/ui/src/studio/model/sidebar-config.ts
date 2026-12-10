@@ -6,13 +6,32 @@ import { defaultUiConfig, type UiConfig } from "@matrix-os/contracts/studio";
  * reads it for the model: lenses, zones and pins. Slice 1b (requests/sidebar-option-a.md "MODEL v2"; Figma 97.2).
  */
 export type SidebarConfig = UiConfig<"sidebar">;
-/** The fields buildSidebarModel reads. */
-export type SidebarModelConfig = Pick<SidebarConfig, "groupBy" | "thenBy" | "sections" | "pins" | "idleShelfDays">;
+/**
+ * Then by (Figma 97.2: Status · Folder · Nothing). The contract allows "status" | "none" today; "folder" is accepted
+ * locally until herdr-parity adds it (hosts keep it for the session and map an unknown persisted value to "status").
+ */
+export type SidebarThenBy = SidebarConfig["thenBy"] | "folder";
+export const SIDEBAR_THEN_BY = ["status", "folder", "none"] as const satisfies readonly SidebarThenBy[];
 
-/** Lenses in the switcher's order. Folder groups by launch folder (display only). */
-export const SIDEBAR_GROUP_BY = ["space", "project", "computer", "status", "folder"] as const satisfies readonly SidebarConfig["groupBy"][];
+/** A persisted or patched Then by value; anything this build does not know reads as Status (the default). */
+export function normalizeSidebarThenBy(value: unknown): SidebarThenBy {
+  return value === "folder" || value === "none" ? value : "status";
+}
+
+/** The fields buildSidebarModel reads. */
+export type SidebarModelConfig = Pick<SidebarConfig, "groupBy" | "sections" | "pins" | "idleShelfDays"> & { thenBy: SidebarThenBy };
+
+/**
+ * Lenses in the switcher's order (Hamed 14:4x: projects are folders). The Project lens groups by folder; the config's
+ * `folder` value stays accepted as its alias but is not offered.
+ */
+export const SIDEBAR_GROUP_BY = ["space", "project", "computer", "status"] as const satisfies readonly SidebarConfig["groupBy"][];
 export type SidebarGroupBy = SidebarConfig["groupBy"];
-export type SidebarThenBy = SidebarConfig["thenBy"];
+
+/** The lens a config value shows: `folder` is Project. */
+export function sidebarLens(groupBy: SidebarGroupBy): Exclude<SidebarGroupBy, "folder"> {
+  return groupBy === "folder" ? "project" : groupBy;
+}
 
 export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = defaultUiConfig("sidebar");
 

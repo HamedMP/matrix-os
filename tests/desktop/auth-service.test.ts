@@ -1023,6 +1023,71 @@ describe("AuthService expireSession", () => {
   });
 });
 
+// Visual QA 15:59 (t1jb): a signed-in Desktop switched to Studio and landed on the signed-out Welcome. Studio called a
+// platform operation the older platform didn't know; that request came back 401 and the renderer reported the session
+// expired. An app newer than its platform must never sign the user out: main asks the platform's own auth check
+// first and drops the session only when the platform rejects the token too.
+describe("AuthService confirmSessionExpired", () => {
+  const inventoryOk = () => jsonResponse({ items: [], selectedSlot: null, hasMore: false, limit: 20 });
+
+  it("keeps a session the platform still accepts (one operation's 401 is not an expired token)", async () => {
+    const fetchFn = vi.fn(async () => inventoryOk());
+    const { auth, peekCredential, changes } = makeService({ now: 10_000, credential: VALID, profile: PROFILE, fetchFn });
+    await auth.init();
+    const before = changes.length;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try { await auth.confirmSessionExpired(); } finally { warn.mockRestore(); }
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String(fetchFn.mock.calls[0]![0])).toContain("/api/auth/computers");
+    expect(auth.getStatus().signedIn).toBe(true);
+    expect(peekCredential()).not.toBeNull();
+    expect(changes.length).toBe(before);
+  });
+
+  it("drops the session when the platform rejects the token too", async () => {
+    const fetchFn = vi.fn(async () => new Response("unauthorized", { status: 401 }));
+    const { auth, peekCredential, changes } = makeService({ now: 10_000, credential: VALID, profile: PROFILE, fetchFn });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try { await auth.confirmSessionExpired(); } finally { warn.mockRestore(); }
+    expect(auth.getStatus().signedIn).toBe(false);
+    expect(peekCredential()).toBeNull();
+    expect(changes.at(-1)?.signedIn).toBe(false);
+  });
+
+  it("keeps the session when the check itself fails (network or 5xx)", async () => {
+    const fetchFn = vi.fn(async () => new Response("upstream down", { status: 503 }));
+    const { auth, peekCredential } = makeService({ now: 10_000, credential: VALID, profile: PROFILE, fetchFn });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try { await auth.confirmSessionExpired(); } finally { warn.mockRestore(); }
+    expect(auth.getStatus().signedIn).toBe(true);
+    expect(peekCredential()).not.toBeNull();
+  });
+
+  it("shares one check across concurrent reports and trusts a fresh confirmation for 30 s", async () => {
+    let now = 10_000;
+    const gate = deferred<Response>();
+    const fetchFn = vi.fn(() => gate.promise);
+    const { auth } = makeService({ now: () => now, credential: VALID, profile: PROFILE, fetchFn });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const reports = [auth.confirmSessionExpired(), auth.confirmSessionExpired(), auth.confirmSessionExpired()];
+      gate.resolve(inventoryOk());
+      await Promise.all(reports);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      fetchFn.mockImplementation(async () => inventoryOk());
+      now += 29_000;
+      await auth.confirmSessionExpired();
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      now += 2_000;
+      await auth.confirmSessionExpired();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    } finally { warn.mockRestore(); }
+  });
+});
+
 describe("AuthService auth generation", () => {
   it("advances the auth generation whenever the credential is replaced or dropped", async () => {
     const fetchFn = vi.fn(async (url: string) => {

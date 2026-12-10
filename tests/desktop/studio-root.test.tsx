@@ -13,14 +13,16 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
-  function TabPane({ tab, active, settingsSection }: { tab: { title: string }; active: boolean; settingsSection?: string }) {
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef } = await import("@matrix-os/ui/studio");
+  function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
     // A full-page surface (4.3) draws Back to app from the host's context.
     const back = useStudioPageBack();
     if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
+    // The real Inbox surface, so the host's StudioInboxContext is exercised.
+    if (isStudioInboxRef(tab.studioRef)) return <StudioInboxSurface />;
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
@@ -700,20 +702,29 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
-    // fid-shell: New project from another computer's "+" opened on the current computer; it now preselects that row.
-    it("a computer row's New project opens New project on that row's computer", async () => {
+    // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
+    // row under that row's computer (Folder only on Electron: its new-terminal path takes no folder yet), never the New
+    // project dialog; Esc closes it.
+    it("a computer row's New folder opens the inline row under that row's computer", async () => {
       const { restore } = await setup({ status: "ready", id: "t9" });
-      const { useStudioNewProjectTarget } = await import("@desktop/renderer/src/features/board/studio-new-project-target");
       const { useUi } = await import("@desktop/renderer/src/stores/ui");
       try {
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
         await groupByComputer();
         const plus = screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!;
+        const name = plus.getAttribute("aria-label")!.slice("New in ".length);
         await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
-        expect(useUi.getState().createProjectOpen).toBe(true);
-        expect(useStudioNewProjectTarget.getState().target).toMatchObject({ id: expect.stringMatching(/^computer:/), name: plus.getAttribute("aria-label")!.slice("New in ".length) });
-      } finally { restore(); useUi.getState().setCreateProjectOpen(false); useStudioNewProjectTarget.setState({ target: null }); }
+        const menu = within(screen.getByRole("menu"));
+        expect(menu.queryByRole("menuitem", { name: /New project/ })).toBeNull();
+        await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
+        expect(useUi.getState().createProjectOpen).toBe(false);
+        const row = screen.getByRole("group", { name: `New in ${name}` });
+        expect(within(row).queryByRole("radiogroup")).toBeNull();
+        expect(within(row).getByText("~/projects/")).toBeInTheDocument();
+        expect(within(row).getByText(`↵ create on ${name} · esc cancel`)).toBeInTheDocument();
+        await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
+        expect(screen.queryByRole("group", { name: `New in ${name}` })).toBeNull();
+      } finally { restore(); }
     });
 
     it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {
@@ -810,6 +821,33 @@ describe("Electron Studio root", () => {
   });
 
   // Fault: the sidebar read shell sessions without the live agent facts, so an agent that needs help looked idle.
+  // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox studio tab,
+  // the tab not getting the host's sources (it would say "Open Studio…"), or an Inbox row not opening its terminal tab.
+  it("the sidebar Inbox row counts what needs you and opens the Inbox tab, whose rows open like the sidebar's", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    try {
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+      useTerminalAgentEvents.setState({ tabs: { "main:t1": { state: "live", agentStatus: "blocked" } } as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Inbox, 1 need you" }));
+      const inboxTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio");
+      expect(inboxTab?.studioRef).toEqual({ kind: "builtin", computerId: "local", path: "__inbox__" });
+      expect(useTabs.getState().activeTabId).toBe(inboxTab?.id);
+      expect(screen.getByRole("button", { name: "Inbox, 1 need you" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toBeInTheDocument();
+      fireEvent.click(within(screen.getByRole("listitem", { name: /^api/ })).getByRole("button", { name: "Open" }));
+      expect(useTabs.getState().tabs.find((tab) => tab.kind === "terminal")?.sessionName).toBe("main:t1");
+    } finally {
+      unbind();
+      useTerminalAgentEvents.setState({ tabs: {} } as never);
+      useShellSessions.setState({ sessions: [] } as never);
+    }
+  });
+
   it("the sidebar shows live agent status from terminal agent events", async () => {
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");

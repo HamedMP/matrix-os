@@ -105,9 +105,9 @@ describe("Files › New folder request (L7.1)", () => {
   });
 
   // ENG-758: a request for a computer Files doesn't list says so instead of being dropped silently.
-  it("says This Mac's files aren't here yet for a This Mac request it can't show", async () => {
+  it("says This computer's files aren't here yet for a This computer request it can't show", async () => {
     render(<FilesExplorer computers={[computer]} request={{ location: { computerId: "local", path: "/Users/me/site" } }} />);
-    expect(await screen.findByText("This Mac's files aren't in Files yet.")).toBeTruthy();
+    expect(await screen.findByText("This computer's files aren't in Files yet.")).toBeTruthy();
   });
 
   it("says a computer isn't available when Files doesn't list it", async () => {

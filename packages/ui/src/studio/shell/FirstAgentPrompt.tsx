@@ -11,9 +11,9 @@ export interface FirstAgentOption {
 }
 
 export interface FirstAgentPromptProps {
-  /** "This Mac", "build-server". */
+  /** "This computer", "build-server". */
   computerLabel: string;
-  /** The line under the title, e.g. "Runs free on This Mac. Sign in for cloud sync." */
+  /** The line under the title, e.g. "Runs free on this computer. Sign in for cloud sync." */
   description: string;
   agents: readonly FirstAgentOption[];
   onStart(id: AgentMarkKind): void;

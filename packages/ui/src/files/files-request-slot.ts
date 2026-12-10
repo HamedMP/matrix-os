@@ -36,7 +36,7 @@ export function requestFilesNewFolder(target: { computerId: string; project: Fil
 
 /**
  * Asks the next Files to open this folder on that computer (home-relative on a Matrix computer, absolute on
- * This Mac). A folder it can't read shows Files' own error; nothing falls back to another folder.
+ * This computer). A folder it can't read shows Files' own error; nothing falls back to another folder.
  */
 export function requestFilesLocation(location: { computerId: string; path: string }): void {
   publish({ location: { computerId: location.computerId, path: location.path } });

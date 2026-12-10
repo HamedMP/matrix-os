@@ -65,7 +65,7 @@ function NewTokenForm({ computers, offline, onCreate, onCreated, onCancel }: {
     >
       <label className="flex flex-col gap-1 text-[12px]" style={{ color: SECONDARY }}>
         Name
-        <input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Claude Code on This Mac"
+        <input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Claude Code on This computer"
           className="rounded border px-2 py-1 text-[13px]" style={{ borderColor: LINE, color: PRIMARY }} />
       </label>
       <fieldset className="flex flex-col gap-1">

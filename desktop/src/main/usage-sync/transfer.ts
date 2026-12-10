@@ -57,7 +57,7 @@ export async function transferUsageHistory(
   run = runSyncProcess,
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 ) {
-  // Reports are bucketed in this Mac's zone. Anything unexpected falls back to UTC rather than entering a shell.
+  // Reports are bucketed in this computer's zone. Anything unexpected falls back to UTC rather than entering a shell.
   const zone = /^[A-Za-z0-9_+/-]{1,80}$/.test(timeZone) ? timeZone : "UTC";
   const config = UsageSyncPairingSchema.parse(pairing),
     active: Array<{ relative: string; directory: boolean }> = [];

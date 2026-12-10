@@ -17,9 +17,12 @@ export function localMachineConnection(state: LocalMachineState): MachineConnect
   }
 }
 
-/** "This Mac" on macOS, "This computer" elsewhere (R32; sentence case like every computer name, Figma). */
-export function localComputerLabel(platform: string): string {
-  return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
+/**
+ * The local computer's name: "This computer" on every OS (Hamed 15:2x via t14m; the OS shows only as an icon or
+ * subtitle). `platform` stays for callers that pick that icon.
+ */
+export function localComputerLabel(_platform: string): string {
+  return "This computer";
 }
 
 export { displayComputerName } from "@matrix-os/contracts/studio";

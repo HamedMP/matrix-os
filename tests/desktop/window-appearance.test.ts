@@ -36,4 +36,30 @@ describe("applyWindowAppearance", () => {
     expect(live.setBackgroundColor).toHaveBeenCalledWith("#0c0c0c");
     expect(gone.setBackgroundColor).not.toHaveBeenCalled();
   });
+
+  // fid-settings' translucent sidebar (macOS app only): the native sidebar material shows behind Studio's
+  // transparent rail, titlebar and status bar. Faults: material on without a transparent background (it never
+  // shows), material left on after the switch turns off, or setVibrancy called off macOS.
+  it("turns the macOS sidebar material on with a transparent background, and off with the painted color", () => {
+    const theme = { themeSource: "system" as "system" | "light" | "dark" };
+    const win = { isDestroyed: () => false, setBackgroundColor: vi.fn(), setVibrancy: vi.fn() };
+    const deps = { nativeTheme: theme, windows: () => [win], platform: "darwin" as NodeJS.Platform };
+    expect(applyWindowAppearance({ mode: "dark", background: "#0c0c0c", vibrancy: true }, deps)).toBe(true);
+    expect(win.setVibrancy).toHaveBeenLastCalledWith("sidebar");
+    expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");
+    expect(applyWindowAppearance({ mode: "dark", background: "#0c0c0c", vibrancy: false }, deps)).toBe(false);
+    expect(win.setVibrancy).toHaveBeenLastCalledWith(null);
+    expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#0c0c0c");
+  });
+
+  it("keeps the painted background and never calls setVibrancy off macOS", () => {
+    const theme = { themeSource: "system" as "system" | "light" | "dark" };
+    const win = { isDestroyed: () => false, setBackgroundColor: vi.fn(), setVibrancy: vi.fn() };
+    const on = { mode: "light" as const, background: "#fafafa", vibrancy: true };
+    expect(applyWindowAppearance(on, { nativeTheme: theme, windows: () => [win], platform: "linux" })).toBe(false);
+    expect(win.setVibrancy).not.toHaveBeenCalled();
+    expect(win.setBackgroundColor).toHaveBeenLastCalledWith("#fafafa");
+    expect(request.safeParse(on).success).toBe(true);
+    expect(request.safeParse({ ...on, vibrancy: "yes" }).success).toBe(false);
+  });
 });

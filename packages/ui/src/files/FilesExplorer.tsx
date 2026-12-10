@@ -75,6 +75,8 @@ export interface FilesExplorerProps {
   variant?: "window" | "panel";
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
+  /** Starts a computer that isn't running (Electron's This computer: WS-3 startComputer('local')); no button without it. */
+  onStartComputer?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
   /** `ws9_file_transfer_kill`: Copy/Move to another computer is not offered. */
@@ -400,7 +402,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, onStartComputer, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   // The view picked in this folder. Held in state (not only in the preferences store) so the React
@@ -535,8 +537,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       if (request.action === "new-folder") startNewFolder(request);
       else go(request.location);
     } else {
-      // Not one of this Files' computers: say so (This Mac's provider is Phase 2), never open somewhere else.
-      actions.showNotice(request.location.computerId === "local" ? "This Mac's files aren't in Files yet." : "That computer isn't available in Files.");
+      // Not one of this Files' computers: say so (This computer's provider is Phase 2), never open somewhere else.
+      actions.showNotice(request.location.computerId === "local" ? "This computer's files aren't in Files yet." : "That computer isn't available in Files.");
     }
   }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
@@ -739,6 +741,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                   if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
                 }}
               />
+            ) : computer.provider === null && computer.kind === "this_mac" ? (
+              // This computer reads through its local gateway; when that isn't running, say so (never show another computer).
+              <FilesState icon={<Server size={28} />} headline="This computer isn't running" body="Start This computer to browse its files here."
+                action={onStartComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => onStartComputer(computer)}>Start This computer</Button> : undefined} />
             ) : computer.provider === null && computer.kind === "cloud" ? (
               <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (

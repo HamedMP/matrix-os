@@ -233,7 +233,7 @@ describe("Mac Verification", () => {
     await act(async () => { fireEvent.click(retry); fireEvent.click(retry); });
     expect(dispatches).toBe(2);
     await act(async () => { settleRetry({ status: "already-handled" }); });
-    expect(screen.getByText("This Mac verification was already handled.")).toBeTruthy();
+    expect(screen.getByText("This computer verification was already handled.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry Mac verification" })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
     expect(dispatches).toBe(2);

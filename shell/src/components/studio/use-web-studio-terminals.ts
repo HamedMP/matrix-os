@@ -7,7 +7,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
-import { createProjectTerminal } from "@/lib/web-project-terminal";
+import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
 import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions } from "./web-studio-terminals";
 
@@ -74,6 +74,16 @@ export async function openWebTerminalInProject(project: { slug: string; id?: str
   const ref = await createProjectTerminal(project);
   if (ref) openWebTerminalRef(ref);
   return ref;
+}
+
+/**
+ * Slice 1d inline create › Terminal: starts a terminal in `folder` (home-relative) and shows it in the Studio Terminal
+ * tab. False when it could not start (the row shows the error).
+ */
+export async function openWebTerminalInFolder(folder: string, name: string): Promise<boolean> {
+  const ref = await createFolderTerminal({ folder, name });
+  if (ref) openWebTerminalRef(ref);
+  return ref !== null;
 }
 
 /**

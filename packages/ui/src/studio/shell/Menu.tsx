@@ -195,7 +195,9 @@ export function Menu({ sections, trigger, label, align = "start", open, onOpenCh
     <DropdownPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
-        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}
+          // An item that opened a text field (the sidebar's inline create row) keeps focus there; closing must not steal it.
+          onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={DROPDOWN_KIT} container={container} />
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>

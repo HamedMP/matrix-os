@@ -39,9 +39,9 @@ export interface BrowserSettingsSource {
 /** One card per Settings › Browser tab (84.16); without a section, all three (Figma 20.7). */
 export type BrowserSettingsSection = "profiles" | "routing" | "downloads";
 
-const DEFAULT_ROUTE: Record<BrowserPreferences["defaultRoute"], string> = { project: "Project computer", this_mac: "This Mac", ask: "Ask each time" };
-const ROUTE_LOST: Record<BrowserPreferences["onRouteLost"], string> = { ask: "Stop and ask", this_mac: "Offer This Mac" };
-const SAVE_TO: Record<BrowserPreferences["saveDownloadsTo"], string> = { routing: "The routing computer", this_mac: "This Mac" };
+const DEFAULT_ROUTE: Record<BrowserPreferences["defaultRoute"], string> = { project: "Project computer", this_mac: "This computer", ask: "Ask each time" };
+const ROUTE_LOST: Record<BrowserPreferences["onRouteLost"], string> = { ask: "Stop and ask", this_mac: "Offer This computer" };
+const SAVE_TO: Record<BrowserPreferences["saveDownloadsTo"], string> = { routing: "The routing computer", this_mac: "This computer" };
 
 function Region({ label, children }: { label: string; children: ReactNode }) {
   return <div role="region" aria-label={label}>{children}</div>;

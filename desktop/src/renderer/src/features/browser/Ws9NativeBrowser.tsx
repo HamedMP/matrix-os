@@ -73,9 +73,9 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
         streamed: false,
       }))
       : [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud" as const, status: "online" as const, streamed: false }];
-    // The selected computer routes new tabs by default; This Mac browses directly.
+    // The selected computer routes new tabs by default; This computer browses directly.
     matrix.sort((left, right) => (left.id === `computer:${activeSlot}` ? -1 : 0) - (right.id === `computer:${activeSlot}` ? -1 : 0));
-    return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
+    return [...matrix, { id: THIS_MAC, name: "This computer", kind: "this_mac", status: "online", streamed: false }];
   }, [activeSlot, runtimeComputers]);
 
   // C3 file:// on a Matrix computer reads its Files API; one provider per computer, stable across renders.

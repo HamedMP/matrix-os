@@ -13,7 +13,7 @@ const REASON_COPY: Record<string, string> = {
   unsafe: "file uses features the importer refuses",
 };
 
-/** An app found on this Mac (Electron only). */
+/** An app found on this computer (Electron only). */
 export interface DetectedThemeSource {
   app: "ghostty" | "iterm2" | "terminal-app";
   label: string;

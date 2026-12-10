@@ -64,3 +64,9 @@ A terminal can't move between herdr-core sessions, so import adopts it in place.
 - **3c. Operations:**
   - `AdoptHerdrTerminals {session, spaceId, exclude[]}` and `UnadoptHerdrTerminals {workspaceId, tabIds[]?}` socket ops.
   - Gateway `POST /api/terminal/herdr-import/adopt` and `/unadopt`: owner only, `bodyLimit`, Zod per action, flag-gated, idempotent through the labels.
+
+## Session allow-list (e9024e5c91)
+
+- `MATRIX_HERDR_IMPORT_SESSIONS` (comma list), when set, limits the list, watch-only attach and adopt to those owner sessions.
+- A shared or QA machine runs as the developer's own Unix user. Without it, the import would offer the developer's live Herdr sessions, and an adopt could label them.
+- QA qualification sets it to a disposable session (`qa-import`). Unset means every owner session, which is Hamed's decision for real computers.

@@ -32,7 +32,7 @@ describe("Swarm overview (5.2)", () => {
       const send = vi.spyOn(store.clientFor("primary")!.nodes, "send");
       render(<SwarmOverview store={store} onOpen={open} />);
       expect(screen.getByRole("region", { name: "build-server" })).toBeVisible();
-      expect(within(screen.getByRole("region", { name: "This Mac" })).getByText("docs-sync")).toBeVisible();
+      expect(within(screen.getByRole("region", { name: "This computer" })).getByText("docs-sync")).toBeVisible();
       fireEvent.click(screen.getByRole("radio", { name: /Needs you/ }));
       expect(screen.queryByText("docs-sync")).toBeNull();
       const question = screen.getByRole("group", { name: "ux-pass needs you" });

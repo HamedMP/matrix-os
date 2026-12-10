@@ -45,7 +45,7 @@ export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): 
 }
 
 /**
- * Starts a terminal through this device's core and opens it as a single terminal tab (item 15): This Mac
+ * Starts a terminal through this device's core and opens it as a single terminal tab (item 15): This computer
  * (`machine` omitted: a login shell in the desktop home) or a named SSH machine the core added. It never falls
  * back to the Matrix computer; a failed start says so and offers Try again on the same machine.
  * Resolves true when a tab opened.

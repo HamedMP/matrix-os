@@ -34,7 +34,7 @@ export interface ChatRunOnMenuProps {
   onSelect: (computerId: string) => void;
   /** This computer's harness logins (WS-15 93.6 projection). */
   localHarnesses?: ChatRunOnHarness[];
-  /** "this Mac" / "this computer", for the section heading. */
+  /** The local computer's name in the section heading ("this computer"). */
   localLabel?: string;
 }
 
