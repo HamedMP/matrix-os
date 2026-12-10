@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import type { ClientViewMode, StudioLayoutPrefsV1 } from "@matrix-os/contracts/studio";
-import { isTypingTarget } from "@matrix-os/ui/studio";
+import { isTypingTarget, useStudioChordKeys } from "@matrix-os/ui/studio";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useUi } from "../../stores/ui";
 import type { Tab } from "../../stores/tabs";
@@ -53,34 +53,27 @@ export function useChecklistObservation({ status, connected, tabs, sessions, hyd
 }
 
 /** Studio's renderer keys: ⌃⌘1–3 views, ⌘⌥B right panel, ⌘B sidebar, ? shortcut sheet outside inputs. */
-export function useStudioKeys({ onViewChange, setLayout, openSheet }: {
+export function useStudioKeys({ onViewChange, setLayout, openSheet, isFlagOn }: {
   onViewChange: (mode: ClientViewMode) => void;
   setLayout: (patch: Partial<StudioLayoutPrefsV1>) => void;
   openSheet: () => void;
+  isFlagOn: (flag: string) => boolean;
 }): void {
+  // Sidebar, right panel, view switch and registered command keys win over a focused terminal (t14m). The palette
+  // is the menu's catalog key (nav.palette) and tab N the catalog's, so they are not bound twice here.
+  useStudioChordKeys({
+    isFlagOn,
+    sidebar: () => setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed }),
+    rightPanel: () => {
+      const rp = useStudioShell.getState().layout.rightPanel;
+      setLayout({ rightPanel: { ...rp, open: !rp.open } });
+    },
+    view: onViewChange,
+  });
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    {
-      const mod = event.metaKey || event.ctrlKey;
-      if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
-        event.preventDefault();
-        onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
-        return;
-      }
-      if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
-        event.preventDefault();
-        const rp = useStudioShell.getState().layout.rightPanel;
-        setLayout({ rightPanel: { ...rp, open: !rp.open } });
-        return;
-      }
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed });
-        return;
-      }
-      if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
-        event.preventDefault();
-        openSheet();
-      }
+    if (event.key === "?" && !event.metaKey && !event.ctrlKey && !isTypingTarget(event.target)) {
+      event.preventDefault();
+      openSheet();
     }
   });
   useEffect(() => {

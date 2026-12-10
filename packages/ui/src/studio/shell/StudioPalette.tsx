@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { MessageSquare, Search, Terminal, type LucideIcon } from "lucide-react";
 import { Kbd } from "../primitives/Kbd.js";
 import { paletteMatchScore } from "../model/palette-score.js";
+import { platformShortcut } from "../model/shortcuts.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { studioCommands, visibleEntries } from "../registry/registries.js";
 import { PaletteRow } from "./PaletteRow.js";
@@ -15,7 +16,7 @@ export function useStudioCommandItems(isFlagOn: (flag: string) => boolean): Stud
     label: command.title,
     icon: command.icon,
     context: command.context,
-    shortcut: command.shortcut,
+    shortcut: command.shortcut ? platformShortcut(command.shortcut) : undefined,
     keywords: command.keywords,
     run: () => command.run(),
   })), [registered, isFlagOn]);

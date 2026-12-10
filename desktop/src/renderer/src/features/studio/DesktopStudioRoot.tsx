@@ -194,7 +194,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useShowReopenedHiddenTab(activeTabId);
   useFocusActivePane(activeTabId, paneFocusRequest);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
-  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
+  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true), isFlagOn });
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);

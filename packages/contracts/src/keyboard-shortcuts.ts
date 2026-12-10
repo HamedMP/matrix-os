@@ -172,7 +172,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("app.tile-top", "apps", "Move app to top half", "Place the selected app on the top half of the desktop.", ...arrange("Up")),
   action("app.tile-bottom", "apps", "Move app to bottom half", "Place the selected app on the bottom half of the desktop.", ...arrange("Down")),
   action("app.restore-size", "apps", "Restore app size", "Return the selected app to its size before it was moved to a half or made full size.", ...arrange("Backspace")),
-  action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...mod("K")),
+  // Off macOS Ctrl+K is the shell's kill-line, so the palette takes Ctrl+Shift+K (t14m, as in Herdr).
+  action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...herdr("Cmd+K")),
   action("nav.quick-open", "navigation", "Go to file", "Find and open a file by name.", ...mod("P")),
   action("nav.settings", "navigation", "Settings", "Open Settings.", ...mod(",")),
   action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),

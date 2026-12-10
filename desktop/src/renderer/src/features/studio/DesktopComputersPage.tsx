@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { ComputersPage, computersToTree, openComputer, useStudioComputers, type AddComputerChoice, type ComputersPageEntry, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { COMPUTE_NODES_FLAG, useComputeNodePageEntries } from "@matrix-os/ui/compute-onboarding";
 import { desktopComputersStore } from "../../stores/studio/computers";
+import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
@@ -19,6 +21,8 @@ export function DesktopComputersPage(_props: TabSurfaceProps) {
   const fleet = useStudioComputers(desktopComputersStore);
   const ssh = useSshMachines();
   const local = useLocalTerminals();
+  // Paired machines come from the sidebar's own source and flag, so both count the same computers.
+  const nodes = useComputeNodePageEntries({ enabled: useDesktopFlagLookup()(COMPUTE_NODES_FLAG) });
   const [addingSsh, setAddingSsh] = useState(false);
   const entries = useMemo<ComputersPageEntry[]>(() => {
     const facts = local.state.status === "ready" ? local.state.facts : [];
@@ -38,8 +42,8 @@ export function DesktopComputersPage(_props: TabSurfaceProps) {
       version: fleet.computers[c.id]?.version, running: running(c.projects.reduce((n, p) => n + p.sessions.length, 0)),
       lastSeen: c.connection === "offline" ? c.meta : undefined,
     }));
-    return [...matrixEntries, ...localEntries];
-  }, [fleet, ssh.state, local.state]);
+    return [...matrixEntries, ...nodes, ...localEntries];
+  }, [fleet, ssh.state, local.state, nodes]);
   return (
     <>
       <ComputersPage

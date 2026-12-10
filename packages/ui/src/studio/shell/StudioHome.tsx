@@ -2,6 +2,7 @@ import { FolderOpen, MessageSquare, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import type { ChecklistFact } from "../model/checklist-facts.js";
 import { Kbd } from "../primitives/Kbd.js";
+import { studioShortcut } from "../model/shortcuts.js";
 import { SetupChecklist, type ChecklistActions } from "./SetupChecklist.js";
 
 export interface StudioHomeProps {
@@ -39,7 +40,7 @@ export function StudioHome({ place, onNewChat, onNewTerminal, onAddProject, chec
         <p className="st-home-keys">
           <span><Kbd shortcut={keys.terminal} /> terminal</span>
           <span><Kbd shortcut={keys.chat} /> chat</span>
-          <span><Kbd shortcut="Mod+K" /> everything else</span>
+          <span><Kbd shortcut={studioShortcut("studio.palette")} /> everything else</span>
         </p>
       </section>
     </div>
