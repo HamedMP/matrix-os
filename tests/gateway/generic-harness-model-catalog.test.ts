@@ -1,22 +1,58 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentProviderSummary } from "@matrix-os/contracts";
 import {
   createGenericHarnessModelCatalogReader,
   MAX_DISCOVERED_PROVIDERS,
   parseOpenCodeModelCatalog,
   parsePiModelCatalog,
 } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
+import { createNativeCodingModelCatalogSource } from "../../packages/gateway/src/chat/native-coding-model-catalog.js";
 
 describe("generic harness model catalog", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("does not offer OpenCode models from a PATH install when Chat's runtime binary is missing", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "opencode-catalog-runtime-"));
+    try {
+      const ownerBin = join(homePath, ".local", "bin");
+      const nodePrefix = join(homePath, "runtime");
+      const runtimeBin = join(nodePrefix, "bin");
+      await mkdir(ownerBin, { recursive: true });
+      await mkdir(runtimeBin, { recursive: true });
+      await writeFile(join(ownerBin, "opencode"), "#!/bin/sh\nprintf 'opencode/path-model\\n'\n", { mode: 0o700 });
+      vi.stubEnv("MATRIX_NODE_PREFIX", nodePrefix);
+      const reader = createGenericHarnessModelCatalogReader({ homePath, enabledHarnesses: ["opencode"] });
+      const chatCatalog = createNativeCodingModelCatalogSource({ homePath });
+      const provider: AgentProviderSummary = {
+        id: "opencode", displayName: "OpenCode", kind: "opencode", availability: "available",
+        installStatus: "installed", authStatus: "unknown", supportedModes: ["default"], defaultMode: "default", setupActions: [],
+      };
+
+      await expect(chatCatalog(provider)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await reader.getCatalog()).toMatchObject({ accessSources: [], failures: ["opencode"] });
+
+      await writeFile(join(runtimeBin, "opencode"), "#!/bin/sh\nprintf 'opencode/runtime-model\\n'\n", { mode: 0o700 });
+      await expect(chatCatalog(provider)).resolves.toMatchObject({ models: [{ id: "opencode:runtime-model" }] });
+      expect(await reader.getCatalog({ refresh: true })).toMatchObject({
+        accessSources: [{ eligibleModelIds: ["opencode:runtime-model"] }],
+        failures: [],
+      });
+    } finally {
+      await rm(homePath, { recursive: true, force: true });
+    }
+  });
+
   it("keeps passive OpenCode discovery off even after an explicit listing populated the cache", async () => {
     let disabled = true;
     const run = vi.fn(async (command: string) => ({
-      stdout: command === "opencode" ? "opencode/big-pickle\n" : "provider model\nlocal example\n", stderr: "",
+      stdout: basename(command) === "opencode" ? "opencode/big-pickle\n" : "provider model\nlocal example\n", stderr: "",
     }));
     const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
       enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => disabled });
-    const readOpenCode = () => run.mock.calls.filter(([command]) => command === "opencode");
+    const readOpenCode = () => run.mock.calls.filter(([command]) => basename(command) === "opencode");
 
     const passive = await reader.getCatalog({ refresh: true });
     expect(passive.accessSources.map(source => source.harness)).toEqual(["pi"]);
@@ -39,7 +75,7 @@ describe("generic harness model catalog", () => {
     const run = vi.fn(async (command: string) => {
       if (updating) await listed.promise;
       const model = updating ? "new" : "old";
-      return { stdout: command === "opencode" ? `opencode/${model}\n` : `provider model\nlocal ${model}\n`, stderr: "" };
+      return { stdout: basename(command) === "opencode" ? `opencode/${model}\n` : `provider model\nlocal ${model}\n`, stderr: "" };
     });
     const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
       enabledHarnesses: ["pi", "opencode"], run, now: () => new Date(time), openCodeDisabled: async () => false });
@@ -86,12 +122,12 @@ describe("generic harness model catalog", () => {
     try {
       let finish!: (value: { stdout: string; stderr: string }) => void;
       const cold = new Promise<{ stdout: string; stderr: string }>(resolve => { finish = resolve; });
-      const run = vi.fn(async (command: string) => command === "opencode" ? cold
+      const run = vi.fn(async (command: string) => basename(command) === "opencode" ? cold
         : { stdout: "provider model\nlocal example\n", stderr: "" });
       const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
         enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => false });
       const first = reader.getCatalog();
-      await vi.waitFor(() => expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 })));
+      await vi.waitFor(() => expect(run).toHaveBeenCalledWith(expect.stringMatching(/[/\\]opencode$/), ["models"], expect.objectContaining({ timeoutMs: 90_000 })));
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await first).toMatchObject({ failures: ["opencode"], providers: [{ id: "local" }] });
 
@@ -103,7 +139,7 @@ describe("generic harness model catalog", () => {
       const ready = await reader.getCatalog();
       expect(ready.failures).toEqual([]);
       expect(ready.accessSources.find(source => source.harness === "opencode")?.eligibleModelIds).toEqual(["opencode:big-pickle"]);
-      expect(run.mock.calls.filter(([command]) => command === "opencode")).toHaveLength(1);
+      expect(run.mock.calls.filter(([command]) => basename(command) === "opencode")).toHaveLength(1);
     } finally { vi.useRealTimers(); }
   });
 
@@ -191,7 +227,7 @@ not a model
   it("projects each live catalog as a harness-owned access route and degrades independently", async () => {
     vi.stubEnv("NO_COLOR", "");
     const run = vi.fn(async (command: string) => {
-      if (command === "pi") throw new Error("private command failure");
+      if (basename(command) === "pi") throw new Error("private command failure");
       return { stdout: "openai/gpt-5.6-sol\nbaseten/zai-org/GLM-5.3\n", stderr: "" };
     });
     const reader = createGenericHarnessModelCatalogReader({
@@ -212,7 +248,7 @@ not a model
       timeoutMs: 5_000,
       maxOutputBytes: 256 * 1024,
     }));
-    expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({
+    expect(run).toHaveBeenCalledWith(expect.stringMatching(/[/\\]opencode$/), ["models"], expect.objectContaining({
       env: expect.objectContaining({
         HOME: "/home/matrix/home", NO_COLOR: "1",
         OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
@@ -248,7 +284,7 @@ not a model
       enabledHarnesses: ["pi", "opencode"],
       openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
-        stdout: command === "opencode" ? openCodeModels : piModels,
+        stdout: basename(command) === "opencode" ? openCodeModels : piModels,
         stderr: "",
       })),
     });
@@ -276,7 +312,7 @@ not a model
       enabledHarnesses: ["pi", "opencode"],
       openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
-        stdout: command === "opencode" ? openCodeModels : piModels,
+        stdout: basename(command) === "opencode" ? openCodeModels : piModels,
         stderr: "",
       })),
     });

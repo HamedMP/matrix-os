@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createGenericHarnessModelCatalogReader } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
 import { createCanonicalNativeHarnessCatalogReader } from "../../packages/gateway/src/ai-providers/native-harness-canonical-projection.js";
@@ -27,7 +28,7 @@ it.each((["pi", "opencode"] as const).flatMap(slow => [
     if (renewing && input.harness === fast) fastStarted.resolve();
     return observed(+input.now);
   });
-  const run = vi.fn(async (command: string) => ({ stdout: command === "opencode"
+  const run = vi.fn(async (command: string) => ({ stdout: basename(command) === "opencode"
     ? "native/working-model"
     : "provider model context max-out thinking images\nnative working-model 200000 32000 yes no", stderr: "" }));
   const generic = createGenericHarnessModelCatalogReader({ homePath: "/synthetic-owner", enabledHarnesses: ["pi", "opencode"],

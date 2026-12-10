@@ -1,11 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createNativeCodingModelCatalogSource,
   normalizeOpenCodeModelCatalog,
   normalizePiModelCatalog,
+  type NativeCodingModelCatalogRunCommand,
 } from "../../packages/gateway/src/chat/native-coding-model-catalog.js";
 
 describe("native coding model catalogs", () => {
+  let homePath: string;
+  beforeEach(async () => { homePath = await mkdtemp(join(tmpdir(), "native-coding-models-")); });
+  afterEach(async () => { await rm(homePath, { recursive: true, force: true }); });
+
   it("projects Pi's bounded table into explicit provider-qualified models", () => {
     expect(normalizePiModelCatalog([
       "provider   model                    context  max-out  thinking  images",
@@ -52,10 +60,10 @@ describe("native coding model catalogs", () => {
     ].join("\n")],
     ["opencode", "anthropic/claude-sonnet-5\n"],
   ] as const)("runs %s discovery with the owner home and hardened bounded invocation", async (kind, stdout) => {
-    const runCommand = vi.fn(async () => ({ stdout, stderr: "" }));
+    const runCommand = vi.fn<NativeCodingModelCatalogRunCommand>().mockResolvedValue({ stdout, stderr: "" });
     const source = createNativeCodingModelCatalogSource({
-      homePath: "/home/matrix/home",
-      env: { HOME: "/wrong-service-home", PATH: "/runtime/bin", DATABASE_URL: "secret" },
+      homePath,
+      env: { HOME: "/wrong-service-home", PATH: "/runtime/bin", MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node", DATABASE_URL: "secret" },
       runCommand,
       cacheTtlMs: 1,
     });
@@ -77,10 +85,10 @@ describe("native coding model catalogs", () => {
         ]
       : ["models"]);
     expect(options).toMatchObject({
-      cwd: "/home/matrix/home",
+      cwd: homePath,
       timeout: 5_000,
       env: expect.objectContaining({
-        HOME: "/home/matrix/home",
+        HOME: homePath,
         MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node",
         PATH: "/opt/matrix/runtime/node/bin:/runtime/bin",
       }),
@@ -93,7 +101,7 @@ describe("native coding model catalogs", () => {
       .mockRejectedValueOnce(new Error("private CLI detail"))
       .mockResolvedValueOnce({ stdout: "anthropic/claude-sonnet-5\n", stderr: "" });
     const source = createNativeCodingModelCatalogSource({
-      homePath: "/home/matrix/home",
+      homePath,
       runCommand,
     });
 
