@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { ACCENT_SWATCHES, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+import { ACCENT_SWATCHES, THEME_DEFAULT_ACCENT_SWATCH, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 import { ACCENT_NAMES, checkCustomAccent, themeGallerySections } from "./model.js";
 import { ModePreview } from "./ModePreview.js";
 
@@ -141,15 +141,17 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
         <Heading title="Accent" detail="Overrides theme accent for buttons and focus." />
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5" style={{ borderColor: LINE }}>
           {ACCENT_SWATCHES.map((hex) => {
-            const selected = active?.accent === hex;
+            const accent = hex === THEME_DEFAULT_ACCENT_SWATCH ? null : hex;
+            const selected = active?.accent === accent;
             return (
               <button
                 key={hex}
                 type="button"
                 aria-pressed={selected}
                 aria-label={`Accent: ${ACCENT_NAMES[hex]}${selected ? ", applied" : ""}`}
+                title={accent === null ? "Use theme accent" : undefined}
                 disabled={disabled}
-                onClick={() => onApply({ accent: selected ? null : hex })}
+                onClick={() => onApply({ accent: selected ? null : accent })}
                 className="h-6 w-6 rounded-full disabled:opacity-60"
                 style={{ background: hex, outline: selected ? `2px solid ${PRIMARY}` : undefined, outlineOffset: 2 }}
               />

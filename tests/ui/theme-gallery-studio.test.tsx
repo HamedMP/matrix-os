@@ -37,7 +37,26 @@ describe("ThemeGallery (3g.13)", () => {
     fireEvent.click(screen.getByLabelText("Theme: Paper"));
     fireEvent.click(screen.getByRole("radio", { name: "dark" }));
     fireEvent.click(screen.getByLabelText("Accent: blue"));
-    expect(onApply.mock.calls).toEqual([[{ themeId: "paper" }], [{ mode: "dark" }], [{ accent: "#2563eb" }]]);
+    expect(onApply.mock.calls).toEqual([[{ themeId: "paper" }], [{ mode: "dark" }], [{ accent: "#3b6fe0" }]]);
+  });
+
+  it("renders the Figma swatches in order and uses the green swatch to restore the theme accent", () => {
+    const onApply = vi.fn();
+    const { rerender } = render(<ThemeGallery themes={themes} active={active} onApply={onApply} />);
+    const swatches = screen.getAllByRole("button", { name: /^Accent:/ });
+    expect(swatches.map((button) => button.style.backgroundColor)).toEqual([
+      "rgb(47, 122, 79)", "rgb(59, 111, 224)", "rgb(138, 79, 216)", "rgb(217, 87, 59)",
+      "rgb(217, 154, 30)", "rgb(31, 154, 168)", "rgb(91, 91, 91)",
+    ]);
+    expect(swatches[0]?.getAttribute("aria-label")).toBe("Accent: theme default, applied");
+    expect(swatches[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(swatches[0]?.getAttribute("title")).toBe("Use theme accent");
+    fireEvent.click(screen.getByRole("button", { name: "Accent: grey" }));
+    expect(onApply).toHaveBeenLastCalledWith({ accent: "#5b5b5b" });
+    rerender(<ThemeGallery themes={themes} active={{ ...active, mode: "dark", accent: "#5b5b5b" }} onApply={onApply} />);
+    expect(screen.getByRole("button", { name: "Accent: grey, applied" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Accent: theme default" }));
+    expect(onApply).toHaveBeenLastCalledWith({ accent: null });
   });
 
   // Fault: an unreadable custom accent is applied, or offline clicks silently do nothing.
