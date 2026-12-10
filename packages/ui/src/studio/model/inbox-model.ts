@@ -275,14 +275,16 @@ function chatCandidate<S extends string>(sources: SidebarSources, chat: SidebarC
   const placed = place({ status: chat.status, pr: chat.pr, lifecycle: chat.lifecycle, updatedAt: chat.updatedAt });
   if (!placed) return null;
   const { id, title, status, meta, ref } = chat;
-  const project = chat.projectId ? sources.computers.find((computer) => computer.id === chat.computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
+  // Chats run on a computer: the hosts name it on the chat's tab ref when the source doesn't (lead, 97.9 chips).
+  const computerId = chat.computerId ?? (ref?.kind === "chat" ? ref.computerId : null);
+  const project = chat.projectId ? sources.computers.find((computer) => computer.id === computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
   return {
-    key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId: chat.computerId ?? null,
+    key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId,
     row: { type: "chat", key: sidebarChatKey(id), depth: 0, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false, ...(placed.failed ? { failed: true as const } : {}) },
     since: chat.updatedAt ?? null, section: placed.section,
     // WS-5 (87147ba15b): the reviewed, app-safe failure copy wins; the row meta is the older fallback.
     ...(placed.failed && (failureReason(chat.failureReason) ?? failureReason(meta)) ? { reason: (failureReason(chat.failureReason) ?? failureReason(meta))! } : {}),
-    ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
+    ...(project ? { project: project.name, projectKey: `${computerId}\u0000${project.id}` } : {}),
     ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}), ...linkedPr(chat.pr),
   };
 }

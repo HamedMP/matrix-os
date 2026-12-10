@@ -132,6 +132,18 @@ describe("buildInboxModel", () => {
     expect(items.find((item) => item.title === "Plan")?.reason).toBeUndefined();
   });
 
+  // Lead (97.9 on b8829e6854): chats run on a computer. The hosts name it on the chat's tab ref, and the Inbox row shows
+  // its chip (Figma 'Main' on "Fix flaky reconnect test replied") even though the sidebar's Computer lens keeps chats in
+  // their own "no computer" group (Figma 97.2).
+  it("a chat's computer comes from its tab ref when the source names none, so it gets a chip", () => {
+    const sources: SidebarSources = { computers: [MAIN], now: NOW, chats: [
+      { id: "c1", title: "Plan launch week", status: "needs-you", updatedAt: ago(5), ref: { kind: "chat", computerId: "computer:main", chatId: "c1" } },
+    ] };
+    const item = buildInboxModel(sources, { accountComputers: [{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }] }).sections["needs-you"].items.find((entry) => entry.kind === "chat");
+    expect(item?.computerId).toBe("computer:main");
+    expect(item?.computerChip).toBe("Main");
+  });
+
   it("a split lists its waiting pane once, not the split container too", () => {
     const split: SidebarComputerSource = {
       ...MAIN, terminals: [
