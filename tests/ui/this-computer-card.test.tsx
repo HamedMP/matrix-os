@@ -103,6 +103,17 @@ it("keeps Use my home folder disabled while unsupported, and re-reads after a co
   expect(screen.getByText("Changed elsewhere. Showing the current setting.")).toBeTruthy();
 });
 
+// QA 9d3d279865: a status read that fails is not a failed action; it reads as a neutral reason, not a red error.
+it("explains an unreachable private network without an error", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const net = client(status());
+  (net.status as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("down"));
+  render(<ThisComputerCard name="This Mac" privateNetwork={net} />);
+  await vi.waitFor(() => expect(screen.getByText("The private network isn't answering. Try again later.")).toBeTruthy());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("switch", { name: "Reach from my devices" }).hasAttribute("disabled")).toBe(true);
+});
+
 it("keeps the switch off and explains where the private network isn't available", async () => {
   render(<ThisComputerCard name="This Mac" privateNetwork={client(status({ supported: false, state: "unsupported" }))} />);
   const reach = screen.getByRole("switch", { name: "Reach from my devices" });

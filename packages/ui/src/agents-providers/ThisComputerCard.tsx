@@ -129,7 +129,8 @@ export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
       (failure: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("[this-computer] private network status failed", failure instanceof Error ? failure.name : typeof failure);
-        setFailed(true);
+        // A status read that fails is a reason, not a failed action.
+        setStatus({ supported: true, accessMode: null, state: "unavailable", loginUrl: null, tailnet: null, machine: null, viaPrivateNetwork: false });
       },
     );
     return () => { mounted.current = false; controller.abort(); };
