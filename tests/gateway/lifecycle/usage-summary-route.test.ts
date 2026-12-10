@@ -68,6 +68,28 @@ describe("GET /api/ai-usage/summary", () => {
     expect(summary.last30MicroUsd).toBe(1_400_000);
   });
 
+  it("keeps the first local day on the 31st and attributes only priced native agent usage", async () => {
+    const at = new Date("2026-12-31T12:00:00Z");
+    const zone = "America/Los_Angeles";
+    const baseline = (id: string, timestamp: string) => event(id, 100_000, new Date(timestamp));
+    const events = [
+      baseline("previous-month", "2026-12-01T04:00:00Z"),
+      baseline("dec-first", "2026-12-01T09:00:00Z"),
+      { ...baseline("codex-paid", "2026-12-31T01:00:00Z"), agent: "codex" as const, model: "gpt-5.4" },
+      { ...baseline("codex-unpriced", "2026-12-31T10:00:00Z"), agent: "codex" as const, model: "unknown-model" },
+    ];
+    const builder = createHistoryReports(events[0]!.timestamp, zone, at);
+    events.forEach(e => builder.push(e));
+    const history = { reports: builder.finish(), timeZone: zone, coverage: { machines: [], files: 1, bytes: 42, indexedBytes: 42,
+      oldest: events[0]!.timestamp, newest: at.toISOString(), issues: 0, failedRoots: 0, indexedAt: at.toISOString() } };
+    const raw = await setup(events, { now: () => at }).summary.readMonthDaily(zone);
+    const indexed = await setup([], { now: () => at, history: { read: async () => ({ version: 1, events: [], history }) } }).summary.readMonthDaily(zone);
+    expect(indexed.daily).toEqual(raw.daily);
+    expect(indexed.daily[0]).toEqual({ day: "2026-12-01", microUsd: 500_000 });
+    expect(indexed.agentSpend).toEqual(new Map([["claude", 500_000]]));
+    expect(raw.agentSpend).toEqual(indexed.agentSpend);
+  });
+
   it("refuses other users, bad queries and a closed flag", async () => {
     const { get } = setup([]);
     expect((await get("?timeZone=UTC", "user_other")).status).toBe(403);
