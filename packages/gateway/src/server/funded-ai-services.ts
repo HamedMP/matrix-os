@@ -1,3 +1,4 @@
+import type { ProviderSettingsStore } from "../ai-providers/provider-settings-store.js";
 import { createFundedAiCredentialManager, loadFundedAiRuntimeConfig } from "../funded-ai-credential-manager.js";
 import { createFundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import { createFundedAiFundingSummaryClient } from "../funded-ai-funding-summary-client.js";
@@ -18,4 +19,11 @@ export function createFundedAiServices(env: NodeJS.ProcessEnv) {
       ? createFundedAiFundingSummaryClient(fundedAiRuntimeConfig, canonicalPhaseDiscovery.routeOptions)
       : undefined,
   };
+}
+
+/** Bind only the read-only projection of the ledger configured for this runtime slot. */
+export function bindFleetCredit(config: Pick<NonNullable<ReturnType<typeof loadFundedAiRuntimeConfig>>, "identity"> | null | undefined, slot: string,
+  store: Pick<ProviderSettingsStore, "getManagedCreditObservation">) {
+  if (!config || config.identity.runtimeSlot !== slot) return undefined;
+  return { ownerId: config.identity.ownerId, read: store.getManagedCreditObservation.bind(store) };
 }

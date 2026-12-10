@@ -7,6 +7,8 @@ import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 import { fakeSocket } from "./support";
+import { registerRunningCommands } from "../../../packages/ui/src/agents/running-commands";
+import { studioCommands } from "../../../packages/ui/src/studio/registry/registries";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -52,11 +54,19 @@ it("groups the same agents by status, computer or their terminal workspace's pro
   }));
   const store = createAgentsInboxStore({ computers });
   try {
-    render(<AgentsPage store={store} device="electron" onOpen={open} />);
+    const showAgents = vi.fn();
+    registerRunningCommands(() => store, showAgents);
+    act(() => studioCommands.get("agents.space-tree")!.run());
+    expect(showAgents).toHaveBeenCalledOnce();
+    render(<AgentsPage store={store} device="electron" onOpen={open} onBack={vi.fn()} />);
     act(() => store.start());
-    fireEvent.click(await screen.findByRole("tab", { name: "Running 3" }));
+    expect(await screen.findAllByRole("tree")).not.toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
     expect(within(screen.getByRole("list", { name: "Working" })).getAllByRole("listitem")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Space tree" }));
+    const runningTab = await screen.findByRole("tab", { name: "Running 3" });
+    expect(runningTab).toHaveAttribute("aria-haspopup", "menu");
+    fireEvent.keyDown(runningTab, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Space tree" }));
     expect(screen.getAllByRole("tree").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Machine" }));
     expect(within(screen.getByRole("list", { name: "Build server" })).getByText("build job")).toBeVisible();
@@ -77,14 +87,16 @@ it("groups the same agents by status, computer or their terminal workspace's pro
     const filtered = await screen.findByRole("list", { name: "compiler" });
     fireEvent.click(within(filtered).getByText("build job"));
     expect(open).toHaveBeenCalledWith({ kind: "terminal", workspaceId, tabId: "job" }, { computerId: "build" });
-    fireEvent.click(screen.getByRole("button", { name: "Races" }));
+    fireEvent.keyDown(screen.getByRole("tab", { name: /^Running/ }), { key: "F10", shiftKey: true });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Races" }));
     expect(await screen.findByText("No races yet")).toBeVisible();
     expect(races.mock.calls).toEqual([["build"]]);
     expect(screen.getByRole("tab", { name: "Running 3" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "Running 3" }));
     fireEvent.click(screen.getByTestId("new-agent"));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "build check" } });
-    await act(async () => { fireEvent.click(screen.getByTestId("spawn-submit")); });
+    // New agent opens 5.3 New task on the filtered computer.
+    fireEvent.change(await screen.findByLabelText("Describe the task"), { target: { value: "Run the build check" } });
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
     expect(spawn).toHaveBeenCalledWith("build");
   } finally { store.stop(); }
 });

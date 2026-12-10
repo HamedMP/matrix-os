@@ -20,7 +20,8 @@ const BusyState = z.object({ key: z.string().length(64), since: z.number(), noti
 const BusyFacts = z.record(z.string().regex(/^matrix-tab-[a-f0-9]{32}$/), BusyState);
 type Busy = z.infer<typeof BusyState>;
 type RuntimeIds = { tabId: number; paneId: string };
-type AgentStatus = { status: string; reportedAt: string };
+// An untimed report has no age, so it never reaches the 7-day "needs you" retention.
+type AgentStatus = { status: string; reportedAt?: string };
 type Pane = { cwd: string; command: string };
 type Candidate = { pane: Pane; forced: boolean; agent: ReturnType<typeof migrationAgent> };
 interface Dependencies {
@@ -285,7 +286,7 @@ export class TerminalEngineMigration {
     if (this.deps.runtime.recentlyTyped(ref, this.now())) return "recent_input";
     if (status?.status === "working") return "working";
     if (status?.status === "blocked" || status?.status === "waiting") {
-      return this.now() - Date.parse(status.reportedAt) >= MIGRATION_RETENTION_MS ? "needs_you" : "waiting";
+      return status.reportedAt && this.now() - Date.parse(status.reportedAt) >= MIGRATION_RETENTION_MS ? "needs_you" : "waiting";
     }
     if (agent || tab.agent) {
       if (!agent || status?.status !== "idle" && status?.status !== "done") return "agent_unknown";

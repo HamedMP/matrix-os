@@ -7,7 +7,8 @@ export type TerminalLaunchAction =
   | "hermes-restart"
   | "openclaw-install"
   | "openclaw-restart"
-  | "openclaw-model-auth";
+  | "openclaw-model-auth"
+  | "shell";
 
 export interface TerminalLaunchConfig {
   action: TerminalLaunchAction;
@@ -60,6 +61,12 @@ const TERMINAL_ACTIONS: Record<TerminalLaunchAction, TerminalLaunchConfig> = {
     action: "openclaw-model-auth",
     label: "OpenClaw provider setup",
     command: "openclaw models auth add",
+  },
+  // A plain new terminal (Studio's New terminal): no command, a generated name.
+  shell: {
+    action: "shell",
+    label: "Shell",
+    command: "",
   },
 };
 

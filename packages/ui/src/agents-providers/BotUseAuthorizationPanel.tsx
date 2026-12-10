@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {Checkbox} from "../Checkbox.js";
 import type {BotConnectionClient} from "../chat-agents/bots/provider-connections-client.js";
 import {useBotConnections} from "../chat-agents/bots/use-bot-connections.js";
 
@@ -35,7 +36,7 @@ export function BotUseAuthorizationPanel({client, harness, disabled, refreshKey}
    {connection && !mayEnable && (connection.availability === "setup_required" || connection.unavailableReason === "authentication_required") ? <p role="status" className="matrix-ap-help">Connect the native account on this computer before enabling rabbit tasks.</p> : null}
    {connection && mayEnable ? <>
      <p role="status">{connection.authorization.enabled ? "Available for rabbits" : "Not enabled for rabbits"}</p>
-     <label className="matrix-ap-uninstall-choice"><input type="checkbox" checked={background} disabled={disabled || pending} onChange={event => setBackground(event.target.checked)}/>Allow scheduled and background rabbit tasks<span>Uses your subscription when a rabbit runs without a message from you.</span></label>
+     <label className="matrix-ap-uninstall-choice"><Checkbox tone="studio" checked={background} disabled={disabled || pending} onCheckedChange={value => setBackground(value === true)}/>Allow scheduled and background rabbit tasks<span>Uses your subscription when a rabbit runs without a message from you.</span></label>
      <div className="matrix-ap-workflow-actions">
        <button type="button" className="matrix-ap-button" disabled={disabled || pending} onClick={() => void update(true)}>{pending ? "Updating…" : connection.authorization.enabled ? "Save rabbit permissions" : harness === "codex" ? "Enable for rabbits" : "Enable for rabbit tasks"}</button>
        {connection.authorization.enabled ? <button type="button" className="matrix-ap-link-button" disabled={disabled || pending} onClick={() => void update(false)}>Disconnect from rabbits</button> : null}

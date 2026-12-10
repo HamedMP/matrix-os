@@ -8,6 +8,7 @@ import type {
 } from "@matrix-os/contracts";
 import {
   ProviderSettingsController,
+  createProviderSettingsSnapshotCache,
   ProviderSettingsTransportError,
   useProviderSettingsController,
   type ProviderSettingsTransport,
@@ -33,6 +34,33 @@ describe("connection refresh snapshot handoff", () => {
     release(snapshot(2));
     expect(await pending).toBeNull();
   });
+});
+
+it("paints saved routes during discovery and caches only the verified result", async () => {
+  const complete = Promise.withResolvers<ProviderSettingsSnapshot>();
+  const cache = createProviderSettingsSnapshotCache();
+  const preview = { ...snapshot(1), access: { mode: "read_only", reason: "runtime_unavailable" }, supportedActions: [] } as const;
+  const controller = new ProviderSettingsController({
+    identityKey: "computer_a", snapshotCache: cache, progressiveDiscovery: true,
+    transport: {
+      getSnapshot: vi.fn(), mutate: vi.fn(),
+      getProgressiveSnapshot: async (_signal, show) => {
+        show({ ...preview, supportedActions: [] });
+        return complete.promise;
+      },
+    },
+  });
+  const pending = controller.refresh({ refresh: false });
+  await waitFor(() => expect(controller.getState().snapshot?.revision).toBe(1));
+  expect(controller.getState().discoveryPending).toBe(true);
+  expect(controller.getState().snapshotFromCache).toBe(false);
+  expect(cache.get("computer_a")).toBeUndefined();
+  complete.resolve(snapshot(2));
+  await pending;
+  expect(controller.getState().snapshotFromCache).toBe(false);
+  expect(cache.get("computer_a")?.revision).toBe(2);
+  expect(controller.getState().discoveryPending).toBe(false);
+  controller.dispose();
 });
 
 function snapshot(revision: number, harnessIds = ["harness_one"]): ProviderSettingsSnapshot {

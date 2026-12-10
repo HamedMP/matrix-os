@@ -50,6 +50,16 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
       }
       return;
     }
+    if (type === "not_blocked") {
+      try {
+        await store.act(row.computerId, row.item, { type, baseRevision: row.item.revision });
+        setNotice("Guesses for this agent are hidden for 30 minutes.");
+      } catch (error: unknown) {
+        setNotice(error instanceof AgentsClientError && error.code === "stale_revision"
+          ? "This item changed. Review it again." : "Couldn't dismiss this guess. Try Not blocked again.");
+      }
+      return;
+    }
     if (type !== "dismiss" && type !== "snooze") {
       // Approve, reply and friends arrive with their own layers (A2+): open the source instead.
       onOpen(resolveOpenTarget(store, row.computerId, row.item.target), { computerId: row.computerId, item: row.item });
@@ -82,13 +92,14 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
 }
 
 /** The bound approval card for an approval item, on the computer that raised it. */
-export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false, onSpaceTree?: (computerId: string) => void, cycleActionsTarget?: HTMLElement | null) {
+export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false, onSpaceTree?: (computerId: string) => void, cycleActionsTarget?: HTMLElement | null, onDismissCycle?: () => Promise<void>) {
   const client = store.clientFor(row.computerId);
   // 80.8: a deadlock item shows the cycle and how to break it.
   if (row.item.kind === "deadlock" && client) {
     const cycle = /^deadlock:([0-9a-f]{32})$/.exec(row.item.sourceRef);
     if (row.item.source === "watchdog" && cycle) return <DeadlockCard key={cycle[1]} client={client} cycleId={cycle[1]} actionsTarget={cycleActionsTarget ?? null} detectedAt={row.item.createdAt} computer={store.getSnapshot().find(c => c.computerId === row.computerId)}
-      onSpaceTree={onSpaceTree ? () => onSpaceTree(row.computerId) : undefined} />;
+      onSpaceTree={onSpaceTree ? () => onSpaceTree(row.computerId) : undefined}
+      onDismiss={row.item.actions.some(action => action.type === "dismiss") ? onDismissCycle : undefined} />;
   }
   // 13.6: a decision gate shows its question and options.
   if (row.item.target.kind === "decision" && client) return <DecisionCard client={client} decisionId={row.item.target.decisionId} />;

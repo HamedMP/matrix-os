@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema,
+  InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema, MAYBE_INPUT_KIND,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import { terminalAgentsError } from "../terminal-errors.js";
@@ -79,7 +79,7 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       if (request.data.type === "nudge" || request.data.type === "interrupt") {
         const item = await services.inbox.get(services.ownerId, itemId.data);
         if (item.revision !== request.data.baseRevision) throw new AgentsError("stale_revision");
-        if (item.target.kind !== "terminal") throw new AgentsError("invalid_request");
+        if (item.kind === MAYBE_INPUT_KIND || item.target.kind !== "terminal") throw new AgentsError("invalid_request");
         const ref = { workspaceId: item.target.workspaceId, tabId: item.target.tabId };
         await (request.data.type === "nudge" ? services.nodes.nudge(ref) : services.nodes.interrupt(ref));
         return c.json({ item });

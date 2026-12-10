@@ -43,7 +43,15 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(within(bar).getByText("localhost:5173/recipes")).toBeTruthy();
     expect(within(bar).getByText("dev server")).toBeTruthy();
     expect(screen.getByText("0 errors · 2 warnings")).toBeTruthy();
-    expect(screen.getByText("Opens in a tab with ⌘↵")).toBeTruthy();
+    // The platform's own key (3b.15 review: '⌘↵' showed on Linux). jsdom isn't a Mac.
+    expect(screen.getByText("Opens in a tab with Ctrl+Enter")).toBeTruthy();
+  });
+
+  it("offers the shortcut only while there is a dev server to open", async () => {
+    const Tab = previewTab(source({ ports: async () => [] }))!.component;
+    render(<Tab context={context} />);
+    expect(await screen.findByText("No dev server is running on this computer.")).toBeTruthy();
+    expect(screen.queryByText(/Opens in a tab with/)).toBeNull();
   });
 
   it("switches to another dev server target", async () => {

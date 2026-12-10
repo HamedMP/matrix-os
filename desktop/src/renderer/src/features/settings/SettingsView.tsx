@@ -164,6 +164,7 @@ export function SettingsSidebar({
           activeId={section}
           onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
           flagOn={flagOn}
+          studioSearch
         />
       </div>
     );
@@ -219,7 +220,7 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
   return (
     <div className="flex min-h-0 flex-1">
       {controlled
-        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} />
+        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onNavigate={onNavigate} />
         : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
     </div>
   );

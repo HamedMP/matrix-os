@@ -52,7 +52,9 @@ export function useTeamRoster(options: {
 }): TeamRosterController {
   const now = options.now ?? Date.now;
   const [state, dispatch] = useReducer(reduce, undefined, () => initialTeamRosterState(now()));
-  const [tick, setTick] = useState(0);
+  // The clock the view derives from lives in state: React Compiler memoizes `deriveTeamPageView(state, now())`
+  // on its inputs, so a bare re-render (the old tick counter) never re-read the time in the Next build.
+  const [clock, setClock] = useState(now);
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
@@ -89,23 +91,22 @@ export function useTeamRoster(options: {
   // Re-render once the skeleton delay passes, so a fast load never flashes a skeleton.
   useEffect(() => {
     if (state.status !== "loading") return;
-    const timer = setTimeout(() => setTick((value) => value + 1), TEAM_SKELETON_DELAY_MS);
+    const timer = setTimeout(() => setClock(now()), TEAM_SKELETON_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [state.status]);
+  }, [now, state.status]);
 
   // A ready roster turns stale two minutes after it was observed, even with no new data.
   const staleAt = state.status === "ready" ? Date.parse(state.observedAt) + TEAM_STALE_AFTER_MS : null;
   useEffect(() => {
     if (staleAt === null || Number.isNaN(staleAt)) return;
-    const wait = staleAt - Date.now();
-    if (wait <= 0) return;
-    const timer = setTimeout(() => setTick((value) => value + 1), wait + 50);
+    // Already past (an old observation, or the clock predates this response): refresh the clock right away.
+    const wait = Math.max(0, staleAt - now() + 50);
+    const timer = setTimeout(() => setClock(now()), wait);
     return () => clearTimeout(timer);
-  }, [staleAt]);
+  }, [now, staleAt]);
 
-  void tick;
   return {
-    view: deriveTeamPageView(state, now()),
+    view: deriveTeamPageView(state, clock),
     state,
     retry: () => load("replace"),
     loadMore: () => {

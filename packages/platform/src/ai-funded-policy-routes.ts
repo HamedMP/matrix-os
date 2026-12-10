@@ -50,6 +50,7 @@ import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from "./
 import { FUNDED_PROBE_MODELS, type FundedModelProbeService } from "./ai-funded-model-probes.js";
 import type { AiFundedUpstreamPreferenceRepository } from "./ai-funded-upstream-preference.js";
 import { observeFundedModelRoutes } from "./ai-funded-route-observations.js";
+import { readDailyCreditSpend } from "./ai-funded-daily-credit-spend.js";
 import { fundedReadinessPhase } from "./ai-funded-readiness-phase.js";
 import { isBoundedPreviewProvisioningClass, readActivePreviewRuntimeAccess } from "./preview-runtime-access.js";
 import { createQualifiedFundedRuntimeRoutes, createQualifiedFundedRelayRoutes } from './ai-funded-qualified-routes.js';
@@ -383,6 +384,8 @@ export function createAiFundedRuntimeRoutes(options: {
       return c.json(schema.parse({
         contractVersion: 1,
         funding: { ...summary.funding,
+          ...(c.req.header("x-matrix-daily-credit-spend") === "1"
+            ? { spentTodayMicrousd: await readDailyCreditSpend(options.db, identity, summary.funding.asOf) } : {}),
           topUpEnabled: machine.provisioningClass === "customer" && options.topUpEnabled === true },
         policy: { ...summary.policy, allowedModelIds },
         ...(body.data.includeChatAvailability ? { chatAvailability: summary.chatAvailability } : {}),

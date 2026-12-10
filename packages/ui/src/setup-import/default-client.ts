@@ -1,6 +1,5 @@
 import { MatrixClientError, type GatewayNamespaces, type SetupImportClient } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
-import { createSetupImportFixtureClient } from "./fixture-client.js";
 
 /** Spec 2798 setup import flag (frames 87.5-87.8). */
 export const SETUP_IMPORT_FLAG = "studio_v2_setup_import";
@@ -35,7 +34,6 @@ const DISCONNECTED: SetupImportClient = {
 
 let source: (() => SetupImportNamespace | null) | null = null;
 let cached: { ns: SetupImportNamespace; client: SetupImportClient } | null = null;
-let fixture: SetupImportClient | null = null;
 
 /** The host binds its gateway client once at registration; the namespace is read on each call. */
 export function bindSetupImportClient(next: (() => SetupImportNamespace | null) | null): void {
@@ -43,9 +41,9 @@ export function bindSetupImportClient(next: (() => SetupImportNamespace | null) 
   cached = null;
 }
 
-/** The bound gateway client, stable while its connection is; the fixture only when no host bound one. */
+/** The bound gateway client, stable while its connection is; unavailable until a host binds one (tests inject the fixture). */
 export function setupImportClient(): SetupImportClient {
-  if (!source) return (fixture ??= createSetupImportFixtureClient({ latencyMs: 120 }));
+  if (!source) return DISCONNECTED;
   const ns = source();
   if (!ns) return DISCONNECTED;
   if (cached?.ns !== ns) cached = { ns, client: setupImportClientFrom(ns) };

@@ -115,6 +115,7 @@ import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { registerDevOwnedComputerInventory } from './owned-machines/inventory.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
@@ -318,6 +319,7 @@ export function createApp(deps: {
   /** WS-11 org billing webhook branch (D7); null or absent when org billing is not wired. */
   orgBillingWebhook?: Parameters<typeof createBillingRoutes>[0]['orgBillingWebhook'];
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
+  assignedComputerRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -351,6 +353,7 @@ export function createApp(deps: {
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** PostHog runtime switches (the Store rollout switch reads it). */
@@ -560,6 +563,7 @@ export function createApp(deps: {
         platformUrl: deviceAuthPublicUrl,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),
+        ownHostSetup: Boolean(deps.ownedMachineRoutes),
         fetchUserProfile: (clerkUserId) => fetchDeviceDisplayProfile(clerkUserId, process.env),
         captureEvent: (event, properties) => {
           capturePlatformEvent(MATRIX_TELEMETRY_EVENTS.CLI_COMMAND_RUN, {
@@ -610,7 +614,15 @@ export function createApp(deps: {
   app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
+  if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
+  else {
+    const owner = devTokenOwner(appEnv);
+    if (owner && clerkAuth && appEnv.CLERK_JWT_KEY?.trim() && !appEnv.CLERK_SECRET_KEY) {
+      registerDevOwnedComputerInventory(app, { db, owner, clerkAuth, noStore: applyNoStoreHeaders, log: logPlatformRouteError });
+    }
+    app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  }
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
@@ -775,6 +787,7 @@ export function createApp(deps: {
   deps.collaboration?.register(app);
   if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
   if (deps.teamOrgRoutes) app.route('/', deps.teamOrgRoutes);
+  if (deps.assignedComputerRoutes) app.route('/', deps.assignedComputerRoutes);
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });

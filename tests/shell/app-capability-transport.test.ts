@@ -30,6 +30,21 @@ describe("app capability transport", () => {
     expect(() => createMobileAppCapabilityBroker({ app: "private/chess", runtimeUrl: url, launchId: "launch", request, reply })).toThrow();
   });
 
+  it("passes mailbox authorization failures through the web bridge and rejects malformed successes", async () => {
+    class Channel {
+      port1: any = { close() {}, onmessage: null };
+      port2: any = { reply: (data: unknown) => this.port1.onmessage({ data }) };
+    }
+    let reply: unknown = { ok: false, status: 403 };
+    const context = createContext({ MessageChannel: Channel, setTimeout, clearTimeout, console,
+      document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild() {} } },
+      window: { addEventListener() {}, parent: { postMessage(_message: unknown, _target: string, ports: Channel["port2"][]) { ports[0].reply(reply); } } } });
+    runInContext(buildBridgeScript("mail"), context);
+    await expect(runInContext('window.MatrixOS.employeeInbox("ada", 1)', context)).rejects.toMatchObject({ status: 403 });
+    reply = { ok: true, body: { error: "unexpected" } };
+    await expect(runInContext("window.MatrixOS.employeeMailboxes()", context)).rejects.toMatchObject({ status: 400 });
+  });
+
   it("reads an existing 100-note database result above the integration budget without loss on web and native", async () => {
     const rows = Array.from({ length: 100 }, (_, index) => ({ id: String(index), text: "x".repeat(3 * 1024) }));
     const bound = prepareAppBridgeFetch("notes", "/api/bridge/query", { method: "POST", body: JSON.stringify({ action: "find", table: "notes" }) });

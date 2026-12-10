@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Ellipsis, FileText } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Ellipsis, FileText, MessageSquarePlus } from "lucide-react";
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Menu, type MenuEntry } from "../studio/shell/Menu.js";
@@ -12,9 +12,51 @@ export type SourceControlDiffLayout = "unified" | "split";
 
 const SIGN = { context: "", add: "+", del: "-" } as const;
 
-function UnifiedLine({ line }: { line: SourceControlDiffLine }) {
+/** 3h.4: a review comment is added to the batch with this; it rejects when the add fails. */
+export type SourceControlLineComment = (line: number, body: string) => Promise<void>;
+
+/** The new file's line a comment refers to. Removed lines have none: a review comment's line is read in the new file. */
+const commentLineOf = (line: SourceControlDiffLine) => (line.kind === "del" ? null : line.newLine ?? null);
+
+function CommentComposer({ line, onSubmit, onCancel }: { line: number; onSubmit: SourceControlLineComment; onCancel(): void }) {
+  const [body, setBody] = useState("");
+  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+  const label = `Comment on line ${line}`;
+  const submit = () => {
+    const text = body.trim();
+    if (!text || state === "saving") return;
+    setState("saving");
+    onSubmit(line, text).then(() => onCancel(), (error: unknown) => {
+      console.warn("[source-control] review comment not added:", error instanceof Error ? error.name : "UnknownError");
+      setState("failed");
+    });
+  };
+  return (
+    <div className="st-sc-comment" data-comment-line={line}>
+      <textarea className="st-input st-sc-comment-input" aria-label={label} placeholder="Leave a comment for the agent" value={body} rows={2} maxLength={2000}
+        autoFocus onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); onCancel(); }
+          else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); }
+        }} />
+      {state === "failed" ? <p className="st-sc-alert" role="alert">Couldn't add the comment. Try again.</p> : null}
+      <div className="st-sc-comment-actions">
+        <Button tone="studio" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        <Button tone="studio" variant="primary" size="sm" disabled={!body.trim() || state === "saving"} onClick={submit}>Add to review</Button>
+      </div>
+    </div>
+  );
+}
+
+function UnifiedLine({ line, onComment }: { line: SourceControlDiffLine; onComment?: (line: number) => void }) {
+  const target = commentLineOf(line);
   return (
     <div className="st-sc-line" data-kind={line.kind}>
+      {onComment && target !== null ? (
+        <button type="button" className="st-sc-line-comment" aria-label={`Comment on line ${target}`} title="Comment" onClick={() => onComment(target)}>
+          <MessageSquarePlus aria-hidden strokeWidth={1.75} />
+        </button>
+      ) : null}
       <span className="st-sc-num" aria-hidden>{line.oldLine ?? ""}</span>
       <span className="st-sc-num" aria-hidden>{line.newLine ?? ""}</span>
       <span className="st-sc-sign" aria-hidden>{SIGN[line.kind]}</span>
@@ -33,12 +75,21 @@ function SplitHalf({ line, side }: { line: SourceControlDiffLine | null; side: "
   );
 }
 
-function Hunk({ hunk, layout }: { hunk: SourceControlHunk; layout: SourceControlDiffLayout }) {
+function Hunk({ hunk, layout, comment }: { hunk: SourceControlHunk; layout: SourceControlDiffLayout; comment?: { open: number | null; onOpen(line: number): void; onSubmit: SourceControlLineComment; onClose(): void } }) {
   return (
     <div className="st-sc-hunk">
       <div className="st-sc-hunk-header">{hunk.header}</div>
       {layout === "unified"
-        ? hunk.lines.map((line) => <UnifiedLine key={`${line.kind}:${line.oldLine ?? ""}:${line.newLine ?? ""}`} line={line} />)
+        ? hunk.lines.map((line) => {
+            const key = `${line.kind}:${line.oldLine ?? ""}:${line.newLine ?? ""}`;
+            const composerHere = comment && comment.open !== null && commentLineOf(line) === comment.open;
+            return (
+              <div key={key}>
+                <UnifiedLine line={line} onComment={comment?.onOpen} />
+                {composerHere ? <CommentComposer line={comment.open!} onSubmit={comment.onSubmit} onCancel={comment.onClose} /> : null}
+              </div>
+            );
+          })
         : splitDiffRows(hunk).map((row) => (
             <div key={`${row.left?.oldLine ?? ""}:${row.right?.newLine ?? ""}`} className="st-sc-split-row" data-split-row>
               <SplitHalf line={row.left} side="old" />
@@ -50,11 +101,14 @@ function Hunk({ hunk, layout }: { hunk: SourceControlHunk; layout: SourceControl
 }
 
 /** The hunks of one file, or its loading/error line. Shared by 3h.1's file cards and 83.7's inline diff. */
-export function SourceControlFileDiff({ path, entry, layout = "unified", density }: { path: string; entry: SourceControlDiffEntry | undefined; layout?: SourceControlDiffLayout; density?: "compact" }) {
+export function SourceControlFileDiff({ path, entry, layout = "unified", density, onComment }: { path: string; entry: SourceControlDiffEntry | undefined; layout?: SourceControlDiffLayout; density?: "compact"; onComment?: SourceControlLineComment }) {
+  // One open composer per file; comments are offered on the unified layout (3h.4).
+  const [open, setOpen] = useState<number | null>(null);
+  const comment = onComment && layout === "unified" ? { open, onOpen: setOpen, onSubmit: onComment, onClose: () => setOpen(null) } : undefined;
   return (
-    <section className="st-sc-diff" aria-label={`Diff of ${path}`} aria-busy={!entry || entry.state === "loading" ? true : undefined} data-density={density}>
+    <section className="st-sc-diff" aria-label={`Diff of ${path}`} aria-busy={!entry || entry.state === "loading" ? true : undefined} data-density={density} data-commentable={comment ? "" : undefined}>
       {entry?.state === "ready"
-        ? entry.diff.hunks.map((hunk) => <Hunk key={hunk.header} hunk={hunk} layout={layout} />)
+        ? entry.diff.hunks.map((hunk) => <Hunk key={hunk.header} hunk={hunk} layout={layout} comment={comment} />)
         : entry?.state === "error" ? <p className="st-sc-diff-note">{SOURCE_CONTROL_COPY.diffError}</p> : null}
     </section>
   );
@@ -70,10 +124,11 @@ export interface SourceControlDiffCardProps {
   onToggleViewed(): void;
   loadDiff(path: string): void;
   onOpenFile?: (path: string) => void;
+  onComment?: SourceControlLineComment;
 }
 
 /** File card `3052:14877`: chevron, file icon, path, +/−, Viewed and ⋯, then the hunks when expanded. */
-export function SourceControlDiffCard({ file, entry, expanded, viewed, layout, onToggle, onToggleViewed, loadDiff, onOpenFile }: SourceControlDiffCardProps) {
+export function SourceControlDiffCard({ file, entry, expanded, viewed, layout, onToggle, onToggleViewed, loadDiff, onOpenFile, onComment }: SourceControlDiffCardProps) {
   useEffect(() => { if (expanded) loadDiff(file.path); }, [expanded, file.path, loadDiff]);
   const items: MenuEntry[] = [
     ...(onOpenFile ? [{ id: "open", label: "Open file", icon: FileText, onSelect: () => onOpenFile(file.path) }] : []),
@@ -93,7 +148,7 @@ export function SourceControlDiffCard({ file, entry, expanded, viewed, layout, o
         <Menu label={`Actions for ${file.path}`} align="end" sections={[{ id: "file", items }]}
           trigger={<IconButton icon={Ellipsis} label={`More actions for ${file.path}`} />} />
       </header>
-      {expanded ? <SourceControlFileDiff path={file.path} entry={entry} layout={layout} /> : null}
+      {expanded ? <SourceControlFileDiff path={file.path} entry={entry} layout={layout} onComment={onComment} /> : null}
     </article>
   );
 }

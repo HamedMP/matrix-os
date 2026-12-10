@@ -1,4 +1,6 @@
 import { registerUsageStatusSegment } from "@matrix-os/ui/settings";
+import { registerAllowanceStatusSegment } from "@matrix-os/ui/ai-accounts";
+import { createDesktopProviderSettingsTransport } from "./provider-settings-desktop-adapter";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
@@ -18,6 +20,18 @@ export function ensureDesktopUsageSegment(): void {
     },
     () => {
       useUi.getState().requestSettingsSection("usage");
+      useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    },
+  );
+  // Subscription windows (Claude, Codex…) on the selected computer; opens Agents & providers.
+  registerAllowanceStatusSegment(
+    (signal) => {
+      const api = useConnection.getState().api;
+      if (!api) return Promise.reject(new Error("Usage unavailable"));
+      return createDesktopProviderSettingsTransport(api).getSnapshot(signal);
+    },
+    () => {
+      useUi.getState().requestSettingsSection("agents-providers");
       useTabs.getState().openTab({ kind: "settings", title: "Settings" });
     },
   );

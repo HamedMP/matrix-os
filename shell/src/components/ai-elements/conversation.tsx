@@ -31,6 +31,8 @@ export const ConversationContent = ({
   ...props
 }: ConversationContentProps) => (
   <StickToBottom.Content
+    // Same slot as Electron's transcript, so the composer can find the scroller (useKeepTranscriptPlace).
+    data-slot="message-scroller-content"
     className={cn("flex flex-col gap-8 p-4", className)}
     {...props}
   />

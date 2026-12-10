@@ -1,9 +1,12 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
+import { reactCompilerForTests } from "./tests/helpers/react-compiler-vite-plugin";
 
 export default defineConfig({
   plugins: [
+    // shell/src and packages/ui/src compile through the React Compiler, as in the Next build.
+    reactCompilerForTests(__dirname),
     {
       name: "chess-app-test-mock",
       enforce: "pre",
@@ -48,7 +51,11 @@ export default defineConfig({
       "@matrix-os/terminal-runtime/native-host-unit": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-unit.ts"),
       "@matrix-os/terminal-runtime/native-host-lifecycle": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-lifecycle.ts"),
       "@matrix-os/terminal-runtime/generation-lock": path.resolve(__dirname, "packages/terminal-runtime/src/generation-lock.ts"),
+      "@matrix-os/contracts/work-computer-host": path.resolve(__dirname, "packages/contracts/src/work-computer-host.ts"),
+      "@matrix-os/contracts/work-computers": path.resolve(__dirname, "packages/contracts/src/work-computers.ts"),
       "@matrix-os/contracts/studio": path.resolve(__dirname, "packages/contracts/src/studio/index.ts"),
+      "@matrix-os/contracts/schedules": path.resolve(__dirname, "packages/contracts/src/schedules.ts"),
+      "@matrix-os/contracts/tasks": path.resolve(__dirname, "packages/contracts/src/tasks.ts"),
       "@matrix-os/brand/studio": path.resolve(__dirname, "packages/brand/src/studio/index.ts"),
       "@matrix-os/ui/studio/model": path.resolve(__dirname, "packages/ui/src/studio/model/index.ts"),
       "@matrix-os/ui/studio": path.resolve(__dirname, "packages/ui/src/studio/index.ts"),
@@ -85,6 +92,7 @@ export default defineConfig({
       "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
       "@matrix-os/contracts/terminal-engine": path.resolve(__dirname, "packages/contracts/src/terminal-engine.ts"),
       "@matrix-os/contracts/terminal-search": path.resolve(__dirname, "packages/contracts/src/terminal-search.ts"),
+      "@matrix-os/contracts/terminal-agent-status": path.resolve(__dirname, "packages/contracts/src/terminal-agent-status.ts"),
       "@matrix-os/contracts/terminal-themes": path.resolve(__dirname, "packages/contracts/src/terminal-themes.ts"),
       "@matrix-os/contracts/terminal-appearance": path.resolve(__dirname, "packages/contracts/src/terminal-appearance.ts"),
       "@matrix-os/terminal-themes": path.resolve(__dirname, "packages/terminal-themes/src/index.ts"),
@@ -138,6 +146,7 @@ export default defineConfig({
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
+      "@matrix-os/contracts/mission-placements": path.resolve(__dirname, "packages/contracts/src/mission-placements.ts"),
       "@matrix-os/contracts/app-os": path.resolve(__dirname, "packages/contracts/src/app-os/index.ts"),
       "@matrix-os/contracts/public-api/mcp": path.resolve(__dirname, "packages/contracts/src/public-api/domains/mcp.ts"),
       "@matrix-os/contracts/public-api": path.resolve(__dirname, "packages/contracts/src/public-api/index.ts"),

@@ -47,4 +47,20 @@ describe("review batch panel (3h.4)", () => {
     expect(send).toHaveBeenCalledWith(BATCH.id, ["main:w1:ux-pass:1"]);
     expect(screen.getByText("1 of 3 addressed by fix-ci in 3e1f2a9")).toBeInTheDocument();
   });
+
+  // Fault detected: a comment added from the diff after the panel opened never showed, and remounting to
+  // show it dropped the agents already picked under Send to.
+  it("re-reads the batch when the host bumps revision and keeps the chosen agents", async () => {
+    const one = { ...BATCH, comments: BATCH.comments.slice(0, 1), counts: { total: 1, addressed: 1 } };
+    const get = vi.fn(async () => one);
+    const client = { reviewBatches: { get } } as unknown as AgentsClient;
+    const agents = [{ nodeId: "main:w1:ux-pass:1", name: "ux-pass" }];
+    const { rerender } = render(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={agents} revision={1} onClose={() => undefined} />);
+    expect(await screen.findByText("1 comment")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "ux-pass" }));
+    get.mockResolvedValue(BATCH);
+    rerender(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={agents} revision={2} onClose={() => undefined} />);
+    expect(await screen.findByText("3 comments")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ux-pass" })).toHaveAttribute("aria-pressed", "true");
+  });
 });

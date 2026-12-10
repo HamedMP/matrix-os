@@ -16,7 +16,7 @@
   font-family: var(--font-sans, var(--matrix-font-sans)); font-size: 13px;
 }
 .her-root *, .her-root *::before, .her-root *::after { box-sizing: border-box; }
-.her-root :focus-visible { outline: 2px solid var(--focus-ring, var(--matrix-ring)); outline-offset: 2px; }
+.her-root :focus-visible { outline: var(--studio-focus-outline, 2px solid var(--focus-ring, var(--matrix-ring))); outline-offset: var(--studio-focus-offset, 2px); }
 [data-studio-v2] .mxb-root--studio .her-root {
   --her-text: var(--studio-text-primary);
   --her-muted: var(--studio-text-muted);

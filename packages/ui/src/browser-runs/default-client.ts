@@ -49,8 +49,8 @@ function settle(): void {
 }
 
 /**
- * The client every host surface shares: the bound gateway client, or the in-memory fixture before a host
- * binds one (tests, galleries, signed-out previews).
+ * Galleries and tests only: the bound client, else the in-memory fixture. Product surfaces use
+ * `useBrowserRunsClient`, which never returns the fixture.
  */
 export function browserRunsClient(): BrowserRunsClient {
   if (bound) return bound;
@@ -63,8 +63,11 @@ export function boundBrowserRunsClient(): BrowserRunsClient | null {
   return bound;
 }
 
-/** The shared client and a version that changes when a host binds or unbinds; key surfaces by it. */
-export function useBrowserRunsClient(): { client: BrowserRunsClient; version: number } {
+/**
+ * The bound gateway client (null while connecting or signed out, never the fixture) and a version that
+ * changes when a host binds or unbinds; key surfaces by it.
+ */
+export function useBrowserRunsClient(): { client: BrowserRunsClient | null; version: number } {
   const current = useSyncExternalStore(
     (listener) => {
       if (listeners.size >= MAX_LISTENERS) listeners.delete(listeners.values().next().value!);
@@ -74,7 +77,7 @@ export function useBrowserRunsClient(): { client: BrowserRunsClient; version: nu
     () => version,
     () => 0,
   );
-  return { client: browserRunsClient(), version: current };
+  return { client: bound, version: current };
 }
 
 export function browserRunsTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {

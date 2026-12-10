@@ -1,6 +1,7 @@
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
-export interface PageTabItem { id: string; label: string }
+/** `badge` renders after the label (a count); it is not part of the tab's accessible name. */
+export interface PageTabItem { id: string; label: string; badge?: ReactNode }
 
 export interface PageTabsProps {
   items: readonly PageTabItem[];
@@ -35,8 +36,10 @@ export function PageTabs({ items, value, onChange, label }: PageTabsProps) {
           aria-selected={item.id === value}
           tabIndex={item.id === value ? 0 : -1}
           onClick={() => onChange(item.id)}
+          aria-label={item.badge ? item.label : undefined}
         >
           {item.label}
+          {item.badge}
         </button>
       ))}
     </div>

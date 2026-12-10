@@ -8,7 +8,8 @@ import { z } from "zod/v4";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import type { BrainAnswerPort } from "../ask/service.js";
-import { extractNoted, nextQuestion } from "./noted-extractor.js";
+import { awaitBrainOperation } from "../abort.js";
+import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
@@ -64,11 +65,14 @@ export class BrainOnboardingService {
   async start(ownerId: string): Promise<BrainOnboardingState> {
     const existing = await this.get(ownerId);
     if (existing) return existing;
-    const route = this.answer ? await this.answer.describe(AbortSignal.timeout(5_000)).catch((error: unknown) => {
+    const answer = this.answer;
+    const signal = AbortSignal.timeout(5_000);
+    const route = answer ? await awaitBrainOperation(signal, () => answer.describe(signal)).catch((error: unknown) => {
       console.warn("[brain] onboarding route check failed:", error instanceof Error ? error.name : typeof error);
       return null;
     }) : null;
-    const notedBy = route?.available ? { kind: "model", label: route.label } : { kind: "local_rules", label: "On this computer" };
+    const notedBy: BrainNotedBy = route?.available && !route.freeOnboarding
+      ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
     const transcript = [{ role: "matrix", text: HELLO, at: this.now().toISOString() }];
     await sql`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
       VALUES (${ownerId}, 'hello', ${JSON.stringify(notedBy)}::jsonb, ${JSON.stringify(transcript)}::jsonb, ${new Date(this.now().getTime() + SESSION_TTL_MS)})
@@ -78,11 +82,12 @@ export class BrainOnboardingService {
     return started;
   }
 
-  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
+  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; notedBy?: BrainNotedBy; transcript?: unknown[]; status?: "completed" }, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
     const row = await db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
         ...(patch.noted ? { noted: JSON.stringify(patch.noted) } : {}),
+        ...(patch.notedBy ? { noted_by: JSON.stringify(patch.notedBy) } : {}),
         ...(patch.transcript ? { transcript: JSON.stringify(patch.transcript) } : {}),
         ...(patch.status ? { status: patch.status } : {}),
         revision: sql`revision + 1`,
@@ -105,12 +110,12 @@ export class BrainOnboardingService {
   async answerTurn(ownerId: string, sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
     const state = await this.active(ownerId);
     if (state.id !== sessionId || state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
-    const chips = state.notedBy.kind === "model" ? await extractNoted(text, this.answer, AbortSignal.timeout(15_000)) : await extractNoted(text, null, AbortSignal.timeout(1_000));
+    const { chips, by } = await extractNoted(text, this.answer, AbortSignal.timeout(15_000));
     const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
     const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
     const at = this.now().toISOString();
     const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
-    return this.write(ownerId, sessionId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+    return this.write(ownerId, sessionId, baseRevision, { noted, notedBy: by, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
   }
 
   async updateNoted(ownerId: string, sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {

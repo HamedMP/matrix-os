@@ -17,7 +17,7 @@
   font: inherit;
   cursor: pointer;
 }
-.mx-plan-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.mx-plan-card:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--primary)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-plan-card[data-selected="true"] { border: 2px solid var(--foreground); padding: 19px; }
 .mx-plan-card:disabled { cursor: not-allowed; opacity: 0.55; }
 .mx-plan-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -45,7 +45,7 @@
   background: var(--card); color: var(--foreground);
   border: 1px solid var(--border); border-radius: 10px; font: inherit; cursor: pointer;
 }
-.mx-region-option:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.mx-region-option:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--primary)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-region-option[data-selected="true"] { border: 2px solid var(--foreground); padding: 11px 15px; }
 .mx-region-option__title { font-size: 13px; font-weight: 500; }
 .mx-region-option__detail { font-size: 11px; color: var(--muted-foreground); }
@@ -70,7 +70,7 @@
 .mx-ready__doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 8px; width: min(640px, 100%); }
 .mx-ready__door { display: flex; flex-direction: column; gap: 4px; padding: 16px; text-align: left; font: inherit; border-radius: 12px; border: 1px solid var(--border, #e4e4e4); background: var(--card, #fff); color: inherit; cursor: pointer; }
 .mx-ready__door span { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
-.mx-ready__door:focus-visible { outline: 2px solid var(--primary, #187b55); outline-offset: 2px; }
+.mx-ready__door:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--primary, #187b55)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-ready[data-settled="true"] .mx-ready__title { animation: mx-ready-pulse 600ms ease-out 1; }
 @keyframes mx-ready-pulse { 0% { text-shadow: 0 0 0 transparent; } 40% { text-shadow: 0 0 18px color-mix(in srgb, var(--primary, #187b55) 60%, transparent); } 100% { text-shadow: 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .mx-ready[data-settled="true"] .mx-ready__title { animation: none; } }

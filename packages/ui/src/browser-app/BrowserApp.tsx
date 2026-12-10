@@ -9,6 +9,7 @@ import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
 import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
+import { declareBrowserRunWindow } from "../browser-runs/run-navigation";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -234,6 +235,10 @@ export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensi
 export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, browserRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  // Section 84: while this Browser follows agent runs it is the window Take control opens (the run named by
+  // focusBrowserRun), so hosts may offer Take control; the declaration is released on unmount.
+  const followsRuns = Boolean(browserRunFor);
+  useEffect(() => (followsRuns ? declareBrowserRunWindow() : undefined), [followsRuns]);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")

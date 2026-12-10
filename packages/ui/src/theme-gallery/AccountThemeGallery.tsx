@@ -55,7 +55,8 @@ function useStudioThemes(binding: ThemeGalleryBinding | null) {
     const refresh = themeEventRefresh(load);
     refresh.reload();
     const subscription = binding.client.subscribe("themes.events", {
-      onEvent: refresh.reload, onLive: refresh.reload, resync: load,
+      // Themes reload whole on resync; there is no cursor to resume from.
+      onEvent: refresh.reload, onLive: refresh.reload, resync: async () => { await load(); return undefined; },
     });
     return () => {
       mounted = false;

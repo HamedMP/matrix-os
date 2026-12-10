@@ -1,6 +1,7 @@
 import type { StudioAccountTarget } from "./studio-account-target.js";
 import {BotUseAuthorizationPanel} from "./BotUseAuthorizationPanel.js";
 import { StudioAddAccount } from "./StudioAddAccount.js";
+import { StudioDiscoveryPreview } from "./StudioRoutesTable.js";
 import { Button } from "../Button.js";
 import type { ProviderWorkflowUICapability } from "./types.js";
 import { HarnessWorkflowPanel } from "./HarnessWorkflowPanel.js";
@@ -10,7 +11,7 @@ import { hasConfiguredConnection, hasStaleHermesConnection, resolveHarnessConnec
 import { updateWorkflowRowStatus } from "./workflow-row-status.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Users } from "lucide-react";
-import { type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
 import { RetainedHarnessAction } from "./RetainedHarnessAction.js";
 import { AccountsPanel } from "./AccountsPanel.js";
 import { AccountLifecycleActions } from "./AccountLifecycleActions.js";
@@ -28,6 +29,7 @@ import { ConnectionFallback } from "./ConnectionFallback.js";
 import { useGatewaySelection } from "./use-gateway-selection.js";
 import { HarnessEditor } from "./HarnessEditor.js";
 import { ProviderPoolObservations } from "../ai-accounts/provider-observations.js";
+import { AccountAddContext, AccountSignInContext } from "../ai-accounts/AccountsOverview.js";
 import { HarnessRail } from "./HarnessRail.js";
 import { ConnectionChoices } from "./ConnectionChoices.js";
 import { settingsErrorPresentation } from "./settings-error-presentation.js";
@@ -44,7 +46,12 @@ function supportedActions(snapshot: ProviderSettingsSnapshot): readonly Supporte
   return (snapshot as ProviderSettingsSnapshot & { supportedActions?: readonly SupportedAction[] }).supportedActions ?? [];
 }
 
-export function AgentsProvidersView({
+export function AgentsProvidersView(props: AgentsProvidersViewProps) {
+  if (props.discoveryPending) return <StudioDiscoveryPreview snapshot={props.snapshot} />;
+  return <VerifiedAgentsProvidersView {...props} />;
+}
+
+function VerifiedAgentsProvidersView({
   snapshot,
   studioRoutes = false,
   studioDefaults,
@@ -62,6 +69,7 @@ export function AgentsProvidersView({
   onOpenBrowser,
   onAddCredit,
   onSetupHarness,
+  onTerminalSignIn,
   workflowClient,
   localChatgptClient,
   onLocalChatgptChanged,
@@ -71,7 +79,13 @@ export function AgentsProvidersView({
   speechClient,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
-  const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
+  const [accountNavigation, setAccountNavigation] = useState<{ target?: HTMLElement } | null>(null);
+  const accountPage = Boolean(studioAccounts && accountNavigation);
+  const [creditOpen, setCreditOpen] = useState(false);
+  const focusAccount = (target: HTMLElement) => {
+    setCreditOpen(true);
+    setAccountNavigation({ target });
+  };
   const accountTrigger = useRef<HTMLButtonElement>(null);
   const accountsButton = useRef<HTMLButtonElement>(null);
   // The control that opened the account pool gets focus back when it closes.
@@ -80,15 +94,15 @@ export function AgentsProvidersView({
   const restoreAccountFocus = useRef(false);
   const closeAccounts = () => {
     restoreAccountFocus.current = true;
-    setAccountPage(null);
+    setAccountNavigation(null);
   };
   useEffect(() => {
-    if (!accountPage) {
+    if (!accountNavigation) {
       if (restoreAccountFocus.current) (accountReturn.current === "accounts" ? accountsButton : accountTrigger).current?.focus();
       restoreAccountFocus.current = false;
       return;
     }
-    const target = accountPage.target;
+    const target = accountNavigation.target;
     if (target?.isConnected && !target.matches(":disabled")) {
       const disclosure = target.closest("details");
       if (disclosure) disclosure.open = true;
@@ -96,7 +110,7 @@ export function AgentsProvidersView({
     } else {
       accountsBack.current?.focus();
     }
-  }, [accountPage]);
+  }, [accountNavigation]);
   const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
   const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
   const [openaiAction, setOpenaiAction] = useState<StudioAccountTarget | null>(null);
@@ -126,10 +140,11 @@ export function AgentsProvidersView({
     });
     return () => controller.abort();
   }, [speechClient, speechRefreshRevision]);
+  const includeTerminalSignIn = Boolean(onTerminalSignIn);
   useEffect(() => {
     if (!workflowClient) return;
     const controller = new AbortController();
-    void workflowClient.capabilities(controller.signal).then(value => {
+    void workflowClient.capabilities(controller.signal, includeTerminalSignIn).then(value => {
       if (!controller.signal.aborted) {setWorkflowCapabilities(value.map(managedConnectionCapability)); setWorkflowPermission("available");}
     }).catch(caught => {
       if (controller.signal.aborted) return;
@@ -141,7 +156,7 @@ export function AgentsProvidersView({
       setWorkflowPermission(caught instanceof ProviderWorkflowClientError && caught.reason === "forbidden" ? "forbidden" : "unknown");
     });
     return () => controller.abort();
-  }, [workflowClient, capabilityRefreshKey]);
+  }, [workflowClient, capabilityRefreshKey, includeTerminalSignIn]);
   const rememberOperation = (id: string, operation: string | null) => setOperationIds(current => {
     const next = { ...current };
     if (operation === null) delete next[id];
@@ -217,7 +232,7 @@ export function AgentsProvidersView({
   const errorPresentation = settingsErrorPresentation(gatewayError ? null : visibleError);
 
   const openHarness = (id: string, kind: ProviderWorkflowUICapability["harness"]) => {
-    setAccountPage(null);
+    setAccountNavigation(null);
     setExpandedRowId(id);
     setExpandedRowKind(kind);
     setSubscriptionTarget(id);
@@ -241,8 +256,9 @@ export function AgentsProvidersView({
       isSelected={gatewaySelected}
       savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
       compatibleAgents={compatibleGatewayAgents}
-      onChooseAgent={(id) => { setAccountPage(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
+      onChooseAgent={(id) => { setAccountNavigation(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
       onUseGateway={useGateway}
+      creditDisclosure={{ open: creditOpen, onOpenChange: setCreditOpen }}
       studioControls={studioRoutes ? <div className="matrix-ap-refresh">
         <CheckedAt key={snapshot.refreshedAt} value={snapshot.refreshedAt} />
         <Button tone="studio" variant="secondary" size="sm" onClick={refreshSettings} disabled={busy}>Refresh provider status</Button>
@@ -284,18 +300,19 @@ export function AgentsProvidersView({
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
         {!studioRoutes && gatewayPanel}
-        <div hidden={accountPage !== null} style={accountPage ? undefined : { display: "contents" }}>
+        <div hidden={accountPage} style={accountPage ? undefined : { display: "contents" }}>
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
-              onClick={() => { accountReturn.current = "accounts"; setAccountPage({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
+              onClick={() => { accountReturn.current = "accounts"; setAccountNavigation({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
             <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
             personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
             legacyLogin={supports("start_login")} open={openHarness}
-            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => { accountReturn.current = "add"; setAccountPage({ target }); } : undefined} />
+            triggerRef={accountTrigger} onFocusAccount={target => { accountReturn.current = "add"; focusAccount(target); }}
+            onAccounts={studioAccounts ? () => { accountReturn.current = "add"; setAccountNavigation({}); } : undefined} />
           </div> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
@@ -356,6 +373,8 @@ export function AgentsProvidersView({
               (item) => item.harnessInstanceId === harness.id,
             );
             const guided = Boolean(workflowClient && capability);
+            const terminalSignInAvailable = Boolean(onTerminalSignIn && harness.harness === "opencode" && capability?.terminalSignIn);
+            const canConnectInSettings = capability && (terminalSignInAvailable || capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0);
             const { account: selectedAccount, source } = resolveHarnessConnection(harness, snapshot.accounts, snapshot.accessSources);
             const legacyNative = legacyClaudeNativeConnection(harness, snapshot.accounts, snapshot.accessSources, nativeObservationTime.now, nativeObservationTime.observedAt);
             const nativeSource = (harness.harness !== "claude" && harness.harness !== "codex") || isNativeAccountSource(harness.harness, source, selectedAccount);
@@ -388,7 +407,7 @@ export function AgentsProvidersView({
                   disabled={mutationsDisabled}
                   onMutate={onMutate}
                   onRefreshForConnection={onRefreshForConnection}
-                  onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                  onConnectSettings={canConnectInSettings
                     ? () => requestConnect(harness.id)
                     : undefined}
 
@@ -403,9 +422,9 @@ export function AgentsProvidersView({
                   && hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) ?
                   <button type="button" className="matrix-ap-button"
                     disabled={mutationsDisabled || workflowPermission === "forbidden" || !onRefreshForConnection}
-                    onClick={() => void connectSaved()}>Connect saved connection</button> : null}
+                    onClick={() => void connectSaved()}>{isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null}
                 {!guided && harness.harness !== "codex" && (harness.configuredEnabled ?? harness.enabled) && supports("set_harness_enabled") ?
-                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label="Disconnect" disabled={mutationsDisabled || workflowPermission === "forbidden"}
+                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label={isKeylessNativeHarnessRoute(harness, source) ? "Turn off" : "Disconnect"} appearance={isKeylessNativeHarnessRoute(harness, source) ? "button" : "link"} disabled={mutationsDisabled || workflowPermission === "forbidden"}
                     action={() => onMutate({ type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: false })}
                     onSuccess={refreshSettings} /> : null}
                 {!guided && harness.installState === "installed" ? <details className="matrix-ap-advanced"><summary>Advanced configuration</summary>
@@ -432,7 +451,7 @@ export function AgentsProvidersView({
                       <ConnectionChoices snapshot={snapshot} harness={harness} gatewaySource={gatewaySource}
                         gatewaySelected={gatewaySelected} onUseGateway={useGateway} canSetRoute={supports("set_route")}
                         disabled={mutationsDisabled} onMutate={onMutate} onRefreshForConnection={onRefreshForConnection}
-                        onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                        onConnectSettings={canConnectInSettings
                           ? () => requestConnect(harness.id) : undefined} />
                       <HarnessEditor snapshot={snapshot} harness={harness} disabled={mutationsDisabled}
                         canUpdate={supports("update_harness")} canSetRoute={supports("set_route")}
@@ -444,7 +463,7 @@ export function AgentsProvidersView({
                     renderAccountActions={(operationDisabled) => harness.harness === "codex" ? <CodexAccountActions
                       account={nativeSource ? selectedAccount : undefined} harnessId={harness.id} scopeOwner={workflowClient}
                       disabled={operationDisabled || workflowPermission === "forbidden"}
-                      canLogout={supports("logout_account")} canChangeAccount={Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
+                      canLogout={supports("logout_account")} canChangeAccount={terminalSignInAvailable || Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
                         && (option.authKind === "api_key" ? workflowClient.submitConnectionKey : workflowClient.startConnection)))}
                       onMutate={onMutate} onRefresh={refreshSettings}/> : <AccountLifecycleActions
                       accounts={snapshot.accounts.filter(item => harness.accountIds.includes(item.id))}
@@ -469,6 +488,7 @@ export function AgentsProvidersView({
                     onOperationId={(id) => rememberOperation(harness.id, id)}
                     client={workflowClient}
                     disabled={mutationsDisabled}
+                    onTerminalSignIn={onTerminalSignIn}
                     onSetupHarness={onSetupHarness}
                     onRefresh={refreshSettings}
                     onRefreshAfterLogin={async (receipt) => {
@@ -520,7 +540,16 @@ export function AgentsProvidersView({
         }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
             <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers" onClick={closeAccounts}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
-            <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+            <AccountSignInContext.Provider value={(id, kind) => { setAccountNavigation(null); openHarness(id, kind); }}>
+            <AccountAddContext.Provider value={readOnly ? null : <StudioAddAccount inAccounts
+              capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
+              client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
+              personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
+              legacyLogin={supports("start_login")} open={(id, kind) => { setAccountNavigation(null); openHarness(id, kind); }}
+              onFocusAccount={focusAccount} />}>
+              <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+            </AccountAddContext.Provider>
+            </AccountSignInContext.Provider>
           </>}
           {gatewayPanel}
         </div>}

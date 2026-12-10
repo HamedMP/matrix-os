@@ -326,7 +326,7 @@ describe("Canvas Agent runtime settings", () => {
     await waitFor(() => expect(configureHermes).toBeDisabled());
 
     resolveSwitch(response(updated));
-    expect(await screen.findByRole("button", { name: "Configure Openclaw provider" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Configure OpenClaw provider" })).toBeEnabled();
   });
 
   it("never falls back to an unavailable messaging model", async () => {

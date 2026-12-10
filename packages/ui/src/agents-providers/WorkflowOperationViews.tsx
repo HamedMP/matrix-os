@@ -1,4 +1,5 @@
 import { randomUUID } from "../random-uuid.js";
+import { Checkbox } from "../Checkbox.js";
 import { WorkflowLoadingSpinner } from "./WorkflowLoadingSpinner.js";
 import type { HarnessWorkflowController } from "./use-harness-workflow-controller.js";
 import { keyFormatFailure } from "./key-format.js";
@@ -230,10 +231,10 @@ export function WorkflowDisconnectDialog({ state }: { state: HarnessWorkflowCont
             </p>
             {capability.uninstall ? (
               <label className="matrix-ap-uninstall-choice">
-                <input
-                  type="checkbox"
+                <Checkbox
+                  tone="studio"
                   checked={uninstall}
-                  onChange={(event) => setUninstall(event.target.checked)}
+                  onCheckedChange={(value) => setUninstall(value === true)}
                   disabled={pending}
                 />
                 Also uninstall {harness.displayName}

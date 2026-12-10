@@ -1,6 +1,6 @@
 import {
   MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitCursorSchema, lookFromSeed, RabbitLookSchema, deriveRabbitHandle, deriveRabbitStatus,
-  anyNeedBlocking, deriveRabbitNeeds, isRabbitEmployee,
+  anyNeedBlocking, deriveRabbitNeeds, isRabbitEmployee, normalizeRabbitWorkIdentity, RabbitComputerIdSchema,
   type RabbitListQuery, type RabbitListResponse, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
@@ -154,6 +154,46 @@ export class RabbitService {
     };
   }
 
+  /** Organization membership is checked by the dispatcher before these org-scoped queries run. */
+  async listOrganizationEmployees(organizationId: string, query: { limit: number; cursor?: string }): Promise<RabbitListResponse> {
+    const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+    const rows = await this.options.repository.pageOrganizationEmployees(organizationId, { limit: query.limit + 1, after });
+    const page = rows.slice(0, query.limit);
+    const now = this.now();
+    // Both maps are capped by the SQL page. Load files and status from each row's record owner.
+    const byOwner = new Map<string, RabbitProfileRow[]>();
+    for (const row of page) {
+      const ownerRows = byOwner.get(row.owner_id);
+      if (ownerRows) ownerRows.push(row);
+      else byOwner.set(row.owner_id, [row]);
+    }
+    const summaries = new Map<string, RabbitSummary[]>();
+    for (const [ownerId, ownerRows] of byOwner) {
+      const [live, signals] = await Promise.all([
+        this.liveAgents(ownerId),
+        this.options.repository.taskSignals(ownerId, ownerRows.map((row) => row.rabbit_id)),
+      ]);
+      for (const row of ownerRows) summaries.set(row.rabbit_id, this.summary(row, live, signals.get(row.rabbit_id), now));
+    }
+    return {
+      rabbits: page.flatMap((row) => summaries.get(row.rabbit_id) ?? []),
+      nextCursor: rows.length > query.limit ? encodeCursor(page.at(-1)!) : null,
+      asOf: now.toISOString(),
+    };
+  }
+
+  async organizationEmployee(organizationId: string, rabbitId: string) {
+    const row = await this.options.repository.organizationEmployee(organizationId, rabbitId);
+    if (!row) throw new RabbitError("not_found");
+    const [live, signals] = await Promise.all([
+      this.liveAgents(row.owner_id),
+      this.options.repository.taskSignals(row.owner_id, [rabbitId]),
+    ]);
+    const [summary] = this.summary(row, live, signals.get(rabbitId), this.now());
+    if (!summary) throw new RabbitError("not_found");
+    return { summary, detail: row };
+  }
+
   async get(ownerId: string, rabbitId: string): Promise<RabbitSummary> {
     const live = await this.reconcile(ownerId);
     const row = await this.options.repository.get(ownerId, rabbitId);
@@ -194,7 +234,16 @@ export class RabbitService {
       // The record computer answers this request, so its own queue is reachable.
       homeOfflineWithQueuedWork: false,
     });
-    const work = { role: row.role, workIdentity: row.work_identity };
+    const computerId = RabbitComputerIdSchema.safeParse(row.home_computer_id);
+    const work = {
+      role: row.role, workIdentity: normalizeRabbitWorkIdentity(row.work_identity),
+      home: {
+        computerId: !row.is_matrix_rabbit && computerId.success ? computerId.data : null,
+        label: row.is_matrix_rabbit ? "Everywhere" : this.options.computerLabel,
+        kind: "matrix" as const,
+        dedicated: row.home_dedicated,
+      },
+    };
     return [{
       rabbitId: row.rabbit_id,
       handle: row.handle,
@@ -215,12 +264,6 @@ export class RabbitService {
         lastTaskFailed: signals?.lastTaskFailed ?? false,
         working: signals?.working ?? false,
       }),
-      home: {
-        computerId: row.is_matrix_rabbit ? null : row.home_computer_id,
-        label: row.is_matrix_rabbit ? "Everywhere" : this.options.computerLabel,
-        kind: "matrix",
-        dedicated: row.home_dedicated,
-      },
       today: { kind: "unknown" },
       needs,
       revision: Number(row.revision),

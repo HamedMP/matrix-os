@@ -280,3 +280,46 @@ it('stream patches never downgrade independent clocks or overwrite unversioned s
     updatedAt: current.chat.updatedAt, activityAt: current.chat.activityAt, userState: current.chat.userState },
     readState: { version: 3, readThroughSeq: 7, latestIncomingSeq: 9, unread: true } });
 });
+
+// Fault: one failed read at boot (gateway restarting) leaves "Chats could not be loaded" up for good,
+// because nothing retries until a Chat event or window focus arrives.
+describe('failed reads recover on their own', () => {
+  it('retries with backoff until a read succeeds, then stops', async () => {
+    vi.useFakeTimers();
+    try {
+      let failures = 2;
+      const load = vi.fn(async () => { if (failures-- > 0) throw new Error('offline'); return snapshot(); });
+      const store = createChatNavigationStore({ load });
+      await store.refresh();
+      expect(store.getSnapshot().status).toBe('error');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(store.getSnapshot().status).toBe('error');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(load).toHaveBeenCalledTimes(3);
+      expect(store.getSnapshot().status).toBe('ready');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+  it('cancels a pending retry on dispose and after revocation', async () => {
+    vi.useFakeTimers();
+    try {
+      const load = vi.fn(async () => { throw new Error('offline'); });
+      const store = createChatNavigationStore({ load });
+      await store.refresh();
+      store.dispose();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(load).toHaveBeenCalledTimes(1);
+      let revoke = false;
+      const revoked = vi.fn(async () => { if (revoke) throw new ChatNavigationAuthorityRevoked(); throw new Error('offline'); });
+      const other = createChatNavigationStore({ load: revoked });
+      await other.refresh();
+      revoke = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(revoked).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(revoked).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+});

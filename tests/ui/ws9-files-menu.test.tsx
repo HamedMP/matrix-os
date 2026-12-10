@@ -37,13 +37,15 @@ describe("WS-9 B3 file menu model", () => {
       open: noop,
       openWith: [{ kind: "action", id: "m", label: "Matrix editor", onSelect: noop }],
       askAgent: noop,
+      askAgentLabel: "Ask agent about this file",
+      openTerminal: noop,
       duplicate: noop,
       rename: noop,
       versionHistory: noop,
       copyPath: noop,
       trash: noop,
     }).map((item) => item.kind === "separator" ? "—" : item.label);
-    expect(labels).toEqual(["Open", "Open with", "Ask agent", "—", "Duplicate", "Rename", "—", "Version history", "Copy path", "—", "Move to Trash"]);
+    expect(labels).toEqual(["Open", "Open with", "Ask agent about this file", "Open terminal here", "—", "Duplicate", "Rename", "—", "Version history", "Copy path", "—", "Move to Trash"]);
     expect(buildFileMenuItems({ copyPath: noop }).map((item) => item.kind === "separator" ? "—" : item.label)).toEqual(["Copy path"]);
   });
 });

@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { Kysely } from "kysely";
 import { appOsFailure, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import type { ProviderManagedCreditObservation } from "@matrix-os/contracts";
 import type { FleetComputer } from "@matrix-os/contracts/agents-mission";
 import type { AgentsErrorCode } from "@matrix-os/contracts/agents-orchestration";
 import { registerOperationHandler, type OperationContext } from "../../public-api/operation-handlers.js";
@@ -11,6 +12,7 @@ import { createBoardService, type BoardService, type FleetSource, type JobComput
 import { bootstrapMissionDatabase, type MissionDatabase } from "./database.js";
 import { createPagesService, type PagesService } from "./pages-service.js";
 import { createRulesService, type RulesService } from "./rules-service.js";
+import { readBoardPlacements } from "./placement-inventory.js";
 
 const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "unavailable" | "denied" | "too_large" | "invalid_request"> = {
   not_found: "not_found", stale_revision: "conflict", stale_approval: "conflict", wait_cycle: "conflict", conflict: "conflict", too_deep: "conflict",
@@ -27,18 +29,19 @@ export interface MissionServices {
 /** This computer's health from the OS (MC-6.1 thresholds); other computers and accounts come from WS-3/WS-15 sources. */
 export function localFleetSource(computerId: string | null, sample: () => { load: number; cores: number; free: number; total: number } = () => ({
   load: os.loadavg()[0] ?? 0, cores: Math.max(1, os.cpus().length), free: os.freemem(), total: os.totalmem(),
-})): FleetSource {
+}), runtimeSlot = "primary"): FleetSource {
   return {
+    local: { computerId: computerId ?? "local", runtimeSlot },
     async computers() {
       const { load, cores, free, total } = sample();
       const cpuPct = Math.min(100, Math.round((load / cores) * 100));
       const ramPct = total > 0 ? Math.min(100, Math.round(((total - free) / total) * 100)) : null;
       const top = Math.max(cpuPct, ramPct ?? 0);
       const state: FleetComputer["state"] = top >= 90 ? "saturated" : top >= 70 ? "busy" : "ok";
-      return [{ computerId: computerId ?? "local", name: "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
+      return [{ computerId: computerId ?? "local", name: runtimeSlot === "primary" ? "Main computer" : "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
     },
     async accounts() {
-      return [];
+      return null;
     },
   };
 }
@@ -48,8 +51,10 @@ export function missionServicesFactory(deps: {
   db: Kysely<unknown> | null;
   agents: () => Promise<AgentOrchestrationServices | null>;
   fleet?: FleetSource;
+  runtimeSlot?: string;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
+  provisioner?: import("@matrix-os/contracts/work-computers").WorkComputerProvisioner | null;
 }): () => Promise<MissionServices | null> {
   let ready: Promise<MissionServices | null> | null = null;
   return async () => {
@@ -60,7 +65,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId,
-        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, pricer: deps.pricer ?? null }),
+        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId, undefined, deps.runtimeSlot), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
       };
@@ -72,11 +77,28 @@ export function missionServicesFactory(deps: {
   };
 }
 
+/** The existing read-only Settings observation is bound to the funding runtime's owner. */
+export interface MissionCreditSource {
+  ownerId: string;
+  read(options: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
+}
+
+async function remainingCreditMinor(source: MissionCreditSource, signal?: AbortSignal): Promise<number | null> {
+  try {
+    const { usage } = await source.read({ signal });
+    return usage.state === "current" ? Math.floor(usage.remainingMicrousd / 10_000) : null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn("[mission] Fleet credit unavailable:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
 /**
  * Serves the mission-control operations (public-api/domains/agents-mission.ts). Same gate as WS-4's operations plus
  * `agents_mission_control`; `agents.approve` operations need an interactive owner session (human-only scope).
  */
-export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; env?: Record<string, string | undefined> }): void {
+export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; managedCredit?: MissionCreditSource; env?: Record<string, string | undefined> }): void {
   const owners = [...new Set(deps.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const env = deps.env ?? process.env;
 
@@ -85,11 +107,14 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
       if (!(await ctx.isEnabled("studio_v2_agents")) || !(await ctx.isEnabled("agents_mission_control"))) return appOsFailure("unavailable");
       if (owners.length !== 1) return appOsFailure("unavailable");
       if (owners[0] !== principal.userId) return appOsFailure("not_found");
-      if (human && !(principal.source === "jwt" || principal.source === "platform-verified" || (principal.source === "dev-default" && env.NODE_ENV !== "production"))) {
+      // Human-only acts need browser proof the App OS path cannot see (a CLI device-flow JWT looks the same): they are
+      // served on /api/agents/mission/* (human-routes.ts). Only local dev with auth off may use them here.
+      if (human && !(principal.source === "dev-default" && env.NODE_ENV !== "production")) {
         return appOsFailure("denied");
       }
       const services = await deps.services();
       if (!services) return appOsFailure("unavailable");
+      if (services.ownerId !== principal.userId) return appOsFailure("not_found");
       return { ok: true, result: await operation(services) };
     } catch (error: unknown) {
       if (error instanceof AgentsError) return appOsFailure(APP_OS_CODE[error.code] ?? "unavailable");
@@ -98,9 +123,23 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
     }
   }
 
-  registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input)));
-  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
-  registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, (s) => s.board.fleet(s.ownerId)));
+  registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, async (s) =>
+    s.board.createGoal(s.ownerId, input, await readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.fleet.get", (p, input, ctx) => run(p, ctx, false, async (s) => {
+    const placements = await readBoardPlacements(p, ctx, env.NODE_ENV !== "production");
+    const credit = deps.managedCredit;
+    const ownerRead = credit && credit.ownerId === p.userId && s.ownerId === p.userId && ctx.caller.kind === "owner"
+      && (p.source === "jwt" || p.source === "platform-verified");
+    const [fleet, remaining] = await Promise.all([s.board.fleet(s.ownerId, placements), ownerRead ? remainingCreditMinor(credit, ctx.signal) : null]);
+    // The ledger reports a monthly spending cap, but does not report the pool's starting balance.
+    const snapshot = remaining === null ? fleet : { ...fleet, creditMinor: remaining };
+    if (input.includeAccountsSource) return snapshot;
+    // Previously shipped Studio clients reject additional response fields.
+    const { accountsSource: _accountsSource, ...legacy } = snapshot;
+    return legacy;
+  }));
   registerOperationHandler("agents.moves.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ moves: await s.board.listMoves(s.ownerId) })));
   registerOperationHandler("agents.moves.options", (p, input, ctx) => run(p, ctx, false, (s) => s.board.moveOptions(s.ownerId, input.nodeId)));
   registerOperationHandler("agents.moves.start", (p, input, ctx) => run(p, ctx, true, async (s) => ({ moves: await s.board.startMoves(s.ownerId, input) })));
@@ -117,7 +156,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.heavyQueue.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ items: await s.board.queued(s.ownerId, input.computerId) })));
   registerOperationHandler("agents.heavyQueue.startAnyway", (p, input, ctx) => run(p, ctx, true, (s) => s.board.startAnyway(s.ownerId, input.id)));
   registerOperationHandler("agents.heavyQueue.runElsewhere", (p, input, ctx) => run(p, ctx, true, (s) => s.board.runElsewhere(s.ownerId, input.id)));
-  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId)));
+  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId, input.cursor)));
   registerOperationHandler("agents.pages.send", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.send(s.ownerId, input)));
   registerOperationHandler("agents.refs.search", (p, input, ctx) => run(p, ctx, false, async (s) => ({ targets: await s.pages.search(s.ownerId, input.q) })));
   registerOperationHandler("agents.backlinks.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ backlinks: await s.pages.backlinks(s.ownerId, input.lineageId) })));

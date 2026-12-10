@@ -23,6 +23,7 @@ const ProjectRecordSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(1_000).optional(),
   pinned: z.boolean().optional(),
+  worktreePerTask: z.boolean().optional(),
   slug: z.string().regex(PROJECT_SLUG_REGEX),
   kind: z.enum(["scratch", "github", "folder"]).optional(),
   remote: z.string().max(2_048).optional(),
@@ -57,6 +58,7 @@ export interface ProjectRecord {
   name: string;
   description?: string;
   pinned?: boolean;
+  worktreePerTask?: boolean;
   slug: string;
   kind?: "scratch" | "github" | "folder";
   remote?: string;

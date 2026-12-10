@@ -17,6 +17,7 @@ import { useCollaborationOrganization } from "@/lib/collaboration-organization-s
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -110,8 +111,14 @@ async function handleBridgeFetch(appName: string, payload: unknown, port: Messag
       signal: AbortSignal.any([signal, AbortSignal.timeout(appBridgeTimeoutMs(bound.url))]),
       redirect: "error",
     });
+    // Even an empty or non-JSON refusal must retain its HTTP status across the frame boundary.
+    if (!response.ok) {
+      if (!signal.aborted) port.postMessage({ ok: false, status: response.status, body: null });
+      void response.body?.cancel().catch((error: unknown) => console.warn("[app-viewer] response cleanup failed", error instanceof Error ? error.name : "UnknownError"));
+      return;
+    }
     const body = await readAppBridgeResponse(response, bound);
-    if (!signal.aborted) port.postMessage({ ok: response.ok, status: response.status, body: response.ok ? body : null });
+    if (!signal.aborted) port.postMessage({ ok: true, status: response.status, body });
   } catch (err: unknown) {
     console.warn("[app-viewer] bridge fetch unavailable", err instanceof Error ? err.name : "UnknownError");
     if (!signal.aborted) port.postMessage({ ok: false, error: "App request unavailable" });
@@ -183,15 +190,16 @@ const requestBridgeData: BridgeDataRequest = async (action, app, key, value) => 
 const bridgeDataHandler = createCoalescedBridgeDataHandler(requestBridgeData);
 
 export function AppViewer(props: AppViewerProps) {
+  const gatewayUrl = useGatewayUrl();
   if (props.sharedAppTarget) return <SharedAppWebViewer target={props.sharedAppTarget} />;
   const surface = remoteBrowserSurfaceForPath(props.path);
-  if (surface) return <RemoteBrowserView key={`${getGatewayUrl()}:${surface}`} surface={surface} active={props.active ?? true}
+  if (surface) return <RemoteBrowserView key={`${gatewayUrl}:${surface}`} surface={surface} active={props.active ?? true}
     onOpenCloudDesktop={props.onOpenApp ? () => props.onOpenApp!("Cloud desktop", "__cloud-desktop__") : undefined}
     onOpenBrowser={props.onOpenApp ? () => props.onOpenApp!("Browser", "__browser__") : undefined} />;
 
   // This reserved diagnostic surface is compiled with Matrix. Owner HTML never
   // receives elevated iframe permissions; all other apps keep their sandbox.
-  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={getGatewayUrl()} />;
+  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={gatewayUrl} />;
   return <SandboxedAppViewer {...props} />;
 }
 

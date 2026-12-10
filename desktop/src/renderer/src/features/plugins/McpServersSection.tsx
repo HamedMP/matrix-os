@@ -1,6 +1,7 @@
 import { MatrixMcpEndpointCard, McpAddServicesSection, McpConnectionInventory, McpCustomServerForm, McpRowAction, McpSectionHeading, McpServerDiagnostics, McpToolPolicyList, RemoteMcpPresetPicker, connectedMcpServices, customMcpErrorMessage, matrixMcpEndpointUrl } from "@matrix-os/ui";
 import { Server } from "@renderer/lib/hugeicons";
-import { CUSTOM_MCP_UNAVAILABLE, CUSTOM_MCP_UNAVAILABLE_MESSAGE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { MCP_SERVERS_UNAVAILABLE_COPY } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { McpCustomAuthMode } from "@matrix-os/ui";
 import { AppError } from "../../../../shared/app-error";
@@ -57,7 +58,7 @@ export function McpServersSection() {
       setError(null);
     } catch (loadError: unknown) {
       setError(loadError instanceof AppError && loadError.detail === CUSTOM_MCP_UNAVAILABLE
-        ? CUSTOM_MCP_UNAVAILABLE_MESSAGE : "Could not load MCP servers.");
+        ? MCP_SERVERS_UNAVAILABLE_COPY : "Could not load MCP servers.");
       throw loadError;
     } finally {
       setLoading(false);

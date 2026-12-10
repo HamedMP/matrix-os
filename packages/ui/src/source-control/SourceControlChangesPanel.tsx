@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, type KeyboardEvent } from "react";
 import { GitBranch, GitCommitHorizontal, GitPullRequest } from "lucide-react";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -7,17 +7,20 @@ import { EmptyState } from "../studio/shell/EmptyState.js";
 import { branchLine, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlFileDiff } from "./SourceControlDiff.js";
-import { SourceControlAlert, SourceControlFileButton, SourceControlStatusLetter } from "./SourceControlParts.js";
+import { SourceControlAlert, SourceControlFileButton, SourceControlLoadError, SourceControlStatusLetter } from "./SourceControlParts.js";
 import { useSourceControl } from "./use-source-control.js";
 
 export interface SourceControlChangesPanelProps {
   port: SourceControlPort;
+  /** The changed-file count each time the status loads, for the strip's "Changes 3". */
+  onCount?: (count: number) => void;
 }
 
 /** 83.7 "Right panel · Changes" `3246:204280`: branch, switchable file list, one-line commit, inline diff. */
-export function SourceControlChangesPanel({ port }: SourceControlChangesPanelProps) {
+export function SourceControlChangesPanel({ port, onCount }: SourceControlChangesPanelProps) {
   const view = useSourceControl(port);
   const status = view.status;
+  useEffect(() => { if (status) onCount?.(status.files.length); }, [onCount, status]);
   const files = status?.files ?? [];
   const excluded = new Set(view.excluded);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -33,10 +36,12 @@ export function SourceControlChangesPanel({ port }: SourceControlChangesPanelPro
           <GitBranch aria-hidden strokeWidth={1.75} className="st-sc-branch-icon" />
           <span className="st-sc-panel-branch-text">{branchLine(status)}</span>
           <span className="st-sc-spacer" />
+          {/* Figma 83.7 shows Pull only; Push appears while commits wait, so a commit made here can be sent. */}
+          {port.push && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}
-      {view.loadState === "error" ? <SourceControlAlert>{SOURCE_CONTROL_COPY.loadError}</SourceControlAlert> : null}
+      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} onRetry={() => void view.refresh()} /> : null}
       {status && files.length === 0 ? (
         <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
       ) : null}

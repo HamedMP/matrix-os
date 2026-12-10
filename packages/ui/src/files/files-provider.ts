@@ -383,7 +383,11 @@ export function createGatewayFilesProvider(
         }
         if (response.status === 409) {
           // The gateway answers 409 for an occupied original place and for a Trash entry replaced since listing.
-          const body = await response.json().catch(() => null) as { error?: unknown } | null;
+          const body = await response.json().catch((error: unknown) => {
+            // An unreadable 409 is still a conflict; only the reason is unknown.
+            console.warn("[files] Restore conflict body unreadable:", error instanceof Error ? error.name : "UnknownError");
+            return null;
+          }) as { error?: unknown } | null;
           return body?.error === "Trash entry changed" ? "changed" : "conflict";
         }
         if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));

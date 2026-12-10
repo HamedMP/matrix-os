@@ -44,7 +44,7 @@
 .signin-primary:hover:not(:disabled) { background: var(--signin-hover); }
 .signin-secondary { background: transparent; color: var(--signin-teal); border-color: var(--signin-border); }
 .signin-secondary:hover:not(:disabled) { background: var(--signin-canvas); border-color: var(--signin-teal); }
-.signin-button:focus-visible { outline: 3px solid var(--signin-gold); outline-offset: 4px; }
+.signin-button:focus-visible { outline: var(--studio-focus-outline, 3px solid var(--signin-gold)); outline-offset: var(--studio-focus-offset, 4px); }
 .signin-button:disabled { opacity: 0.6; cursor: wait; }
 .signin-existing { text-align: center; font-size: 14px; color: var(--signin-muted); margin: 24px 0 12px; }
 .signin-browser-note { display: flex; align-items: flex-start; gap: 10px; margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--signin-border); color: var(--signin-muted); }

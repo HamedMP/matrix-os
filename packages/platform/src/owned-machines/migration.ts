@@ -13,7 +13,7 @@ import type { PlatformMigrationExecutor } from '../database/migration-types.js';
  * it widens user_machines checks. Bump OWNED_MACHINES_SCHEMA_REVISION when the
  * DDL below changes.
  */
-export const OWNED_MACHINES_SCHEMA_REVISION = { generation: 2, fingerprint: 'owned-machines-v2' } as const;
+export const OWNED_MACHINES_SCHEMA_REVISION = { generation: 3, fingerprint: 'owned-machines-v3' } as const;
 
 export async function migrateOwnedMachines(db: PlatformMigrationExecutor): Promise<void> {
   // Widen the existing checks by adding 'owned' to whatever values they already
@@ -83,6 +83,10 @@ export async function migrateOwnedMachines(db: PlatformMigrationExecutor): Promi
       revoked_at TIMESTAMPTZ
     )
   `.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS workspace_hosts (
+    clerk_user_id TEXT PRIMARY KEY,
+    machine_id TEXT NOT NULL UNIQUE REFERENCES owned_machine_links(machine_id) ON DELETE CASCADE
+  )`.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_owned_machine_links_owner_active
     ON owned_machine_links(clerk_user_id) WHERE revoked_at IS NULL

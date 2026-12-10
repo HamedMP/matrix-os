@@ -1,17 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { SETTINGS_GROUPS, matchesSettingsSearch, type SettingsGroupId, type SettingsPage } from "./registry.js";
 import { SettingsNavItem } from "./SettingsNavItem.js";
+import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 
 /**
  * Grouped Settings nav (Figma 3097:52021, 3g.1): a search box, then each
  * group with its count. The active page's group starts open; the others
  * collapse to a header the owner can open.
  */
-export function SettingsNav({ pages, activeId, onSelect, footer }: {
+export function SettingsNav({ pages, activeId, onSelect, footer, studioSearch = false }: {
   pages: readonly SettingsPage[];
   activeId: string | null;
   onSelect(id: string): void;
   footer?: ReactNode;
+  /** In Studio's sidebar (Figma 3g.1): the Studio sidebar search field instead of a bordered input. */
+  studioSearch?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const activeGroup = pages.find((page) => page.id === activeId)?.group ?? null;
@@ -33,14 +36,18 @@ export function SettingsNav({ pages, activeId, onSelect, footer }: {
   };
   return (
     <nav className="mx-settings-nav" aria-label="Settings">
-      <input
-        type="search"
-        className="mx-settings-nav__search"
-        aria-label="Search settings"
-        placeholder="Search settings"
-        value={query}
-        onChange={(event) => setQuery(event.target.value.slice(0, 80))}
-      />
+      {studioSearch ? (
+        <SidebarSearch value={query} onChange={(value) => setQuery(value.slice(0, 80))} placeholder="Search settings" shortcut="" />
+      ) : (
+        <input
+          type="search"
+          className="mx-settings-nav__search"
+          aria-label="Search settings"
+          placeholder="Search settings"
+          value={query}
+          onChange={(event) => setQuery(event.target.value.slice(0, 80))}
+        />
+      )}
       {searching && matches.length === 0 ? <p className="mx-settings-nav__none">No settings match “{query.trim()}”.</p> : null}
       {SETTINGS_GROUPS.map((group) => {
         const inGroup = matches.filter((page) => page.group === group.id);

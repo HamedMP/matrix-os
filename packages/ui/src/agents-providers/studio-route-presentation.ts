@@ -1,4 +1,4 @@
-import { isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { capabilityRowStatus } from "./workflow-row-status.js";
 import { gatewayChatAvailableMicrousd, gatewayPolicyAllowsModel } from "./utils.js";
 
@@ -15,9 +15,12 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
     || !gatewayPolicyAllowsModel(snapshot.gatewayPolicy, harness.route.modelId));
   const unavailable = disallowed || harness.routeAvailability === "catalog_unavailable" || invalidEffective || (!effective && Boolean(harness.configuredAccessSourceId || harness.accessSourceId));
   const activeOperation = ["Installing", "Uninstalling", "Connecting"].includes(connection);
+  // OpenCode's free models need no sign-in and carry no funding claim (fid-harness fb89990cf3).
+  const keyless = isKeylessNativeHarnessRoute(harness, effective);
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
-    if (unavailable) {
+    if (keyless && !unavailable && harness.configuredEnabled !== false) status = "Ready";
+    else if (unavailable) {
       status = "Route unavailable";
       if (!effective && harness.harness !== "claude" && harness.routeAvailability !== "catalog_unavailable"
         && saved?.kind === "matrix_gateway" && saved.providerId === harness.route.providerId
@@ -44,9 +47,14 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
       }
     }
   }
+  const paidThrough = effective && !invalidEffective ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined;
   return {
     status,
-    paidThrough: effective && !invalidEffective ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined,
+    paidThrough,
+    loginHere: harness.installState !== "installed" ? undefined
+      : keyless ? "Free · no sign-in needed"
+      : loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough),
+    signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
     model: model?.displayName ?? harness.route.modelId,
     modelProvider: provider?.displayName ?? harness.route.providerId,
     unavailable: unavailable && status !== "Route unavailable",
@@ -60,4 +68,17 @@ export function studioCatalogStatus(entry: ProviderHarnessCatalogEntry, operatio
   if (entry.safeReason === "runtime_unavailable") return "Runtime unavailable";
   if (entry.safeReason === "setup_required") return "Setup required";
   return capabilityRowStatus(entry.installState, operation);
+}
+
+/**
+ * Figma 93.6 "Login here": what this computer is signed in with. Matrix-funded routes name Matrix AI; an owner login
+ * reads "Signed in here · <account>". Token sharing waits on WS-15 provenance and is never inferred.
+ */
+function loginHere(harness: ProviderHarnessInstance, effective: ProviderAccessSource | undefined, paidThrough: string | undefined): string {
+  if (!effective) return paidThrough ?? "Not signed in";
+  if (effective.kind === "matrix_gateway") return effective.displayName;
+  if (effective.readiness.state === "expired" || effective.readiness.state === "auth_required") return "Sign-in expired";
+  // Only a ready source on a harness that reports its own sign-in is "signed in here"; anything else says so plainly.
+  const signedIn = effective.readiness.state === "ready" && (effective.kind === "harness_profile" || harness.authState === "authenticated");
+  return signedIn ? `Signed in here · ${effective.displayName}` : "Not signed in";
 }

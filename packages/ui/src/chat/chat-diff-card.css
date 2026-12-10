@@ -1,0 +1,51 @@
+/* Figma 4.2 Studio/Diff card `3064:23223` (ChatDiffCard.tsx). --studio-* tokens with host fallbacks. */
+.st-diff {
+  box-sizing: border-box; display: flex; flex-direction: column; width: 100%; min-width: 0; overflow: hidden;
+  border: 1px solid var(--studio-border-default, var(--border-default)); border-radius: var(--studio-radius-lg, 10px);
+  background: var(--studio-surface-base, var(--bg-surface));
+}
+.st-diff-head {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; min-width: 0;
+  background: var(--studio-surface-sunken, var(--bg-sunken));
+  font: var(--studio-text-mono, 400 12px/18px var(--font-mono, ui-monospace, monospace));
+}
+.st-diff[data-state="ready"]:has(.st-diff-body) .st-diff-head,
+.st-diff:has(.st-diff-note) .st-diff-head { border-bottom: 1px solid var(--studio-border-default, var(--border-default)); }
+.st-diff-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted, var(--text-secondary)); }
+.st-diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--studio-text-primary, var(--text-primary)); }
+.st-diff-add, .st-diff-del { flex: none; font: var(--studio-text-mono-medium, 500 12px/18px var(--font-mono, ui-monospace, monospace)); }
+.st-diff-add { color: var(--studio-diff-add-fg, #047857); }
+.st-diff-del { color: var(--studio-diff-del-fg, #b91c1c); }
+.st-diff-open {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; padding: 0;
+  border: 0; border-radius: var(--studio-radius-md, 8px); background: none; cursor: pointer;
+  color: var(--studio-text-muted, var(--text-secondary));
+}
+.st-diff-open:hover { background: var(--studio-surface-hover, var(--bg-hover)); color: var(--studio-text-primary, var(--text-primary)); }
+.st-diff-open:focus-visible, .st-diff-more:focus-visible {
+  outline: var(--studio-focus-outline, 2px solid var(--accent)); outline-offset: var(--studio-focus-offset, 1px);
+}
+.st-diff-open svg { width: 14px; height: 14px; }
+.st-diff-body { display: flex; flex-direction: column; padding: 6px 0; overflow-x: auto; }
+.st-diff-hunk[data-gap="true"] { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--studio-border-default, var(--border-default)); }
+.st-diff-line {
+  display: flex; align-items: center; height: 20px; padding-right: 12px; min-width: 0;
+  font: var(--studio-text-mono, 400 12px/18px var(--font-mono, ui-monospace, monospace));
+  color: var(--studio-text-primary, var(--text-primary));
+}
+.st-diff-line[data-kind="add"] { background: var(--studio-diff-add-bg, #10b9811f); color: var(--studio-diff-add-fg, #047857); }
+.st-diff-line[data-kind="del"] { background: var(--studio-diff-del-bg, #ef44441a); color: var(--studio-diff-del-fg, #b91c1c); }
+.st-diff-num { width: 44px; flex: none; padding-right: 8px; box-sizing: border-box; text-align: right; color: var(--studio-text-faint, var(--text-tertiary)); }
+.st-diff-sign { width: 16px; flex: none; }
+.st-diff-line[data-kind="context"] .st-diff-sign { color: var(--studio-text-faint, var(--text-tertiary)); }
+.st-diff-code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.st-diff-more {
+  align-self: flex-start; margin: 4px 0 0 60px; padding: 0 6px; height: 20px; border: 0; border-radius: var(--studio-radius-sm, 6px);
+  background: none; cursor: pointer; color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-diff-more:hover { background: var(--studio-surface-hover, var(--bg-hover)); color: var(--studio-text-primary, var(--text-primary)); }
+.st-diff-note {
+  margin: 0; padding: 10px 12px; color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}

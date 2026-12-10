@@ -1,38 +1,62 @@
-import type { MatrixFundedCredentialProvider } from "../../funded-ai-credential-manager.js";
-import { resolveKernelCredentialSources } from "../../kernel-credentials.js";
-import { generateSideChatText } from "../../chat/side-chat-generation.js";
-import type { BrainAnswerPort } from "./service.js";
-
-const LABELS = {
-  matrix_included: "Matrix AI",
-  owner_anthropic_key: "Your Anthropic key",
-  owner_anthropic_profile: "Your Anthropic account",
-  owner_claude_profile: "Your Claude account",
-} as const;
+import type { AppAiRouteRuntime, BuiltInAppAiId } from "../../app-ai/runtime.js";
+import type { BrainAnswerPort, BrainAnswerRoute } from "./service.js";
 
 /**
- * Ask on the owner's kernel AI access (the credential their Matrix agent already uses), through the
- * same tool-free completion path as side chat (Matrix AI via the funded API route). Google-origin
- * snippets are not sent in v1 (no google-data inference grant yet).
+ * Brain's reserved built-in identity in the owner's app-AI policy (`system/app-ai.json`).
+ *
+ * Grant decision (owner decision, 2026-12-08): Brain Ask is on by default and the owner can turn it
+ * off. Brain is a built-in, not an installed app, so its grant is `builtIn.brain` in the policy and
+ * not an entry in `apps`:
+ *
+ *   { "apps": [...], "builtIn": { "brain": false } }   // Ask off; absent or true means on
+ *
+ * The two namespaces never meet. The app bridge identifies an installed app by its slug and checks
+ * `apps` only, so an installed app named `brain` gets nothing from this grant, and `"brain"` in
+ * `apps` grants that app and nothing to Ask. The full policy shape is documented on the schema in
+ * `app-ai/runtime.ts`.
  */
-export function createKernelBrainAnswer(options: {
-  homePath: string;
-  fundedProvider?: MatrixFundedCredentialProvider;
-  env?: NodeJS.ProcessEnv;
-}): BrainAnswerPort {
-  const env = options.env ?? process.env;
+export const BRAIN_BUILT_IN_AI_ID: BuiltInAppAiId = "brain";
+export const BRAIN_ONBOARDING_BUILT_IN_AI_ID: BuiltInAppAiId = "brain-onboarding";
+
+const UNAVAILABLE: BrainAnswerRoute = { available: false, label: "", allowsGoogleData: false };
+
+/**
+ * Ask on the owner's selected app-AI route (Q-3, S-5): the route their app-AI policy fixes, else
+ * their active route. Tool-free text in, text out. Google-origin snippets are not sent in v1 (no
+ * google-data inference grant yet).
+ *
+ * One route per ask: `describe` resolves the selected route and reports its label (the privacy page
+ * shows the same one), and `complete` generates only while the selection still resolves to that
+ * route. If the grant, the selection or its availability changed in between, or the route is not
+ * one this adapter described, completion fails and no snippet leaves the computer.
+ *
+ * The caller supplies its own built-in grant. Ask is the default for existing callers.
+ */
+export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntime | null; builtIn?: BuiltInAppAiId }): BrainAnswerPort {
+  const builtIn = options.builtIn ?? BRAIN_BUILT_IN_AI_ID;
   return {
     async describe(signal) {
-      signal.throwIfAborted();
-      const sources = await resolveKernelCredentialSources(options.homePath, env, options.fundedProvider);
-      const id = sources.selectedAccessSourceId;
-      const state = id === "matrix_included" ? sources.matrixIncluded.state : id === "owner_anthropic_key" ? sources.ownerApiKey.state : sources.ownerProfile.state;
-      return { available: state === "ready" || state === "unverified", label: LABELS[id], allowsGoogleData: false };
+      const appAi = options.appAi();
+      if (!appAi) return UNAVAILABLE;
+      try {
+        const route = await appAi.resolveRoute(builtIn, signal);
+        return route ? { available: true, label: route.label, allowsGoogleData: false, routeId: route.id } : UNAVAILABLE;
+      } catch (error: unknown) {
+        // An unreadable policy or provider state is not a route: fail closed, keep the cause server-side.
+        console.warn("[brain] ask route unavailable:", error instanceof Error ? error.name : typeof error);
+        return UNAVAILABLE;
+      }
     },
-    async complete(prompt, signal) {
-      // Same completion path as side chat: Matrix AI goes through the funded API completion (it cannot
-      // launch the SDK); owner credentials use the kernel's tool-free app text.
-      return (await generateSideChatText({ homePath: options.homePath, fundedCredentialProvider: options.fundedProvider }, prompt, signal)).text;
+    async complete(prompt, signal, route, revalidateSources) {
+      const appAi = options.appAi();
+      if (!appAi || !route?.available || !route.routeId) throw new Error("BrainAskRouteUnavailable");
+      try {
+        return (await appAi.generateOnRoute({ builtIn, routeId: route.routeId, prompt, revalidateSources }, signal)).text;
+      } catch (error: unknown) {
+        // One generic failure for the caller; the route and its provider are never named.
+        console.warn("[brain] ask completion refused or failed:", error instanceof Error ? error.name : typeof error);
+        throw new Error("BrainAskRouteUnavailable");
+      }
     },
   };
 }

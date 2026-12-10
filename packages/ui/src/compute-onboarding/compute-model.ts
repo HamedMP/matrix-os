@@ -3,6 +3,9 @@ import type { PillTone } from "../studio/primitives/primitive-model.js";
 
 /** Pure view-model for section 87.1-87.4, shared by Web Desktop, Web Canvas and Electron Desktop. */
 
+/** The OS family a node reports; shown when it sent no version label. */
+export const OS_NAME: Record<ComputeOs, string> = { linux: "Linux", macos: "macOS", windows_wsl: "Windows (WSL)", raspberry_pi: "Raspberry Pi" };
+
 export const OS_OPTIONS: ReadonlyArray<{ id: ComputeOs; label: string; detail: string }> = [
   { id: "linux", label: "Linux", detail: "x86_64 · arm64" },
   { id: "macos", label: "macOS", detail: "macOS 13+" },
@@ -48,11 +51,17 @@ export function expiresIn(expiresAt: string, now: number): string {
 
 const TRANSPORT_LABEL = { tailscale: "Tailscale", ssh: "SSH", desktop_link: "Direct", tunnel: "Tunnel" } as const;
 
+/** The approval card's handshake pill (87.2); null means nothing checked it yet. */
+export function handshakePill(pending: PendingEnrollment): { tone: PillTone; label: string } {
+  if (pending.handshakeVerified === null) return { tone: "neutral", label: "Handshake unknown" };
+  return pending.handshakeVerified ? { tone: "done", label: "Handshake verified" } : { tone: "needs-you", label: "Handshake pending" };
+}
+
 /** The mono identity block on the approval card (87.2). */
 export function hostIdentityLines(pending: PendingEnrollment): string[] {
   return [
-    `${pending.hostname} · ${pending.osLabel} · ${pending.arch}`,
-    `${pending.cpuCores} cores · ${formatBytes(pending.ramBytes)} RAM · ${formatBytes(pending.diskFreeBytes)} free`,
+    `${pending.hostname} · ${pending.osLabel ?? "Unknown OS version"} · ${pending.arch}`,
+    `${pending.cpuCores ?? "Unknown"} cores · ${formatBytes(pending.ramBytes)} RAM · ${formatBytes(pending.diskFreeBytes)} free`,
     `${shortFingerprint(pending.fingerprint)} (Ed25519)`,
     `${TRANSPORT_LABEL[pending.transport]}${pending.reachAddress ? ` · ${pending.reachAddress}` : ""}`,
   ];
@@ -95,8 +104,8 @@ export function capacityChips(node: ComputeNode): string[] {
 export function nodeStatusPill(node: ComputeNode): { tone: PillTone; label: string } {
   if (!node.online) return { tone: "neutral", label: "Offline" };
   if (node.capacity?.pressureLevel === "critical") return { tone: "needs-you", label: "Paused (RAM)" };
-  if (node.runningAgents > 0) return { tone: "done", label: `${node.runningAgents} ${node.runningAgents === 1 ? "agent" : "agents"}` };
-  if (node.profile !== "standard" && node.capacity) return { tone: "info", label: `Cap: ${node.capacity.maxConcurrentAgents} ${node.capacity.maxConcurrentAgents === 1 ? "agent" : "agents"}` };
+  if (node.runningAgents !== null && node.runningAgents > 0) return { tone: "done", label: `${node.runningAgents} ${node.runningAgents === 1 ? "agent" : "agents"}` };
+  if (node.profile !== null && node.profile !== "standard" && node.capacity) return { tone: "info", label: `Cap: ${node.capacity.maxConcurrentAgents} ${node.capacity.maxConcurrentAgents === 1 ? "agent" : "agents"}` };
   return { tone: "done", label: "Online" };
 }
 
@@ -106,9 +115,9 @@ export function nodeReachLabel(node: ComputeNode): string {
   return node.latencyMs === null ? transport : `${transport} · ${node.latencyMs} ms`;
 }
 
-/** "Ubuntu 24.04 · Laptop · Free". Compute nodes are free; a full host counts toward the 3 included. */
+/** "Ubuntu 24.04 · Laptop · Free" (or the observed family, "Linux · Free"). Compute nodes are free; a full host counts toward the 3 included. */
 export function nodeSubtitle(node: ComputeNode): string {
-  return [node.osLabel, node.hardwareLabel, node.footprint === "lightweight" ? "Free" : "Full host"].filter(Boolean).join(" · ");
+  return [node.osLabel ?? OS_NAME[node.os], node.hardwareLabel, node.footprint === "lightweight" ? "Free" : "Full host"].filter(Boolean).join(" · ");
 }
 
 /** The muted footer line: the one thing worth knowing about this machine. */

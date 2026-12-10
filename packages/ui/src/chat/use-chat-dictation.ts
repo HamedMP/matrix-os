@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import type { ChatDictationAction, ChatDictationView } from "../speech/chat-dictation-fixture.js";
 import { isMacPlatform } from "../studio/primitives/primitive-model.js";
+import { useKeepTranscriptPlace } from "./transcript-place.js";
 
 /** 18.2's listening source: WS-14's fixture today, the live R10 port later, same shape. */
 export interface ChatDictationSource {
@@ -111,6 +112,8 @@ export function useChatDictation<S>({ enabled, disabled = false, source, draft, 
   const holding = useRef(false);
   const stopPointer = useRef<(() => void) | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  // The listening card is a different height from the idle one: the thread keeps the reader's place.
+  useKeepTranscriptPlace(containerRef);
 
   useEffect(() => () => {
     stopPointer.current?.();

@@ -356,6 +356,17 @@ function projectHarness(input: {
   };
 }
 
+/** Brand spelling for a model vendor id; unknown ids fall back to a capitalised id. */
+const MODEL_VENDOR_NAMES: Readonly<Record<string, string>> = {
+  alibaba: "Alibaba", amazon: "Amazon", anthropic: "Anthropic", cloudflare: "Cloudflare Workers AI", deepseek: "DeepSeek",
+  google: "Google", meta: "Meta", mistral: "Mistral", moonshotai: "Moonshot AI", openai: "OpenAI", opencode: "OpenCode",
+  openrouter: "OpenRouter", xai: "xAI", zai: "Z.ai",
+};
+
+function modelVendorName(id: string): string {
+  return MODEL_VENDOR_NAMES[id] ?? id.slice(0, 1).toUpperCase() + id.slice(1);
+}
+
 export async function projectProviderSettings(input: {
   claudeNativeAccountMetadata?: ClaudeNativeAccountMetadata | null;
   codexNativeAccountMetadata?: CodexNativeAccountMetadata | null;
@@ -468,7 +479,7 @@ export async function projectProviderSettings(input: {
   }
   let modelProviders: ProviderSettingsSnapshot["modelProviders"] = [...modelsByVendor].map(([id, models]) => ({
     id,
-    displayName: id === "cloudflare" ? "Cloudflare Workers AI" : id[0]!.toUpperCase() + id.slice(1),
+    displayName: modelVendorName(id),
     models: models.map((model) => ({
       id: model.id,
       displayName: model.displayName,
@@ -565,7 +576,7 @@ export async function projectProviderSettings(input: {
   });
 }
 
-const GENERIC_HARNESS_CATALOG = [
+export const GENERIC_HARNESS_CATALOG = [
   { harness: "hermes", displayName: "Hermes", system: true },
   { harness: "openclaw", displayName: "OpenClaw", system: true },
   { harness: "pi", displayName: "Pi", system: false },

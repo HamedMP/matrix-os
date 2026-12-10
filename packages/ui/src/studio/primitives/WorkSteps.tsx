@@ -30,6 +30,15 @@ export function formatWorkDuration(ms: number): string {
   return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
 }
 
+/** A step's duration as Figma 3b.3 shows it: "0.1s" under a second, "12s", then "1m 12s". Undefined without both ends. */
+export function formatStepDuration(startedAt?: string, endedAt?: string): string | undefined {
+  const start = startedAt ? Date.parse(startedAt) : NaN;
+  const end = endedAt ? Date.parse(endedAt) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
+  const ms = end - start;
+  return ms < 1_000 ? `${(Math.max(ms, 100) / 1000).toFixed(1)}s` : formatWorkDuration(ms);
+}
+
 const TOOL_VERBS: Record<string, { verb: string; icon: WorkStepIcon }> = {
   read: { verb: "Read", icon: "read" },
   bash: { verb: "Ran", icon: "command" },

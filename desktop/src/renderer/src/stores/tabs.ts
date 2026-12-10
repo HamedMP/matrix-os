@@ -146,6 +146,12 @@ interface TabsState {
   terminalSessionRequestSequence: number;
   openTab(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   openTabInstance(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
+  /**
+   * Like openTab, but never changes the active tab: a tab that finished opening after the user moved on (a
+   * terminal that took seconds to start) appears behind their choice in one update. An identical open tab is
+   * returned as is.
+   */
+  openTabInBackground(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   normalizeLegacyTabs(): void;
   updateChatRoute(
     id: string,
@@ -254,6 +260,19 @@ export const useTabs = create<TabsState>()((set, get) => ({
     const id = `tab-${counter}`;
     const tab: Tab = { ...spec, id, closable: spec.closable ?? true };
     set((state) => appendNewTab(state, tab));
+    return id;
+  },
+
+  openTabInBackground: (spec) => {
+    get().normalizeLegacyTabs();
+    const normalizedSpec = normalizeWorkTabSpec(spec);
+    const key = identityKey(normalizedSpec);
+    const existing = get().tabs.find((t) => identityKey(t) === key);
+    if (existing) return existing.id;
+    counter += 1;
+    const id = `tab-${counter}`;
+    const tab: Tab = { ...normalizedSpec, id, closable: normalizedSpec.closable ?? true };
+    set((state) => ({ ...appendNewTab(state, tab), activeTabId: state.activeTabId }));
     return id;
   },
 

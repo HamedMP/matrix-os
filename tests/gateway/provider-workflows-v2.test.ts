@@ -15,6 +15,20 @@ function fixture() {
   return { service, adapter, start, verifyKey, cancel, app: createProviderWorkflowRoutes({ service, getPrincipal: c => ({ userId: c.req.header('owner') ?? 'owner' }) }) };
 }
 describe('provider-qualified admission', () => {
+  it('advertises OpenCode terminal sign-in only to opted-in owners with the CLI installed', async () => {
+    const { app, adapter } = fixture();
+    Object.assign(adapter, { harness: 'opencode', harnessInstanceId: 'native_opencode', loginMethods: [], connectionOptions: [key] });
+    const path = '/provider-settings/workflows/v2/capabilities';
+    const optedIn = path + '?includeTerminalSignIn=1';
+    const read = async (url: string) => (await (await app.request(url)).json())[0];
+    const current = await read(optedIn);
+    expect(current.terminalSignIn).toMatchObject({ id: 'opencode_connect', command: expect.stringContaining('opencode auth login') });
+    expect(current.connectionOptions).toEqual([key]);
+    expect(await read(path)).not.toHaveProperty('terminalSignIn');
+    expect((await app.request(optedIn, { headers: { owner: 'other' } })).status).toBe(403);
+    Object.assign(adapter, { installState: 'missing', connectionOptions: [] });
+    expect(await read(optedIn)).not.toHaveProperty('terminalSignIn');
+  });
   it('resolves exact option and freezes receipt identity, preserving V1 compatibility', async () => {
     const { service, start, adapter } = fixture();
     const op = await service.startV2('owner', request);

@@ -34,7 +34,7 @@ it("refreshes changed share previews and requires confirmation again before crea
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByText("New reply")).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByRole("textbox", { name: "Shared Chat link" })).toBeTruthy();
@@ -56,9 +56,9 @@ it("refreshes a reply committed between preflight and share creation without ret
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByText("Racing reply")).toBeTruthy();
   expect(post).toHaveBeenCalledOnce();
-  const updatedCheckbox = screen.getByRole("checkbox") as HTMLInputElement;
+  const updatedCheckbox = screen.getByRole("checkbox");
   expect(updatedCheckbox.closest("dialog")).toBe(dialog);
-  expect(updatedCheckbox.checked).toBe(false);
+  expect(updatedCheckbox.getAttribute("aria-checked")).toBe("false");
   expect(screen.getByText("This Chat changed. Review the updated preview and confirm again.")).toBeTruthy();
 });
 

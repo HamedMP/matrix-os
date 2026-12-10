@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { sql } from "kysely";
 import {
   HatchCommitResponseSchema, HatchDraftResponseSchema, MATRIX_RABBIT_ID, RabbitConflictBodySchema,
   RabbitListResponseSchema, RabbitProfileResponseSchema,
@@ -83,6 +84,8 @@ describe("rabbit work profiles", () => {
     expect(await getPage(harness, "?employee=true&limit=1")).toMatchObject({ rabbits: [], nextCursor: null });
     const gallery = await getPage(harness);
     const [, first, second, third, fourth, fifth] = gallery.rabbits;
+    await sql`UPDATE rabbit_profiles SET home_computer_id = 'matrix-work', home_dedicated = true
+      WHERE owner_id = ${OWNER} AND rabbit_id IN (${first!.rabbitId}, ${third!.rabbitId})`.execute(harness.db);
     for (const [rabbit, fields] of [
       [first, { role, workIdentity: { email: workIdentity.email } }],
       [second, { role, workIdentity: {} }],

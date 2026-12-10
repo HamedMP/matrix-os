@@ -9,7 +9,7 @@
 .notes-tool { width: 40px; height: 44px; flex-shrink: 0; }
 .notes-primary { min-height: 44px; background: var(--notes-brand-teal); color: var(--notes-brand-paper); }
 .notes-primary:hover:not(:disabled) { filter: brightness(1.12); }
-.notes-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.notes-primary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--accent)); outline-offset: var(--studio-focus-offset, 3px); }
 @container notes (max-width: 620px) {
   .notes-library { width: 180px; }
   .notes-library header { flex-wrap: wrap; }

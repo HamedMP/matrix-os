@@ -21,7 +21,10 @@ import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type Termina
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 import { TerminalEndedTabArchiveRequestSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
 import { encodeSocketFrame, SocketFrameDecoder } from "./socket-framing.js";
-import { TERMINAL_AGENT_STATUS_MAX_ENTRIES, TerminalAgentStatusEntrySchema, type TerminalAgentStatusEntry } from "./agent-status.js";
+import {
+  TERMINAL_AGENT_STATUS_MAX_ENTRIES, TerminalAgentFactsEntrySchema, TerminalAgentStatusEntrySchema,
+  type TerminalAgentFactsEntry, type TerminalAgentStatusEntry,
+} from "./agent-status.js";
 import {
   MAX_TERMINAL_RUNTIME_RESPONSE_FRAME_BYTES,
   TERMINAL_RUNTIME_CLIENT_REQUEST_TIMEOUT_MS,
@@ -87,6 +90,12 @@ export class TerminalRuntimeSocketClient {
       ...entry,
       ref: TerminalRefSchema.parse(entry.ref),
     }));
+  }
+
+  /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */
+  async listAgentFacts(): Promise<TerminalAgentFactsEntry[]> {
+    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(await this.call("ListAgentFacts", {}));
+    return parsed.map((entry) => ({ ...entry, ref: TerminalRefSchema.parse(entry.ref) }));
   }
 
   /** The live tab a pane belongs to, from zellij's `ZELLIJ_SESSION_NAME` and `ZELLIJ_PANE_ID`. */

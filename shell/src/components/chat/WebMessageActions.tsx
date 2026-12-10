@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChatForkProvenance, MessageActionBar, RewindConfirm, RewindMarker } from "@matrix-os/ui";
+import { ChatForkProvenance, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker } from "@matrix-os/ui";
 import { useWebChatBranching } from "./web-chat-branching-context";
 import { setWebReplyTarget } from "./web-reply-target";
 import { webWs5Request } from "./web-ws5-chat-client";
@@ -25,6 +25,7 @@ export function WebMessageActions({ messageId, messageText = "", onOpenChat }: {
           onRewind={() => { void branching.rewindTo(messageId); }}
           onAskSide={() => branching.askSide(messageId)}
           onReply={() => setWebReplyTarget(branching.chatId, { messageId, label: messageText || "this message" })}
+          copy={messageText ? <MessageCopyAction onCopy={() => navigator.clipboard.writeText(messageText)} /> : undefined}
         />
       </div>
       {branching.pendingRewindConfirm?.messageId === messageId

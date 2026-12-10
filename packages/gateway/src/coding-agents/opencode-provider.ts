@@ -3,6 +3,7 @@ import { createCodingOutputBuffer } from "./coding-output-buffer.js";
 import { codingPreviewOmissionNotice, createCodingPreviewPublisher, fitCodingPreviewEvents } from "./coding-preview-publisher.js";
 import { CODING_PREPARATION_TIMEOUT_MS, explicitCodingRunTimeout, remainingCodingRunTimeout } from "./coding-run-lifetime.js";
 import { createOpenCodeServerProcess } from "./opencode-server-process.js";
+import { openCodeApprovalEvents, openCodePermissionProfile, type OpenCodePermissionProfile } from "./opencode-permissions.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
@@ -13,9 +14,11 @@ import {
   SafeSetupActionSchema,
   type AgentAttachment,
   type AgentThreadEvent,
+  type ApprovalDecisionRequest,
   type CreateAgentThreadRequest,
   type SafeSetupAction,
   type UserInputAnswerRequest,
+  OPENCODE_TERMINAL_SIGN_IN,
 } from "@matrix-os/contracts";
 import { createProjectManager } from "../project-manager.js";
 import { createWorktreeManager } from "../worktree-manager.js";
@@ -54,7 +57,8 @@ const OpenCodeResumeStateSchema = z.object({
   c: z.string().min(1).max(400).startsWith("/"),
 }).strict();
 
-interface SpawnOptions { cwd: string; env: Record<string, string>; stdio?: readonly ["ignore", "pipe", "pipe", "pipe"] }
+interface SpawnOptions { cwd: string; env: Record<string, string>; stdio?: readonly ["ignore", "pipe", "pipe", "pipe"]; permissionProfile?: OpenCodePermissionProfile }
+type ApprovalDecision = Pick<ApprovalDecisionRequest, "decision" | "correlationId">;
 export interface OpenCodeProcess {
   stdio?: ReadonlyArray<unknown>;
   stdout: {
@@ -67,6 +71,7 @@ export interface OpenCodeProcess {
   kill(signal: NodeJS.Signals): void;
   submitInput?(requestId: string, input: UserInputAnswerRequest): Promise<void>;
   deferInput?(requestId: string): Promise<void>;
+  submitApproval?(approvalId: string, request: ApprovalDecision): Promise<void>;
 }
 export type OpenCodeSpawnFn = (command: string, args: string[], options: SpawnOptions) => OpenCodeProcess;
 type RunCommand = (
@@ -252,6 +257,25 @@ function eventBase(threadId: string, now: () => Date, nextEventId: () => string)
   return { eventId: nextEventId(), threadId, occurredAt: now().toISOString() };
 }
 
+const MAX_TOOL_TIME_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_TOOL_CLOCK_SKEW_MS = 5_000;
+
+/**
+ * OpenCode reports a tool once it finished, with `state.time` {start, end} in epoch ms. Use them so Chat can show
+ * how long the step took; anything that cannot be this run's tool (not numbers, reversed, from the future, more
+ * than a day old) falls back to the receipt time.
+ */
+function openCodeToolTimes(state: Record<string, unknown>, now: () => Date): { started: () => Date; ended: () => Date } {
+  const time = state.time && typeof state.time === "object" ? state.time as Record<string, unknown> : {};
+  const { start, end } = time;
+  const nowMs = now().getTime();
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end)
+    || start > end || end > nowMs + MAX_TOOL_CLOCK_SKEW_MS || start < nowMs - MAX_TOOL_TIME_AGE_MS) {
+    return { started: now, ended: now };
+  }
+  return { started: () => new Date(start), ended: () => new Date(end) };
+}
+
 function statusEvent(
   threadId: string,
   status: "running" | "completed" | "aborted",
@@ -316,6 +340,12 @@ function collectLine(input: {
     ? record.sessionID
     : undefined;
   if (record.type === "error") return { sessionId, failed: true };
+  if (record.type === "matrix.approval.requested" || record.type === "matrix.approval.resolved") {
+    const combined = [...input.events, ...openCodeApprovalEvents(record, input)];
+    const retained = fitCodingPreviewEvents(combined, MAX_EVENTS);
+    input.events.splice(0, input.events.length, ...retained);
+    return { sessionId, previewTruncated: retained.length !== combined.length };
+  }
   if (record.type === "matrix.input.requested" || record.type === "matrix.input.resolved") {
     const event = AgentThreadEventSchema.parse({
       ...eventBase(input.threadId, input.now, input.nextEventId),
@@ -372,21 +402,22 @@ function collectLine(input: {
         ? "The tool could not complete."
         : "Tool finished.";
     const output = rawOutput.slice(0, MAX_EVENT_TEXT_CHARS);
+    const times = openCodeToolTimes(state, input.now);
     input.events.push(
       AgentThreadEventSchema.parse({
-        ...eventBase(input.threadId, input.now, input.nextEventId),
+        ...eventBase(input.threadId, times.started, input.nextEventId),
         type: "tool.started",
         toolCallId,
         ...activity,
       }),
       AgentThreadEventSchema.parse({
-        ...eventBase(input.threadId, input.now, input.nextEventId),
+        ...eventBase(input.threadId, times.ended, input.nextEventId),
         type: "tool.output",
         toolCallId,
         text: output,
         ...(rawOutput.length > output.length ? { truncated: true } : {}),
       }),
-      AgentThreadEventSchema.parse({ ...eventBase(input.threadId, input.now, input.nextEventId), type: "tool.completed", toolCallId, outcome: state.status === "error" ? "failed" : "success" }),
+      AgentThreadEventSchema.parse({ ...eventBase(input.threadId, times.ended, input.nextEventId), type: "tool.completed", toolCallId, outcome: state.status === "error" ? "failed" : "success" }),
     );
   }
   return { sessionId };
@@ -407,6 +438,7 @@ export function createOpenCodeCodingAgentProvider(
     steer: (message: string) => void;
     submitInput: (requestId: string, request: UserInputAnswerRequest) => Promise<void>;
     deferInput: (requestId: string) => Promise<void>;
+    submitApproval: (approvalId: string, request: ApprovalDecision) => Promise<void>;
   }>();
   const resolveProjectPath = options.resolveProjectPath ?? (async (slug: string) => {
     const result = await createProjectManager({ homePath: options.homePath }).getProject(slug);
@@ -420,7 +452,7 @@ export function createOpenCodeCodingAgentProvider(
   async function execute(input: {
     threadId: string;
     scope: string;
-    sandboxMode: "read_only";
+    permissionProfile: OpenCodePermissionProfile;
     prompt: string;
     cwd: string;
     model?: string;
@@ -455,7 +487,9 @@ export function createOpenCodeCodingAgentProvider(
     let coreMcp: ReturnType<NonNullable<typeof options.issueMatrixCoreMcp>> = null;
     let env: Record<string, string>;
     try {
-      coreMcp = options.issueMatrixCoreMcp?.({ runId: input.scope, sandboxMode: input.sandboxMode }) ?? null;
+      // Supervised approvals gate shell, edit and web fetch only, not Core tool
+      // calls, so every OpenCode run keeps the discovery-only Core grant.
+      coreMcp = options.issueMatrixCoreMcp?.({ runId: input.scope, sandboxMode: "read_only" }) ?? null;
       env = childEnvironment(options.env, launch.env, options.homePath, coreMcp ?? undefined);
     } catch (error: unknown) {
       coreMcp?.revoke();
@@ -473,7 +507,7 @@ export function createOpenCodeCodingAgentProvider(
     try {
     return await new Promise((resolve) => {
       let child: OpenCodeProcess;
-      try { child = spawnFn(command, args, { cwd: input.cwd, env }); } catch (error: unknown) {
+      try { child = spawnFn(command, args, { cwd: input.cwd, env, permissionProfile: input.permissionProfile }); } catch (error: unknown) {
         logCodingAgentWarning("OpenCode spawn failed", error);
         resolve({ events: [], outcome: "failed" });
         return;
@@ -537,6 +571,10 @@ export function createOpenCodeCodingAgentProvider(
         submitInput: async (requestId: string, request: UserInputAnswerRequest) => {
           if (!child.submitInput || settled || terminationReason) throw new Error("OpenCode input unavailable");
           await child.submitInput(requestId, request);
+        },
+        submitApproval: async (approvalId: string, request: ApprovalDecision) => {
+          if (!child.submitApproval || settled || terminationReason) throw new Error("OpenCode approval unavailable");
+          await child.submitApproval(approvalId, request);
         },
         abort: () => stop("user_abort"),
         evict: () => stop("failure"),
@@ -711,7 +749,7 @@ export function createOpenCodeCodingAgentProvider(
       command: "sh -lc 'export MATRIX_NODE_PREFIX=\"${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}\"; export PATH=\"$MATRIX_NODE_PREFIX/bin:$PATH\"; npm install -g --prefix \"$MATRIX_NODE_PREFIX\" opencode-ai@latest'",
     }, {
       id: "opencode_connect", kind: "foreground_terminal", label: "Connect OpenCode",
-      command: "sh -lc 'export MATRIX_NODE_PREFIX=\"${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}\"; export PATH=\"$MATRIX_NODE_PREFIX/bin:$PATH\"; opencode auth login'",
+      command: OPENCODE_TERMINAL_SIGN_IN.command,
     }]);
   }
 
@@ -741,8 +779,9 @@ export function createOpenCodeCodingAgentProvider(
     async healthCheck({ now, principal, signal }) { return { ok: (await this.getSummary!({ now, principal, signal })).installStatus === "installed" }; },
     buildSetupAction: setupActions,
     async startThread({ thread, request, signal, now, nextEventId, publishEvents }) {
-      if (request.sandboxMode !== "read_only") {
-        return { events: [failureEvent(thread.id, "sandbox_unavailable", "This agent can only run in read-only mode on this computer.", now, nextEventId), completedEvent(thread.id, "failed", now, nextEventId)] };
+      const permissionProfile = openCodePermissionProfile(request.sandboxMode, request.approvalPolicy);
+      if (!permissionProfile) {
+        return { events: [failureEvent(thread.id, "sandbox_unavailable", "This agent can only run read-only or ask before changes on this computer.", now, nextEventId), completedEvent(thread.id, "failed", now, nextEventId)] };
       }
       let cwd: string | null = null;
       try { cwd = await cwdFor(request.projectId, request.worktreeId); } catch (error: unknown) { logCodingAgentWarning("OpenCode workspace resolution failed", error); }
@@ -756,7 +795,7 @@ export function createOpenCodeCodingAgentProvider(
       const run = await execute({
         threadId: thread.id,
         scope: thread.id,
-        sandboxMode: request.sandboxMode,
+        permissionProfile,
         prompt,
         cwd,
         model: request.model,
@@ -774,13 +813,14 @@ export function createOpenCodeCodingAgentProvider(
       };
     },
     async resumeTurn({ thread, turn, resumeState, signal, now, nextEventId, publishEvents }) {
-      if (turn.sandboxMode !== "read_only") return { events: [], outcome: "failed", resumeState };
+      const permissionProfile = openCodePermissionProfile(turn.sandboxMode, turn.approvalPolicy);
+      if (!permissionProfile) return { events: [], outcome: "failed", resumeState };
       const resume = parseResume(resumeState.conversationId);
       if (!resume) return { events: [], outcome: "failed", resumeState };
       const run = await execute({
         threadId: thread.id,
         scope: turn.turnId,
-        sandboxMode: turn.sandboxMode,
+        permissionProfile,
         prompt: promptWithReferences(turn.message, turn.attachments, {
           homePath: options.homePath,
           executionRoot: resume.c,
@@ -804,7 +844,13 @@ export function createOpenCodeCodingAgentProvider(
       if (!running) throw new Error("OpenCode active Run unavailable");
       running.steer(message);
     },
-    submitApproval() { return []; },
+    async submitApproval({ thread, approvalId, request }) {
+      const running = active.get(thread.id);
+      if (!running) throw new Error("OpenCode approval unavailable");
+      await running.submitApproval(approvalId, request);
+      // The thread store records the owner's decision once OpenCode has it.
+      return [];
+    },
     async deferInput({ thread, inputRequestId }) {
       const running = active.get(thread.id);
       if (!running) throw new Error("OpenCode input unavailable");

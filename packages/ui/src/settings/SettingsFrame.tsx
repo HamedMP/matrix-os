@@ -35,21 +35,24 @@ function deepLinkTab(active: SettingsPage, activeId: string): string | undefined
 }
 
 /** The grouped nav alone, for hosts that place their own sidebar (Electron Desktop). */
-export function SettingsRegistryNav({ activeId, onNavigate, footer, ...registry }: RegistryProps & {
+export function SettingsRegistryNav({ activeId, onNavigate, footer, studioSearch, ...registry }: RegistryProps & {
   activeId: string;
   onNavigate(id: string): void;
   footer?: ReactNode;
+  studioSearch?: boolean;
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
-  return <SettingsNav pages={pages} activeId={active?.id ?? null} onSelect={onNavigate} footer={footer} />;
+  return <SettingsNav pages={pages} activeId={active?.id ?? null} onSelect={onNavigate} footer={footer} studioSearch={studioSearch} />;
 }
 
 /** The breadcrumb and 720 px column for the active page alone; `onClose` adds the breadcrumb's × (Studio hosts). */
-export function SettingsPageArea({ activeId, context, onClose, ...registry }: RegistryProps & {
+export function SettingsPageArea({ activeId, context, onClose, onNavigate, ...registry }: RegistryProps & {
   activeId: string;
   context: SettingsHostContext;
   onClose?: () => void;
+  /** Lets a page open another page (the host moves its nav and header). */
+  onNavigate?: (pageId: string) => void;
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
@@ -75,7 +78,7 @@ export function SettingsPageArea({ activeId, context, onClose, ...registry }: Re
       </header>
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">
-          <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} />
+          <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} onNavigate={onNavigate} />
         </div>
       </div>
     </div>
@@ -100,11 +103,11 @@ export interface SettingsFrameProps extends RegistryProps {
  */
 export function SettingsFrame({ activeId, onNavigate, context, navFooter, ...registry }: SettingsFrameProps) {
   const pages = useVisibleSettingsPages(registry);
-  if (pages.length === 0) return <SettingsPageArea activeId={activeId} context={context} {...registry} />;
+  if (pages.length === 0) return <SettingsPageArea activeId={activeId} context={context} onNavigate={onNavigate} {...registry} />;
   return (
     <div className="mx-settings-frame">
       <SettingsRegistryNav activeId={activeId} onNavigate={onNavigate} footer={navFooter} {...registry} />
-      <SettingsPageArea activeId={activeId} context={context} {...registry} />
+      <SettingsPageArea activeId={activeId} context={context} onNavigate={onNavigate} {...registry} />
     </div>
   );
 }

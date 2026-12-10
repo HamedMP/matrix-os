@@ -469,6 +469,7 @@ export function ChatInput({
           submitWhileBusy={mayQueue}
           canSubmit={canSend}
           sendLabel={busy && mayQueue ? "Queue next" : "Send"}
+          sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
             <div data-slot="composer-context-row" className="flex min-w-0 flex-col gap-2 px-4 pt-3">

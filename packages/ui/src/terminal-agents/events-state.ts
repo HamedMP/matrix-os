@@ -1,4 +1,5 @@
 import { ProjectIdSchema, SafeDisplayStringSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { TerminalAgentWireFactsSchema } from "@matrix-os/contracts/terminal-agent-status";
 import { z } from "zod/v4";
 import { terminalFactsKey, type TerminalTabFacts } from "./attention.js";
 
@@ -23,9 +24,11 @@ const TabFactsSchema = z.strictObject({
   agentStatus: WordSchema.optional(),
   statusMessage: z.string().max(200).optional(),
   statusAt: z.string().max(64).optional(),
+  agentFacts: TerminalAgentWireFactsSchema.optional(),
 });
 
 const EventSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("agent"), ref: RefSchema, facts: TerminalAgentWireFactsSchema }),
   z.strictObject({ kind: z.literal("created"), ref: RefSchema, tab: TabFactsSchema }),
   z.strictObject({ kind: z.literal("removed"), ref: RefSchema }),
   z.strictObject({ kind: z.literal("finished"), ref: RefSchema, exitCode: z.number().int().nullable() }),
@@ -146,5 +149,8 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     case "title":
       if (!current) return state;
       return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, name: event.name } } };
+    case "agent":
+      if (!current) return state;
+      return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, agentFacts: event.facts } } };
   }
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ProviderAccount, ProviderAccessSource, ProviderHarnessInstance } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, type ProviderAccount, type ProviderAccessSource, type ProviderHarnessInstance } from "@matrix-os/contracts";
 import { AllowanceMeter } from "./AllowanceMeter.js";
 import { connectedAccountLabel, providerName, shortDate, usageLines } from "./utils.js";
 
@@ -16,6 +16,16 @@ export function ConnectedAccountCard({ harness, account, source, action, disable
   disabled: boolean;
   onRefresh: () => void;
 }) {
+  // A free OpenCode route has no account, usage or sign-in to show or re-check.
+  if (!account && source && isKeylessNativeHarnessRoute(harness, source)) {
+    return <section className="matrix-ap-connected" aria-label={`${harness.displayName} connection`}>
+      <h3>Connection</h3>
+      <div className="matrix-ap-account">
+        <div className="matrix-ap-account-main"><div><strong>Free models · no sign-in needed</strong></div></div>
+        <div className="matrix-ap-account-actions">{action}</div>
+      </div>
+    </section>;
+  }
   // A provider never shares an API key's usage with Matrix; name who bills it instead.
   const { apiKey, label } = connectedAccountLabel(harness.harness, account, source);
   const usage = source && !apiKey ? usageLines(source.usage) : null;

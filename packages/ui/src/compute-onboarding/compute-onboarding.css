@@ -39,7 +39,7 @@
 /* Selectable cards: OS choice (blue), install mode (strong), connection (green). */
 .cx-choice { text-align: left; cursor: pointer; font: inherit; color: inherit; background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); padding: var(--studio-space-3) var(--studio-space-4); display: flex; flex-direction: column; gap: var(--studio-space-1); min-width: 0; }
 .cx-choice:hover { background: var(--studio-surface-hover); }
-.cx-choice:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.cx-choice:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .cx-choice[aria-checked="true"][data-variant="os"] { border: 2px solid var(--studio-status-info); background: var(--studio-tint-info); }
 .cx-choice[aria-checked="true"][data-variant="os"] .cx-card-title { color: var(--studio-tint-text-info); }
 .cx-choice[aria-checked="true"][data-variant="mode"] { border: 2px solid var(--studio-text-primary); }
@@ -58,7 +58,7 @@
 
 .cx-checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--studio-space-2); font: var(--studio-text-small); color: var(--studio-text-muted); }
 .cx-details { font: var(--studio-text-small-medium); color: var(--studio-text-muted); background: none; border: 0; padding: 0; cursor: pointer; align-self: flex-start; }
-.cx-details:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: var(--studio-radius-sm); }
+.cx-details:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: var(--studio-radius-sm); }
 
 .cx-chips { display: flex; flex-wrap: wrap; gap: var(--studio-space-2); }
 .cx-chip { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); background: var(--studio-surface-sunken); border-radius: var(--studio-radius-sm); padding: 2px var(--studio-space-2); }
@@ -97,6 +97,8 @@ button.cx-chip:disabled { cursor: default; color: var(--studio-text-faint); }
 .cx-finding { border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); padding: var(--studio-space-3); display: flex; flex-direction: column; gap: var(--studio-space-1); background: var(--studio-surface-raised); }
 
 /* 87.9 adopted pane header */
+/* Figma 3382:235091: the Attached pill leads with a dot in its own (info) colour. */
+.cx-attached-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .cx-pane-header { display: flex; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-2) var(--studio-space-4); border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); }
 
 @media (max-width: 900px) {
@@ -106,4 +108,19 @@ button.cx-chip:disabled { cursor: default; color: var(--studio-text-faint); }
 @media (max-width: 560px) {
   .cx-page { padding: var(--studio-space-4); }
   .cx-grid-4, .cx-grid-3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cx-network-options { border: 0; margin: 0; padding: 0; min-width: 0; }
+.cx-network-options legend { margin-bottom: var(--studio-space-2); }
+.cx-network-option { display: flex; align-items: center; gap: var(--studio-space-2); padding: var(--studio-space-3); border: 1px solid var(--studio-border-default); cursor: pointer; }
+.cx-network-option + .cx-network-option { border-top: 0; }
+.cx-network-option:first-of-type { border-radius: var(--studio-radius-md) var(--studio-radius-md) 0 0; }
+.cx-network-option:last-of-type { border-radius: 0 0 var(--studio-radius-md) var(--studio-radius-md); }
+.cx-network-option:has(:checked) { background: var(--studio-surface-sunken); }
+.cx-network-option input { accent-color: var(--studio-action-primary); }
+.cx-network-option .cx-name { flex: 1; }
+
+.cx-network-error { color: var(--studio-tint-text-failed); }
+@media (min-width: 901px) {
+  .cx-columns[data-layout="network"] { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 }

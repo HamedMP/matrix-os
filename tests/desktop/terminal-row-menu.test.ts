@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+// Figma L10.2 "Right-click an agent session": a current-computer terminal row offers Open in new tab, Rename,
+// Copy resume command (when known), Stop agent (while an agent runs) and Delete (asks while a program runs).
+// Faults detected: dead items for features that do not exist, Delete ending a running agent without asking.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
+import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "@desktop/renderer/src/features/studio/terminal-row-menu";
+import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
+import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
+
+const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
+const labels = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => [section.group, section.items.map((item) => item.label)]);
+
+beforeEach(() => {
+  sidebarRowMenus.clear();
+  setTerminalRowMenuComputer("computer:primary");
+  registerTerminalRowMenu();
+  useEndTerminalRequest.getState().clear();
+});
+afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
+
+describe("terminal row menu (L10.2)", () => {
+  it("offers Figma's working items for a running agent, in Figma's groups", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
+    // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
+    expect(labels()).toEqual([
+      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy resume command"]],
+      ["destructive", ["Stop agent", "Delete"]],
+    ]);
+  });
+
+  // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
+  it("Stop agent is not red; Delete is", () => {
+    expect(sidebarRowMenus.get("session.stop")!.destructive).toBe(false);
+    expect(sidebarRowMenus.get("session.delete")!.destructive ?? true).toBe(true);
+  });
+
+  // Lead (L10.2): Open to the side shows the terminal beside the focused pane of the active Studio terminal tab.
+  it("Open to the side asks the active terminal tab to show it beside the focused pane", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
+    useStudioPaneTrees.setState({ besideRequest: null });
+    useTabs.setState({ tabs: [{ id: "tab-9", kind: "terminal", title: "main", sessionName: "tws_a:tt_2" } as never], activeTabId: "tab-9" });
+    sidebarRowMenus.get("session.open-side")!.run(ctx);
+    expect(useStudioPaneTrees.getState().besideRequest).toEqual({ tabId: "tab-9", terminal: "tws_a:tt_1" });
+  });
+
+  it("a plain idle shell has no Stop agent or resume command; another computer's row only opens", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
+    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
+    expect(buildRowMenu({ ...ctx, computerId: "computer:other" }, sidebarRowMenus.list(), () => true).flatMap((s) => s.items.map((i) => i.label))).toEqual(["Open in new tab"]);
+  });
+
+  it("Delete asks in the pane while an agent runs, and never ends it directly", () => {
+    const deleteSession = vi.fn().mockResolvedValue(true);
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running" } as never], deleteSession } as never);
+    useConnection.setState({ api: {} as never });
+    sidebarRowMenus.get("session.delete")!.run(ctx);
+    expect(useEndTerminalRequest.getState().pending).toMatchObject({ sessionName: "tws_a:tt_1", program: "claude", tabId: useTabs.getState().activeTabId });
+    expect(deleteSession).not.toHaveBeenCalled();
+  });
+});

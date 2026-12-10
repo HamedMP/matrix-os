@@ -41,7 +41,7 @@ describe("account switching", () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     const input = await signal("11111111-1111-4111-8111-111111111111");
     const first = await switcher.onLimitSignal(input);
-    expect(first).toMatchObject({ outcome: "switched", toLabel: "Team seat", model: "claude-opus-5" });
+    expect(first).toMatchObject({ outcome: "asked", fromLabel: "Ava Max", window: "5h", toLabel: "Team seat", model: "claude-opus-5" });
     const replay = await switcher.onLimitSignal(input);
     expect(replay.id).toBe(first.id);
     expect(await events.recent()).toHaveLength(1);
@@ -55,8 +55,8 @@ describe("account switching", () => {
     await switcher.onLimitSignal(input);
     expect(capture).toHaveBeenCalledTimes(1);
     const [name, props] = capture.mock.calls[0]!;
-    expect(name).toBe("ai_account_switched");
-    expect(props).toMatchObject({ harness: "claude", outcome: "switched" });
+    expect(name).toBe("ai_account_limit_paused");
+    expect(props).toMatchObject({ harness: "claude", outcome: "asked" });
     for (const value of Object.values(props as Record<string, unknown>)) {
       expect(["string", "number", "boolean"]).toContain(typeof value);
       expect(String(value)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}|Team seat|opus/i);
@@ -67,13 +67,42 @@ describe("account switching", () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" },
       capture: () => { throw new Error("posthog down"); } });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    expect((await switcher.onLimitSignal(await signal("55555555-5555-4555-8555-555555555555"))).outcome).toBe("switched");
+    expect((await switcher.onLimitSignal(await signal("55555555-5555-4555-8555-555555555555"))).outcome).toBe("asked");
     warn.mockRestore();
   });
 
-  it("asks instead of switching while account_pool_autoswitch is off", async () => {
+  it("can offer manual resume while automatic selection for new runs is off", async () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all,-account_pool_autoswitch" } });
-    expect(await switcher.onLimitSignal(await signal("22222222-2222-4222-8222-222222222222"))).toMatchObject({ outcome: "asked", toMemberId: null });
+    const input = await signal("22222222-2222-4222-8222-222222222222");
+    expect(await switcher.onLimitSignal(input)).toMatchObject({ outcome: "asked", toLabel: "Team seat" });
+    expect(await switcher.selectForNewRun(input.harness, input.memberId)).toEqual({ outcome: "asked", to: null });
+  });
+
+  it("starts a named fresh run only on an explicit owner action with a current offer and a mounted executor", async () => {
+    const now = () => new Date("2026-12-08T04:00:00Z");
+    const switcher = createAccountSwitcher({ homePath: "/tmp/unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" }, now });
+    const execute = vi.fn(async () => true);
+    let available = false;
+    let owner = "owner";
+    const app = createSwitchRoutes({ events: async () => events, runtimeOwnerId: "owner", getOwnerId: () => owner, now,
+      getResumeOffer: switcher.getResumeOffer, resumeExecutor: () => available ? execute : undefined, env: { MATRIX_FLAGS: "all" } });
+    const input = await signal("66666666-6666-4666-8666-666666666666");
+    const event = await switcher.onLimitSignal(input);
+    const post = (body = {}) => app.request(`/api/ai/accounts/switches/${event.id}/resume`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await post()).status).toBe(503);
+    available = true;
+    owner = "other";
+    expect((await post()).status).toBe(403);
+    owner = "owner";
+    expect((await post({ memberId: event.fromMemberId })).status).toBe(400);
+    expect(execute).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(200);
+    expect((await post()).status).toBe(200);
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ eventId: event.id, sessionRef: input.sessionRef,
+      harness: input.harness, memberId: event.toMemberId, model: input.model });
+    expect(await switcher.getResumeOffer(event.id)).toBeNull();
   });
 
   it("is exhausted when only personal subscriptions remain", async () => {
@@ -84,9 +113,10 @@ describe("account switching", () => {
     expect((await switcher.onLimitSignal(await signal("33333333-3333-4333-8333-333333333333"))).outcome).toBe("exhausted");
   });
 
-  it("undoes a switch once, only for the owner", async () => {
+  it("undoes a historical switch once, only for the owner", async () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
-    const event = await switcher.onLimitSignal(await signal("44444444-4444-4444-8444-444444444444"));
+    const paused = await switcher.onLimitSignal(await signal("44444444-4444-4444-8444-444444444444"));
+    const event = await events.record({ ...paused, limitEventId: "77777777-7777-4777-8777-777777777777", outcome: "switched" });
     const app = (owner: string) => {
       const root = new Hono();
       root.route("/", createSwitchRoutes({ events: async () => events, runtimeOwnerId: "user_owner", getOwnerId: () => owner, env: { MATRIX_FLAGS: "all" } }));
@@ -102,5 +132,32 @@ describe("account switching", () => {
   it("offers enabled members as spawn choices", async () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     expect((await switcher.choices("claude")).map((choice) => choice.label)).toEqual(["Ava Max", "Ava Pro", "Team seat"]);
+  });
+
+  it.each(["validation", "execution"])("acknowledges a resume committed during %s without launching twice", async (stage) => {
+    const now = () => new Date("2026-12-08T04:00:00Z");
+    const switcher = createAccountSwitcher({ homePath: "/tmp/unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" }, now });
+    const event = await switcher.onLimitSignal(await signal("88888888-8888-4888-8888-888888888888"));
+    const execute = vi.fn(async () => true);
+    const post = (app: ReturnType<typeof createSwitchRoutes>) => app.request(`/api/ai/accounts/switches/${event.id}/resume`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    const options = { events: async () => events, runtimeOwnerId: "owner", getOwnerId: () => "owner",
+      resumeExecutor: () => execute, env: { MATRIX_FLAGS: "all" }, now };
+    const first = createSwitchRoutes({ ...options, getResumeOffer: switcher.getResumeOffer });
+    const unavailable = createSwitchRoutes({ ...options, getResumeOffer: async () => null });
+    expect((await post(unavailable)).status).toBe(409);
+    const otherCommitted = async () => {
+      expect((await post(first)).status).toBe(200);
+      return false;
+    };
+    const replay = createSwitchRoutes({ ...options, getResumeOffer: async (id) => {
+      if (stage === "validation") await otherCommitted();
+      return switcher.getResumeOffer(id);
+    }, resumeExecutor: () => stage === "execution" ? otherCommitted : execute });
+    const response = await post(replay);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ resumed: true });
+    expect(execute).toHaveBeenCalledOnce();
   });
 });

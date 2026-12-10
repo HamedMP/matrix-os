@@ -99,8 +99,8 @@
 }
 
 :where(.mxo-root) :focus-visible {
-  outline: 2px solid var(--mxo-ink);
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid var(--mxo-ink));
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 
 .mxo-card {

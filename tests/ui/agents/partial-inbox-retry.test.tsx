@@ -47,6 +47,7 @@ it.each([["Agents page", AgentsPage], ["Activity inbox", ActivityInbox]] as cons
     render(<Surface store={store} device="web" onOpen={vi.fn()} onOpenComputers={openComputers} />);
     const retry = await screen.findByRole("button", { name: "Retry Build server" });
     expect(screen.queryByText("You're all caught up")).toBeNull();
+    expect(screen.queryByText(/10s timeout/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open computers" }));
     expect(openComputers).toHaveBeenCalledOnce();
     build.setOnline(true);
@@ -78,4 +79,22 @@ it("keeps a failed computer's cached Activity row through a scoped retry", async
     expect(main.readInbox).toHaveBeenCalledTimes(1);
     expect(build.readInbox).toHaveBeenCalledTimes(3);
   } finally { store.stop(); }
+});
+
+it("identifies a timed-out Activity request without describing a service error as a timeout", async () => {
+  const main = computer("main", "Main computer");
+  const failed = computer("build", "Build server");
+  const timeout = new DOMException("Deadline reached", "TimeoutError");
+  const deadline = new AbortController();
+  const clock = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  failed.readInbox.mockImplementation(() => { deadline.abort(timeout); throw timeout; });
+  const failedAt = Date.now() - 2 * 60_000;
+  const store = createAgentsInboxStore({ computers: [main, failed], now: () => failedAt });
+  try {
+    store.start();
+    render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
+    expect(await screen.findByText("Build server didn’t answer (10s timeout).")).toBeVisible();
+    expect(screen.getByText("Unreachable for 2m")).toBeVisible();
+    expect(clock).toHaveBeenCalledWith(10_000);
+  } finally { store.stop(); clock.mockRestore(); }
 });

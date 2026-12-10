@@ -1,4 +1,4 @@
-import { isNativeGenericHarnessCredentialRoute, isSupportedGenericHarnessCredentialRoute, type ProviderAccount, type ProviderAccessSource, type ProviderHarnessInstance } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, isNativeGenericHarnessCredentialRoute, isSupportedGenericHarnessCredentialRoute, type ProviderAccount, type ProviderAccessSource, type ProviderHarnessInstance } from "@matrix-os/contracts";
 
 function fresh(observation: ProviderHarnessInstance["localObservation"]): boolean {
   if (observation?.state !== "present_unverified") return false;
@@ -17,6 +17,9 @@ export function hasConfiguredConnection(harness: Pick<ProviderHarnessInstance, "
     || (source && ["invalid", "expired", "auth_required"].includes(source.readiness.state))) return false;
   if (source && harness.harness && harness.route && harness.accessSourceId !== undefined
     && !isSupportedGenericHarnessCredentialRoute({ harness: harness.harness, route: harness.route, accessSourceId: harness.accessSourceId }, source)) return false;
+  // A free OpenCode route needs no sign-in: it is a connection however old its observation.
+  if (source && harness.harness && harness.route && harness.accessSourceId !== undefined
+    && isKeylessNativeHarnessRoute({ harness: harness.harness, route: harness.route, accessSourceId: harness.accessSourceId }, source)) return true;
   return harness.authState === "authenticated" || fresh(harness.localObservation) || fresh(source?.localObservation);
 }
 

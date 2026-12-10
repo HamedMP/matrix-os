@@ -34,6 +34,7 @@ export type HarnessWorkflowPanelProps = {
   onConnectSaved?: () => Promise<void>;
   connectSavedDisabled?: boolean;
   onDisconnect?: () => Promise<boolean | void>;
+  onTerminalSignIn?: (action: import("@matrix-os/contracts").ProviderTerminalSignIn) => Promise<boolean>;
   onSetupHarness?: (
     harness: ProviderHarnessInstance["harness"],
   ) => Promise<boolean>;

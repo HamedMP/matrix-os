@@ -5,4 +5,5 @@ export * from "./TerminalAttentionCard.js";
 export * from "./use-terminal-attention.js";
 export * from "./visible-sessions.js";
 export * from "./shell-status.js";
+export * from "./agent-status.js";
 export * from "./TerminalStatusDot.js";

@@ -16,6 +16,20 @@ vi.mock("../../packages/ui/src/speech/chat-dictation-fixture", async (original) 
 
 const { ChatInput } = await import("../../shell/src/components/chat/ChatInput");
 const { useChatComposerDraft } = await import("../../shell/src/components/chat/useChatComposerDraft");
+const { Conversation, ConversationContent } = await import("../../shell/src/components/ai-elements/conversation");
+const { stubTranscriptLayout } = await import("../helpers/transcript-layout");
+
+/** WebChatConversationColumn's shape: the stick-to-bottom transcript above the Studio composer. */
+function ChatColumn({ onSubmit = vi.fn(async () => true) }: { onSubmit?: React.ComponentProps<typeof ChatInput>["onSubmit"] }) {
+  return <div className="relative flex flex-1 flex-col min-h-0">
+    <Conversation>
+      <ConversationContent>
+        {["m1", "m2", "m3", "m4"].map((id) => <div key={id} data-message-id={id}>{id}</div>)}
+      </ConversationContent>
+    </Conversation>
+    <Composer onSubmit={onSubmit} />
+  </div>;
+}
 
 function Composer({ onSubmit, studio = true }: { onSubmit: React.ComponentProps<typeof ChatInput>["onSubmit"]; studio?: boolean }) {
   const composer = useChatComposerDraft("new", "owner-1");
@@ -25,6 +39,11 @@ function Composer({ onSubmit, studio = true }: { onSubmit: React.ComponentProps<
 
 const box = () => screen.getByRole("textbox", { name: "Message chat", hidden: true }) as HTMLTextAreaElement;
 const ctrlE = { key: "e", code: "KeyE", ctrlKey: true };
+const sends = () => screen.getAllByRole("button", { name: "Send" }) as HTMLButtonElement[];
+const tapMic = () => {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Start dictation" }), { button: 0 });
+  fireEvent.pointerUp(document);
+};
 function draft(text: string, start: number, end = start) {
   fireEvent.change(box(), { target: { value: text } });
   box().focus();
@@ -98,6 +117,61 @@ describe("Web Studio Chat dictation (Figma 18.2)", () => {
     expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(script !== "denied");
     expect(box().closest("[hidden]")).toBeNull();
     expect(box().value).toBe("Draft stays");
+  });
+
+  // Fault: listening drops Send, shows a second one, or leaves it on a row of its own under the pill; or Finish sends.
+  it("keeps the one Send at the end of the listening row with its own enabled state, and Finish does not send", () => {
+    const onSubmit = vi.fn(async () => true);
+    render(<Composer onSubmit={onSubmit} />);
+    draft("Ready to send", 13);
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.disabled).toBe(false);
+    tapMic();
+    expect(screen.getByLabelText("Dictation preview")).toBeTruthy();
+    expect(sends()).toHaveLength(1);
+    const card = sends()[0]!.closest<HTMLElement>(".prompt-card")!;
+    expect(card.hasAttribute("data-send-inline")).toBe(true);
+    expect([...card.querySelectorAll('[data-slot="prompt-input-toolbar"] button')]).toEqual(sends());
+    expect(sends()[0]!.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Finish dictation" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(box().value).toBe("Ready to sendAdd a retry helper");
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.disabled).toBe(false);
+    expect(card.hasAttribute("data-send-inline")).toBe(false);
+  });
+
+  describe("the transcript above", () => {
+    beforeEach(() => {
+      vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    // Fault: the taller listening card pushes the message being read out of place, on start, Finish or Escape.
+    it.each(["Finish", "Escape"])("keeps a scrolled-up reader on the same message through start and %s", (how) => {
+      const { container } = render(<ChatColumn />);
+      const layout = stubTranscriptLayout(container);
+      layout.scroller.scrollTop = 700;
+      const before = layout.place("m2");
+      tapMic();
+      expect(layout.place("m2")).toBe(before);
+      if (how === "Finish") fireEvent.click(screen.getByRole("button", { name: "Finish dictation" }));
+      else fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(screen.queryByLabelText("Dictation preview")).toBeNull();
+      expect(layout.place("m2")).toBe(before);
+    });
+
+    // Fault: starting dictation at the live edge hides the newest words under the taller composer.
+    it.each(["Finish", "Escape"])("stays pinned to the newest message through start and %s", (how) => {
+      const { container } = render(<ChatColumn />);
+      const layout = stubTranscriptLayout(container);
+      layout.pinToEnd();
+      tapMic();
+      expect(layout.gap()).toBe(0);
+      if (how === "Finish") fireEvent.click(screen.getByRole("button", { name: "Finish dictation" }));
+      else fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(layout.gap()).toBe(0);
+    });
   });
 
   // Fault: the listening fixture keeps ticking after the composer closes.

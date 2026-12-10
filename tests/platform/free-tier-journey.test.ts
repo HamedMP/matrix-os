@@ -68,6 +68,13 @@ describe('journey phase for the free plan', () => {
     settlingWindowMs: 600_000, maxProvisionAttempts: 3, appOrigin: APP_ORIGIN,
   };
 
+  it('opens an owned runtime without billing and waits for an enrolling host', () => {
+    const machine = { ...metalMachine('running'), substrate: 'owned', provisioningClass: 'owned' } as UserMachineRecord;
+    expect(deriveJourneyPhase({ ...base, entitlement: null, liveMachine: machine }).phase).toBe('first_run');
+    expect(deriveJourneyPhase({ ...base, entitlement: null, liveMachine: { ...machine, status: 'enrolling' } }))
+      .toMatchObject({ phase: 'provisioning', nextAction: { kind: 'wait' } });
+  });
+
   it('offers an eligible owner with no entitlement the install step instead of plans', () => {
     expect(deriveJourneyPhase({ ...base, entitlement: null, liveMachine: null, freePlanEligible: true }).phase)
       .toBe('install_choices_required');

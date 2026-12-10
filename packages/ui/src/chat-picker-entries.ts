@@ -98,8 +98,8 @@ export function deriveChatPickerModelRows(
   }));
 }
 
-export function chatPickerModelAvailabilityLabel(row: ChatPickerModelRow, instance?: CanonicalProviderInstanceDescriptor): string {
+export function chatPickerModelAvailabilityLabel(row: ChatPickerModelRow, instance?: CanonicalProviderInstanceDescriptor, now: number = Date.now()): string {
   if (!instance) return "Access not verified";
   if (instance.availability === "available" && row.modelAvailability !== "available") return "Model unavailable";
-  return canonicalProviderAvailabilityLabel(instance);
+  return canonicalProviderAvailabilityLabel(instance, now);
 }

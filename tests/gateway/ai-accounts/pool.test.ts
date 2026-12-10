@@ -36,6 +36,22 @@ const put = (root: Hono, body: unknown) => root.request("/api/ai/accounts/pool",
 });
 
 describe("account pool", () => {
+  it("preserves each harness's resume and spending choices across older writers and revision conflicts", async () => {
+    const root = app();
+    const read = async (harness: string) => (await root.request(`/api/ai/accounts/pool?harness=${harness}`, {
+      headers: { accept: "application/vnd.matrix.account-pool-policy.v2+json" },
+    })).json();
+    const defaults = { offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true };
+    expect(await read("codex")).toMatchObject({ ...defaults, onLimit: "ask" });
+    const legacy = { harness: "codex", onLimit: "switch", members: [], autoContinue: true };
+    const prefs = { offerResumeOnAnotherAccount: false, askBeforePayAsYouGo: false };
+    expect((await put(root, { ...legacy, ...prefs, baseRevision: 0 })).status).toBe(200);
+    expect((await put(root, { ...legacy, baseRevision: 1 })).status).toBe(200);
+    expect((await put(root, { ...legacy, ...defaults, baseRevision: 1 })).status).toBe(409);
+    expect(await read("codex")).toMatchObject({ ...prefs, revision: 2 });
+    expect(await read("claude")).toMatchObject(defaults);
+    expect(await (await root.request("/api/ai/accounts/pool?harness=codex")).json()).not.toHaveProperty("offerResumeOnAnotherAccount");
+  });
   it("saves an ordered list and policy, and marks a personal subscription manual only", async () => {
     const root = app();
     const res = await put(root, {

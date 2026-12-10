@@ -81,7 +81,8 @@ function ReadyBrowserSurface(props: BrowserSurfaceProps & { recheckSetup?: () =>
         <button ref={settingsTrigger} className="matrix-browser-icon-button" aria-label="Browser settings" aria-expanded={settings} onClick={() => setSettings(value => !value)}><Settings2 size={18} aria-hidden="true"/></button>
       </div>
     </header>
-    {state.error && <p className="matrix-browser-error" role="alert">{state.error}</p>}
+    {/* Unavailable with no viewer: the placeholder below says it (once) and is the announcement. */}
+    {state.error && !(state.connection === "unavailable" && !state.viewerUrl) && <p className="matrix-browser-error" role="alert">{state.error}</p>}
     <div className="matrix-browser-viewport">
       {state.viewerUrl && <iframe key={viewerKey} ref={iframe} title={desktop ? "Your Matrix cloud desktop" : "Chrome on your Matrix computer"}
         src={state.viewerUrl} allow="clipboard-read; clipboard-write; fullscreen" tabIndex={interactive ? 0 : -1}
@@ -90,7 +91,7 @@ function ReadyBrowserSurface(props: BrowserSurfaceProps & { recheckSetup?: () =>
         {desktop ? <Monitor size={28} aria-hidden="true"/> : <Globe2 size={28} aria-hidden="true"/>}
         <strong>{state.connection === "unavailable" ? `${desktop ? "Cloud desktop" : "Browser"} unavailable`
           : state.connection === "disconnected" ? "Connection ended" : state.connection === "inactive" ? "Ready when you return" : `Opening ${desktop ? "your cloud desktop" : "Chrome"}…`}</strong>
-        <p>{state.connection === "disconnected" ? "Reconnect to continue. Your tabs and apps stay open."
+        <p role={state.connection === "unavailable" ? "alert" : undefined}>{state.connection === "disconnected" ? "Reconnect to continue. Your tabs and apps stay open."
           : state.connection === "unavailable" ? "Check your Matrix computer, then reconnect."
           : "Your browser and apps run on your Matrix computer."}</p>
       </div>}

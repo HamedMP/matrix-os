@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { AccountSwitchEventSchema, ExhaustedPromptSchema, type AccountSwitchEvent, type ExhaustedPrompt, type NoAccountsChoiceId } from "@matrix-os/contracts/ai-accounts";
+import { AccountSwitchEventSchema, ExhaustedPromptSchema, RUN_POLICY_MEDIA_TYPE, type AccountSwitchEvent, type ExhaustedPrompt, type NoAccountsChoiceId } from "@matrix-os/contracts/ai-accounts";
 
 /**
  * swarm-stub: @matrix-os/client `accountPool.switches` / `accountPool.exhausted`
@@ -11,6 +11,7 @@ export interface AccountEventsClient {
   exhausted(signal?: AbortSignal): Promise<ExhaustedPrompt[]>;
   choose(eventId: string, choice: NoAccountsChoiceId): Promise<void>;
   undo(eventId: string): Promise<void>;
+  resume(eventId: string): Promise<void>;
 }
 
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>;
@@ -19,8 +20,8 @@ const PromptsSchema = z.object({ prompts: z.array(ExhaustedPromptSchema).max(20)
 
 export function createAccountEventsClient(fetcher: Fetcher): AccountEventsClient {
   const timeout = (signal?: AbortSignal) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]);
-  const read = async <T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> => {
-    const res = await fetcher(path, { headers: { Accept: "application/json" }, signal: timeout(signal) });
+  const read = async <T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal, accept = "application/json"): Promise<T> => {
+    const res = await fetcher(path, { headers: { Accept: accept }, signal: timeout(signal) });
     if (!res.ok) throw new Error(`account_events_${res.status}`);
     return schema.parse(await res.json());
   };
@@ -31,9 +32,10 @@ export function createAccountEventsClient(fetcher: Fetcher): AccountEventsClient
     if (!res.ok) throw new Error(`account_events_${res.status}`);
   };
   return {
-    switches: async (signal) => (await read("/api/ai/accounts/switches", SwitchesSchema, signal)).events,
+    switches: async (signal) => (await read("/api/ai/accounts/switches", SwitchesSchema, signal, RUN_POLICY_MEDIA_TYPE)).events,
     exhausted: async (signal) => (await read("/api/ai/accounts/exhausted", PromptsSchema, signal)).prompts,
     choose: (eventId, choice) => post(`/api/ai/accounts/exhausted/${encodeURIComponent(eventId)}/choice`, { choice }),
     undo: (eventId) => post(`/api/ai/accounts/switches/${encodeURIComponent(eventId)}/undo`, {}),
+    resume: (eventId) => post(`/api/ai/accounts/switches/${encodeURIComponent(eventId)}/resume`, {}),
   };
 }

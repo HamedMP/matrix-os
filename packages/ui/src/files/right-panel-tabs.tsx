@@ -3,7 +3,8 @@
 import { FolderTree, Globe2, Search, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import { BrowserPreviewTab, type Ws9BrowserPreviewSource as BrowserPreviewSource } from "./BrowserPreviewTab";
-import { FilesExplorer, type FilesExplorerProps } from "./FilesExplorer";
+import type { FilesExplorerProps } from "./FilesExplorer";
+import { FilesTree } from "./FilesTree";
 import type { FilesComputer } from "./files-provider";
 import { ProjectSearchPanel } from "./ProjectSearchPanel";
 
@@ -13,8 +14,8 @@ export function FilesPanelTab({ computer, projectPath, onOpenFile }: {
   projectPath: string;
   onOpenFile: FilesExplorerProps["onOpenFile"];
 }) {
-  // A new project or computer starts a new explorer: its initial location is read only when it mounts.
-  return <FilesExplorer key={`${computer.id}\u0000${projectPath}`} variant="panel" computers={[computer]} initialLocation={{ computerId: computer.id, path: projectPath }} onOpenFile={onOpenFile} />;
+  // Figma 3b.6: the project as a tree. A new project or computer starts a new tree.
+  return <FilesTree key={`${computer.id}\u0000${projectPath}`} computer={computer} root={projectPath} onOpenFile={(target, path, entry) => onOpenFile?.(target, path, entry)} />;
 }
 
 // swarm-stub: WS-3 `RightPanelTab` context prop (D22). Same fields WS-3 passes to `component`.

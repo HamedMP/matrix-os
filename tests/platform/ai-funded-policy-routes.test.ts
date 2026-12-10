@@ -81,6 +81,7 @@ describe("funded AI policy routes", () => {
 
   async function createTestApp(options: {
     promotionalGrantEnabled?: boolean;
+    promotionalCreditMicrousd?: number;
     topUpEnabled?: boolean;
     routeProbes?: FundedModelProbeService;
     tokenIdFactory?: () => string;
@@ -127,7 +128,7 @@ describe("funded AI policy routes", () => {
     });
     await repository.grantCredit({
       entryId: "grant_routes", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
-      kind: "promotional_grant", amountMicrousd: 1_000, sourceReference: "route-fixture",
+      kind: "promotional_grant", amountMicrousd: options.promotionalCreditMicrousd ?? 1_000, sourceReference: "route-fixture",
     });
     await repository.grantCredit({
       entryId: "grant_routes_addon", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
@@ -1300,7 +1301,7 @@ describe("funded AI policy routes", () => {
   });
 
   it("authorizes only through the dedicated timing-safe relay service credential", async () => {
-    const { app } = await createTestApp();
+    const { app } = await createTestApp({ promotionalCreditMicrousd: 25 });
     const issuedResponse = await app.request(fundedCredentialPath(), {
       method: "POST",
       headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
@@ -1324,6 +1325,18 @@ describe("funded AI policy routes", () => {
     const authorization = FundedAiAuthorizationResponseSchema.parse(await authorized.json());
     expect(authorization).toMatchObject({ authorized: true, identity: { ownerId: "user_alice" } });
 
+    const config = loadFundedAiRuntimeConfig({
+      MATRIX_FUNDED_AI_ENABLED: "true", MATRIX_FUNDED_AI_RELAY_URL: "https://relay.example.test",
+      PLATFORM_INTERNAL_URL: "https://platform.example.test", MATRIX_HANDLE: "alice",
+      MATRIX_FUNDED_AI_RUNTIME_TOKEN: bearerFor("alice"), MATRIX_CLERK_USER_ID: "user_alice",
+      MATRIX_MACHINE_ID: "machine_123", MATRIX_RUNTIME_SLOT: "primary",
+    })!;
+    const summaryClient = createFundedAiFundingSummaryClient(config, {
+      fetchFn: async (url, init) => app.request(String(url), init),
+    });
+    const dailySpend = async () => (await summaryClient.getFundingSummary({ includeDailyCreditSpend: true })).funding.spentTodayMicrousd;
+    expect(await dailySpend()).toBe(0);
+
     const lifecycleBody = {
       reservationId: authorization.reservation.reservationId,
       tokenId: issued.credential.tokenId,
@@ -1341,6 +1354,24 @@ describe("funded AI policy routes", () => {
     });
     expect(FundedAiSettlementResponseSchema.parse(await settle.json()))
       .toMatchObject({ status: "settled", actualCostMicrousd: 60 });
+
+    expect(await dailySpend()).toBe(60);
+    expect((await summaryClient.getFundingSummary()).funding).not.toHaveProperty("spentTodayMicrousd");
+    // The two settled entries draw on different buckets. A foreign runtime, a previous-day
+    // charge and a charge after the observation time each fall outside this reading.
+    const addon = () => db.executor.updateTable("ai_funded_credit_ledger")
+      .where("reservation_id", "=", lifecycleBody.reservationId).where("kind", "=", "addon_debit");
+    await addon().set({ owner_id: "other_owner" }).execute();
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ owner_id: "user_alice", runtime_slot: "other" }).execute();
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ runtime_slot: "primary", created_at: "2026-08-31T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ created_at: "2026-08-30T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(60);
+    await db.executor.updateTable("ai_funded_credit_ledger").set({ created_at: "2026-08-29T23:59:59.999Z" })
+      .where("reservation_id", "=", lifecycleBody.reservationId).execute();
+    expect(await dailySpend()).toBe(0);
 
     const invalidRelease = await app.request("/internal/ai/funded/release", {
       method: "POST",

@@ -16,10 +16,13 @@ export type TerminalServerMessage =
       capabilities: string[];
       ownership: "writer" | "observer";
       leaseEpoch: number | null;
+      /** credit-v1 offer (spec 2772 P7), when the gateway enforces credit. */
+      credit: import("@matrix-os/contracts").TerminalCreditOffer | null;
     })
+  | (TerminalMessageIdentity & { type: "resync"; generation: number; reason: "behind" | "history-unavailable" })
   | (TerminalMessageIdentity & { type: "scroll-state"; state: import("@matrix-os/contracts").TerminalScrollState | null })
   | (TerminalMessageIdentity & { type: "canonical-size"; cols: number; rows: number })
-  | (TerminalMessageIdentity & { type: "output"; data: string; seq: number })
+  | (TerminalMessageIdentity & { type: "output"; data: string; seq: number; end: number | null })
   | (TerminalMessageIdentity & {
       type: "snapshot";
       data: string;
@@ -87,13 +90,16 @@ export function parseTerminalServerMessage(raw: string): TerminalServerMessage |
         capabilities: msg.capabilities ?? [],
         ownership: msg.ownership ?? "writer",
         leaseEpoch: msg.leaseEpoch ?? null,
+        credit: msg.capabilities?.includes("credit-v1") && msg.credit ? msg.credit : null,
       };
+    case "resync":
+      return { ...identity, type: "resync", generation: msg.generation, reason: msg.reason };
     case "scroll-state":
       return { ...identity, type: "scroll-state", state: msg.state };
     case "canonical-size":
       return { ...identity, type: "canonical-size", ...msg.canonicalSize };
     case "output":
-      return { ...identity, type: "output", data: msg.data, seq: msg.seq };
+      return { ...identity, type: "output", data: msg.data, seq: msg.seq, end: msg.end ?? null };
     case "snapshot":
       return {
         ...identity,

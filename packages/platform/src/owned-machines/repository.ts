@@ -8,6 +8,7 @@ import {
   type OwnedMachineReport,
 } from '@matrix-os/contracts';
 import type { PlatformDB, UserMachineRecord } from '../db.js';
+import { getActiveUserMachineByClerkId, lockUserMachineProvisioning } from '../database/user-machines.js';
 import { mapUserMachine, toUserMachineRow } from '../database/user-machine-records.js';
 import type { OwnedTunnelState } from './types.js';
 
@@ -351,6 +352,53 @@ export async function listOwnedMachineLinks(db: PlatformDB, clerkUserId: string)
   return rows.map(mapLink);
 }
 
+export async function getWorkspaceHost(db: PlatformDB, owner: string) {
+  await db.ready;
+  const row = await linkQuery(db)
+    .where('owned_machine_links.clerk_user_id', '=', owner)
+    .innerJoin('workspace_hosts', 'workspace_hosts.machine_id', 'owned_machine_links.machine_id')
+    .where('workspace_hosts.clerk_user_id', '=', owner)
+    .where('owned_machine_links.revoked_at', 'is', null)
+    .where('user_machines.deleted_at', 'is', null)
+    .executeTakeFirst();
+  return row ? mapLink(row) : null;
+}
+
+/** Caller holds account-deletion admission for this owner through commit. */
+export async function electWorkspaceHost(trx: PlatformDB, owner: string, machineId: string, now: Date) {
+  await lockUserMachineProvisioning(trx, owner);
+  await advisoryLock(trx, `owned-owner:${owner}`);
+  const row = await linkQuery(trx).where('owned_machine_links.clerk_user_id', '=', owner)
+    .where('owned_machine_links.machine_id', '=', machineId)
+    .where('owned_machine_links.revoked_at', 'is', null)
+    .where('user_machines.deleted_at', 'is', null).forUpdate().executeTakeFirst();
+  if (!row) return { status: 404 } as const;
+  const current = await getWorkspaceHost(trx, owner);
+  if (current?.machine.machineId === machineId) return { status: 200, link: current } as const;
+  const link = mapLink(row);
+  if (current || link.machine.status !== 'running' || ownedComputerStatus(link, now) !== 'online') {
+    return { status: 409 } as const;
+  }
+  const primary = await getActiveUserMachineByClerkId(trx, owner, 'primary');
+  if (primary?.activationState === 'authorized') return { status: 409, code: 'workspace_on_cloud' } as const;
+  const inserted = await trx.executor.insertInto('workspace_hosts').values({ clerk_user_id: owner, machine_id: machineId })
+    .onConflict(oc => oc.column('clerk_user_id').doNothing()).returning('machine_id').executeTakeFirst();
+  if (!inserted) {
+    const winner = await getWorkspaceHost(trx, owner);
+    if (winner?.machine.machineId !== machineId) return { status: 409 } as const;
+  }
+  return { status: 200, link } as const;
+}
+
+export function workspaceHostResponse(link: OwnedMachineLink | null, now: Date) {
+  const host = link ? {
+    machineId: link.machine.machineId, name: link.displayName, runtimeSlot: link.machine.runtimeSlot,
+    status: ownedComputerStatus(link, now) === 'online' ? 'online' : 'offline',
+    path: `/vm/${encodeURIComponent(link.machine.handle)}/~runtime/${encodeURIComponent(link.machine.runtimeSlot)}/`,
+  } : null;
+  return { host, setupUrl: '/connect?host=1' };
+}
+
 /**
  * Records a heartbeat for a live machine. The epoch must match so a rotated or
  * revoked credential cannot keep a machine online. Writes are debounced.
@@ -440,6 +488,7 @@ export async function revokeOwnedMachine(db: PlatformDB, input: {
       .returningAll().executeTakeFirstOrThrow();
     await trx.executor.updateTable('owned_machine_enrollments').set({ status: 'denied' })
       .where('machine_id', '=', input.machineId).where('status', '=', 'approved').execute();
+    await trx.executor.deleteFrom('workspace_hosts').where('machine_id', '=', input.machineId).execute();
     for (const hook of input.hooks ?? []) await hook(trx, mapUserMachine(machine), input.now);
     return true;
   });

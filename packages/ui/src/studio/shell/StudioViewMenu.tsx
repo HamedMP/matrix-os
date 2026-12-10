@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import type { ViewId, ViewList } from "@matrix-os/contracts/view-registry";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -16,6 +16,9 @@ export interface StudioViewMenuProps {
   onManageViews(): void;
   /** The host's `views.list`; without it the picker shows the built-ins only. */
   loadViews?: () => Promise<ViewList>;
+  /** The live Matrix agent rabbit. When the host passes it, it takes the static mark's place so the titlebar
+   *  shows exactly one rabbit; the "Matrix" label alone then opens the picker. */
+  agentMark?: ReactNode;
 }
 
 /**
@@ -23,7 +26,7 @@ export interface StudioViewMenuProps {
  * the picker (WS-2's `ViewPicker`) drops beneath it. Replaces the segmented Desktop | Canvas | Studio
  * control, which Figma does not have in Studio.
  */
-export function StudioViewMenu({ currentView, onViewChange, onManageViews, loadViews }: StudioViewMenuProps) {
+export function StudioViewMenu({ currentView, onViewChange, onManageViews, loadViews, agentMark }: StudioViewMenuProps) {
   const agent = useMatrixAgentStore();
   const [open, setOpen] = useState(false);
   const [views, setViews] = useState<ViewList | null>(null);
@@ -68,10 +71,12 @@ export function StudioViewMenu({ currentView, onViewChange, onManageViews, loadV
   };
 
   return (
+    <>
+    {agentMark ? <span className="st-titlebar-agent-mark">{agentMark}</span> : null}
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>
-        <button type="button" className="st-titlebar-brand" aria-label="Matrix, switch view" aria-haspopup="dialog">
-          <MatrixMark />
+        <button type="button" className="st-titlebar-brand" data-agent-mark={agentMark ? "" : undefined} aria-label="Matrix, switch view" aria-haspopup="dialog">
+          {agentMark ? null : <MatrixMark />}
           <span className="st-titlebar-title">Matrix</span>
         </button>
       </Popover.Trigger>
@@ -102,5 +107,6 @@ export function StudioViewMenu({ currentView, onViewChange, onManageViews, loadV
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+    </>
   );
 }

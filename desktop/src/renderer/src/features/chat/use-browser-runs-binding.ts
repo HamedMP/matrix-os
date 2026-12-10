@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { browserRunsClientFor, type BrowserRunsClient, type MatrixClient } from "@matrix-os/client";
-import { bindBrowserRunsClient, bindBrowserViewConnector } from "@matrix-os/ui/browser-runs";
+import { bindBrowserRunsClient, bindBrowserViewConnector, declareBrowserRunWindow } from "@matrix-os/ui/browser-runs";
 import { desktopBrowserViewConnector } from "./browser-view-connector";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
@@ -30,6 +30,9 @@ export function useBrowserRunsBinding(): void {
     const unbindClient = bindBrowserRunsClient(adapterFor(matrixClientFor(api)));
     // The live view socket opens on the same computer (spec 2787 browser-use, V3).
     const unbindView = bindBrowserViewConnector(desktopBrowserViewConnector(api.baseUrl, runtimeSlot));
-    return () => { unbindView(); unbindClient(); };
+    // With the live view bound, Browser runs can show the run's page and take the owner's input
+    // (OwnerControlSurface), so Take control has a window here (section 84 declareBrowserRunWindow).
+    const releaseWindow = declareBrowserRunWindow();
+    return () => { releaseWindow(); unbindView(); unbindClient(); };
   }, [api, runtimeSlot]);
 }

@@ -6,6 +6,7 @@ const TabSchema = z.object({
   id: z.string().min(1).max(128),
   name: z.string().min(1).max(512),
   status: z.string().max(32),
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   accessScope: z.string().max(32).optional(),
   updatedAt: z.string().max(64).optional(),
   agent: z.object({ providerId: z.string().max(80) }).optional(),
@@ -17,11 +18,14 @@ const WorkspaceSchema = z.object({
 });
 const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
 
+/** A sidebar terminal plus the revision a rename must name (`PATCH …/tabs/:tabId` `baseRevision`). */
+export type WebTerminalSession = SessionSummaryLike & { revision?: number };
+
 /** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
-export function webTerminalSessions(body: unknown): SessionSummaryLike[] {
+export function webTerminalSessions(body: unknown): WebTerminalSession[] {
   const parsed = WorkspacesSchema.safeParse(body);
   if (!parsed.success) return [];
-  const sessions: SessionSummaryLike[] = [];
+  const sessions: WebTerminalSession[] = [];
   for (const raw of parsed.data.workspaces) {
     const workspace = WorkspaceSchema.safeParse(raw);
     if (!workspace.success) continue;
@@ -39,6 +43,7 @@ export function webTerminalSessions(body: unknown): SessionSummaryLike[] {
         ...(workspace.data.projectId ? { projectId: workspace.data.projectId } : {}),
         ...(tab.data.agent ? { agent: tab.data.agent.providerId } : {}),
         ...(tab.data.updatedAt ? { updatedAt: tab.data.updatedAt } : {}),
+        ...(tab.data.revision !== undefined ? { revision: tab.data.revision } : {}),
       });
     }
   }
@@ -63,12 +68,12 @@ export function webStudioComputer(input: WebStudioComputerInput): TreeComputer {
 }
 
 const ProjectsSchema = z.object({
-  projects: z.array(z.object({ id: z.string().max(160).optional(), slug: z.string().min(1).max(160), name: z.string().min(1).max(200), defaultBranch: z.string().max(200).optional(), archivedAt: z.string().max(64).nullish() }).passthrough()).max(1_000),
+  projects: z.array(z.object({ id: z.string().max(160).optional(), slug: z.string().min(1).max(160), name: z.string().min(1).max(200), defaultBranch: z.string().max(200).optional(), archivedAt: z.string().max(64).nullish(), localPath: z.string().min(1).max(1024).optional() }).passthrough()).max(1_000),
 });
 
 /** Projects for grouping (`GET /api/workspace/projects`); a malformed body groups nothing. */
 export function webProjects(body: unknown): ProjectLike[] {
   const parsed = ProjectsSchema.safeParse(body);
   if (!parsed.success) return [];
-  return parsed.data.projects.map((p) => ({ slug: p.slug, name: p.name, ...(p.id ? { id: p.id } : {}), ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}), ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}) }));
+  return parsed.data.projects.map((p) => ({ slug: p.slug, name: p.name, ...(p.id ? { id: p.id } : {}), ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}), ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}), ...(p.localPath ? { localPath: p.localPath } : {}) }));
 }

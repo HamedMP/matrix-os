@@ -187,6 +187,27 @@ describe("compact shared Chat choices", () => {
     fireEvent.click(option);
     expect(select).toHaveBeenCalledWith(codex);
   });
+  // OpenCode's free models need no sign-in (fb89990cf3); the picker says so instead of "Access not verified".
+  it("labels a free OpenCode model as free, however old the observation", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-09T18:00:00.000Z"));
+    const opencode: CanonicalProviderChoice = {
+      ...pi, instanceId: "opencode_default", driverKind: "opencode", harnessLabel: "OpenCode",
+      modelId: "opencode:big-pickle", modelLabel: "Big Pickle",
+    };
+    const freeCatalog: CanonicalProviderCatalog = {
+      ...catalog,
+      drivers: [...catalog.drivers, { kind: "opencode", displayName: "OpenCode", adapterVersion: "1", capabilityClass: "coding_agent" }],
+      instances: [...catalog.instances, {
+        ...catalog.instances[1]!, id: "opencode_default", driverKind: "opencode", displayName: "OpenCode",
+        localObservation: { state: "not_required", checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: "2026-12-09T17:00:05.000Z" },
+        models: [{ ...catalog.instances[1]!.models[0]!, id: "opencode:big-pickle", displayName: "Big Pickle" }],
+      }],
+    };
+    const view = render(<CompactChatProviderChoices catalog={freeCatalog} choices={[opencode]} selected={opencode} onSelect={vi.fn()} />);
+    expect(within(view.container).getAllByRole("button", { name: "OpenCode agent, Free · no sign-in needed" })[0]).toBeVisible();
+    expect(within(view.container).queryByText(/access not verified/i)).toBeNull();
+  });
   it("ships scoped picker colors for both Electron and Web themes", () => {
     render(<CompactChatProviderChoices choices={[matrix]} selected={matrix} onSelect={vi.fn()} />);
     expect(screen.getByRole("searchbox")).toHaveClass("matrix-chat-model-search");

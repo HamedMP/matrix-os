@@ -1,3 +1,5 @@
+import { employeeMessage } from "../integrations/employee-mail.js";
+import type { EmployeeMailboxes } from "../rabbits/mailboxes.js";
 import type {BotExecutor} from "./repositories/shared.js";
 /**
  * Integration tools for bots (spec 536, research R5, technical-design
@@ -77,6 +79,7 @@ function serviceName(service: string): string {
 
 export function createBotIntegrationTools(deps: {
   client: BotIntegrationClient;
+  mailboxes?: Pick<EmployeeMailboxes, "current" | "execute">;
   homePath?: string;
   transact: BotStateTransactions;
   recipes: BotRecipeCatalog;
@@ -184,7 +187,7 @@ export function createBotIntegrationTools(deps: {
   }
 
   /** Claims an approval of this exact call, or asks for one. */
-  async function approved(binding: BotRuntimeBinding, args: CallArgs, grant: BotGrantRecord, preview: string): Promise<{ approved: true } | { approved: false; message: string }> {
+  async function approved(binding: BotRuntimeBinding, args: CallArgs, grant: Pick<BotGrantRecord, "accountLabel" | "revision">, preview: string): Promise<{ approved: true } | { approved: false; message: string }> {
     const argsHash = approvalDigest(args);
     const account = `${args.service}:${grant.accountLabel}`.slice(0, 256);
     const policy = { taskId: binding.taskId, tool: APPROVAL_TOOL, argsHash, account, audience: audienceFor(binding), policyRevision: grant.revision };
@@ -303,6 +306,28 @@ export function createBotIntegrationTools(deps: {
 
     /** `integration.call`: one action on a granted account. */
     async call(binding: BotRuntimeBinding, args: CallArgs, signal?: AbortSignal): Promise<BotToolResult> {
+      if (args.connectionId.startsWith("employee_mailbox_")) {
+        const mail = deps.mailboxes;
+        if (!mail || binding.group || binding.requestClass !== "interactive") throw new BotBrokerActionError("denied");
+        const state = await mail.current(binding.ownerId, binding.botId);
+        if (!state?.binding || args.connectionId !== `employee_mailbox_${state.revision}` || args.service !== state.binding.service) throw new BotBrokerActionError("not_granted");
+        const guard = async (s: AbortSignal) => {
+          await qualifySource(binding, s);
+          await deps.assertEffect?.(binding, args, s);
+        };
+        let message = null;
+        if (args.action === "send_employee_mail" && state.binding.send) {
+          const parsed = employeeMessage.safeParse(args.params);
+          if (!parsed.success) throw new BotBrokerActionError("invalid_arguments");
+          message = parsed.data;
+          const preview = `Send from ${state.binding.address} to ${message.to}\nSubject: ${message.subject}\n\n${message.body}`;
+          const decision = await approved(binding, args, { accountLabel: "Employee mailbox", revision: state.revision }, preview);
+          if (!decision.approved) return text(decision.message);
+        } else if (args.action !== "list_messages" || Object.keys(args.params).length) throw new BotBrokerActionError("denied");
+        const bounded = AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]);
+        await guard(bounded);
+        return text(JSON.stringify(await mail.execute(binding.ownerId, binding.botId, state.revision, message, bounded, guard)));
+      }
       const attachment = binding.group && args.service === "gmail" && args.action === "get_attachment"
         ? parseSharedGmailAttachmentParams(args.params) : undefined;
       if (attachment && !deps.assertSharedAttachmentSource) throw new BotBrokerActionError("unavailable");

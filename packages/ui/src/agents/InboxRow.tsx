@@ -1,10 +1,16 @@
 import type { ReactNode } from "react";
-import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
+import { inboxPill, type InboxActionType, type InboxPill } from "@matrix-os/contracts/agents-orchestration";
+import { Status } from "../studio/primitives/Status.js";
+import type { StudioStatusKind } from "../studio/icon-map.js";
+import "./agents-page.css";
 import { formatAge, inboxLastSeen, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { border, muted } from "./agent-styles.js";
 
-/** Compact row for the grouped list (3c.3): dot, name · harness, last line, age. Text from agents renders as text only. */
+/**
+ * Compact row for the grouped list (Figma 3c.3 `3039:5712`): status, name · harness, age, then the last
+ * line. Text from agents renders as text only. Watchdog alerts keep their Deadlock/Stalled pill.
+ */
 export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel; now: number; selected: boolean; onSelect(): void }) {
   const pill = inboxPill(row.item.kind);
   const name = [row.item.title, row.item.harness].filter(Boolean).join(" · ");
@@ -12,19 +18,20 @@ export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel;
   const tone = row.item.kind === "deadlock" ? "failed" : pill;
   const label = row.item.kind === "deadlock" ? "Deadlock" : PILL_LABEL[pill];
   return <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined}
-    data-testid="agents-inbox-row" data-item-id={row.item.id}
-    className="grid w-full border grid-cols-[10px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-current"
-    style={{ borderColor: alert && selected ? DOT[tone] : "transparent", opacity: row.lastSeenAt != null ? 0.75 : undefined, background: selected ? "var(--studio-sidebar-selected, var(--accent))" : "transparent" }}>
-    <span aria-hidden="true" className="mt-1.5 size-2 rounded-full" style={{ background: DOT[tone] }} />
-    <span className="min-w-0">
-      <span className="block truncate text-[13px] font-medium" style={{ fontWeight: row.item.readAt ? 500 : 600 }}>{name}</span>
-      <span className="block truncate text-xs" style={muted}>{row.item.preview ?? PILL_LABEL[pill]}</span>
+    data-testid="agents-inbox-row" data-item-id={row.item.id} data-alert={alert ? "true" : undefined}
+    data-read={row.item.readAt ? "true" : undefined} data-seen={row.lastSeenAt != null ? "true" : undefined}
+    className="agents-inbox-row" style={alert && selected ? { borderColor: DOT[tone] } : undefined}>
+    <span className="agents-inbox-row-top">
+      <Status status={STATUS_OF[tone]} label={label} />
+      <span className="agents-inbox-row-name">{name}</span>
+      {alert ? <span className="agents-inbox-row-pill" style={PILL_STYLE[tone]}>{label}</span> : null}
+      <span className="agents-inbox-row-age">{row.lastSeenAt != null ? inboxLastSeen(row.lastSeenAt, now) : formatAge(row.item.updatedAt, now)}</span>
     </span>
-    <span className="text-[11px]" style={muted}>
-      <span className={alert ? "mr-1 rounded px-1.5 py-0.5 font-medium" : "sr-only"} style={alert ? PILL_STYLE[tone] : undefined}>{label}</span> {row.lastSeenAt != null ? inboxLastSeen(row.lastSeenAt, now) : formatAge(row.item.updatedAt, now)}
-    </span>
+    <span className="agents-inbox-row-line">{row.item.preview ?? PILL_LABEL[pill]}</span>
   </button>;
 }
+
+const STATUS_OF: Record<InboxPill, StudioStatusKind> = { needs_you: "needs-you", stalled: "needs-you", failed: "failed", done: "done", info: "idle" };
 
 /** Card for the full-width inbox (34.4): source line, title, preview, pill, up to 4 labelled actions. */
 export function InboxCard({ row, now, onAction, approval }: { row: InboxRowModel; now: number; onAction(type: InboxActionType): void; approval?: ReactNode }) {

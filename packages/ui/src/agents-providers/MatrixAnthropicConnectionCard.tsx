@@ -157,7 +157,8 @@ export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus
   const targetRef = useAccountTarget(`${status?.enabled ? "Manage" : "Add"} ${vendorName} API key`, actionRef);
   const label = busy ? "Updating connection…" : status ? STATE_LABEL[status.state]
     : client && initialStatus === undefined && error !== client ? "Checking connection…" : "Unavailable";
-  return <article className="matrix-ap-subscription" aria-label={`${labelName} API connection`} aria-busy={busy ? "true" : undefined}>
+  return <article className="matrix-ap-subscription" aria-label={`${labelName} API connection`}
+    aria-description={readOnly || status?.state === "read_only" ? "Only this computer’s owner can manage connections." : undefined} aria-busy={busy ? "true" : undefined}>
     <div className="matrix-ap-subscription-head"><strong>{provider === "openai" ? "OpenAI API" : "Claude · Anthropic API"}</strong>
       <span className="matrix-ap-status-chip" data-state={status?.state === "ready" ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
@@ -167,7 +168,6 @@ export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus
         ? "Available for chats on this computer." : status.supports.recipeBots
           ? "Available for rabbits on this computer." : "Connection saved. Model execution is unavailable on this computer."}</p> : null}
     {!client || status?.state === "unsupported" ? <p className="matrix-ap-help">Update this computer to check for {labelName} API support.</p> : null}
-    {readOnly || status?.state === "read_only" ? <p className="matrix-ap-help">Only this computer’s owner can manage connections.</p> : null}
     {error === client && client ? <p className="matrix-ap-help" role="alert">{provider === "openai" ? "Connection could not be updated. Check again." : ACTION_ERROR}</p> : null}
     {keyForm && !readOnly ? <form className="matrix-ap-key-form" onSubmit={event => { event.preventDefault(); void act("connect"); }}>
       <label className="matrix-ap-field"><span>{vendorName} API key</span>

@@ -19,7 +19,7 @@
   background: var(--matrix-card); color: var(--matrix-fg); text-align: left; cursor: pointer; font: inherit;
 }
 .matrix-terminal-theme-card[data-selected="true"] { border: 2px solid var(--matrix-muted-fg); padding: 7px; }
-.matrix-terminal-theme-card:focus-visible { outline: 2px solid var(--matrix-ring); outline-offset: 2px; }
+.matrix-terminal-theme-card:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--matrix-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-terminal-theme-card__row { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; }
 .matrix-terminal-theme-card__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .matrix-terminal-theme-card__badge { padding: 2px 6px; border-radius: 4px; background: rgb(59 130 246 / 0.1); color: #1d4ed8; font-size: 11px; }

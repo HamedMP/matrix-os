@@ -27,6 +27,7 @@ import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/coll
 import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
 import AgentNotificationHost from "./features/agents/AgentNotificationHost";
 import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
+import { DesktopComputerBindingProvider } from "./features/settings/DesktopComputerBindingProvider";
 import { DesktopStudioFlagsBridge, useDesktopStudioGate } from "./features/studio/use-desktop-studio-flags";
 import { useClientViewMode } from "./stores/studio/studio-shell";
 
@@ -55,6 +56,7 @@ export default function App() {
   }, [loadAppearance, loadShortcuts, refresh]);
 
   return (
+    <DesktopComputerBindingProvider enabled={studioAvailable}>
     <GettingStartedVisibilityProvider scope={scope}>
     <GetStartedAnswersProvider scope={scope}>
     <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
@@ -99,5 +101,6 @@ export default function App() {
     </Tooltip.Provider>
     </GetStartedAnswersProvider>
     </GettingStartedVisibilityProvider>
+    </DesktopComputerBindingProvider>
   );
 }

@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { TerminalRefSchema, type TerminalRef, type TerminalTab } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { TerminalAgentStatusSource } from "./status-source.js";
-import { reportPredatesSend, terminalRefKey } from "./status-source.js";
+import { reportIsPreviousTurn, terminalRefKey } from "./status-source.js";
 import { visibleTerminalText } from "./screen-text.js";
 import { captureTerminalScreen, TerminalAgentVerbError, type TerminalAgentStatus, type TerminalAgentVerbRuntime } from "./verbs.js";
 
@@ -18,8 +18,8 @@ const WAIT_OUTPUT_HISTORY_LINES = 2_000;
 const LIVE_CAPTURE_ATTEMPTS = 3;
 // After a send, a report older than the send describes the previous turn. Herdr waits
 // for the turn the send started; an agent that never reports again counts as stopped
-// once this grace has passed.
-const SEND_TURN_GRACE_MS = 15_000;
+// once the grace (SEND_TURN_GRACE_MS) has passed, unless its report is untimed: see
+// reportIsPreviousTurn.
 const MAX_WAITERS = 256;
 const MAX_WAITERS_PER_TAB = 16;
 
@@ -210,7 +210,7 @@ export function createTerminalWaiter(options: {
         lastStatus = entry?.status;
         const sentAt = options.status.sentAt?.(ref);
         const previousTurn = entry !== undefined && sentAt !== undefined
-          && reportPredatesSend(entry, sentAt) && now() - sentAt < SEND_TURN_GRACE_MS;
+          && reportIsPreviousTurn(entry, { at: sentAt, turn: options.status.sentTurn?.(ref) }, now());
         if (lastStatus && lastStatus !== "working" && !previousTurn) return confirmed({ reason: "stopped", status: lastStatus });
       }
       const remaining = deadline - now();

@@ -6,8 +6,10 @@ import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, typ
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
 import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
+import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
@@ -46,6 +48,17 @@ export function registerTeamStudio(host: StudioHost): () => void {
     developmentPreviews: import.meta.env.DEV,
     client,
     useActiveOrganization,
+    useEmployeeRecordComputer(organizationId) {
+      const orgId = useConnection(state => state.organizationId);
+      const api = useConnection(state => state.api);
+      const status = useConnection(state => state.status);
+      const runtimeSlot = useConnection(state => state.runtimeSlot);
+      const authGeneration = useConnection(state => state.authGeneration);
+      const client = useMemo(() => api && status === "signed-in" ? createSessionMatrixClient(api, { runtimeSlot, authGeneration }) : null,
+        [api, status, runtimeSlot, authGeneration]);
+      return organizationId && orgId === organizationId && client
+        ? { organizationId, client, slot: runtimeSlot, bundledIconForPath: bundledDesktopIconForPath, sessionKey: String(authGeneration) } : null;
+    },
     getActiveOrganization: () => activeFrom(useConnection.getState().organizationId, undefined),
     useInviteLinksEnabled,
     useSidebarFlagLookup: useDesktopFlagLookup,

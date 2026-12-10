@@ -6,6 +6,7 @@ import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/r
 import { createAgentsInboxRoutes } from "../../../packages/gateway/src/agents/routes/inbox.js";
 import { readAgentsFlags } from "../../../packages/gateway/src/agents/flags.js";
 import { createAgentsTestDb, OWNER, terminalItem } from "./support.js";
+import { maybeInputSourceRef } from "../../../packages/gateway/src/agents/maybe-input.js";
 
 describe("agents inbox routes", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
@@ -65,6 +66,17 @@ describe("agents inbox routes", () => {
     expect((await post(app, "/api/agents/inbox/00000000-0000-4000-8000-000000000000/actions", "{nope")).status).toBe(400);
     expect((await post(app, "/api/agents/inbox/read", { device: "mac" })).status).toBe(400);
     expect((await post(app, "/api/agents/inbox/00000000-0000-4000-8000-000000000000/actions", { type: "dismiss", baseRevision: 1 })).status).toBe(404);
+  });
+
+  it("accepts Not blocked for the observed revision and never sends input for a guess", async () => {
+    const app = appWith();
+    const item = (await services.inbox.upsert(OWNER, { source: "watchdog", sourceRef: maybeInputSourceRef("node-1"),
+      kind: "agents.maybe_input", target: { kind: "node", nodeId: "node-1" }, title: "Maybe waiting" }))!;
+    const path = `/api/agents/inbox/${item.id}/actions`;
+    for (const type of ["nudge", "interrupt"]) expect((await post(app, path, { type, baseRevision: 1 })).status).toBe(400);
+    const response = await post(app, path, { type: "not_blocked", baseRevision: 1 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ item: { state: "dismissed", revision: 2 } });
   });
 
   it("rejects bodies over 16 KiB with 413", async () => {

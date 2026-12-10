@@ -1,0 +1,100 @@
+import { Fragment, useId, useState, type ReactNode } from "react";
+import type { ProviderHarnessKind } from "@matrix-os/contracts";
+import { HarnessIcon } from "./AgentRow.js";
+import { Button } from "../Button.js";
+
+/** One harness on the selected computer (WS-15's per-computer installation projection; unknown stays unknown). */
+export interface HarnessCatalogRow {
+  id: string;
+  name: string;
+  /** A known harness uses its artwork; others (Cursor, Kiro, Fx, Muse, ACP) the Figma letter mark `3512:248902`. */
+  mark: { harness: ProviderHarnessKind } | { letter: string };
+  discovery: { state: "checking" } | { state: "not_found_on_path" } | { state: "found"; version?: string; pathLabel?: string };
+  models: { state: "discovering" } | { state: "unknown" } | { state: "live"; count: number };
+  status: string;
+}
+
+const MAX_PATH = 512;
+
+function found(row: HarnessCatalogRow): ReactNode {
+  const { discovery } = row;
+  if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
+  if (discovery.state === "not_found_on_path") return <span className="matrix-ap-catalog__muted">Not found on PATH</span>;
+  return <code>{[discovery.version, discovery.pathLabel].filter(Boolean).join(" · ") || "Found"}</code>;
+}
+
+function models(row: HarnessCatalogRow): string {
+  if (row.models.state === "live") return `${row.models.count} · live`;
+  return row.models.state === "discovering" || row.discovery.state === "checking" ? "Checking…" : "—";
+}
+
+/**
+ * Settings › Harnesses (Figma 93.7 `3512:248904`): what is installed on this computer, where, how many models its CLI
+ * reports and its status. A harness not on PATH offers Set path; the path is validated by the computer when saved.
+ */
+export function HarnessCatalogTable({ rows, onSetPath, onRefresh, refreshing = false }: {
+  rows: readonly HarnessCatalogRow[];
+  onSetPath?: (id: string, path: string) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+}) {
+  const heading = useId();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const close = () => { setEditing(null); setDraft(""); };
+  return (
+    <section className="matrix-agents-providers matrix-ap-routes matrix-ap-catalog">
+      <header>
+        <div><h2 id={heading}>Harnesses on this computer</h2><p>Models come live from each CLI.</p></div>
+        {onRefresh ? <Button tone="studio" size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh"}</Button> : null}
+      </header>
+      <div className="matrix-ap-routes-scroll">
+        <table aria-labelledby={heading}>
+          <thead><tr>{["Harness", "Found", "Models", "Status"].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{rows.map((row) => {
+            const missing = row.discovery.state === "not_found_on_path";
+            const open = editing === row.id;
+            return (
+              <Fragment key={row.id}>
+                <tr className="matrix-ap-route matrix-ap-catalog__row" data-open={open ? "" : undefined}>
+                  <th scope="row">
+                    <span className="matrix-ap-catalog__name">
+                      {"harness" in row.mark ? <HarnessIcon harness={row.mark.harness} /> : <span className="matrix-ap-catalog__letter" aria-hidden="true">{row.mark.letter}</span>}
+                      {row.name}
+                    </span>
+                  </th>
+                  <td>{found(row)}</td>
+                  <td>{models(row)}</td>
+                  <td>
+                    {missing && onSetPath ? (
+                      <Button tone="studio" size="sm" variant="outline" aria-label={`Set path for ${row.name}`} aria-expanded={open}
+                        onClick={() => { setEditing(open ? null : row.id); setDraft(""); }}>Set path</Button>
+                    ) : <span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}>{row.status}</span>}
+                  </td>
+                </tr>
+                {open && onSetPath ? (
+                  <tr className="matrix-ap-catalog__editor">
+                    <td />
+                    <td colSpan={3}>
+                      <form onSubmit={(event) => {
+                        event.preventDefault();
+                        const path = draft.trim();
+                        if (!path) return;
+                        onSetPath(row.id, path);
+                        close();
+                      }}>
+                        <input aria-label={`Path to ${row.name}`} autoFocus value={draft} maxLength={MAX_PATH} placeholder="~/tools/bin/…"
+                          onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") close(); }} />
+                        <Button tone="studio" size="sm" type="submit" disabled={!draft.trim()}>Save</Button>
+                      </form>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            );
+          })}</tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

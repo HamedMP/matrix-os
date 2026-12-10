@@ -1,0 +1,79 @@
+/* Browser window, Figma 37.1 `3149:103489` (Desktop window with devtools). Studio tokens only.
+   The tab strip's inline colours read --bg-selected and --accent, so they are re-scoped here. */
+[data-studio-v2] [data-browser-app] {
+  --bg-surface: var(--studio-surface-base);
+  --bg-hover: var(--studio-surface-hover);
+  --bg-selected: var(--studio-sidebar-selected);
+  --border-subtle: var(--studio-border-default);
+  --text-primary: var(--studio-text-primary);
+  --accent: var(--studio-tint-text-info);
+  --info-text: var(--studio-tint-text-info);
+  --danger-text: var(--studio-tint-text-failed);
+  color: var(--studio-text-primary);
+  font: var(--studio-text-small);
+  letter-spacing: var(--studio-text-small-tracking);
+}
+
+/* Tab strip: sunken, 30 px tabs, the open tab raised on the base surface with a hairline. */
+[data-studio-v2] [data-browser-app] > [role="tablist"] {
+  --bg-selected: var(--studio-surface-base);
+  height: 43px; gap: 6px; padding: 0 10px;
+  background: var(--studio-surface-sunken); border-color: var(--studio-border-default);
+}
+[data-studio-v2] [data-browser-app] > [role="tablist"] > div {
+  height: 30px; border: 1px solid transparent; border-radius: var(--studio-radius-md);
+}
+[data-studio-v2] [data-browser-app] > [role="tablist"] > div:has(> [role="tab"][aria-selected="true"]) { border-color: var(--studio-border-default); }
+[data-studio-v2] [data-browser-app] [role="tab"] {
+  height: 28px; gap: 6px; padding: 0 4px 0 10px;
+  font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted);
+}
+[data-studio-v2] [data-browser-app] [role="tab"][aria-selected="true"] { color: var(--studio-text-primary); }
+[data-studio-v2] [data-browser-app] [role="tab"] > svg { width: 14px; height: 14px; opacity: 1; }
+/* Close shows on hover or on the open tab, like the Figma strip that has none at rest. */
+[data-studio-v2] [data-browser-app] > [role="tablist"] > div > button:not([role="tab"]) { opacity: 0; margin-right: 4px; }
+[data-studio-v2] [data-browser-app] > [role="tablist"] > div:is(:hover, :focus-within) > button:not([role="tab"]) { opacity: 1; }
+
+/* Via chip `3149:103592`: info tint, full radius, 11 px medium. */
+[data-studio-v2] [data-browser-app] [data-via-chip] {
+  gap: 4px; padding: 2px 6px; border-radius: var(--studio-radius-full);
+  font: var(--studio-text-caption-medium); letter-spacing: var(--studio-text-caption-medium-tracking);
+  background: var(--studio-tint-info) !important;
+}
+[data-studio-v2] [data-browser-app] [data-via-chip][data-tone="danger"] { background: var(--studio-tint-failed) !important; }
+[data-studio-v2] [data-browser-app] [data-via-chip] svg { width: 12px; height: 12px; }
+
+/* Toolbar and URL bar. */
+[data-studio-v2] [data-browser-toolbar] { height: 43px; gap: 4px; padding: 0 8px; border-color: var(--studio-border-default); }
+[data-studio-v2] [data-browser-urlbar] {
+  height: 30px; gap: 8px; padding: 0 10px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken);
+}
+[data-studio-v2] [data-browser-urlbar] > svg { color: var(--studio-text-muted); opacity: 1; }
+[data-studio-v2] [data-browser-urlbar] input,
+[data-studio-v2] [data-browser-urlbar] [data-browser-url] {
+  padding: 0; font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-primary); opacity: 1;
+}
+
+/* Icon buttons: Figma Icon button sm (24 px, 14 px glyph, hover tint, pressed = selected). */
+[data-studio-v2] [data-browser-app] .browser-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 24px; height: 24px; padding: 0; border-radius: var(--studio-radius-md); color: var(--studio-text-muted);
+}
+[data-studio-v2] [data-browser-app] .browser-icon-btn svg { width: 14px; height: 14px; }
+[data-studio-v2] [data-browser-app] .browser-icon-btn:hover:not(:disabled) { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+[data-studio-v2] [data-browser-app] .browser-icon-btn[aria-pressed="true"] { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
+[data-studio-v2] [data-browser-app] .browser-icon-btn:disabled { opacity: 0.4; }
+[data-studio-v2] [data-browser-app] > [role="tablist"] .browser-icon-btn svg { width: 12px; height: 12px; }
+[data-studio-v2] [data-browser-app] > [role="tablist"] > .browser-icon-btn svg { width: 14px; height: 14px; }
+
+/* Devtools network panel `3149:103570`: 12 px header row, mono sunken log. */
+[data-studio-v2] [data-browser-network] { border-color: var(--studio-border-default); font: var(--studio-text-small); }
+[data-studio-v2] [data-browser-network] > div:first-child { gap: 14px; padding: 6px 12px; border-color: var(--studio-border-default); }
+[data-studio-v2] [data-browser-network] > div:first-child > span:first-child { font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+[data-studio-v2] [data-browser-network] > div:first-child > span:not(:first-child) { color: var(--studio-text-muted); opacity: 1; }
+[data-studio-v2] [data-browser-network] [data-network-entries] {
+  padding: 8px 12px; background: var(--studio-surface-sunken); color: var(--studio-text-muted);
+  font: var(--studio-text-mono);
+}
+[data-studio-v2] [data-browser-network] [data-network-entry] { padding: 0; gap: 12px; }
+[data-studio-v2] [data-browser-network] [data-network-entry] > span { opacity: 1; }

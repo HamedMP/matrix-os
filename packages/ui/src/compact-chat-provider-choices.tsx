@@ -98,8 +98,8 @@ function FlatChatProviderChoices({ choices, selected, lockedInstanceId, onSelect
 }
 
 function TwoPaneChatProviderChoices({
-  catalog, choices, selected, lockedInstanceId, onSelect, renderIcon, renderDriverIcon, onSetupAction, onNewChat, loading = false,
-}: CompactChatProviderChoicesProps & { catalog: CanonicalProviderCatalog }) {
+  now, catalog, choices, selected, lockedInstanceId, onSelect, renderIcon, renderDriverIcon, onSetupAction, onNewChat, loading = false,
+}: CompactChatProviderChoicesProps & { catalog: CanonicalProviderCatalog; now: number }) {
   const [query, setQuery] = useState("");
   const entries = deriveChatPickerEntries(catalog);
   const [activeEntryId, setActiveEntryId] = useState(() => chatPickerEntryForSelection(entries, selected?.instanceId));
@@ -143,7 +143,7 @@ function TwoPaneChatProviderChoices({
             const disabled = (locked || unavailable) && !setupBrowsable && !disabledReasonBrowsable;
             const active = activeEntry?.id === entry.id;
             const availability = loading && (!instance || canonicalProviderFundingState(instance) !== "credit_reserved")
-              ? "Checking model availability" : instance ? canonicalProviderAvailabilityLabel(instance) : "Unavailable";
+              ? "Checking model availability" : instance ? canonicalProviderAvailabilityLabel(instance, now) : "Unavailable";
             return <button key={entry.id} type="button"
               aria-label={`${entry.label} agent, ${availability}`}
               aria-pressed={active} disabled={disabled}
@@ -201,7 +201,7 @@ function TwoPaneChatProviderChoices({
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{choice.modelLabel}</span>
               <span className="matrix-chat-model-secondary block truncate text-xs">
-                {modelProviderLabel(choice.modelId) ? `${modelProviderLabel(choice.modelId)} · ` : ""}{choice.harnessLabel}{choice.connectionLabel && choice.connectionLabel !== choice.harnessLabel ? ` · ${choice.connectionLabel}` : ""} · {loading && !retainedFunding ? "Checking model availability" : chatPickerModelAvailabilityLabel(choice, choiceInstance)}
+                {modelProviderLabel(choice.modelId) ? `${modelProviderLabel(choice.modelId)} · ` : ""}{choice.harnessLabel}{choice.connectionLabel && choice.connectionLabel !== choice.harnessLabel ? ` · ${choice.connectionLabel}` : ""} · {loading && !retainedFunding ? "Checking model availability" : chatPickerModelAvailabilityLabel(choice, choiceInstance, now)}
               </span>
             </span>
             {active && <span aria-hidden="true">✓</span>}
@@ -219,7 +219,7 @@ function TwoPaneChatProviderChoices({
           <button type="button" onClick={() => onSetupAction(matrixSettingsInstance, matrixSettingsAction)}>Agents &amp; providers</button>
         </div> : null
         : recoveryInstances.filter(instance => !loading || canonicalProviderFundingState(instance) === "credit_reserved").map(recoveryInstance => <div key={recoveryInstance.id} className="matrix-chat-provider-setup" data-has-models={activeRows.length > 0 || undefined}>
-        <p>{activeEntry && activeEntry.instances.length > 1 ? `${recoveryInstance.id === MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID ? "ChatGPT subscription" : recoveryInstance.id === "matrix_pi_default" ? "Matrix AI credit" : recoveryInstance.connectionLabel ?? recoveryInstance.displayName} · ` : null}{canonicalProviderAvailabilityLabel(recoveryInstance)}</p>
+        <p>{activeEntry && activeEntry.instances.length > 1 ? `${recoveryInstance.id === MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID ? "ChatGPT subscription" : recoveryInstance.id === "matrix_pi_default" ? "Matrix AI credit" : recoveryInstance.connectionLabel ?? recoveryInstance.displayName} · ` : null}{canonicalProviderAvailabilityLabel(recoveryInstance, now)}</p>
         {canonicalProviderFundingState(recoveryInstance) === "credit_reserved"
           ? <p>Your credit is reserved while usage is confirmed.</p> : null}
         {onSetupAction ? recoveryInstance.setupActions.map((action) => <button key={action.id} type="button"
@@ -231,8 +231,9 @@ function TwoPaneChatProviderChoices({
 
 /** Shared presentation: readiness, accounts and funded routes come from the canonical catalog. */
 export function CompactChatProviderChoices(props: CompactChatProviderChoicesProps) {
-  useLocalObservationExpiry(props.catalog?.instances.map((instance) => instance.localObservation?.staleAfter) ?? []);
+  // The display clock is an explicit input, so a memoizing (React Compiler) render relabels expired local logins.
+  const now = useLocalObservationExpiry(props.catalog?.instances.map((instance) => instance.localObservation?.staleAfter) ?? []) ?? Date.now();
   return props.catalog
-    ? <TwoPaneChatProviderChoices {...props} catalog={props.catalog} />
+    ? <TwoPaneChatProviderChoices {...props} catalog={props.catalog} now={now} />
     : <FlatChatProviderChoices {...props} />;
 }

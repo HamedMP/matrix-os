@@ -77,6 +77,18 @@ it.each(["light", "dark"] as const)("draws 18.2's idle mic and listening pill wi
     expect(await style(page, ".st-chat-dictation-time", "color")).toBe(await token(page, "--studio-tint-text-failed", "color"));
     expect(await style(page, ".st-chat-dictation-mic", "backgroundColor")).toBe(await token(page, "--studio-tint-failed", "backgroundColor"));
     expect(await page.locator("[aria-label='Start dictation']").count()).toBe(1);
+    // Fault: Send leaves the listening row for a row of its own under the pill (18.2 has it end the row).
+    const row = await page.locator(".prompt-card").nth(1).evaluate((card) => {
+      const box = (element: Element | null) => element!.getBoundingClientRect();
+      const sends = card.querySelectorAll("[aria-label='Send']");
+      const controls = box(card.querySelector(".st-chat-dictation-controls"));
+      const send = box(sends[0] ?? null);
+      return { sends: sends.length, offCenter: Math.abs(controls.top + controls.height / 2 - (send.top + send.height / 2)),
+        afterControls: send.left >= controls.right, edge: box(card).right - send.right };
+    });
+    expect(row).toMatchObject({ sends: 1, afterControls: true });
+    expect(row.offCenter).toBeLessThanOrEqual(1);
+    expect(row.edge).toBeLessThanOrEqual(16);
     if (shots) await page.screenshot({ path: resolve(shots, `18-2-${theme}.png`) });
   } finally {
     await page.close();

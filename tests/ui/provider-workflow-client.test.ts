@@ -6,6 +6,22 @@ const operation = { id: "operation_1", harnessInstanceId: "codex_default", kind:
   authorizationUrl: "https://auth.openai.com/codex/device", safeFailure: null };
 
 describe("provider workflow client boundary", () => {
+  it("negotiates the installed OpenCode terminal action and rejects an unexpected command", async () => {
+    const { OPENCODE_TERMINAL_SIGN_IN } = await import("@matrix-os/contracts");
+    const row = { harnessInstanceId: "native_opencode", harness: "opencode", displayName: "OpenCode",
+      installState: "installed", loginMethods: [], apiKeyProviders: [], install: false, uninstall: false,
+      logs: true, connectionOptions: [], terminalSignIn: OPENCODE_TERMINAL_SIGN_IN };
+    const request = vi.fn().mockResolvedValueOnce([row])
+      .mockResolvedValueOnce([{ ...row, terminalSignIn: { ...row.terminalSignIn, command: "unrecognized command" } }])
+      .mockResolvedValueOnce([{ ...row, harness: "pi" }]);
+    const client = createProviderWorkflowClient(request);
+    const signal = new AbortController().signal;
+    expect(await client.capabilities(signal, true)).toEqual([row]);
+    expect(request).toHaveBeenCalledWith({ method: "GET", path: "/api/ai/provider-settings/workflows/v2/capabilities?includeTerminalSignIn=1", signal });
+    await expect(client.capabilities(signal, true)).rejects.toThrow();
+    await expect(client.capabilities(signal, true)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
   it("validates operation responses and uses separate workflow endpoints", async () => {
     const request = vi.fn().mockResolvedValue(operation);
     const client = createProviderWorkflowClient(request);

@@ -21,6 +21,7 @@ export interface SpawnRunner {
     parent?: TabRef; noParent?: boolean; outliveParent?: boolean; labels?: Record<string, string>;
     /** The spawn's clientRequestId, kept on the tab so `findLaunch` can find it after a restart. */
     requestId?: string;
+    worktreePrepared?: true;
     onStarted?: (started: { ref: TabRef; tab: { incarnation?: string; name: string } }) => void;
   }): Promise<{ ref: TabRef; firstMessage?: { sent: boolean } }>;
   /** Ends exactly the tab a launch made (that incarnation) when its node could not be saved. */
@@ -62,7 +63,7 @@ export function nodeFromRow(row: Row): AgentNode {
 
 export interface SpawnService {
   /** SPN-1: idempotent on clientRequestId; answers once the tab exists, the first task follows in the background. */
-  spawn(ownerId: string, input: SpawnRequest, initiator: { kind: "user" } | { kind: "agent"; tab: TabRef }): Promise<SpawnResponse>;
+  spawn(ownerId: string, input: SpawnRequest, initiator: { kind: "user"; worktreePrepared?: true } | { kind: "agent"; tab: TabRef }): Promise<SpawnResponse>;
   get(ownerId: string, nodeId: string): Promise<AgentNode>;
   children(ownerId: string, nodeId: string, tree: boolean): Promise<AgentNode[]>;
   /** The node for a terminal tab, if one was spawned or adopted there. */
@@ -240,6 +241,7 @@ export function createSpawnService(options: {
           outliveParent: input.lifetime === "outlive",
           ...(input.labels ? { labels: input.labels } : {}),
           requestId: input.clientRequestId,
+          ...(initiator.kind === "user" && initiator.worktreePrepared ? { worktreePrepared: true as const } : {}),
           onStarted: (value) => { started = value; resolveStarted(); },
         });
         await Promise.race([startedSignal, running]);

@@ -9,6 +9,10 @@ export interface FileMenuHandlers {
   open?: () => void;
   openWith?: DesktopMenuItem[];
   askAgent?: () => void;
+  /** "Ask agent about this file" / "this folder" / "these 3 items" (36.6). */
+  askAgentLabel?: string;
+  /** WS-1 Terminal at the folder (36.6 "Open terminal here"). */
+  openTerminal?: () => void;
   compress?: () => void;
   extract?: () => void;
   duplicate?: () => void;
@@ -33,7 +37,8 @@ export function buildFileMenuItems(handlers: FileMenuHandlers): DesktopMenuItem[
     [
       ...act("open", "Open", handlers.open),
       ...(handlers.openWith && handlers.openWith.length > 0 ? [{ kind: "submenu", id: "open-with", label: "Open with", items: handlers.openWith } as const] : []),
-      ...act("ask-agent", "Ask agent", handlers.askAgent),
+      ...act("ask-agent", handlers.askAgentLabel ?? "Ask agent", handlers.askAgent),
+      ...act("open-terminal", "Open terminal here", handlers.openTerminal),
     ],
     [
       ...act("compress", "Compress", handlers.compress),

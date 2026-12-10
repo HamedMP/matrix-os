@@ -10,6 +10,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "../../design/primitives";
@@ -547,15 +548,43 @@ export default function TerminalView({
     host.addEventListener("mouseup", onLinkMouseUp, true);
     host.addEventListener("contextmenu", onTerminalContextMenu, true);
     // Programs that asked for focus reports learn when this terminal gains or loses focus.
-    const onTextareaFocus = () => attachmentRef.current?.focus(true);
+    // WebGL after the first paint, holding one of the window's bounded contexts
+    // (spec 2772 P9). Evicted or lost, the terminal keeps drawing with the DOM renderer.
+    let webgl: { dispose(): void } | null = null;
+    let webglLease: WebglLease | null = null;
+    const disposeWebgl = () => {
+      webglLease?.release();
+      webglLease = null;
+      const addon = webgl;
+      webgl = null;
+      try {
+        addon?.dispose();
+      } catch (err: unknown) {
+        console.warn("[terminal] webgl dispose failed:", err instanceof Error ? err.message : String(err));
+      }
+    };
+    const cancelWebgl = afterFirstPaint(() => {
+      try {
+        const addon = new WebglAddon();
+        terminal.loadAddon(addon);
+        webgl = addon;
+        webglLease = terminalWebglPool.acquire(() => {
+          webglLease = null;
+          disposeWebgl();
+        });
+        addon.onContextLoss(disposeWebgl);
+      } catch (err: unknown) {
+        disposeWebgl();
+        console.warn("[terminal] webgl unavailable:", err instanceof Error ? err.message : String(err));
+      }
+    });
+    const onTextareaFocus = () => {
+      webglLease?.touch();
+      attachmentRef.current?.focus(true);
+    };
     const onTextareaBlur = () => attachmentRef.current?.focus(false);
     terminal.textarea?.addEventListener("focus", onTextareaFocus);
     terminal.textarea?.addEventListener("blur", onTextareaBlur);
-    try {
-      terminal.loadAddon(new WebglAddon());
-    } catch (err: unknown) {
-      console.warn("[terminal] webgl unavailable:", err instanceof Error ? err.message : String(err));
-    }
     fit.fit();
     const cached = (attachManagerProp ?? getAttachManager()).getCachedBuffer(snapshotKey);
     if (cached) terminal.write(cached);
@@ -629,6 +658,8 @@ export default function TerminalView({
         console.warn("[terminal] buffer snapshot failed:", err instanceof Error ? err.message : String(err));
       }
       if (manager.activeSessionName === sessionName) manager.detachActive();
+      cancelWebgl();
+      disposeWebgl();
       terminal.dispose();
       termRef.current = null;
       setSearch(null);

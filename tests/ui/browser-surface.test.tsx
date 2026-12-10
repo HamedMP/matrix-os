@@ -247,6 +247,15 @@ describe("shared Chrome-first surface", () => {
     expect(ticketNumber).toBe(0);
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
   });
+  // 3b.15 review: the unavailable state said it twice (a red error line and the placeholder). One message,
+  // still announced, and it is the placeholder's.
+  it("says an unavailable browser once, as the announced placeholder", async () => {
+    status = { ...ready, available: false };
+    mount(); await screen.findByText("Browser unavailable");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toBe("Check your Matrix computer, then reconnect.");
+    expect(screen.queryByText(/is unavailable\. Reconnect to try again/)).toBeNull();
+  });
   it("uses the same viewer with fixed desktop actions and no simulated app content", async () => {
     render(<BrowserSurface gatewayUrl={gatewayUrl} surface="desktop" ensureSession={ensureSession} />);
     const viewer = await screen.findByTitle("Your Matrix cloud desktop") as HTMLIFrameElement; message(viewer);

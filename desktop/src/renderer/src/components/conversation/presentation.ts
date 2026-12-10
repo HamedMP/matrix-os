@@ -67,6 +67,10 @@ export interface ConversationActivityPresentation {
   previewKind?: "command" | "path" | "text";
   copyText?: string;
   detail?: string;
+  /** First event for this step (ISO); with `endedAt` the row shows its duration (Figma 3b.3). */
+  startedAt?: string;
+  /** Last event once the step settled; absent while it runs. */
+  endedAt?: string;
 }
 
 export interface ConversationActivityGroupPresentation {

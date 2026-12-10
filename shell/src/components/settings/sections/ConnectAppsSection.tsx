@@ -11,6 +11,7 @@ import { IntegrationsSection } from "./IntegrationsSection";
  */
 export function ConnectAppsSection(props: {
   active?: boolean;
+  studio?: boolean;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
 }) {
   const connect = useSettingsLinkRequests((state) => state.connect);

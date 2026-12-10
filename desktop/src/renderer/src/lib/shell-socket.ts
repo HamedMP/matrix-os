@@ -6,6 +6,7 @@
 import { normalizeTerminalSnapshot, TerminalScrollStateSchema, TerminalTabServerFrameSchema, type TerminalRef, type TerminalScrollState } from "@matrix-os/contracts";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import { parseTerminalRefKey } from "./terminal-workspaces";
+import { createTerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 
 export const LIVE_TAIL_FROM_SEQ = 9_007_199_254_740_991;
 
@@ -132,6 +133,10 @@ export class ShellSocket {
   private lastWorkspaceRevisionValue = 0;
   private lastPresentationRevisionValue = 0;
   private receivedOutput = false;
+  /** credit-v1 acks (spec 2772 P7): cumulative, once per frame, after the terminal drew the output. */
+  private readonly creditAcker = createTerminalCreditAcker({
+    send: (ack) => this.sendFrame({ type: "credit", terminalRef: this.terminalRef, ...ack }),
+  });
   private attachedSessionName: string | null = null;
   private readonly terminalRef: TerminalRef;
   private detachPending = false;
@@ -336,7 +341,7 @@ export class ShellSocket {
     const leaseSuffix = `&lease=${this.requestedOwnership}`;
     // Herdr terminals (spec 2701) attach through their own socket with the same frames.
     const path = isHerdrTerminalRef(this.terminalRef) ? "/ws/terminal/herdr" : "/ws/terminal/tab";
-    return `${base}${path}?workspaceId=${encodeURIComponent(this.terminalRef.workspaceId)}&tabId=${encodeURIComponent(this.terminalRef.tabId)}&client=electron&fromSeq=${fromSeq}${chatSuffix}${runtimeSuffix}${sizingSuffix}${leaseSuffix}&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`;
+    return `${base}${path}?workspaceId=${encodeURIComponent(this.terminalRef.workspaceId)}&tabId=${encodeURIComponent(this.terminalRef.tabId)}&client=electron&fromSeq=${fromSeq}${chatSuffix}${runtimeSuffix}${sizingSuffix}${leaseSuffix}&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`;
   }
 
   private scheduleReconnect(): void {
@@ -455,6 +460,12 @@ export class ShellSocket {
       case "replay-start":
       case "replay-end":
         return;
+      case "resync":
+        // credit-v1: this viewer fell behind; the authoritative screen that follows replaces it.
+        if (this.currentState !== "attached" || typeof frame.generation !== "number") return;
+        this.creditAcker.resync(frame.generation);
+        this.receivedOutput = false;
+        return;
       case "error":
         this.handleErrorFrame(frame);
         return;
@@ -476,6 +487,8 @@ export class ShellSocket {
     this.failedAttempts = 0;
     this.binaryInputSupported = Array.isArray(frame.capabilities)
       && frame.capabilities.includes("binary-input-v1");
+    const credit = frame.credit as { attachment: string } | undefined;
+    this.creditAcker.offer(Array.isArray(frame.capabilities) && frame.capabilities.includes("credit-v1") && credit ? credit : null);
     this.hasWriteOwnership = frame.ownership !== "observer";
     this.requestedOwnership = this.hasWriteOwnership ? "exclusive" : "observe";
     this.handleCanonicalSize(frame.canonicalSize && typeof frame.canonicalSize === "object"
@@ -513,7 +526,13 @@ export class ShellSocket {
     if (this.receivedOutput && seq <= this.lastSeqValue) return;
     this.lastSeqValue = seq;
     this.receivedOutput = true;
-    this.opts.events.onOutput(data, seq);
+    const end = frame.end;
+    if (typeof end === "number") {
+      const token = this.creditAcker.token();
+      this.opts.events.onOutput(data, seq, () => this.creditAcker.written(end, token));
+    } else {
+      this.opts.events.onOutput(data, seq);
+    }
   }
 
   private handleSnapshot(frame: Record<string, unknown>): void {

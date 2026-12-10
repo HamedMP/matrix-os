@@ -598,6 +598,7 @@ export function SharedChatComposer({
         autoFocus={autoFocus}
         focusRequestId={focusRequestId}
         layout={layout}
+        sendInline={dictation?.active}
         maxLength={maxLength}
         placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}

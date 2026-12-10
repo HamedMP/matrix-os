@@ -9,21 +9,23 @@ const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const platformOrigin = process.env.NEXT_PUBLIC_MATRIX_APP_URL;
 const allowDevelopmentOrigin = process.env.NODE_ENV === "development";
-export function MessagingSection() {
+/** `studio`: Studio Settings (Figma 3g.3), where the breadcrumb names the page and the 720 column frames it. */
+export function MessagingSection({ studio = false }: { studio?: boolean } = {}) {
   const selfHosted = useSyncExternalStore(subscribeRuntime, isSelfHostedRuntime, serverRuntime);
-  if (selfHosted === null) return <MessagingContent><p>Checking connection…</p></MessagingContent>;
+  if (selfHosted === null) return <MessagingContent studio={studio}><p>Checking connection…</p></MessagingContent>;
   return selfHosted ? (
-    <MessagingContent>
+    <MessagingContent studio={studio}>
       <p>
         WhatsApp connection settings are available in your hosted Matrix
         account.
       </p>
     </MessagingContent>
   ) : (
-    <ManagedMessaging />
+    <ManagedMessaging studio={studio} />
   );
 }
-function MessagingContent({ children }: { children: React.ReactNode }) {
+function MessagingContent({ children, studio = false }: { children: React.ReactNode; studio?: boolean }) {
+  if (studio) return <div>{children}</div>;
   return (
     <div className="mx-auto w-full max-w-2xl p-5 sm:p-8">
       <h2 className="hidden text-xl font-semibold md:block">Messaging</h2>
@@ -34,13 +36,13 @@ function MessagingContent({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-function ManagedMessaging() {
+function ManagedMessaging({ studio }: { studio: boolean }) {
   const { userId, sessionId, getToken } = useAuth();
   const [flagSource] = useState(getShellFeatureFlagSource);
   const messagingV2 = useMessagingV2(flagSource);
   const messagingClient = useMemo(() => createMessagingClient(createFetchMessagingTransport(() => getToken())), [getToken]);
   return (
-    <MessagingContent>
+    <MessagingContent studio={studio}>
       {messagingV2 === null ? <p>Checking connection…</p> : messagingV2 ? (
         <>
           <MessagingOverviewList key={JSON.stringify([userId, sessionId])} client={messagingClient} />

@@ -5,6 +5,8 @@ import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipa
 import { RabbitError, rabbitErrorResponse } from "./errors.js";
 import type { RabbitFeatureGate } from "./feature-gate.js";
 import type { RabbitService } from "./service.js";
+import { registerEmployeeMailboxes } from "./mailbox-routes.js";
+import type { EmployeeMailboxes } from "./mailboxes.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
 import { registerRabbitHatchRoutes } from "./hatch-routes.js";
 import { registerRabbitActivityRoutes } from "./activity-routes.js";
@@ -33,6 +35,7 @@ function requireScope(principal: ScopedPrincipal, scope: "rabbits.read" | "rabbi
 export function createRabbitRoutes(options: {
   service: RabbitService;
   profiles?: RabbitProfileService;
+  mailboxes?: EmployeeMailboxes;
   hatching?: { drafts: HatchDraftRepository; hatch: RabbitHatchService };
   warrens?: RabbitWarrenService;
   relationships?: import("./relationships.js").RabbitRelationshipService;
@@ -95,6 +98,7 @@ export function createRabbitRoutes(options: {
     return json(context, await options.service.resolveHandle(principal.userId, handle.data));
   });
   routes.get("/api/rabbits/:rabbitId", async (context) => json(context, await get(getPrincipal(context), context.req.param("rabbitId"))));
+  registerEmployeeMailboxes(routes, options.mailboxes, getPrincipal, limit);
   if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal, limit });
   return routes;
 }

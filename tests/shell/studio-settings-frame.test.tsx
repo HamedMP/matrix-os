@@ -36,6 +36,7 @@ vi.mock("../../shell/src/components/UserButton.js", () => ({
 vi.mock("../../shell/src/components/settings/sections/CustomMcpServersPanel", () => ({
   CustomMcpServersPanel: () => <p>MCP servers panel</p>,
 }));
+vi.mock("../../shell/src/components/settings/sections/McpStatusPanel", () => ({ McpStatusPanel: () => null }));
 vi.mock("../../shell/src/components/ShellExternalMcpApprovalsPill", () => ({
   ShellExternalMcpApprovalsSection: () => null,
 }));

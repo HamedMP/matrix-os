@@ -26,6 +26,6 @@ export function registerDesktopStudioBuiltins(): void {
     registerSidebarRowMenu({ id: "computer.reconnect", rowKinds: ["computer"], group: "edit", label: "Reconnect", icon: RefreshCw, run: (ctx) => desktopComputersStore.reconnect(ctx.id) });
   }
   if (!sidebarRowMenus.get("row.copy-name")) {
-    registerSidebarRowMenu({ id: "row.copy-name", rowKinds: ["computer", "project", "session"], group: "share", label: "Copy name", icon: Copy, run: (ctx) => { void navigator.clipboard?.writeText(ctx.id).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
+    registerSidebarRowMenu({ id: "row.copy-name", rowKinds: ["computer", "project"], group: "share", label: "Copy name", icon: Copy, run: (ctx) => { void navigator.clipboard?.writeText(ctx.id).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
   }
 }

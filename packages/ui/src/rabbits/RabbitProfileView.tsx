@@ -11,6 +11,7 @@ import { ActivityTab } from "./ActivityTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
 import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
+import { EmployeeMailbox } from "./EmployeeMailbox.js";
 import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
@@ -185,6 +186,7 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
             <p className="matrix-rabbit-caption">{profile.home.dedicated && profile.home.computerId ? "Own computer" : "Shared computer"}</p>
           </RabbitWorkSection>
         )}
+        {profile.employee && client.mailbox ? <EmployeeMailbox name={profile.name} key={rabbitId} api={client.mailbox} rabbitId={rabbitId} /> : null}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
           <h2 id="rabbit-skills">Skills</h2>
           <p className="matrix-rabbit-caption">Bars fill only from measured results</p>

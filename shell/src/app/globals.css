@@ -39,6 +39,8 @@
 @import "@matrix-os/ui/billing.css";
 @import "@matrix-os/ui/settings.css";
 @import "@matrix-os/ui/studio.css";
+@import "@matrix-os/ui/schedules.css";
+@import "@matrix-os/ui/tasks.css";
 
 /* Opt-in command-list motion: immediate entry, delayed fade on exit. */
 [data-instant-list-hover] {

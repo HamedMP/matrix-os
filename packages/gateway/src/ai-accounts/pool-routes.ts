@@ -1,3 +1,4 @@
+import { resetMemberLimit } from "./member-limit.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
@@ -5,6 +6,10 @@ import {
   AccountPoolChoicesSchema,
   AccountPoolUpdateSchema,
   PoolHarnessSchema,
+  RUN_POLICY_MEDIA_TYPE,
+  MEMBER_LIMIT_PREFERENCE,
+  PoolLimitResetRequestSchema,
+  type AccountPool,
   isAutoSwitchTarget,
   type PoolCandidate,
   type PoolHarness,
@@ -24,6 +29,7 @@ export function createAccountPoolRoutes(options: {
   /** Resolves once the owner tables exist; null when the owner database is not configured or bootstrap failed. */
   repository: () => Promise<AccountPoolRepository | null>;
   runtimeOwnerId?: string;
+  isInteractiveOwner?: (c: Context) => boolean;
   getOwnerId(c: Context): string | null;
   /** Accounts the owner can add for a harness (Provider V3 plus Matrix AI credit). */
   candidates?: (harness: PoolHarness) => Promise<PoolCandidate[]>;
@@ -50,6 +56,14 @@ export function createAccountPoolRoutes(options: {
   });
 
   const repo = (c: Context) => c.get("poolRepository" as never) as AccountPoolRepository;
+  const respond = (c: Context, pool: AccountPool) => {
+    const policy = c.req.header("accept") === RUN_POLICY_MEDIA_TYPE;
+    if (policy && c.req.header("prefer") === MEMBER_LIMIT_PREFERENCE) return c.json(pool);
+    const members = pool.members.map(({ observedLimit: _limit, ...member }) => member);
+    if (policy) return c.json({ ...pool, members });
+    const { harness, onLimit, autoContinue, revision } = pool;
+    return c.json({ harness, members, onLimit, autoContinue, revision });
+  };
   const harnessOf = (c: Context) => HarnessQuery.safeParse(Object.fromEntries(Object.entries(c.req.queries()).map(([key, values]) => [key, values[0]])));
   const fail = (c: Context, error: unknown) => {
     if (error instanceof PoolRevisionConflict) return c.json({ error: "revision_conflict" }, 409);
@@ -61,7 +75,7 @@ export function createAccountPoolRoutes(options: {
   routes.get("/api/ai/accounts/pool", async (c) => {
     const query = harnessOf(c);
     if (!query.success) return c.json({ error: "invalid_request" }, 400);
-    try { return c.json(await repo(c).get(query.data.harness)); } catch (error: unknown) { return fail(c, error); }
+    try { return respond(c, await repo(c).get(query.data.harness)); } catch (error: unknown) { return fail(c, error); }
   });
 
   routes.put("/api/ai/accounts/pool", limit, async (c) => {
@@ -72,7 +86,28 @@ export function createAccountPoolRoutes(options: {
     }
     const update = AccountPoolUpdateSchema.safeParse(body);
     if (!update.success) return c.json({ error: "invalid_request" }, 400);
-    try { return c.json(await repo(c).update(update.data)); } catch (error: unknown) { return fail(c, error); }
+    try { return respond(c, await repo(c).update(update.data)); } catch (error: unknown) { return fail(c, error); }
+  });
+
+  routes.post("/api/ai/accounts/pool/:memberId/reset-limit", limit, async (c) => {
+    if (!options.isInteractiveOwner?.(c)) return c.json({ error: "forbidden" }, 403);
+    const param = MemberParam.safeParse(c.req.param());
+    if (!param.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const body = PoolLimitResetRequestSchema.safeParse(await c.req.json());
+      if (!body.success) return c.json({ error: "invalid_request" }, 400);
+      const result = await resetMemberLimit(repo(c).db, options.runtimeOwnerId!, param.data.memberId, body.data.observationId);
+      if (result === "not_found") return c.json({ error: result }, 404);
+      if (result === "observation_changed") return c.json({ error: result }, 409);
+      if (result === "rate_limited") {
+        c.header("Retry-After", "60");
+        return c.json({ error: result }, 429);
+      }
+      return c.json(result);
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) return c.json({ error: "invalid_request" }, 400);
+      return fail(c, error);
+    }
   });
 
   routes.delete("/api/ai/accounts/pool/:memberId", limit, async (c) => {

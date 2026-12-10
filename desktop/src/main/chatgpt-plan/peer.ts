@@ -76,6 +76,8 @@ export function createPlanNativePeer(deps: PeerDependencies) {
         sessionId?: string;
     } | null = null;
     let task: Promise<void> | null = null;
+    let draining = false;
+    let pendingReplies: ReadonlySet<Promise<void>> | undefined;
     const calls = new Map<string, AbortController>(); // <=4 calls, drained on every disconnect.
     async function post(binding: PlanPeerBinding, path: string, body: unknown, signal: AbortSignal, limit = 2 * 1024 * 1024) {
         const isPoll = path === 'poll' || path === 'poll-v2';
@@ -170,7 +172,9 @@ export function createPlanNativePeer(deps: PeerDependencies) {
         await previousTask;
     }
     async function start(binding: PlanPeerBinding, snapshot: ChatGptPlanPeerSnapshot, qualified = () => true, replaceDevice = false) {
+        if (draining) return;
         await stop();
+        if (draining) return;
         if (!qualified()) throw new Error('source changed');
         const controller = new AbortController();
         const value = {
@@ -203,6 +207,7 @@ export function createPlanNativePeer(deps: PeerDependencies) {
         let lastSequence = 0; // Session-scoped high-water mark, never evicted.
         let consecutivePollFailures = 0;
         const pending = new Set<Promise<void>>(); // <=4 calls; drain on transport close.
+        pendingReplies = pending;
         task = (async () => {
             try {
                 while (connection === value && deps.current(binding)) {
@@ -235,7 +240,7 @@ export function createPlanNativePeer(deps: PeerDependencies) {
                         if (!fresh) { poll.receipt?.(); continue; }
                         lastSequence = request.sequence;
                         if (poll.canceled?.has(request.id)) { poll.receipt?.(); continue; }
-                        if (remaining <= 0 || remaining > CHATGPT_PLAN_PEER_REQUEST_LIFETIME_MS + CHATGPT_PLAN_PEER_CLOCK_SKEW_MS || calls.size >= 4
+                        if (draining || remaining <= 0 || remaining > CHATGPT_PLAN_PEER_REQUEST_LIFETIME_MS + CHATGPT_PLAN_PEER_CLOCK_SKEW_MS || calls.size >= 4
                             || request.approvedRoutine && (!approvedRoutines || request.approvedRoutine.ownerId !== binding.ownerId)) {
                             // Refuse this request without terminating unrelated admitted work.
                             const ack = await post(binding, 'reply', { ...session, id: request.id, ok: false, error: 'unavailable' }, controller.signal);
@@ -343,6 +348,12 @@ export function createPlanNativePeer(deps: PeerDependencies) {
         })();
     }
     return {
-        start, stop
+        start, stop,
+        get drainingForUpdate() { return draining; },
+        async drainForUpdate() {
+            draining = true;
+            if (pendingReplies) await Promise.allSettled(pendingReplies);
+        },
+        resumeAfterUpdateFailure() { draining = false; },
     };
 }

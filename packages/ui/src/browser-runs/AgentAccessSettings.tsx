@@ -43,7 +43,7 @@ export function AgentAccessSettings({ client }: AgentAccessSettingsProps) {
   const groups = preapprovals.data?.groups ?? [];
 
   return (
-    <section className="bu-settings st-root" aria-label="Agent access" data-testid="browser-agent-access">
+    <section className="bu-settings st-root ph-no-capture" aria-label="Agent access" data-testid="browser-agent-access">
       <header>
         <h2 className="sx-title">Browser</h2>
         <span className="sx-subtitle">Agent access</span>

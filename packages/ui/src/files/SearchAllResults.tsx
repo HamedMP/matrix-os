@@ -47,13 +47,13 @@ export function SearchAllResults({ computers, query, content, onOpen }: {
     return <p role="status" className="p-6 text-center text-[13px] opacity-70">No computers could be searched</p>;
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-2" data-files-search-results>
+    <div className="min-h-0 flex-1 overflow-y-auto p-2" data-files-search-results="">
       {computers.map((computer) => {
         const outcome = byComputer[computer.id] ?? { status: "searching" as const };
         const results = outcome.status === "searched" ? outcome.result.results : [];
         return (
           <section key={computer.id} aria-label={`Results on ${computer.name}`} className="mb-3">
-            <header className="flex items-center justify-between px-2 py-1 text-[12px]">
+            <header data-search-group="" className="flex items-center justify-between px-2 py-1 text-[12px]">
               <span className="font-medium">{computer.name}</span>
               <span role="status" data-search-status={outcome.status} className="opacity-60">
                 {outcome.status === "searched" ? `${results.length}${outcome.result.truncated ? "+" : ""} ${results.length === 1 ? "result" : "results"}` : STATUS_LABEL[outcome.status]}
@@ -71,10 +71,10 @@ export function SearchAllResults({ computers, query, content, onOpen }: {
                   >
                     {result.type === "directory" ? <Folder size={14} aria-hidden="true" className="mt-0.5" /> : <FileGlyph size={14} aria-hidden="true" className="mt-0.5 opacity-60" />}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px]">{result.name}</span>
-                      <span className="block truncate text-[11px] opacity-55">{computer.name} · {result.path}</span>
+                      <span data-search-result-name="" className="block truncate text-[13px]">{result.name}</span>
+                      <span data-search-result-path="" className="block truncate text-[11px] opacity-55">{[computer.name, ...parentFilePath(result.path).split("/").filter(Boolean)].join(" › ")}</span>
                       {result.matches.find((match) => match.type === "content") ? (
-                        <span className="block truncate text-[12px] opacity-75">{result.matches.find((match) => match.type === "content")!.text}</span>
+                        <span data-search-result-snippet="" className="block truncate text-[12px] opacity-75">{result.matches.find((match) => match.type === "content")!.text}</span>
                       ) : null}
                     </span>
                   </button>

@@ -175,9 +175,9 @@ export function BudgetsPanel({ client }: { client: BudgetsClient }) {
               }
             }} />
         } />
-        <SettingsRow label="If no accounts are left" description="Pause and ask once."
-          control={<UsageSelect label="If no accounts are left" value="ask" disabled
-            options={[{ value: "ask", label: "Pause and ask" }]} onChange={() => undefined} />} />
+        <SettingsRow label="If no accounts are left" description="Pause and ask me once."
+          control={<UsageSelect label="If no accounts are left" value="ask"
+            options={[{ value: "ask", label: "Pause and ask" }]} />} />
       </SettingsCard>
       <details className="mx-settings-card mx-budgets__owner" open={owner === null}>
         <summary className="mx-settings-row st-focus">

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useReducer } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import type { AgentInboxTarget } from "../agent-inbox-model.js";
 import type { RabbitNeed } from "./rabbit-attention.js";
-import { placePeek, type Rect, type Size } from "./placement.js";
+import { placePeek, type Point, type Rect, type Size } from "./placement.js";
 import { COMPOSER_SELECTOR, PEEK_VISIBLE_MS, peekText } from "./peek.js";
 
 const PEEK_SIZE: Size = { width: 320, height: 44 };
@@ -42,17 +42,22 @@ export function AttentionPeek({ need, rabbit, viewport, onOpen, zIndex }: {
     const timer = setTimeout(() => store.endPeek(showing.key), Math.max(0, showing.until - Date.now()));
     return () => clearTimeout(timer);
   }, [showing, store]);
-  // Composers move and grow while the peek shows (a dragged Chat window, a long draft):
-  // place it again a few times a second so it never ends up over one.
-  const [, replace] = useReducer((tick: number) => tick + 1, 0);
-  useEffect(() => {
+  const [point, setPoint] = useState<Point | null>(null);
+  useLayoutEffect(() => {
     if (!showing) return;
-    const interval = setInterval(replace, PEEK_REPLACE_MS);
+    // A composer can appear, move or grow without changing the rabbit's props.
+    const measure = () => {
+      const next = placePeek(rabbit, PEEK_SIZE, viewport, composerRects());
+      setPoint(previous => {
+        if (!previous || !next) return next;
+        return previous.left === next.left && previous.top === next.top ? previous : next;
+      });
+    };
+    measure();
+    const interval = setInterval(measure, PEEK_REPLACE_MS);
     return () => clearInterval(interval);
-  }, [showing]);
-  if (!need || !showing) return null;
-  const point = placePeek(rabbit, PEEK_SIZE, viewport, composerRects());
-  if (!point) return null;
+  }, [showing, rabbit, viewport]);
+  if (!need || !showing || !point) return null;
   return <div role="status" aria-live="polite" className="matrix-agent-peek ph-no-capture" data-testid="rabbit-peek"
     style={{ left: point.left, top: point.top, width: PEEK_SIZE.width, zIndex }}>
     <span className="min-w-0 flex-1 truncate">{peekText(need)}</span>

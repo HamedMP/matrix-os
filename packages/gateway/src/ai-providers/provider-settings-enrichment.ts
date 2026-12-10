@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import { projectCanonicalNativeHarnessCatalog } from "./native-harness-canonical-projection.js";
 import {
   FundedAiEffectivePolicySchema,
@@ -16,13 +17,14 @@ export async function readProviderSettingsEnrichment(input: {
   genericModelCatalog?: GenericHarnessModelCatalogReader;
   catalogFailureHarnesses: Array<Extract<ProviderGenericHarnessKind, "pi" | "opencode">>;
   refresh: boolean;
+  includeDailyCreditSpend?: boolean;
 }) {
   const [canonical, funded, genericModelCatalog] = await Promise.all([
     input.canonical,
     (async () => {
       if (!input.fundingSummary) return undefined;
       try {
-        const state = await input.fundingSummary.getFundingSummary();
+        const state = await timeSettingsStage("funding_summary", () => input.fundingSummary!.getFundingSummary(input.includeDailyCreditSpend ? { includeDailyCreditSpend: true } : undefined));
         const chatAvailability = state.chatAvailability
           ? FundedAiRuntimeChatFundingSummaryResponseSchema.parse({ contractVersion: 1, ...state }).chatAvailability
           : undefined;

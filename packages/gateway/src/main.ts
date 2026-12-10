@@ -96,7 +96,7 @@ if (proxyUrl) {
 registerGatewayShutdown({
   process,
   disposeProcessErrors: () => posthogProcessErrors.dispose(),
-  closeGateway: () => gateway.close(),
+  closeGateway: () => gateway.close({ drainForRestart: true }),
   shutdownTelemetry: () => processPosthogErrorTracker.shutdown(),
 });
 

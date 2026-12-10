@@ -22,6 +22,7 @@ import {
   formatCliErrorMessage,
   formatCliSuccess,
 } from "../output.js";
+import { fetchWorkspaceHostGuidance } from "../workspace-host-guidance.js";
 import { fetchJourney, journeyGuidance } from "../journey.js";
 import { getCliTelemetry } from "../telemetry.js";
 
@@ -190,21 +191,26 @@ export const loginCommand = defineCommand({
       // consult the journey to tell the user exactly what to do next instead of
       // dead-ending at "sign up on the website". We still skip writing config.json
       // (no gateway yet), so `mos sync` won't point at a guessed gateway.
-      const journey = await fetchJourney(platformUrl, auth.accessToken);
+      const [journey, discovery] = await Promise.all([
+        fetchJourney(platformUrl, auth.accessToken),
+        fetchWorkspaceHostGuidance(platformUrl, auth.accessToken),
+      ]);
       const guidance = journeyGuidance(journey);
-      const guidanceMessage = guidance.lines.reduce(
-        (message, line) => (message ? `${message} ${line}` : line),
-        "",
-      );
+      const workspaceHost = "guidance" in discovery ? discovery.guidance : null;
+      const elected = workspaceHost !== null && workspaceHost.status !== "setup";
+      const lines = elected ? [] : [...guidance.lines];
+      if (workspaceHost) lines.push(workspaceHost.message);
+      const guidanceMessage = lines.join(" ");
       if (json) {
         console.error(formatCliError("login_failed", guidanceMessage, {
           authenticated: true,
           connected: false,
           journey: journey ?? null,
-          suggestedCommand: guidance.suggestedCommand ?? null,
+          suggestedCommand: elected ? null : guidance.suggestedCommand ?? null,
+          ...(workspaceHost ? { workspaceHost } : {}),
         }));
       } else {
-        for (const line of guidance.lines) console.log(line);
+        for (const line of lines) console.log(line);
       }
       process.exitCode = guidance.exitCode;
       return;

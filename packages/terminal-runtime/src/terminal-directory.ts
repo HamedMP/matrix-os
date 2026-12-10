@@ -92,7 +92,7 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
             number: tab.addressNumber,
             localAddress: `${space}/${tab.addressNumber}`,
             status: !ended && reported ? reported.status : tabStatus(tab.status),
-            statusAt: new Date(!ended && reported ? reported.reportedAt : tab.updatedAt).toISOString(),
+            statusAt: new Date(!ended && reported?.reportedAt ? reported.reportedAt : tab.updatedAt).toISOString(),
             cwd: tab.cwd,
             ...(tab.agent ? { agent: tab.agent.providerId } : {}),
             updatedAt: new Date(tab.updatedAt).toISOString(),

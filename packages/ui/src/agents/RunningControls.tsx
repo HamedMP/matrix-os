@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ComputerInboxState } from "./inbox-model.js";
+import "./running-controls.css";
 
 export type RunningGrouping = "Status" | "Machine" | "Project";
 
@@ -14,13 +15,12 @@ export function RunningControls({ computers, computerId, grouping, onComputer, o
 }) {
   const selected = computers.find((computer) => computer.computerId === computerId);
   return <div className="ml-auto flex flex-wrap items-center gap-2">
-    <div role="group" aria-label="Group agents by" className="flex items-center rounded-md p-0.5"
-      style={{ background: "var(--studio-surface-sunken, var(--muted))" }}>
+    <div role="group" aria-label="Group agents by" className="agents-group-by">
       {(["Status", "Machine", "Project"] as const).map((mode) =>
-        <Button key={mode} tone="studio" size="sm" variant={grouping === mode ? "outline" : "ghost"}
+        <Button key={mode} tone="studio" size="sm" variant="ghost"
           aria-pressed={grouping === mode} onClick={() => onGrouping(mode)}>{mode}</Button>)}
     </div>
-    <Menu label="Filter by computer" align="end" trigger={<Button tone="studio" size="sm" variant="outline">
+    <Menu label="Filter by computer" align="end" trigger={<Button tone="studio" size="md" variant="outline">
       {selected?.name ?? "All computers"} <ChevronDown aria-hidden size={14} /></Button>}
       sections={[{ id: "computers", items: [
         { id: "all", label: "All computers", onSelect: () => onComputer(null) },

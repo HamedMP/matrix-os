@@ -26,6 +26,14 @@ describe("section 87 default clients", () => {
     await expect(setupImportClient().targets()).rejects.toMatchObject({ code: "unavailable" });
   });
 
+  // Fault (UI review P2 6): a host that never binds a client shows fixture computers and a real-looking command.
+  it("answers unavailable when no host bound a client, never fixture data", async () => {
+    bindComputeNodesClient(null);
+    bindSetupImportClient(null);
+    await expect(computeNodesClient().installCommand({ os: "linux", footprint: "lightweight", transport: "ssh", browserSidecar: false, keepAwake: false })).rejects.toMatchObject({ code: "unavailable" });
+    await expect(setupImportClient().scan({ computerId: "local" })).rejects.toMatchObject({ code: "unavailable" });
+  });
+
   it("unwraps the setup import targets list", async () => {
     const ns = { targets: vi.fn(async () => ({ items: [{ computerId: "local", computerName: "Main computer", toolsFound: 3 }] })) } as unknown as SetupImportNamespace;
     bindSetupImportClient(() => ns);

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 /** Explicit legacy actions retain their captured owner/target scope across renders. */
-export function RetainedHarnessAction({ label, disabled, action, onSuccess, scopeKey, scopeOwner }: {
-  label: string; disabled: boolean; action: () => Promise<boolean | void> | void;
+export function RetainedHarnessAction({ label, disabled, action, onSuccess, scopeKey, scopeOwner, appearance = "link" }: {
+  label: string; disabled: boolean; appearance?: "link" | "button"; action: () => Promise<boolean | void> | void;
   onSuccess?: () => void; scopeKey: string; scopeOwner: unknown;
 }) {
   const scope = useMemo(() => ({ scopeKey, scopeOwner }), [scopeKey, scopeOwner]);
@@ -26,7 +26,7 @@ export function RetainedHarnessAction({ label, disabled, action, onSuccess, scop
     }
   };
   return <div className="matrix-ap-workflow-actions">
-    <button type="button" className="matrix-ap-link-button" disabled={disabled || state.pending} onClick={() => void run()}>{label}</button>
+    <button type="button" className={appearance === "button" ? "matrix-ap-button" : "matrix-ap-link-button"} disabled={disabled || state.pending} onClick={() => void run()}>{label}</button>
     {state.failed ? <p role="alert" className="matrix-ap-help">The connection could not be updated. Try again.</p> : null}
   </div>;
 }

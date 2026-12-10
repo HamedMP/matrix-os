@@ -6,7 +6,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildSessionTree, SidebarTree, type TreeComputer } from "@matrix-os/ui/studio";
+import { buildSessionTree, SIDEBAR_ROW_HEIGHT, SidebarTree, type TreeComputer } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
@@ -42,7 +42,7 @@ describe("SidebarTree", () => {
     const rows = buildSessionTree({ computers: [computer(10_001)], selection: "all" });
     const { container } = render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
     const list = container.querySelector(".st-vlist") as HTMLDivElement;
-    Object.defineProperty(list, "scrollTop", { value: rows.length * 28, configurable: true });
+    Object.defineProperty(list, "scrollTop", { value: rows.length * SIDEBAR_ROW_HEIGHT, configurable: true });
     fireEvent.scroll(list);
     expect(screen.getByRole("status")).toHaveTextContent("Showing 10,000 · refine search");
   });

@@ -1,0 +1,92 @@
+/* Studio model picker (StudioModelPicker.tsx), desktop take on mobile M5.4 `3223:6297`. --studio-* tokens with
+   host fallbacks. Selection is a soft fill, never a ring; focus rings only on :focus-visible (shared token). */
+.st-model-picker {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px; min-width: 0;
+  color: var(--studio-text-primary, var(--text-primary));
+  font: var(--studio-text-body, 400 13px/18px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-picker button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.st-model-picker button:disabled { cursor: default; opacity: 0.45; }
+.st-model-picker button:focus-visible {
+  outline: var(--studio-focus-outline, 2px solid var(--accent)); outline-offset: var(--studio-focus-offset, 1px);
+}
+.st-model-picker-head { display: flex; flex-direction: column; gap: 2px; }
+.st-model-picker-title { margin: 0; font: var(--studio-text-heading, 600 15px/20px var(--font-sans, ui-sans-serif, system-ui, sans-serif)); }
+.st-model-picker-sub {
+  margin: 0; color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+
+.st-model-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 2px; }
+.st-model-chips::-webkit-scrollbar { display: none; }
+.st-model-picker .st-model-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--studio-border-default, var(--border-default)); border-radius: var(--studio-radius-full, 999px);
+  font: var(--studio-text-body-medium, 500 13px/18px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-picker .st-model-chip:hover:not(:disabled) { background: var(--studio-surface-hover, var(--bg-hover)); }
+.st-model-picker .st-model-chip[aria-checked="true"] {
+  background: var(--studio-selected-bg, var(--studio-surface-sunken, var(--bg-active)));
+  border-color: var(--studio-border-strong, var(--border-strong, var(--border-default)));
+}
+.st-model-chip[data-availability]:not([data-availability="available"]) > span:last-child { color: var(--studio-text-muted, var(--text-secondary)); }
+.st-model-chip-glyph { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }
+.st-model-chip-glyph svg, .st-model-chip-glyph img { width: 16px; height: 16px; }
+
+.st-model-list {
+  display: flex; flex-direction: column; max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--studio-border-default, var(--border-default)); border-radius: var(--studio-radius-xl, 12px);
+}
+.st-model-picker .st-model-row {
+  display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 14px; text-align: left; width: 100%;
+}
+.st-model-row + .st-model-row { border-top: 1px solid var(--studio-border-default, var(--border-default)); }
+.st-model-picker .st-model-row:hover:not(:disabled) { background: var(--studio-surface-hover, var(--bg-hover)); }
+.st-model-picker .st-model-row:focus-visible { outline-offset: -2px; }
+.st-model-row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.st-model-name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--studio-text-chat, 400 14px/22px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-row-note {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-check { width: 16px; height: 16px; flex: none; color: var(--studio-text-primary, var(--text-primary)); }
+.st-model-empty { margin: 0; padding: 16px 0; text-align: center; color: var(--studio-text-muted, var(--text-secondary)); }
+
+.st-model-note, .st-model-setup {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px;
+  border-radius: var(--studio-radius-md, 8px); background: var(--studio-surface-sunken, var(--bg-sunken));
+  color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-setup p { margin: 0; flex-basis: 100%; }
+.st-model-setup-actions { display: flex; gap: 6px; }
+.st-model-picker .st-model-setup-btn, .st-model-picker .st-model-link {
+  height: 24px; padding: 0 8px; border-radius: var(--studio-radius-md, 8px);
+  background: var(--studio-action-secondary, var(--bg-hover)); color: var(--studio-text-primary, var(--text-primary));
+  font: var(--studio-text-small-medium, 500 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+
+.st-model-field { display: flex; flex-direction: column; gap: 6px; }
+.st-model-field-label {
+  color: var(--studio-text-muted, var(--text-secondary));
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+.st-model-segments {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px;
+  border-radius: var(--studio-radius-md, 8px); background: var(--studio-surface-sunken, var(--bg-sunken));
+}
+.st-model-picker .st-model-segment { height: 28px; border-radius: 6px; color: var(--studio-text-muted, var(--text-secondary)); }
+.st-model-picker .st-model-segment[aria-checked="true"] {
+  background: var(--studio-surface-raised, var(--bg-surface)); color: var(--studio-text-primary, var(--text-primary));
+  box-shadow: var(--studio-shadow-card, 0 1px 2px #0000000a);
+  font: var(--studio-text-body-medium, 500 13px/18px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+
+.st-model-fact {
+  display: flex; justify-content: space-between; gap: 12px; padding-top: 2px;
+  color: var(--studio-text-muted, var(--text-secondary));
+}
+.st-model-fact strong { font-weight: 500; color: var(--studio-text-primary, var(--text-primary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

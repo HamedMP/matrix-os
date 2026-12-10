@@ -77,7 +77,8 @@ describe("External MCP approvals panel", () => {
     const malformed = fakeTransport([{ approvals: [{ ...approval(A), arguments: { secret: "x" } }] }, { approvals: [] }]);
     render(<ExternalMcpApprovalsPanel transport={malformed} />);
     expect((await screen.findByRole("alert")).textContent).toContain("Approvals are unavailable right now.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    // Lead 3g.19: the MCP page's outages share one retry label.
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No external writes are waiting")).toBeTruthy();
   });
 

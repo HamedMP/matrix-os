@@ -2,6 +2,7 @@ import {
   GOAL_ROW_STATES, type FleetAccount, type FleetComputer, type GoalLayer, type GoalRowState, type GoalSummary, type ProgramSummary, type UsageLevel,
 } from "@matrix-os/contracts/agents-mission";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
+import { agoText } from "../agents/inbox-model.js";
 import { AGENT_MARK_NAMES, isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 
@@ -50,6 +51,17 @@ export function age(iso: string | null, now: Date = new Date()): string {
   return `${Math.round(minutes / 1_440)}d`;
 }
 
+/** "5m ago", or "just now" under a minute (never "now ago"). */
+export function ago(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "—";
+  return agoText(age(iso, now));
+}
+
+/** "1 goal", "0 agents", "3 computers". */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Time until a reset: "48m", "4h", or a weekday once it is 12 hours or more away ("Thu"). */
@@ -64,6 +76,7 @@ export function untilReset(iso: string | null, now: Date = new Date()): string {
 
 export function harnessName(harness: string | null): string {
   if (!harness) return "Agent";
+  if (harness === "agy") return AGENT_MARK_NAMES.antigravity;
   return isAgentMarkKind(harness) ? AGENT_MARK_NAMES[harness] : harness;
 }
 

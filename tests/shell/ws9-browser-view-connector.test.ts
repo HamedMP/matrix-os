@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  */
 const buildUrl = vi.hoisted(() => vi.fn(async (path: string, query?: Record<string, string>) => `wss://gw.test${path}?ticket=${query?.ticket}&token=t`));
 vi.mock("@/lib/websocket-auth", () => ({ buildAuthenticatedWebSocketUrl: buildUrl }));
+// The tab's computer (section 84's per-tab gateway routing): another computer's runs live behind /vm/<handle>.
+vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://app.matrix-os.com/vm/alice" }));
 
 class FakeWebSocket {
   static made: FakeWebSocket[] = [];
@@ -29,7 +31,8 @@ describe("shell browser view connector", () => {
     socket.onmessage = onmessage;
     socket.onclose = onclose;
     await vi.waitFor(() => expect(FakeWebSocket.made).toHaveLength(1));
-    expect(buildUrl).toHaveBeenCalledWith("/ws/browser/runs/brun_1/view", { ticket: "T".repeat(43) });
+    // Same gateway as the runs client, so the ticket is redeemed on the computer that minted it.
+    expect(buildUrl).toHaveBeenCalledWith("/ws/browser/runs/brun_1/view", { ticket: "T".repeat(43) }, { gatewayUrl: "https://app.matrix-os.com/vm/alice" });
     const real = FakeWebSocket.made[0]!;
     real.onmessage?.({ data: "x" });
     real.onclose?.();

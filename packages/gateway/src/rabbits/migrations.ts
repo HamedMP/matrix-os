@@ -254,6 +254,44 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         ON bot_tool_checkpoints(owner_id, task_id, created_at, checkpoint_id)`.execute(trx);
     },
   },
+  {
+    version: 12,
+    name: "rabbit_organization_binding",
+    async up(trx) {
+      // Old org-scoped rows have no verified org binding and stay private until assigned by an org producer.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN organization_id TEXT CHECK (
+        organization_id IS NULL OR (scope = 'org' AND NOT is_matrix_rabbit
+          AND char_length(organization_id) <= 128 AND organization_id ~ '^org_[A-Za-z0-9_-]+$')
+      )`.execute(trx);
+      await sql`CREATE UNIQUE INDEX rabbit_profiles_org_rabbit
+        ON rabbit_profiles(organization_id, rabbit_id) WHERE archived_at IS NULL AND organization_id IS NOT NULL`.execute(trx);
+      await sql`CREATE INDEX rabbit_profiles_org_page
+        ON rabbit_profiles(organization_id, created_at, rabbit_id) WHERE archived_at IS NULL AND organization_id IS NOT NULL`.execute(trx);
+    },
+  },
+  {
+    version: 13, name: "employee_mailbox",
+    async up(trx) {
+      await sql`ALTER TABLE rabbit_profiles
+        ADD COLUMN mailbox JSONB CHECK (jsonb_typeof(mailbox) = 'object' AND octet_length(mailbox::text) < 2048),
+        ADD COLUMN mailbox_revision INTEGER NOT NULL DEFAULT 0 CHECK (mailbox_revision >= 0)`.execute(trx);
+      // All record producers invalidate in-flight consent when retiring or transferring an employee.
+      await sql`CREATE FUNCTION invalidate_rabbit_mailbox() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF (OLD.owner_id, OLD.scope, OLD.organization_id, OLD.archived_at) IS DISTINCT FROM
+             (NEW.owner_id, NEW.scope, NEW.organization_id, NEW.archived_at)
+             OR (OLD.role IS NOT NULL AND NEW.role IS NULL)
+             OR (OLD.work_identity IS DISTINCT FROM NEW.work_identity
+                 AND COALESCE(NEW.work_identity->>'email', NEW.work_identity->>'slack', '') = '') THEN
+            NEW.mailbox := NULL;
+            NEW.mailbox_revision := OLD.mailbox_revision + 1;
+          END IF;
+          RETURN NEW;
+        END $$`.execute(trx);
+      await sql`CREATE TRIGGER invalidate_rabbit_mailbox BEFORE UPDATE ON rabbit_profiles FOR EACH ROW
+        EXECUTE FUNCTION invalidate_rabbit_mailbox()`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

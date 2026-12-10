@@ -56,6 +56,7 @@ export interface JourneyReadinessAnnotation {
 }
 
 export interface JourneyState {
+  ownHostSetup?: true;
   phase: JourneyPhase;
   detail: string;
   nextAction: { kind: JourneyActionKind; url?: string };
@@ -149,7 +150,11 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
   const freePlan = Boolean(inputs.freePlanEligible)
     && (!liveMachine || liveMachine.substrate === 'metal');
 
-  if (!access.runtimeProxyAllowed && !freePlan) {
+  const owned = liveMachine?.substrate === 'owned' && liveMachine.provisioningClass === 'owned';
+  if (owned && liveMachine.status !== 'running') {
+    return { phase: 'provisioning', detail: 'Waiting for your computer to connect.', nextAction: { kind: 'wait' } };
+  }
+  if (!owned && !access.runtimeProxyAllowed && !freePlan) {
     // Billing branch. Settling only applies pre-activation; a lapsed entitlement
     // falls straight through to plan_required.
     if (isPreActivationEntitlement(entitlement) && checkoutAttempt) {
@@ -315,6 +320,7 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
 
   // Only owners without paid access are asked; a paid journey never consults the free tier.
   const freePlanEligible = deps.resolveFreePlanEligibility
+    && liveMachine?.substrate !== 'owned'
     && !getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate).runtimeProxyAllowed
     ? await deps.resolveFreePlanEligibility(clerkUserId, deps.runtimeSlot ?? 'primary')
     : false;
@@ -333,6 +339,10 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     freePlanEligible,
   });
 
+  if (deps.env?.MATRIX_OWNED_MACHINES_ENABLED === 'true' && !liveMachine
+    && (state.phase === 'plan_required' || state.phase === 'install_choices_required')) {
+    state.ownHostSetup = true;
+  }
   if (deps.recordTransition !== false) {
     await recordJourneyTransition(deps.db, clerkUserId, state, now).catch((err: unknown) => {
       // Telemetry is non-authoritative: never fail the read on a write error.
