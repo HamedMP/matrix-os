@@ -111,7 +111,11 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     : Promise.resolve(null);
   const exhaustedPrompts = options.ownerDb ? new ExhaustedPromptRepository(options.ownerDb) : null;
   const promptsReady = exhaustedPrompts
-    ? exhaustedPrompts.bootstrap().then(() => exhaustedPrompts, (error: unknown) => {
+    ? switchesReady.then(async switches => {
+      if (!switches) return null;
+      await exhaustedPrompts.bootstrap();
+      return exhaustedPrompts;
+    }).catch((error: unknown) => {
       console.error("[ai-accounts] exhausted prompts unavailable", error instanceof Error ? error.name : typeof error);
       return null;
     })
