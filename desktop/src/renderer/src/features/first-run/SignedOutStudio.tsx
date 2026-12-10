@@ -203,7 +203,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
               {wantsAgentPrompt && firstAgents ? (
                 <FirstAgentPrompt
                   computerLabel={computers[0]!.label}
-                  description={`Runs free on ${computers[0]!.label}. Sign in for cloud sync.`}
+                  description="Runs free on this computer. Sign in for cloud sync."
                   agents={firstAgents}
                   starting={startingAgent}
                   onStart={(id) => void startAgent(id as LocalTerminalAgent)}
