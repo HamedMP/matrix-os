@@ -6,6 +6,7 @@ export * from "./selection-model";
 export * from "./use-files-listing";
 export type { FilesExplorerRequest } from "./use-new-folder-request";
 export { requestFilesNewFolder, useFilesNewFolderRequest } from "./new-folder-slot";
+export { registerFilesNewFolderAction } from "./studio-new-folder";
 export * from "./virtual-window";
 export * from "./FilePreviewBody";
 export * from "./FilesViews";
