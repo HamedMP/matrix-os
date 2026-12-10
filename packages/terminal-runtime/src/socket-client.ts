@@ -59,8 +59,15 @@ export class TerminalRuntimeSocketClient {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_RUNTIME_CLIENT_REQUEST_TIMEOUT_MS;
   }
 
-  async listWorkspaces({ timeoutMs }: { timeoutMs?: number } = {}): Promise<TerminalWorkspace[]> {
-    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
+  /**
+   * Main and project workspaces. Adopted Herdr spaces (scope `herdr`, spec 2772 herdr-import)
+   * only with `includeHerdr`: a caller that projects workspaces to a client includes them only
+   * when that client asked (`scopes=herdr`); ref checks include them so adopted tabs stay
+   * ordinary TerminalRefs.
+   */
+  async listWorkspaces({ timeoutMs, includeHerdr = false }: { timeoutMs?: number; includeHerdr?: boolean } = {}): Promise<TerminalWorkspace[]> {
+    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
+    return includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
   }
 
   /** Null from a runtime that predates herdr-core (spec 2772 A1). */

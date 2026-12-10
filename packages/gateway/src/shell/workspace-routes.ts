@@ -80,7 +80,7 @@ const PasteAssetsSchema = z.object({
 export interface TerminalWorkspaceRouteRuntime {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
     tabId?: string;
@@ -186,8 +186,10 @@ export async function terminalRuntimeRefAccess(
   const ownerAccess = terminalRuntimeOwnerAccess(principal, terminalOwnerIds, previewOwnerId);
   if (ownerAccess !== "allowed") return ownerAccess;
   const ref = TerminalRefSchema.parse(refInput);
-  const workspace = (await runtime.listWorkspaces())
+  const workspace = (await runtime.listWorkspaces({ includeHerdr: true }))
     .find((candidate) => candidate.id === ref.workspaceId);
+  // An adopted Herdr space is the owner's own (spec 2772 herdr-import): never through preview delegation.
+  if (workspace?.scope === "herdr" && terminalRuntimeOwnerAccess(principal, terminalOwnerIds) !== "allowed") return "not_found";
   const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
   if (!tab) return "not_found";
   if (tab.accessScope === "owner") return "allowed";
@@ -253,7 +255,10 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
+    // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
+    const includeHerdr = (c.req.query("scopes") ?? "").split(",").includes("herdr")
+      && terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    try { return c.json({ workspaces: await options.runtime.listWorkspaces({ includeHerdr }) }); }
     catch (error) { return runtimeFailure(c, error); }
   });
 
