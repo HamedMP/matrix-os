@@ -54,7 +54,10 @@ export function createGatewaySourceControlPort(options: { gateway: StudioSourceC
   return {
     getStatus: () => guarded(async () => {
       const status = StudioSourceControlStatusSchema.parse(await gateway.status(project));
-      return { branch: status.branch, base: status.base, ahead: status.ahead, behind: status.behind, files: status.files, pullRequest: null };
+      return {
+        branch: status.branch, base: status.base, ahead: status.ahead, behind: status.behind, files: status.files, pullRequest: null,
+        sync: { push: status.hasRemote, pull: status.hasRemote && status.base !== null },
+      };
     }),
     getDiff: (path) => guarded(async () => {
       const diff = StudioSourceControlDiffSchema.parse(await gateway.diff(project, path));

@@ -129,3 +129,12 @@ it("offers Try again in the Source control tab after a failed load", async () =>
   fireEvent.click(retry);
   await waitFor(() => expect(changes()).toHaveLength(3));
 });
+
+// Fault (QA 74ef1ae420 receipt): the Source control tab offered Push for a repo with no remote.
+it("hides Push in the Source control tab when the repo can't push", async () => {
+  const base = createFixtureSourceControlPort();
+  const status = await base.getStatus();
+  render(<SourceControlView port={{ ...base, getStatus: async () => ({ ...status, sync: { push: false, pull: false } }) }} />);
+  await screen.findAllByText(/reconnect/);
+  expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+});

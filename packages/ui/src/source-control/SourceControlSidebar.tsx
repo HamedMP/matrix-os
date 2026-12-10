@@ -3,7 +3,7 @@ import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lu
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { canPush, commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPullRequest } from "./source-control-port.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlAlert, SourceControlFileButton } from "./SourceControlParts.js";
@@ -63,7 +63,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             <Button tone="studio" variant="primary" size="md" className="st-sc-grow" disabled={!view.canCommit} onClick={() => void view.commit()}>
               {commitLabel(view.includedPaths.length)}
             </Button>
-            {port.push ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
+            {canPush(port, status) ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           </div>
           {port.suggestCommitMessage ? (
             <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest" disabled={view.busy !== null} onClick={() => void view.suggestMessage()}>
@@ -72,7 +72,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             </Button>
           ) : null}
         </div>
-      ) : port.push && status.ahead > 0 ? (
+      ) : canPush(port, status) && status.ahead > 0 ? (
         // Everything is committed but not pushed yet: Push stays, or the commits could never leave this computer.
         <div className="st-sc-commit-row">
           <Button tone="studio" variant="outline" size="md" className="st-sc-grow" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button>

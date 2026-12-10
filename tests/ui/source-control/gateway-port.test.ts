@@ -20,7 +20,7 @@ describe("gateway Source control port", () => {
     const { request, port: p } = port((path) => (path.startsWith("/api/studio/source-control/status")
       ? json(STATUS)
       : json({ path: "src/a.ts", truncated: false, hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "add", oldLine: null, newLine: 1, text: "x" }] }] })));
-    expect(await p.getStatus()).toEqual({ branch: "main", base: "origin/main", ahead: 1, behind: 0, files: STATUS.files, pullRequest: null });
+    expect(await p.getStatus()).toEqual({ branch: "main", base: "origin/main", ahead: 1, behind: 0, files: STATUS.files, pullRequest: null, sync: { push: true, pull: true } });
     expect(request.mock.calls[0]![0]).toBe(`/api/studio/source-control/status?project=${encodeURIComponent(PROJECT)}`);
     expect((await p.getDiff("src/a.ts")).hunks[0]!.lines[0]!.text).toBe("x");
     expect(request.mock.calls[1]![0]).toBe(`/api/studio/source-control/diff?project=${encodeURIComponent(PROJECT)}&path=src%2Fa.ts`);
@@ -60,4 +60,12 @@ it("shows a port error's fixed copy for a failed action", async () => {
   expect(actionFailureCopy(new SourceControlPortError("identity_missing"), "fallback")).toBe("Set your Git name and email on this computer first.");
   expect(actionFailureCopy(new SourceControlPortError(null), "fallback")).toBe("fallback");
   expect(actionFailureCopy(new Error("raw server text"), "fallback")).toBe("fallback");
+});
+
+it("says whether the repo can push (a remote) and pull (an upstream)", async () => {
+  const answers = [json(STATUS), json({ ...STATUS, base: null }), json({ ...STATUS, base: null, hasRemote: false })];
+  const { port: p } = port(() => answers.shift()!);
+  expect((await p.getStatus()).sync).toEqual({ push: true, pull: true });
+  expect((await p.getStatus()).sync).toEqual({ push: true, pull: false });
+  expect((await p.getStatus()).sync).toEqual({ push: false, pull: false });
 });
