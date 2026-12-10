@@ -118,8 +118,7 @@ const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "targ
  * MATRIX_HOME). Tags and recents live in Postgres, and name search skips excluded paths, so they stay on.
  * Versions are the Matrix home's git history and stay off for an account home.
  */
-const STATE_ROUTES = ["/api/files/delete", "/api/files/delete-if-unchanged", "/api/files/trash", "/api/files/versions",
-  "/api/files/text-search"] as const;
+const STATE_ROUTES = ["/api/files/versions", "/api/files/text-search"] as const;
 const isStateRoute = (route: string) => STATE_ROUTES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 const MAX_PATH_FIELD_ITEMS = 1_000;
 
@@ -172,6 +171,8 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   // D9 Part A fails closed: with the Files root apart from MATRIX_HOME, state features refuse instead of writing
   // Trash, versions or indexes into the user's home (or searching past the exclusions).
   const separateState = deps.stateHome !== undefined && resolve(deps.stateHome) !== resolve(homePath);
+  // D9 B3: an account-home root keeps its Trash in MATRIX_HOME, never ~/.trash.
+  const trashHome = separateState ? join(deps.stateHome!, "system", "files-trash", "account-home") : homePath;
   if (separateState) {
     app.use("*", async (c, next) => {
       if (!isStateRoute(c.req.path)) return next();
@@ -451,7 +452,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
 
   const readTrash = async (c: Context, fn: (result: Awaited<ReturnType<typeof trashList>>) => Promise<Response> | Response) => {
     try {
-      return await fn(await trashList(homePath));
+      return await fn(await trashList(homePath, trashHome));
     } catch (error) {
       console.warn("[file-routes] Trash is unavailable:", error instanceof Error ? error.name : "UnknownError");
       return c.json({ error: "Trash is unavailable" }, 503);
@@ -463,7 +464,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (!body.success) return c.json({ error: "Invalid path" }, 400);
     const { path, withUndo } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
-      const result = await removal(resolve(homePath, path), () => fileDelete(homePath, path, { withUndo: withUndo === true }), trashed => trashed.ok);
+      const result = await removal(resolve(homePath, path), () => fileDelete(homePath, path, { withUndo: withUndo === true, trashHome }), trashed => trashed.ok);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
@@ -478,7 +479,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (deps.transfersEnabled && !(await deps.transfersEnabled())) return c.json({ error: "File transfers are switched off" }, 503);
     const { path, expect } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
-      const result = await fileDelete(homePath, path, { withUndo: true, expect });
+      const result = await fileDelete(homePath, path, { withUndo: true, expect, trashHome });
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
@@ -500,7 +501,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       const entry = result.entries.find((candidate) => candidate.trashPath === trashPath);
       if (!entry) return c.json({ error: "Not found in trash" }, 404);
       return withProjectFileAdmission(c, [entry.originalPath], async () => {
-        const restored = await trashRestore(homePath, trashPath, body.data.entryId);
+        const restored = await trashRestore(homePath, trashPath, body.data.entryId, trashHome);
         return c.json(restored, { status: toStatusCode(restored.ok ? 200 : (restored.status ?? 400)) });
       }, true);
     });
@@ -508,7 +509,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
 
   app.post("/api/files/trash/empty", jsonMutationLimit, (c) => readTrash(c, (result) =>
     withProjectFileAdmission(c, result.entries.map((entry) => entry.originalPath), async () => {
-      const emptied = await trashEmpty(homePath);
+      const emptied = await trashEmpty(homePath, trashHome);
       return c.json(emptied, { status: emptied.ok ? 200 : 503 });
     }, true)));
 
