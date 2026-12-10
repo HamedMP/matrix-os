@@ -27,6 +27,8 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
   call: (session: string) => Call;
   /** The runtime adapter on that session's core (unmanaged: never started by Matrix). */
   makeAdapter: (session: string) => A;
+  /** `MATRIX_HERDR_IMPORT_SESSIONS`: only these sessions may be adopted. Default: every owner session. */
+  allowSession?: (session: string) => boolean;
 }) {
   const bySession = new Map<string, A>();
   // One adopt/un-adopt at a time per owner session: plan, core labels and store change are one step.
@@ -74,6 +76,7 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
       workspace: TerminalWorkspace; tabs: TerminalTab[]; skipped: HerdrAdoptionPlan["skipped"];
     }> {
       if (!SESSION.test(input.session) || MATRIX_SESSION.test(input.session)) throw new TerminalRuntimeError("invalid_request");
+      if (options.allowSession && !options.allowSession(input.session)) throw new TerminalRuntimeError("not_found");
       return serialized(input.session, () => adoptNow(input));
     },
 
