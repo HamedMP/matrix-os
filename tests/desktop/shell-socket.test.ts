@@ -1015,6 +1015,61 @@ describe("ShellSocket resize coalescing", () => {
     ]);
   });
 
+  it("withdraws its size request while parked and proposes it again when it comes back", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.timers.advance(300);
+    h.socket.resize(120, 40);
+    h.timers.advance(90);
+    h.socket.resize(130, 44);
+
+    h.socket.setParked(true);
+    h.timers.advance(1_000);
+    const modes = () => h.latest().sentFrames().filter((frame) => frame.type === "resize").map((frame) => frame.mode);
+    expect(modes()).toEqual(["hard", "soft"]);
+
+    // The server forgot the proposal, so the same dims are proposed again.
+    h.socket.setParked(false);
+    h.timers.advance(90);
+    expect(modes()).toEqual(["hard", "soft", "hard"]);
+    expect(h.latest().resizeFrames().at(-1)).toEqual({ cols: 130, rows: 44 });
+  });
+
+  it("reconnects as an observer while parked, so a hidden tab never takes the writer lease", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.socket.setParked(true);
+
+    h.latest().serverClose();
+    h.timers.advance(500);
+    expect(h.latest().url).toContain("&lease=observe");
+
+    h.socket.setParked(false);
+    h.latest().serverClose();
+    h.timers.advance(5_000);
+    expect(h.latest().url).toContain("&lease=exclusive");
+  });
+
+  it("replaces an unfinished observe-only reconnect with a writer request when the tab comes back", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.socket.setParked(true);
+    h.latest().serverClose();
+    h.timers.advance(500);
+    const observing = h.latest();
+    expect(observing.url).toContain("&lease=observe");
+    observing.open();
+
+    h.socket.setParked(false);
+
+    expect(observing.closed).toBe(true);
+    expect(h.latest()).not.toBe(observing);
+    expect(h.latest().url).toContain("&lease=exclusive");
+    h.latest().open();
+    h.latest().frame({ type: "attached", nextSeq: 0, capabilities: ["binary-input-v1"] });
+    expect(h.events.ownership.at(-1)).toBe("writer");
+  });
+
   it("sends last known dims 900ms after attach when none were sent", () => {
     const h = createHarness();
     h.socket.connect();

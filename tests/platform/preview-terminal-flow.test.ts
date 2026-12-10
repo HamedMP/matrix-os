@@ -32,6 +32,7 @@ class Transport extends EventEmitter {
   writes: string[] = [];
   destroyed = false;
   write(value: string) { this.writes.push(value); return true; }
+  setNoDelay() { return this; }
   pipe() { return this; }
   destroy() { this.destroyed = true; return this; }
 }

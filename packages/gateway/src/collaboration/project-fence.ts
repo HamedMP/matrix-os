@@ -5,6 +5,7 @@ import type { createProjectTransitionJournal } from "./project-transition.js";
 
 const DEFAULT_COORDINATOR_CAPACITY = 256;
 const DEFAULT_PER_PROJECT_CAPACITY = 64;
+const DEFAULT_HOLD_CAPACITY = 1024;
 const ScopeIdSchema = z.uuid();
 const ActorIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const ProjectIdSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
@@ -39,6 +40,11 @@ export interface ProjectAdmission {
   authorityGeneration: number;
 }
 
+/** A legacy admission kept valid until released or revoked by a project cutover fence. */
+export interface LegacyAdmissionHold {
+  release(): void;
+}
+
 export interface LegacyProjectOperationAdmission {
   withLegacyAdmission<T>(input: {
     ownerType: "personal" | "organization";
@@ -46,6 +52,20 @@ export interface LegacyProjectOperationAdmission {
     projectId: string;
     kind: "write" | "run";
   }, operation: () => Promise<T>): Promise<T>;
+  /**
+   * Admit once for a stream of operations (terminal input). The hold is
+   * registered under the project coordinator lock, and a cutover fence revokes
+   * it under that same lock before inspecting the inventory, so no operation
+   * admitted by the hold can land after the fence. Resolves null when the
+   * operation is admitted but the hold table is full: the caller then admits
+   * each operation through `withLegacyAdmission`. Absent when unsupported.
+   */
+  holdLegacyAdmission?(input: {
+    ownerType: "personal" | "organization";
+    ownerId: string;
+    projectId: string;
+    kind: "write" | "run";
+  }, onRevoked: () => void): Promise<LegacyAdmissionHold | null>;
 }
 
 export class ProjectFenceError extends Error {
@@ -102,8 +122,14 @@ export function createProjectFence(options: {
   transitions: ProjectTransitionJournal;
   capacity?: number;
   perProjectCapacity?: number;
+  /** Maximum concurrently held legacy admissions (one per attached terminal). */
+  holdCapacity?: number;
 }) {
   const capacity = options.capacity ?? DEFAULT_COORDINATOR_CAPACITY;
+  const holdCapacity = options.holdCapacity ?? DEFAULT_HOLD_CAPACITY;
+  if (!Number.isSafeInteger(holdCapacity) || holdCapacity < 1 || holdCapacity > DEFAULT_HOLD_CAPACITY) {
+    throw new RangeError("Invalid project fence hold capacity");
+  }
   const perProjectCapacity = options.perProjectCapacity ?? DEFAULT_PER_PROJECT_CAPACITY;
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > DEFAULT_COORDINATOR_CAPACITY) {
     throw new RangeError("Invalid project fence capacity");
@@ -113,6 +139,45 @@ export function createProjectFence(options: {
     throw new RangeError("Invalid per-project fence capacity");
   }
   const coordinators = new Map<string, Coordinator>();
+  /** Held admissions by project coordinator key; bounded by holdCapacity in total. */
+  const holds = new Map<string, Set<{ onRevoked: () => void }>>();
+  let heldCount = 0;
+
+  /** Null when the table is full; the admission itself has already passed. */
+  function registerHold(key: string, onRevoked: () => void): LegacyAdmissionHold | null {
+    if (heldCount >= holdCapacity) return null;
+    const entry = { onRevoked };
+    let set = holds.get(key);
+    if (!set) {
+      set = new Set();
+      holds.set(key, set);
+    }
+    set.add(entry);
+    heldCount += 1;
+    return {
+      release() {
+        const current = holds.get(key);
+        if (!current?.delete(entry)) return;
+        heldCount -= 1;
+        if (current.size === 0) holds.delete(key);
+      },
+    };
+  }
+
+  /** Must run while holding the project's coordinator lock. */
+  function revokeHolds(key: string): void {
+    const set = holds.get(key);
+    if (!set) return;
+    holds.delete(key);
+    heldCount -= set.size;
+    for (const entry of set) {
+      try {
+        entry.onRevoked();
+      } catch (error: unknown) {
+        console.warn("[collaboration-project] held admission revocation failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+  }
 
   async function acquire(key: string): Promise<() => void> {
     let coordinator = coordinators.get(key);
@@ -243,6 +308,16 @@ export function createProjectFence(options: {
     }
   }
 
+  async function holdLegacyAdmission(
+    rawInput: LegacyAdmissionInput,
+    onRevoked: () => void,
+  ): Promise<LegacyAdmissionHold | null> {
+    const input = parseLegacyAdmission(rawInput);
+    const key = projectCoordinatorKey(input.ownerId, input.projectId);
+    // Registered inside the admitted operation, i.e. under the coordinator lock.
+    return withLegacyAdmission(input, async () => registerHold(key, onRevoked));
+  }
+
   async function fenceTransition(rawInput: {
     transitionId: string;
     projectScopeId: string;
@@ -266,8 +341,12 @@ export function createProjectFence(options: {
       projectId: rawInput.projectId,
     });
     if (!parsed.success) throw new ProjectFenceError("invalid");
-    const release = await acquire(projectCoordinatorKey(parsed.data.ownerId, parsed.data.projectId));
+    const coordinatorKey = projectCoordinatorKey(parsed.data.ownerId, parsed.data.projectId);
+    const release = await acquire(coordinatorKey);
     try {
+      // Held admissions skip the per-operation lock, so drop them before the final
+      // inventory check; their holders must re-admit and will queue behind this fence.
+      revokeHolds(coordinatorKey);
       const scope = await options.db.selectFrom("collaboration_scopes")
         .select(["id", "owner_id", "resource_id", "kind", "lifecycle", "auth_epoch"])
         .where("id", "=", parsed.data.projectScopeId)
@@ -301,5 +380,5 @@ export function createProjectFence(options: {
     }
   }
 
-  return { withAdmission, withLegacyAdmission, fenceTransition };
+  return { withAdmission, withLegacyAdmission, holdLegacyAdmission, fenceTransition };
 }

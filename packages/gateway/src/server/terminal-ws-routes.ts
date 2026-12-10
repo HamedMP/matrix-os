@@ -14,6 +14,7 @@ import { createTerminalLiveOwnership } from "../terminal-live-ownership.js";
 import { createTerminalWorkspaceProjectAdmission, terminalResourceOwnerId, terminalRuntimeRefAccess, shellWsMessageDataToString } from "../shell/index.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalInputActivity } from "../terminal-agent/input-activity.js";
+import { createTerminalInputAdmission, type TerminalInputAdmission } from "../terminal-input-admission.js";
 
 interface TerminalWebSocketRouteOptions {
   app: Hono;
@@ -81,31 +82,33 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       let principal: RequestPrincipal | null = null;
       let closed = false;
       let inputQueue: TerminalFrameQueue | null = null;
+      let inputAdmission: TerminalInputAdmission | null = null;
 
       return {
         onOpen(_event, ws) {
+          const denyInput = (error: unknown) => {
+            logBestEffortFailure("Terminal tab mutation authorization failed", error);
+            if (!closed) {
+              try {
+                ws.send(JSON.stringify({
+                  type: "error",
+                  code: "authorization_failed",
+                  message: "Terminal operation unavailable",
+                }));
+              } catch (sendError: unknown) {
+                logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
+              }
+              closed = true;
+              ws.close();
+            }
+          };
           inputQueue = new TerminalFrameQueue({
             onOverflow: () => {
               captureTerminalEvent("input-overflow", { client: clientResult.success ? clientResult.data : undefined });
               closed = true;
               ws.close(1013, "Terminal input queue full");
             },
-            onError: (error) => {
-              logBestEffortFailure("Terminal tab mutation authorization failed", error);
-              if (!closed) {
-                try {
-                  ws.send(JSON.stringify({
-                    type: "error",
-                    code: "authorization_failed",
-                    message: "Terminal operation unavailable",
-                  }));
-                } catch (sendError: unknown) {
-                  logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
-                }
-                closed = true;
-                ws.close();
-              }
-            },
+            onError: denyInput,
           });
           if (!refResult.success || !clientResult.success || !chatResult.success || !scrollCapabilityResult.success
             || !attachmentTokenResult.success || !leaseResult.success || !validNumbers) {
@@ -230,28 +233,48 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             );
             if (closed) { stream.close(); stream = null; return; }
             sizeLease.attached();
-            inputQueue?.resume(async (frame) => {
-              if (closed || !stream || !principal) return;
-              await terminalWorkspaceProjectAdmission.withWorkspace(
+            // Project fence invariant: input is admitted by a hold taken under the project
+            // coordinator lock. A cutover fence revokes it before inspecting the project, and
+            // the next frame then waits for a fresh admission (refused once fenced). Other
+            // admission changes are re-checked in the background at most every few seconds;
+            // a refused re-check stops forwarding and closes with the generic error.
+            const admission = createTerminalInputAdmission({
+              hold: (onRevoked) => terminalWorkspaceProjectAdmission.holdWorkspace(
                 resourceOwnerId,
                 refResult.data.workspaceId,
                 "run",
-                async () => {
-                  if (closed || !stream || !attachmentMode || !ownershipKey) return;
-                  terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
-                  if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
-                  const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
-                    || frame.type === "detach"
-                    || (frame.type === "resize" && frame.mode === "soft")
-                    || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
-                  if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
-                    stream.send(frame);
-                    if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
-                  } else {
-                    ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
-                  }
-                },
-              );
+                onRevoked,
+              ),
+              admitOnce: (operation) => terminalWorkspaceProjectAdmission.withWorkspace(
+                resourceOwnerId,
+                refResult.data.workspaceId,
+                "run",
+                operation,
+              ),
+              onDenied: (error) => {
+                inputQueue?.close();
+                denyInput(error);
+              },
+            });
+            inputAdmission = admission;
+            admission.prime();
+            inputQueue?.resume(async (frame) => {
+              if (closed || !stream || !principal) return;
+              await admission.run(() => {
+                if (closed || !stream || !attachmentMode || !ownershipKey) return;
+                terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
+                if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
+                const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
+                  || frame.type === "detach"
+                  || (frame.type === "resize" && frame.mode === "soft")
+                  || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
+                if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
+                  stream.send(frame);
+                  if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
+                } else {
+                  ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
+                }
+              });
             });
           })().catch((error: unknown) => {
             logBestEffortFailure("Terminal tab authorization failed", error);
@@ -285,6 +308,8 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
           closed = true;
           inputQueue?.close();
           inputQueue = null;
+          inputAdmission?.close();
+          inputAdmission = null;
           if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
           ownershipKey = null;
           stream?.close();
