@@ -7,7 +7,8 @@ import { publicDraft, type HatchDraftRepository } from "./drafts.js";
 import { RabbitError } from "./errors.js";
 import type { RabbitProfileService } from "./profile-service.js";
 import { parseRabbitTemplateFile, rabbitTemplateDraftPayload } from "./template-transfer.js";
-import { interactiveTemplateOwner, readRabbitTemplateVersion } from "./template-source.js";
+import { readRabbitTemplateVersion, requireTemplateOwner } from "./template-source.js";
+import type { RabbitTemplateStore } from "./template-store.js";
 
 const ImportQuery = z.strictObject({ clientRequestId: CanonicalChatRequestIdSchema });
 
@@ -16,20 +17,21 @@ export function registerRabbitTemplateFileRoutes(routes: Hono, options: {
   drafts: HatchDraftRepository;
   profiles: RabbitProfileService;
   homePath: string;
+  store: RabbitTemplateStore | null;
   getPrincipal(context: Context): RequestPrincipal & { scopes?: readonly string[] };
   limit: MiddlewareHandler;
 }): void {
-  const ownerId = (context: Context) => interactiveTemplateOwner(context, options.getPrincipal(context));
+  const ownerId = async (context: Context) => (await requireTemplateOwner(context, options.getPrincipal(context), options.store)).owner;
 
   routes.get("/api/rabbits/:rabbitId/template", async (context) => {
-    const owner = ownerId(context);
+    const owner = await ownerId(context);
     const version = await readRabbitTemplateVersion(options, owner, context.req.param("rabbitId"));
     context.header("Cache-Control", "private, no-store");
     return context.json(version);
   });
 
   routes.post("/api/rabbits/templates/import-file", options.limit, async (context) => {
-    const recipient = ownerId(context);
+    const recipient = await ownerId(context);
     const query = ImportQuery.safeParse(context.req.query());
     if (!query.success) throw new RabbitError("invalid_request");
     const template = parseRabbitTemplateFile(await context.req.text());

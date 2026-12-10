@@ -3,17 +3,14 @@ import {
   HatchDraftListResponseSchema, HatchDraftResponseSchema, RabbitProfileResponseSchema, RabbitTemplateVersionSchema,
   type RabbitTemplateVersion,
 } from "../../../packages/contracts/src/rabbits/index.js";
-import { createRabbitHarness, FLAGS_ON, OTHER, OWNER } from "./support.js";
+import { createRabbitHarness, OTHER, OWNER } from "./support.js";
+import { answerTemplateSession, RECIPIENT_MACHINE, SOURCE_MACHINE, templateRuntimeEnv, templateSessionHeaders } from "./template-support.js";
 
 const publish = `/internal/containers/source/store/rabbit-templates/publish`;
 const resolve = `/internal/containers/receiver/store/rabbit-templates/resolve`;
 const importPath = "/api/rabbits/templates/import-link";
 const signedLink = { url: "https://matrix-os.com/t/pixel-template", clientRequestId: "req_import_pixel" };
 const authoring = { clientRequestId: "req_share_pixel", audience: { kind: "public" } };
-const runtimeEnv = (id: string, handle: string, slot: string) => ({
-  ...FLAGS_ON, MATRIX_USER_ID: id, MATRIX_HANDLE: handle, MATRIX_RUNTIME_SLOT: slot,
-  PLATFORM_INTERNAL_URL: "https://platform.fixture.invalid", MATRIX_SYNC_RUNTIME_TOKEN: `fixture-${slot}`,
-});
 
 const harnesses: Awaited<ReturnType<typeof createRabbitHarness>>[] = [];
 afterEach(async () => { await Promise.all(harnesses.splice(0).map((harness) => harness.close())); });
@@ -29,6 +26,7 @@ describe("portable Rabbit template links", () => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       expect(init?.redirect).toBe("error");
       expect(init?.method).toBe("POST");
+      if (url.pathname.endsWith("/rabbit-template-sessions/verify")) return answerTemplateSession(url, init);
       const body = JSON.parse(String(init?.body));
       expect(url.searchParams.get("runtimeSlot")).toBe(body.runtimeSlot);
       expect(body).not.toHaveProperty("ownerId");
@@ -46,13 +44,14 @@ describe("portable Rabbit template links", () => {
       if (rejected) return Response.json({ error: "not_found" }, { status: 404 });
       return Response.json({ version: badDigest ? { ...version, sha256: "1".repeat(64) } : version });
     });
-    const source = await createRabbitHarness({ env: runtimeEnv(OWNER, "source", "source-slot"), templateStoreFetch: fetchStore });
+    const storeCalls = () => fetchStore.mock.calls.filter(([input]) => new URL(String(input)).pathname.includes("/store/"));
+    const source = await createRabbitHarness({ env: templateRuntimeEnv(OWNER, "source", "source-slot", SOURCE_MACHINE), templateStoreFetch: fetchStore });
     harnesses.push(source);
-    const destination = await createRabbitHarness({ env: runtimeEnv(OTHER, "receiver", "recipient-slot"), templateStoreFetch: fetchStore });
+    const destination = await createRabbitHarness({ env: templateRuntimeEnv(OTHER, "receiver", "recipient-slot", RECIPIENT_MACHINE), templateStoreFetch: fetchStore });
     harnesses.push(destination);
     const { id } = await source.createAgent(OWNER, "Pixel", 1);
     const { profile } = RabbitProfileResponseSchema.parse(await (await source.request(`/api/rabbits/${id}/profile`)).json());
-    const post = (body: object) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const post = (body: object) => ({ method: "POST", headers: { ...templateSessionHeaders, "content-type": "application/json" }, body: JSON.stringify(body) });
     const saved = await source.request(`/api/rabbits/${id}`, { ...post({ baseRevision: profile.revision, purpose: "Check CI", workIdentity: { email: "personal@example.com" } }), method: "PATCH" });
     expect(saved.status).toBe(200);
     const publishPath = `/api/rabbits/${id}/template/publish`;
@@ -68,7 +67,7 @@ describe("portable Rabbit template links", () => {
     expect((await destination.request(importPath, post(signedLink))).status).toBe(403);
     expect((await importLink({ ...signedLink, url: "https://matrix-os.com.example.com/t/pixel-template" })).status).toBe(400);
     expect((await importLink({ ...signedLink, runtimeSlot: "source-slot" })).status).toBe(400);
-    expect(fetchStore).toHaveBeenCalledTimes(1);
+    expect(storeCalls()).toHaveLength(1);
     badDigest = true;
     expect((await importLink()).status).toBe(503);
     expect(await drafts()).toEqual([]);
@@ -83,7 +82,7 @@ describe("portable Rabbit template links", () => {
     rejected = true;
     expect((await importLink()).status).toBe(404);
     expect((await importLink({ ...signedLink, clientRequestId: "req_import_again" })).status).toBe(404);
-    expect(fetchStore).toHaveBeenCalledTimes(6);
+    expect(storeCalls()).toHaveLength(6);
     expect(await drafts()).toHaveLength(1);
   });
 });

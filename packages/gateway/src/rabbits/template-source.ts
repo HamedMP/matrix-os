@@ -1,18 +1,30 @@
+import { createHash } from "node:crypto";
 import type { Context } from "hono";
 import { sql, type Kysely } from "kysely";
 import { BotRoutineScheduleSchema } from "@matrix-os/contracts/bots";
-import { RABBIT_TEMPLATE_MAX_TRIGGERS, RabbitIdSchema } from "@matrix-os/contracts/rabbits";
+import {
+  RABBIT_TEMPLATE_MAX_TRIGGERS, RABBIT_TEMPLATE_SESSION_HEADER, RABBIT_TEMPLATE_SESSION_MAX_PROOF, RabbitIdSchema,
+} from "@matrix-os/contracts/rabbits";
 import { z } from "zod/v4";
 import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { RabbitError } from "./errors.js";
 import type { RabbitProfileService } from "./profile-service.js";
+import type { RabbitTemplateStore } from "./template-store.js";
 import { exportRabbitTemplate } from "./template-transfer.js";
 
 const ScheduleMetadata = z.object({ name: z.string(), schedule: BotRoutineScheduleSchema });
 
-export function interactiveTemplateOwner(context: Context, principal: RequestPrincipal & { scopes?: readonly string[] }): string {
-  if (principal.scopes || !isInteractiveOwnerPrincipal(context, principal)) throw new RabbitError("forbidden");
-  return principal.userId;
+export async function requireTemplateOwner(context: Context, principal: RequestPrincipal & { scopes?: readonly string[] }, store: RabbitTemplateStore | null) {
+  if (principal.scopes || principal.source !== "platform-verified" || !isInteractiveOwnerPrincipal(context, principal)) throw new RabbitError("forbidden");
+  const proof = context.req.header(RABBIT_TEMPLATE_SESSION_HEADER);
+  if (!proof || proof.length > RABBIT_TEMPLATE_SESSION_MAX_PROOF) throw new RabbitError("forbidden");
+  if (!store) throw new RabbitError("unavailable");
+  if (principal.userId !== store.ownerId) throw new RabbitError("forbidden");
+
+  const { pathname, search } = new URL(context.req.url);
+  const bodySha256 = createHash("sha256").update(Buffer.from(await context.req.arrayBuffer())).digest("hex");
+  await store.verifySession({ method: context.req.method, path: pathname, query: search, bodySha256 }, proof, context.req.raw.signal);
+  return { owner: principal.userId, store };
 }
 
 export async function readRabbitTemplateVersion(options: {

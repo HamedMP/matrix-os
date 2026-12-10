@@ -1,7 +1,8 @@
-import type { z } from "zod/v4";
+import { z } from "zod/v4";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import {
   RABBIT_TEMPLATE_MAX_BYTES, RabbitTemplatePublishResponseSchema, RabbitTemplateResolveResponseSchema,
+  RABBIT_TEMPLATE_SESSION_HEADER, RABBIT_TEMPLATE_SESSION_TTL_MS, RabbitTemplateSessionTupleSchema, RabbitTemplateSessionVerifyResponseSchema,
   type RabbitTemplatePublishInputSchema, type RabbitTemplateVersion,
 } from "@matrix-os/contracts/rabbits";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
@@ -36,25 +37,31 @@ export function createRabbitTemplateStore(env: Record<string, string | undefined
   const ownerId = env.MATRIX_CLERK_USER_ID ?? env.MATRIX_USER_ID;
   const handle = MatrixComputerHandleSchema.safeParse(env.MATRIX_HANDLE);
   const slot = MatrixComputerRuntimeSlotSchema.safeParse(env.MATRIX_RUNTIME_SLOT);
+  const machine = z.uuid().safeParse(env.MATRIX_MACHINE_ID);
   const token = env.MATRIX_SYNC_RUNTIME_TOKEN;
   const base = URL.parse(env.PLATFORM_INTERNAL_URL ?? "");
-  if (!ownerId || !SAFE_PRINCIPAL_USER_ID.test(ownerId) || !handle.success || !slot.success || !token || !base
+  if (!ownerId || !SAFE_PRINCIPAL_USER_ID.test(ownerId) || !handle.success || !slot.success || !machine.success || !token || !base
       || (base.protocol !== "https:" && base.protocol !== "http:") || base.username || base.password) return null;
   const runtimeSlot = slot.data;
-  const storeUrl = new URL(`/internal/containers/${handle.data}/store/rabbit-templates/`, base);
+  const machineId = machine.data;
+  const machineUrl = new URL(`/internal/containers/${handle.data}/`, base);
 
-  async function send<S extends z.ZodType>(operation: "publish" | "resolve", body: object, schema: S) {
-    const url = new URL(operation, storeUrl);
+  async function send<S extends z.ZodType>(operation: "publish" | "resolve" | "verify", body: object, schema: S,
+    admission?: { proof: string; signal: AbortSignal }) {
+    const url = new URL(operation === "verify" ? "rabbit-template-sessions/verify" : `store/rabbit-templates/${operation}`, machineUrl);
     url.searchParams.set("runtimeSlot", runtimeSlot);
     try {
+      const timeout = AbortSignal.timeout(5_000);
       const response = await fetchImpl(url, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json",
+          ...(admission ? { [RABBIT_TEMPLATE_SESSION_HEADER]: admission.proof } : {}) },
         body: JSON.stringify({ ...body, runtimeSlot }),
-        redirect: "error", signal: AbortSignal.timeout(5_000),
+        redirect: "error", signal: admission ? AbortSignal.any([timeout, admission.signal]) : timeout,
       });
       if (!response.ok) {
         await response.body?.cancel();
+        if (operation === "verify" && (response.status === 401 || response.status === 403)) throw new RabbitError("forbidden");
         if (operation === "resolve" && response.status === 404) throw new RabbitError("not_found");
         if (operation === "publish" && response.status === 400) throw new RabbitError("invalid_request");
         if (operation === "publish" && response.status === 403) throw new RabbitError("forbidden");
@@ -73,6 +80,17 @@ export function createRabbitTemplateStore(env: Record<string, string | undefined
 
   return {
     ownerId,
+    async verifySession(request: { method: string; path: string; query: string; bodySha256: string }, proof: string, signal: AbortSignal) {
+      const tuple = RabbitTemplateSessionTupleSchema.safeParse({ ...request, ownerId, machineId, runtimeSlot });
+      if (!tuple.success) throw new RabbitError("forbidden");
+      const { data: { verified } } = await send("verify", tuple.data, RabbitTemplateSessionVerifyResponseSchema, { proof, signal });
+      const now = Date.now();
+      if (verified.expiresAt <= now || verified.expiresAt > now + RABBIT_TEMPLATE_SESSION_TTL_MS
+          || Object.keys(tuple.data).some((key) => {
+            const field = key as keyof typeof tuple.data;
+            return tuple.data[field] !== verified[field];
+          })) throw new RabbitError("forbidden");
+    },
     publish(input: z.infer<typeof RabbitTemplatePublishInputSchema>, version: RabbitTemplateVersion) {
       return send("publish", { ...input, version }, RabbitTemplatePublishResponseSchema);
     },

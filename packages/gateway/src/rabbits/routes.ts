@@ -95,9 +95,9 @@ export function createRabbitRoutes(options: {
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
   if (options.db && options.profiles && options.hatching && options.homePath) {
     const transfer = { db: options.db, profiles: options.profiles, drafts: options.hatching.drafts, homePath: options.homePath,
-      getPrincipal: options.getPrincipal, limit };
+      getPrincipal: options.getPrincipal, limit, store: options.templateStore ?? null };
     registerRabbitTemplateFileRoutes(routes, transfer);
-    registerRabbitTemplateLinkRoutes(routes, { ...transfer, store: options.templateStore ?? null });
+    registerRabbitTemplateLinkRoutes(routes, transfer);
   }
   routes.get("/api/rabbits/resolve-handle", async (context) => {
     const principal = options.getPrincipal(context);

@@ -9,7 +9,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { publicDraft, type HatchDraftRepository } from "./drafts.js";
 import { RabbitError } from "./errors.js";
 import type { RabbitProfileService } from "./profile-service.js";
-import { interactiveTemplateOwner, readRabbitTemplateVersion } from "./template-source.js";
+import { readRabbitTemplateVersion, requireTemplateOwner } from "./template-source.js";
 import type { RabbitTemplateStore } from "./template-store.js";
 import { rabbitTemplateDraftPayload, verifyRabbitTemplateVersion } from "./template-transfer.js";
 
@@ -31,15 +31,10 @@ export function registerRabbitTemplateLinkRoutes(routes: Hono, options: {
   getPrincipal(context: Context): RequestPrincipal & { scopes?: readonly string[] };
   limit: MiddlewareHandler;
 }): void {
-  const requireStore = (context: Context) => {
-    const owner = interactiveTemplateOwner(context, options.getPrincipal(context));
-    if (!options.store) throw new RabbitError("unavailable");
-    if (owner !== options.store.ownerId) throw new RabbitError("forbidden");
-    return { owner, store: options.store };
-  };
+  const requireStore = (context: Context) => requireTemplateOwner(context, options.getPrincipal(context), options.store);
 
   routes.post("/api/rabbits/:rabbitId/template/publish", options.limit, async (context) => {
-    const { owner, store } = requireStore(context);
+    const { owner, store } = await requireStore(context);
     const input = RabbitTemplatePublishInputSchema.safeParse(await context.req.json());
     if (!input.success) throw new RabbitError("invalid_request");
     const version = await readRabbitTemplateVersion(options, owner, context.req.param("rabbitId"));
@@ -51,7 +46,7 @@ export function registerRabbitTemplateLinkRoutes(routes: Hono, options: {
   });
 
   routes.post("/api/rabbits/templates/import-link", options.limit, async (context) => {
-    const { owner, store } = requireStore(context);
+    const { owner, store } = await requireStore(context);
     const input = RabbitTemplateImportLinkInputSchema.safeParse(await context.req.json());
     if (!input.success) throw new RabbitError("invalid_request");
     const slug = input.data.url.slice(RABBIT_TEMPLATE_LINK_PREFIX.length);
