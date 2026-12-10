@@ -119,7 +119,7 @@ export function ChatInput({
   const slashAnchorRef = useRef<HTMLDivElement|null>(null);
   const queryMatch = setupAnswer ? null : /(?:^|\s)@([^\s@]*)$/.exec(input);
   const query = queryMatch && dismissedQuery !== input ? queryMatch[1]! : null;
-  const permissionResources = botConsentResources.length ? botConsentResources : resources;
+  const permissionResources = botConsentResources.length ? [...resources, ...botConsentResources] : resources;
   const permission = useChatMentionPermission(scope, permissionResources, permissionMode, composer.permissionIdentity);
   const referenceCount = resources.length + projectSkillDraft.paths.length;
   const mayQueue = !setupAnswer && referenceCount > 0;

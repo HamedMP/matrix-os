@@ -1,7 +1,38 @@
 import { createHash, createHmac } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
+import {
+  BotCreationSnapshotSchema, CanonicalChatDetailResponseSchema, CanonicalChatRecordSchema,
+  CanonicalChatTurnAdmissionResponseSchema, InstantiateBotResponseSchema, type BotCreationDraftPatch, type BotCreationSnapshot, type BotSetupQuestion,
+} from "@matrix-os/contracts";
+import { createBotAuthority } from "../../packages/gateway/src/bots/authority.js";
+import { createBotCreationSelectionValidator } from "../../packages/gateway/src/bots/creation-selection.js";
+import { createCustomBotChats } from "../../packages/gateway/src/bots/custom-direct-chat.js";
+import { createBotProcedureResolver } from "../../packages/gateway/src/bots/custom-procedure.js";
+import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
+import { createBotInstantiation, ensureBotWorkspace } from "../../packages/gateway/src/bots/instantiation.js";
+import { createBotRecipeCatalog } from "../../packages/gateway/src/bots/recipe-catalog.js";
+import { createBotRoutes } from "../../packages/gateway/src/bots/routes.js";
+import { ChatAgentContext } from "../../packages/gateway/src/chat/agent-context.js";
+import { createChatAgentRecipeResolver } from "../../packages/gateway/src/chat/agent-recipe.js";
+import { createChatAgentRoutes } from "../../packages/gateway/src/chat/agent-routes.js";
+import { ChatAgentStore } from "../../packages/gateway/src/chat/agent-store.js";
+import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
+import { managedPiChatInstances } from "../../packages/gateway/src/chat/managed-chat-catalog.js";
+import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
+import { CanonicalChatProviderRegistry, type CanonicalChatProviderAdapter } from "../../packages/gateway/src/chat/provider-adapter.js";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes.js";
+import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
+import type { AgentDraft } from "../../packages/ui/src/chat-agents/AgentEditor.js";
+import { createChatAgentClient } from "../../packages/ui/src/chat-agents/client.js";
+import { createCreationConversation, type CreationConversationClient } from "../../packages/ui/src/chat-agents/creation-conversation.js";
+import { saveAgentDraft, type AgentCreationAttempt } from "../../packages/ui/src/chat-agents/save-agent-draft.js";
+import { makeAiProviderSnapshot } from "../fixtures/ai-provider-snapshot.js";
 import type { SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import { createSlackApp } from "../../packages/platform/src/slack/wiring.js";
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
@@ -22,14 +53,33 @@ it.each(["new_message", "owner_mention", "coalesced"] as const)("owner Chat rule
     const trigger = scenario === "owner_mention" ? scenario : "new_message";
     const fixture = await createRealBotStateDatabase();
     cleanup.push(fixture.destroy);
-    const ownerId = "user_rules", botId = "bot_12345678", chatId = "chat_rules", runtimeId = "preview_runtime";
+    const ownerId = "user_rules", runtimeId = "preview_runtime";
+    let createdAgent: Awaited<ReturnType<typeof createEng85AgentThroughSetup>> | undefined;
+    if (trigger === "new_message") {
+        const homePath = await mkdtemp(join(tmpdir(), "eng85-slack-agent-"));
+        cleanup.push(() => rm(homePath, { recursive: true, force: true }));
+        createdAgent = await createEng85AgentThroughSetup({ fixture, ownerId, homePath });
+        expect(createdAgent.ownerId).toBe(ownerId);
+        cleanup.push(createdAgent.close);
+    }
+    const botId = createdAgent?.agentId ?? "bot_12345678";
+    const chatId = createdAgent?.chatId ?? "chat_rules";
+    const otherChatId = "chat_unrelated_private";
     const appId = "A123", teamId = "T123", ownerSlackId = "U123", channelId = "C123", organizationId = "org_rules", token = "a".repeat(64);
     let summaryNow = new Date();
     const date = summaryNow, second = Math.floor(date.getTime() / 1000), root = `${second - 5}.000001`;
     const laterTs = `${second}.000003`, laterText = "The rollback drill is also blocked.";
     const config = { appId, clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.example" };
-    await insertChat(fixture.db, chatId, ownerId);
-    await fixture.db.insertInto("bot_chat_bindings").values({ owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: date, removed_at: null }).execute();
+    if (!createdAgent) {
+        await insertChat(fixture.db, chatId, ownerId);
+        await fixture.db.insertInto("bot_chat_bindings").values({ owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: date, removed_at: null }).execute();
+    } else {
+        await insertChat(fixture.db, otherChatId, ownerId);
+        const created = await fixture.db.selectFrom("bot_operations")
+            .select(["bot_id", "chat_id", "owner_id", "status"])
+            .where("owner_id", "=", ownerId).where("bot_id", "=", botId).execute();
+        expect(created).toEqual([{ bot_id: botId, chat_id: chatId, owner_id: ownerId, status: "active" }]);
+    }
     const grant = { ownerId, botId, chatId, runtimeId, appId, teamId, channelId, organizationId, ownerSlackId, installationGeneration: 1, linkCreatedAt: date.toISOString(), scope: "channel" as const };
     const grantId = createHash("sha256").update(JSON.stringify(grant)).digest("hex");
     const gateway = new Hono(), home = createSlackHomeTransport({ fetchImpl: async (url, init) => gateway.fetch(new Request(url, init)) });
@@ -55,7 +105,8 @@ it.each(["new_message", "owner_mention", "coalesced"] as const)("owner Chat rule
     cleanup.push(bridge.close);
     const push = async (eventId: string, ts: string, text: string) => { const body = JSON.stringify({ type: "event_callback", api_app_id: appId, team_id: teamId, event_id: eventId, event: { type: "message", channel_type: "channel", channel: channelId, user: "U456", thread_ts: root, ts, text } }); const timestamp = String(Math.floor(date.getTime() / 1000)); const signature = createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex"); return platform.routes.request("/webhooks/slack/events", { method: "POST", body, headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": `v0=${signature}` } }); };
     expect(Number((await sql<{count:string}>`SELECT count(*) AS count FROM slack_private_thread_context`.execute(fixture.db)).rows[0]!.count)).toBe(0);
-    const harness = await ownerRuleHarness({ fixture, enrollment: { access: { ownerId, botId, chatId, runtimeId, grantId }, appId, teamId, channel: { id: channelId, name: "tech" } }, context, now: () => new Date(date.getTime() - 1000) });
+    let policyTime = date.getTime() - 1_000;
+    const harness = await ownerRuleHarness({ fixture, enrollment: { access: { ownerId, botId, chatId, runtimeId, grantId }, appId, teamId, channel: { id: channelId, name: "tech" } }, context, now: () => new Date(policyTime) });
     const instruction = coalesced ? "Summarize every new message in #tech in English, group for 10 seconds, focus on release risks. Do not reply in Slack."
         : trigger === "new_message" ? "From now on summarize every new message in #tech immediately in English, focus on release risks. Do not reply in Slack."
         : "Whenever teammates mention me in #tech, summarize immediately in English, focus on release risks. Do not reply in Slack.";
@@ -65,7 +116,7 @@ it.each(["new_message", "owner_mention", "coalesced"] as const)("owner Chat rule
     expect(receipt).toMatchObject({ saved: true, receipt: { language: "English", state: "active" } });
     await harness.finish();
     const reply = "Summary: The deployment checklist is incomplete.\nSuggested to-dos:\n- [ ] Review the deployment checklist.\nSource: #tech; current thread only.";
-    const runtime = await summaryRuntime(fixture.db, summaries, ownerId, botId, reply);
+    const runtime = await summaryRuntime(fixture.db, summaries, ownerId, botId, reply, createdAgent);
     cleanup.push(runtime.close);
     const ts = `${Math.floor(date.getTime() / 1000)}.000001`, text = trigger === "new_message" ? "An ordinary release update without any mention" : "<@U123> please review the release risk";
     if (trigger === "owner_mention") {
@@ -85,13 +136,72 @@ it.each(["new_message", "owner_mention", "coalesced"] as const)("owner Chat rule
         summaryNow = new Date(date.getTime() + 11000);
     }
     await summaries.drain();
-    await expect.poll(() => runtime.modelRequests.length).toBe(1);
+    await expect.poll(() => runtime.modelRequests.length, { timeout: 10_000 }).toBe(1);
     const threadUrl = `https://app.slack.com/client/${teamId}/${channelId}/thread/${channelId}-${root}`;
     const sourceLink = coalesced ? `\n\n[Slack message 1](${threadUrl}/${triggerTs}) · [Slack message 2](${threadUrl}/${laterTs})`
         : `\n\n[View Slack message](${threadUrl}/${triggerTs})`;
-    await expect.poll(() => fixture.db.selectFrom("chat_messages").select("parts")
-        .where("chat_id", "=", chatId).where("role", "=", "assistant").where("state", "=", "committed").execute())
-        .toEqual([{ parts: [{ type: "text", text: reply }, { type: "text", text: sourceLink }] }]);
+    const delivery = () => sql<{
+        agent_id: string; chat_id: string; event_id: string; rule_id: string;
+        job_id: string; run_id: string; message_id: string; result: string; source: string;
+    }>`
+        SELECT rule.bot_id AS agent_id, message.chat_id, event.event_id, rule.rule_id, job.id AS job_id,
+               run.id AS run_id, message.id AS message_id, message.parts->0->>'text' AS result, message.parts->1->>'text' AS source
+        FROM slack_mention_summary_jobs job
+        JOIN slack_summary_rules rule ON rule.owner_id = job.owner_id AND rule.bot_id = job.bot_id
+          AND rule.chat_id = job.chat_id AND rule.rule_id = job.policy->>'ruleId'
+        JOIN slack_summary_rule_events event ON event.owner_id = rule.owner_id AND event.rule_id = rule.rule_id
+          AND event.revision = (job.policy->>'revision')::bigint AND event.event_id = job.sources->0->>'eventId'
+        JOIN chat_runs run ON run.chat_id = job.chat_id AND run.client_request_id = job.request_id
+        JOIN chat_messages message ON message.run_id = run.id AND message.chat_id = run.chat_id
+        WHERE run.status = 'completed' AND message.role = 'assistant' AND message.state = 'committed'
+    `.execute(fixture.db).then(result => result.rows);
+    const expectedDelivery = [{
+        agent_id: botId, chat_id: chatId, event_id: "EvTrigger", rule_id: receipt.receipt.ruleId,
+        job_id: expect.stringMatching(/^req_slack_summary_/), run_id: expect.stringMatching(/^run_/),
+        message_id: expect.stringMatching(/^msg_/), result: reply,
+        source: sourceLink,
+    }];
+    await expect.poll(delivery, { timeout: 10_000 }).toEqual(expectedDelivery);
+    if (trigger === "new_message" && !coalesced) {
+        const change = async (operation: "pause" | "resume", baseRevision: number) => {
+            const ownerInstruction = `Please ${operation} my Slack summary rule.`;
+            const binding = await harness.turn(ownerInstruction);
+            const result = await harness.call(binding, { operation, ownerInstruction, baseRevision, ruleId: receipt.receipt.ruleId });
+            expect(result).toMatchObject({ saved: true, receipt: { revision: baseRevision + 1 } });
+            await harness.finish();
+        };
+        policyTime = date.getTime() + 1_000;
+        await change("pause", 1);
+        const pausedTs = `${Math.floor(date.getTime() / 1000) + 2}.000003`;
+        expect((await push("EvPaused", pausedTs, "Update while paused")).status).toBe(200);
+        await summaries.drain();
+        policyTime += 3_000;
+        await change("resume", 2);
+        expect((await push("EvDelayed", `${Math.floor(date.getTime() / 1000) + 2}.000004`, "Delayed delivery from the paused interval")).status).toBe(200);
+        await summaries.drain();
+        const jobs = await sql<{ event_id: string }>`SELECT sources->0->>'eventId' AS event_id FROM slack_mention_summary_jobs`.execute(fixture.db);
+        expect(jobs.rows).toEqual([{ event_id: "EvTrigger" }]);
+        expect(await delivery()).toEqual(expectedDelivery);
+        expect(runtime.modelRequests).toHaveLength(1);
+
+        const resumedTs = `${Math.floor(policyTime / 1000) + 1}.000005`;
+        const resumedText = "New release update after the rule resumed";
+        expect((await push("EvResumed", resumedTs, resumedText)).status).toBe(200);
+        await summaries.drain();
+        const resumedDelivery = {
+            ...expectedDelivery[0]!, event_id: "EvResumed",
+            source: `\n\n[View Slack message](https://app.slack.com/client/${teamId}/${channelId}/thread/${channelId}-${root}/${resumedTs})`,
+        };
+        await expect.poll(delivery, { timeout: 10_000 }).toEqual(expect.arrayContaining([...expectedDelivery, resumedDelivery]));
+        const received = await delivery();
+        expect(received).toHaveLength(2);
+        expect(new Set(received.map(item => item.run_id)).size).toBe(2);
+        expect(runtime.modelRequests).toHaveLength(2);
+        expect(JSON.stringify(runtime.modelRequests[1])).toContain(resumedText);
+        expect(await fixture.db.selectFrom("chat_messages").select("id").where("chat_id", "=", otherChatId).execute()).toEqual([]);
+        expect(await fixture.db.selectFrom("chat_runs").select("id").where("chat_id", "=", otherChatId).execute()).toEqual([]);
+        expect(await platform.repository.getReplyDestination({ appId, teamId, eventId: "EvResumed" })).toBeNull();
+    }
     const actual = JSON.stringify(runtime.modelRequests);
     expect(actual).toContain("Output language: \\\"English\\\"");
     expect(actual).toContain("release risks");
@@ -110,3 +220,146 @@ it.each(["new_message", "owner_mention", "coalesced"] as const)("owner Chat rule
     expect(api.addReaction).not.toHaveBeenCalled();
     expect(await platform.repository.getReplyDestination({ appId, teamId, eventId: "EvTrigger" })).toBeNull();
 }, 30000);
+
+const selection = { instanceId: "matrix_pi_default", model: "claude-sonnet-5" };
+const approvedRecipe = { skills: ["matrix-integrations"], integrations: [{ service: "slack" }], output: "An English summary for my private Chat." };
+const supportPatch = {
+  name: "Support educator", description: "Prepare private support and education briefs.",
+  instructions: "Draft private support answers from the approved Slack source.", recipe: approvedRecipe,
+};
+const editedInstructions = "Explain the next learning step and return the English summary to my private Chat.";
+type RouteFixture = { fixture: Awaited<ReturnType<typeof createRealBotStateDatabase>>; ownerId: string; homePath: string };
+type DraftFixture = (snapshot: BotCreationSnapshot, prompt: string) => BotCreationDraftPatch | Promise<BotCreationDraftPatch>;
+
+/** A fixed test principal uses real owner routes/storage with a synthetic provider response, funding receipt and local Skill. */
+async function createEng85AgentRoutes({ fixture, ownerId, homePath, draftPatch = () => supportPatch, ask }:
+  RouteFixture & { draftPatch?: DraftFixture; ask?: (snapshot: BotCreationSnapshot, prompt: string) => Pick<BotSetupQuestion, "question" | "suggestedReplies"> | undefined }) {
+  const repository = new ChatRepository(fixture.db as unknown as Kysely<ChatDatabase>);
+  const agents = new ChatAgentStore({ homePath, db: repository.kysely });
+  await agents.bootstrap();
+  const skillsRoot = join(homePath, "skills/matrix");
+  await mkdir(join(skillsRoot, "integrations"), { recursive: true });
+  await writeFile(join(skillsRoot, "integrations/SKILL.md"), "---\nname: matrix-integrations\ndescription: Read approved sources\nauthor: Matrix OS\n---\nUse only the owner's approved sources.\n");
+  const customRecipes = createChatAgentRecipeResolver({ skillsRoot, services: [{ id: "slack", name: "Slack" }, { id: "gmail", name: "Gmail" }] });
+  const recipes = createBotRecipeCatalog();
+  const snapshot = makeAiProviderSnapshot();
+  const getPrincipal = () => ({ userId: ownerId, source: "jwt" as const });
+  const botChats = createCustomBotChats({ chats: repository, agents });
+  const procedures = createBotProcedureResolver({ db: fixture.db, agents, recipes, customRecipes });
+  const context = new ChatAgentContext({ agents, repository, recipes: customRecipes, botChats, enabled: () => true });
+  const catalog = { getCatalog: async () => ({
+    revision: "eng85_fixture", drivers: [{ kind: "matrix_pi" as const, displayName: "Matrix AI", adapterVersion: "1", capabilityClass: "system_agent" as const }],
+    instances: managedPiChatInstances(snapshot).map(instance => ({ ...instance, catalogRevision: "eng85_fixture" })),
+  }) };
+  const adapter: CanonicalChatProviderAdapter = {
+    driverKind: "matrix_pi", stateSchemaVersion: 1, parseState: value => value, serializeState: value => value,
+    async *start(input) {
+      const draft = BotCreationSnapshotSchema.parse(input.context?.botCreation);
+      const turn = { proposalId: "proposal_" + input.runId, sessionId: draft.sessionId, baseDraftRevision: draft.draftRevision };
+      const question = ask?.(draft, input.prompt);
+      if (question) yield { type: "bot.setup.question", ...turn, ...question };
+      else yield { type: "bot.draft.proposed", ...turn, patch: await draftPatch(draft, input.prompt) };
+      yield { type: "run.completed", outcome: "completed" };
+    },
+  };
+  const orchestrator = new CanonicalChatOrchestrator({ repository, catalog, agentContext: context, adapters: new CanonicalChatProviderRegistry([adapter]) });
+  const instantiation = createBotInstantiation({ db: fixture.db, agents, chats: repository, recipes, customRecipes,
+    ensureWorkspace: id => ensureBotWorkspace(homePath, id),
+    validateSelection: createBotCreationSelectionValidator({ available: () => true, providers: { getSnapshot: async () => snapshot } }) });
+  const authority = createBotAuthority({ agents, recipes, transact: createBotStateTransactions(repository), resolveProcedure: procedures.resolve });
+  const app = new Hono();
+  app.route("/", createBotRoutes({ getPrincipal, recipes, instantiation, authority, botChats }));
+  app.route("/", createChatAgentRoutes({ getPrincipal, enabled: () => true, agents, context, recipes: customRecipes, botRecipes: recipes, catalog, repository }));
+  app.route("/", createCanonicalChatRoutes({ getPrincipal, service: createCanonicalChatService(repository, { orchestrator }) }));
+  return { app, agents, repository, customRecipes, close: async () => { await orchestrator.close(); await agents.close(); } };
+}
+
+/** Exercise the client, real Chat Run/event, preview, explicit save/retry and owner readback before passing the actual binding to Slack. */
+async function createEng85AgentThroughSetup(input: RouteFixture & { withoutIntegrations?: boolean }) {
+  const question = "Which source should the support educator use?";
+  const suggestedReplies = ["Use approved Slack", "Use this Chat only"];
+  const recipe = input.withoutIntegrations ? { ...approvedRecipe, integrations: [] } : approvedRecipe;
+  const creationPatch = { ...supportPatch, recipe };
+  const routes = await createEng85AgentRoutes({ ...input,
+    ask: snapshot => snapshot.intent === "open" ? { question, suggestedReplies } : undefined, draftPatch: (snapshot, prompt) => {
+    if (prompt.includes("unapproved account")) return { recipe: { ...approvedRecipe, integrations: [{ service: "slack", accountLabel: "Other owner" }] } };
+    return snapshot.draft.name ? { instructions: editedInstructions } : creationPatch;
+  } });
+  try {
+    const createOutcomes: string[] = [];
+    const request = async (path: string, method: string, body?: unknown) => {
+      const response = await routes.app.request(path, { method, headers: { "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      if (!response.ok) throw Object.assign(new Error("Gateway returned HTTP " + response.status), { status: response.status });
+      const result = await response.json();
+      if (method === "POST" && path === "/api/chat-agents/managed-custom") {
+        createOutcomes.push(InstantiateBotResponseSchema.parse(result).operation);
+        if (createOutcomes.length === 1) throw new TypeError("Simulated response loss after durable Create");
+      }
+      return result;
+    };
+    const setup: CreationConversationClient = {
+      create: async body => CanonicalChatRecordSchema.parse(await request("/api/chats", "POST", body)),
+      admitTurn: async (chat, body) => CanonicalChatTurnAdmissionResponseSchema.parse(await request("/api/chats/" + chat + "/turns", "POST", body)),
+      detail: async chat => CanonicalChatDetailResponseSchema.parse(await request("/api/chats/" + chat + "?botCreationVersion=2", "GET")),
+      cancelRun: (chat, run, clientRequestId) => request("/api/chats/" + chat + "/runs/" + run + "/cancel", "POST", { clientRequestId }),
+    };
+    const client = createChatAgentClient(request, setup);
+    let draft: AgentDraft = { requestId: "req_journey_agent", name: "", description: "", instructions: "", selection };
+    const preview = async (sessionId: string, prompt: string, outcome: "completed" | "failed" = "completed") => {
+      const conversation = createCreationConversation({ client: setup, sessionId, isCurrent: () => true, onChange: () => {},
+        onProposal: proposal => { draft = { ...draft, ...proposal.patch }; return true; } });
+      try {
+        const { requestId: _requestId, ...fields } = draft;
+        const snapshot = BotCreationSnapshotSchema.parse({ sessionId, draftRevision: 1, seed: { kind: "scratch" },
+          draft: fields, choices: { skills: ["matrix-integrations"], services: ["slack"] } });
+        if (sessionId === "session_create") {
+          expect(await conversation.open(snapshot, selection)).toBe(true);
+          await vi.waitFor(async () => {
+            await conversation.refresh();
+            expect(conversation.state().question).toMatchObject({ question, suggestedReplies });
+          }, { timeout: 5000 });
+          expect((await client.list()).agents).toHaveLength(0);
+          expect(await conversation.replyToQuestion(suggestedReplies[input.withoutIntegrations ? 1 : 0], snapshot, selection)).toBe(true);
+        } else {
+          expect(await conversation.send(prompt, snapshot, selection)).toBe(true);
+        }
+        const runId = conversation.state().activeRunId;
+        expect(runId).toBeTruthy();
+        await vi.waitFor(async () => {
+          await conversation.refresh();
+          expect(conversation.state().activeRunId).toBeNull();
+          expect(conversation.state().detail?.runs.find(run => run.id === runId)?.status).toBe(outcome);
+        }, { timeout: 5000 });
+      } finally { conversation.dispose(); }
+    };
+    await preview("session_denied", "Choose the unapproved account.", "failed");
+    expect(draft.recipe).toBeUndefined();
+    await preview("session_cancel", "Prepare a private English summary from approved Slack support conversations.");
+    expect(draft).toMatchObject(creationPatch);
+    expect((await client.list()).agents).toHaveLength(0);
+    // The owner dismisses the preview. The next editor starts with an empty draft.
+    draft = { name: "", description: "", instructions: "", requestId: "req_reopened_agent", selection };
+    await preview("session_create", "Create a support educator using my approved Slack source.");
+    const retained: { current: AgentCreationAttempt | null } = { current: null };
+    await expect(saveAgentDraft(client, retained, draft, "new")).rejects.toThrow();
+    const reopened = (await client.list()).agents;
+    expect(reopened).toHaveLength(1);
+    expect(reopened[0]).toMatchObject(creationPatch);
+    const { saved } = await saveAgentDraft(client, retained, draft, "new");
+    expect(createOutcomes).toEqual(["created", "replayed"]);
+    expect(saved.id).toBe(reopened[0]!.id);
+    const chatId = await client.bots!.directChat(saved.id);
+    if (!chatId) throw new Error("Created Agent has no owner-scoped direct Chat");
+    expect(chatId).toBe(retained.current?.chatId);
+    await preview("session_edit", "Edit the instructions to explain the next learning step.");
+    expect(draft.instructions).toBe(editedInstructions);
+    expect((await client.list()).agents[0]?.instructions).toBe(supportPatch.instructions);
+    await saveAgentDraft(client, { current: null }, draft, saved);
+    expect((await client.list()).agents).toEqual([expect.objectContaining({
+      id: saved.id, revision: saved.revision + 1, instructions: editedInstructions, recipe,
+    })]);
+    expect((await client.bots!.authority(saved.id)).grants).toEqual([]);
+    return { ...routes, ownerId: input.ownerId, agentId: saved.id, chatId };
+  } catch (error: unknown) { await routes.close(); throw error; }
+}

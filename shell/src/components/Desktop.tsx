@@ -2,6 +2,7 @@
 
 import { useWebWindowPresentation } from "@/components/desktop/useWebWindowPresentation";
 import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import type { AgentSetupResource } from "@matrix-os/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { appKeys, appsQueryOptions, hydrateAppIconUrls, type ApiAppEntry } from "@/api/apps";
 import { useCatalogAppShortcuts } from "@/hooks/useCatalogAppShortcuts";
@@ -838,6 +839,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     openPreview: () => openAppOrFocus("__preview-window__", "Preview"),
     openMcpSettings: () => openWebSettings("integrations"),
     openSkillsSettings: () => openWebSettings("skills"),
+    openAgentResourceSettings: (resource: AgentSetupResource) => openWebSettings(resource === "skills" ? "skills" : "integrations"),
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);

@@ -37,6 +37,8 @@ import { ChatInput } from "./chat/ChatInput";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
 import { BotModelRecoveryProvider, BotModelFailureNotice, useDirectBotBinding, useBotExecution, BotBindingStatus, BotDraftRecoveryPanel, useBotConversationSummaries, BotChatPanel, BotComposerControls, ChatAgentsRailSection, ChatAgentsWorkspace, ChatAgentsContent, createAgentProviderCatalogSource, useChatAgentsNavigation, useCloseAgentsOnDraftRequest, type ChatAgentClient } from "@matrix-os/ui";
+import { BOT_CONNECTION_REQUEST_ACTIVITY_ID, BOT_SETTINGS_PROPOSAL_ACTIVITY_ID } from "@matrix-os/contracts";
+import { useShellConnectionChanges } from "./onboarding-widget/use-shell-connection-changes";
 import type { ChatSubmitOptions } from "@/hooks/useChatState";
 import { ChatSharing } from "./chat/ChatSharing";
 import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
@@ -300,6 +302,7 @@ function ChatAppContent({
   const [projectChatsRevision, setProjectChatsRevision] = useState(0);
   const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
   const agentsNavigation = useChatAgentsNavigation();
+  const subscribeToConnectionChanges = useShellConnectionChanges();
   const settingsNavigation = useContext(WebProjectAgentContextNavigation);
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
@@ -545,9 +548,12 @@ function ChatAppContent({
       return onSubmit(text, files, { ...submission, ...callbacks });
     };
     if (directBotId && botPresentation) {
+      const resources = botPresentation.kind === "custom"
+        ? [...(mentionOptions?.resources ?? []), ...botExecution.consentResources]
+        : mentionOptions?.resources;
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
         interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.kind === "custom" ? mentionOptions?.permissionMode ?? botPresentation.permissionMode : "default", modelOptions: botPresentation.selection.options ?? [],
-        ...((botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources)?.length ? { resources: botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources } : {}),
+        ...(resources?.length ? { resources } : {}),
         ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}),
       });
     }
@@ -871,7 +877,9 @@ function ChatAppContent({
             onSessionMetadata={handleSharedMetadata} headerContainer={collaborationHeaderContainer} />
         ) : <>
         {projectSetup.header}
-        <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
+        <BotChatPanel onOpenResourceSettings={settingsNavigation?.openAgentResourceSettings} subscribeToConnectionChanges={subscribeToConnectionChanges}
+          connectionRunId={messages.findLast(item => item.toolDisplay?.id === BOT_CONNECTION_REQUEST_ACTIVITY_ID && item.toolDisplay.state === "completed")?.requestId}
+          settingsRunId={messages.findLast(item => item.toolDisplay?.id === BOT_SETTINGS_PROPOSAL_ACTIVITY_ID && item.toolDisplay.state === "completed")?.requestId} key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
           headerLeading={<>
             {windowControls}{sidebarToggle}
             {!sidebarOpen ? <Button variant="ghost" size="icon" className={`${touchIcon} text-muted-foreground hover:text-foreground`} onClick={onNewChat} title="New chat"><PlusIcon className="size-4" /></Button> : null}
