@@ -7,6 +7,8 @@ import { createBotStateTransactions } from "../../packages/gateway/src/bots/even
 import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { createChatAgentRecipeResolver } from "../../packages/gateway/src/chat/agent-recipe.js";
+import { MATRIX_BOT_SELECTION } from "@matrix-os/contracts";
 import { createBotStateDatabase, createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { summaryRuntime } from "./slack-summary-runtime-support.js";
 
@@ -212,6 +214,82 @@ it("delivers two signed-source jobs to their individual direct Chats, with one p
   expect(completed.payload).toMatchObject({ streamContent: { messages: expect.arrayContaining([expect.objectContaining(summaryMessage)]) } });
   expect((await sql`select state from slack_mention_summary_jobs`.execute(f.db)).rows).toEqual([{ state: "completed" }, { state: "completed" }]);
 }, 40000);
+
+it("delivers a PR review while another Chat has Slack work queued behind a Run waiting for input", async () => {
+  const f = await fixture();
+  const chatId = "chat_summary";
+  const owner = { type: "personal", ownerId } as const;
+  const verdict = "guide.md changes the label from before to after. No blocking issue.";
+  const runtime = await summaryRuntime(f.db, f.worker, ownerId, "bot_summary12345678", verdict, {
+    agents: {
+      get: async (scope, id) => scope.ownerId === ownerId && ["bot_summary12345678", "bot_review12345678"].includes(id)
+        ? { id, name: "Private Agent", description: "", instructions: "", archived: false, selection: MATRIX_BOT_SELECTION,
+          recipeRef: { recipeId: "personal-assistant", version: "2026-09-30.1" }, revision: 1,
+          createdAt: date.toISOString(), updatedAt: date.toISOString() }
+        : null,
+      matchesCreationHash: async () => false,
+    },
+    customRecipes: createChatAgentRecipeResolver({ skillsRoot: "/fixture", services: [] }),
+  });
+  close.push(runtime.close);
+  const release = runtime.holdOrdinary();
+  const foregroundStatus = async () => (await f.repo.get(owner, chatId))?.activeRun?.status;
+  try {
+    const detail = await f.repo.get(owner, chatId);
+    const { run } = await runtime.canonical.admitTurn({ userId: ownerId, source: "jwt" }, owner, chatId, {
+      clientRequestId: "req_foreground_summary",
+      baseRevision: detail!.chat.revision,
+      parts: [{ type: "text", text: "Keep this Chat busy" }],
+      selection: { instanceId: "matrix_bot_default", model: "auto" },
+      interactionMode: "default",
+      permissionMode: "supervised",
+    });
+    await vi.waitFor(async () => expect(await foregroundStatus()).toBe("running"));
+    await f.repo.appendRunActivities(owner, chatId, run.id, [{
+      id: "activity_summary_input",
+      chatId,
+      runId: run.id,
+      occurredAt: new Date().toISOString(),
+      type: "input.requested",
+      requestId: "input_summary_foreground",
+      title: "Choose a release",
+    }]);
+    expect(await foregroundStatus()).toBe("waiting_for_input");
+    expect(await f.worker.receiveRoutedSlack(f.event("summary"))).toBe(true);
+    await f.worker.drain();
+    const queue = () => f.db.selectFrom("chat_queued_turns").select("status").where("chat_id", "=", chatId).execute();
+    expect(await queue()).toEqual([{ status: "queued" }]);
+
+    const laterTs = `${Math.floor(Number(ts)) + 1}.000001`;
+    expect(await f.worker.receiveRoutedSlack(f.event("summary", { eventId: "EvSameChatLater", ts: laterTs, threadTs: laterTs }))).toBe(true);
+    expect(await f.worker.receiveRoutedSlack(f.event("review"))).toBe(true);
+    await f.worker.drain();
+
+    expect(f.transport.mock.calls.map(([, request]) => request.body?.action)).toEqual([undefined, "get_pr", "list_pr_files", "get_pr"]);
+    await vi.waitFor(async () => expect(await f.db.selectFrom("chat_runs").select("status")
+      .where("chat_id", "=", "chat_review").execute()).toEqual([{ status: "completed" }]), { timeout: 30_000 });
+    expect(runtime.modelRequests).toHaveLength(1);
+    expect(JSON.stringify(runtime.modelRequests[0])).toContain("+after");
+    const reopened = await f.repo.getDetailPage(owner, "chat_review", { limit: 20 });
+    expect(reopened?.messages.find(message => message.role === "assistant")?.parts)
+      .toContainEqual({ type: "text", text: expect.stringContaining(verdict) });
+    await f.worker.drain();
+    expect(await queue()).toEqual([{ status: "queued" }]);
+    expect(await f.db.selectFrom("chat_messages").select("id").where("chat_id", "=", chatId).where("role", "=", "assistant").execute()).toEqual([]);
+    expect(await foregroundStatus()).toBe("waiting_for_input");
+  } finally {
+    try {
+      for (const queued of await f.repo.listQueuedTurns(owner, chatId)) {
+        const detail = (await f.repo.get(owner, chatId))!;
+        await f.repo.cancelQueuedTurn(owner, { chatId, queuedTurnId: queued.id, clientRequestId: `req_test_cleanup_${queued.id}`,
+          baseRevision: detail.chat.revision, cancelledAt: new Date().toISOString() });
+      }
+    } finally {
+      release();
+    }
+    await vi.waitFor(async () => expect(await foregroundStatus()).toBeUndefined());
+  }
+}, 60_000);
 
 it.each(["revoke", "missing patch"])("ends before inference on %s and never retries a read", async (reason) => {
   const f = await fixture();

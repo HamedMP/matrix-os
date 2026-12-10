@@ -31,8 +31,11 @@ describe("owner Slack bridge", () => {
     const receiveContext = vi.fn().mockResolvedValue(true);
     const bridge = createSlackBridgeRoutes({ ownerId, token, receive: vi.fn(), receiveContext, authority: { authorize: vi.fn() } });
     const home = createSlackHomeTransport({ fetchImpl: (url, init) => Promise.resolve(bridge.fetch(new Request(url, init))) });
-    expect(await home({ ownerId, origin: "https://192.0.2.1", token }, "context", envelope)).toEqual({ accepted: true });
-    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope);
+    const controller = new AbortController();
+    expect(await home({ ownerId, origin: "https://192.0.2.1", token }, "context", envelope, controller.signal)).toEqual({ accepted: true });
+    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope, expect.any(AbortSignal));
+    controller.abort();
+    expect(receiveContext.mock.calls[0]![1].aborted).toBe(true);
   });
 
   it("rejects missing, forged, oversized or conflicting source extensions before context storage", async () => {
@@ -118,7 +121,7 @@ describe("owner Slack bridge", () => {
     expect((await bridge.request(path, await request(path, { ...envelope, ownerId: "user_other" }))).status).toBe(403);
     expect(receiveContext).not.toHaveBeenCalled();
     expect((await bridge.request(path, signedContext)).status).toBe(202);
-    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope);
+    expect(receiveContext).toHaveBeenCalledExactlyOnceWith(envelope, expect.any(AbortSignal));
     expect(receive).not.toHaveBeenCalled();
   });
   it("rejects owner substitution, missing signature, oversized input and expired signatures",async()=>{
@@ -169,4 +172,24 @@ describe("owner Slack bridge", () => {
     expect(publication).not.toHaveBeenCalled();
   });
 
+});
+
+it("accepts routed events only with the Dev callback signature on the opted-in machine", async () => {
+  const receiveRoutedSlack = vi.fn().mockResolvedValue(false);
+  const pilot = { ownerId, machineId: scopeId, handle: "owner-dev", appId: "A123", teamId: "TPILOT", channelId: "COLD",
+    botId: "bot_12345678", chatId: "chat_private" };
+  const build = (enabled: boolean) => createSlackBridgeRoutes({ ownerId, token, now, receive: vi.fn(), authority: { authorize: vi.fn() },
+    devTarget: { ...pilot, ...(enabled ? { agentRoutes: true } : {}) }, receiveRoutedSlack });
+  const event = { ownerId, runtimeId: scopeId, appId: pilot.appId, teamId: "T123", channelId: "C001",
+    installationGeneration: 2, sourceId: "a".repeat(64), eventId: "Ev001", ts: "123.000001", threadTs: "123.000001", userId: "U123", text: "Natural message" };
+  const path = "/api/internal/slack/agent-event";
+  const enabled = build(true);
+  expect((await build(false).request(path, await request(path,event))).status).toBe(404);
+  expect((await enabled.request(path, await request(path,event,"b".repeat(64)))).status).toBe(401);
+  expect((await enabled.request(path, await request(path,{...event, channelId:pilot.channelId,teamId:pilot.teamId}))).status).toBe(403);
+  expect((await enabled.request(path, await request(path,{...event, ownerId:"user_other"}))).status).toBe(403);
+  expect((await enabled.request(path, await request(path,{...event, botId:pilot.botId}))).status).toBe(400);
+  expect(receiveRoutedSlack).not.toHaveBeenCalled();
+  expect((await enabled.request(path, await request(path,event))).status).toBe(202);
+  expect(receiveRoutedSlack).toHaveBeenCalledExactlyOnceWith(event, expect.any(AbortSignal));
 });
