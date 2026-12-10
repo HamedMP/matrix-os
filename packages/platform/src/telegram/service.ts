@@ -151,9 +151,13 @@ export function createTelegramService(deps: {
     if (outcome === "failed") {
       // Only a confirmed rejection can clear the possible-delivery marker, atomically with requeueing.
       const { run, approvalId, attempt } = notice;
-      if (attempt > MAX_APPROVAL_NOTICE_ATTEMPTS) log(Object.assign(new Error("Telegram approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
+      const exhausted = attempt > MAX_APPROVAL_NOTICE_ATTEMPTS;
+      if (exhausted) log(Object.assign(new Error("Telegram approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
       await repo.retry(job.id, job.fence, Math.min(30_000, APPROVAL_POLL_DELAY_MS * 2 ** (attempt - 1)), {
-        state: "sending", payload: { ...run, failures: 0, noticeRetry: { approvalId, attempts: attempt } },
+        state: "sending", payload: { ...run, failures: 0,
+          // Preserve the predecessor's checkpoint format. A closed notice with a retry count records confirmed exhaustion.
+          ...(exhausted ? { notified: continuation!.notified } : {}),
+          noticeRetry: { approvalId, attempts: Math.min(attempt, MAX_APPROVAL_NOTICE_ATTEMPTS) } },
       });
     } else await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { state: "sending" });
   }

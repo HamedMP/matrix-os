@@ -391,13 +391,13 @@ describe("Telegram queue recovery", () => {
     ]);
   });
 
-  it("sends one Matrix handoff after five confirmed approval notice rejections", async () => {
+  it.each([false, true])("sends one Matrix handoff after five confirmed approval notice rejections (handoff rejected=%s)", async (rejected) => {
     const url = "https://app.matrix-os.com/approve/test-approval";
     const { routes, service, repository } = runtime(async () => url);
     await link(repository);
     now += 1_000;
     agent.poll.mockResolvedValue({ state: "approval", approval: { approvalId: "approval_1", title: "Review", risk: "medium" } });
-    for (let attempt = 0; attempt < 5; attempt++) api.sendMessage.mockRejectedValueOnce(new TelegramSendError(false));
+    for (let attempt = 0; attempt < (rejected ? 6 : 5); attempt++) api.sendMessage.mockRejectedValueOnce(new TelegramSendError(false));
     expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
     await service.tick();
     for (let tick = 0; tick < 7; tick++) { await service.tick(); now += 30_001; }

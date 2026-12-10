@@ -410,6 +410,10 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
       for (let attempt = 0; attempt < 6; attempt++) send.mockRejectedValueOnce(new WhatsAppSendError(false));
       for (let tick = 0; tick < 7; tick++) { await runtime.tick(); now += 30_001; }
       expect(send).toHaveBeenCalledTimes(6);
+      const stored = await sql<{ payload: string }>`SELECT payload FROM whatsapp_jobs WHERE id='wamid.exhaustion'`.execute(db.kysely);
+      expect(decryptWhatsAppPayload(stored.rows[0]!.payload, config.encryptionKey)).toMatchObject({
+        notified: ['approval_plan'], noticeRetry: { approvalId: 'approval_plan', attempts: 5 },
+      });
       expect(send.mock.calls.slice(0, 5).every(([, text]) => text.includes(url))).toBe(true);
       expect(send).toHaveBeenLastCalledWith(sender, expect.stringContaining('/open?chat=chat_1'));
       expect(logError).toHaveBeenCalledWith(expect.objectContaining({ name: 'ApprovalHandoffExhausted' }));

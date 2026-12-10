@@ -27,7 +27,7 @@ const inputSchema = z.object({
 const MAX_NOTICE_ATTEMPTS = 5;
 const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional(),
   noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_NOTICE_ATTEMPTS + 1) }).optional(),
-  /** Approvals already sent as links, so a continued poll does not send them again. */
+  /** Closed notice sequences. A retained noticeRetry on a closed sequence records confirmed exhaustion. */
   notified: z.array(z.string().max(160)).max(20).optional() });
 const replySchema = z.object({ kind: z.literal('reply'), text: z.string().min(1).max(4096), owner: z.string().max(160).optional(), connectionId: z.string().max(160).optional(), phone: WhatsAppPhoneSchema.optional(), reaction: z.enum(['✅', '❌']).optional() });
 const verificationSchema = z.object({ kind: z.literal('verification'), text: z.string().min(1).max(4096), owner: z.string().max(160), tokenHash: z.string().regex(/^[a-f0-9]{64}$/), phone: WhatsAppPhoneSchema.optional() });
@@ -168,9 +168,12 @@ export function createWhatsAppService(deps: {
     } catch (error) {
       log(error);
       if (notice && error instanceof WhatsAppSendError && !error.ambiguous) {
-        if (notice.attempt > MAX_NOTICE_ATTEMPTS) log(Object.assign(new Error("WhatsApp approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
+        const exhausted = notice.attempt > MAX_NOTICE_ATTEMPTS;
+        if (exhausted) log(Object.assign(new Error("WhatsApp approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
         await repo.retry(job.id, job.fence, Math.min(30_000, APPROVAL_POLL_DELAY_MS * 2 ** (notice.attempt - 1)), {
-          from: 'approval_sending', payload: { ...notice.run, failures: 0, noticeRetry: { approvalId: notice.approvalId, attempts: notice.attempt } },
+          from: 'approval_sending', payload: { ...notice.run, failures: 0,
+            ...(exhausted ? { notified: continuation!.notified } : {}),
+            noticeRetry: { approvalId: notice.approvalId, attempts: Math.min(notice.attempt, MAX_NOTICE_ATTEMPTS) } },
         });
         return;
       }
