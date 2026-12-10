@@ -14,6 +14,7 @@ import { SidebarSearch } from "./primitives/SidebarSearch.js";
 import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
+import { FirstRunTerminalLookGallery } from "./gallery/FirstRunTerminalLookGallery.js";
 import { PaneThemeGallery } from "./gallery/PaneThemeGallery.js";
 import { SecretFindingGallery } from "./gallery/SecretFindingGallery.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
@@ -117,7 +118,7 @@ export function StudioGallery({ children, showAgentFixtures = false, showTermina
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
-      {showTerminalFixtures && <PaneThemeGallery />}
+      {showTerminalFixtures && <><FirstRunTerminalLookGallery /><PaneThemeGallery /></>}
       {showAgentFixtures && <SecretFindingGallery />}
       <ChatWorkGallery />
       <ArchivedGallery />
