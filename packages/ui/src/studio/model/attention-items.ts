@@ -93,7 +93,9 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     if (!ref) continue;
     const projectId = agent.terminalId ? projectOfTerminal.get(sidebarTerminalKey(agent.computerId, agent.terminalId)) ?? null : null;
     out.push({
-      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null, lastReplyAt: agent.lifecycle?.lastReplyAt ?? null,
+      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null,
+      // WS-4's real reply time wins (null included); a node without it falls back to the activity heuristic.
+      ...(agent.lifecycle?.lastReplyAt !== undefined ? { lastReplyAt: agent.lifecycle.lastReplyAt } : {}),
       ...(agent.terminalId ? { agentTerminal: `${agent.computerId}|${agent.terminalId}` } : {}), ...(agent.incarnation ? { agentIncarnation: agent.incarnation } : {}),
     });
   }
