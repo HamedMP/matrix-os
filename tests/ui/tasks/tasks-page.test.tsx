@@ -68,6 +68,20 @@ describe("Tasks (3e.5)", () => {
     expect(within(task).getByRole("button", { name: "Start agent" })).toBeEnabled();
   });
 
+  // Spec 2797: issues read from Linear or GitHub have no board task yet, so Start agent would fail. They link out instead.
+  it("links a Linear or GitHub issue to its page instead of offering Start agent", async () => {
+    const issue = { id: "linear:ENG-750", sourceId: "linear-eng", key: "ENG-750", title: "Fix search", project: "Studio", state: "Todo", agent: null,
+      url: "https://linear.app/acme/issue/ENG-750" };
+    const client = { ...createFixtureTaskClient(), list: async () => ({ items: [issue] }) };
+    renderPage(client);
+    const task = await row("ENG-750");
+    expect(within(task).queryByRole("button", { name: "Start agent" })).toBeNull();
+    const link = within(task).getByRole("link", { name: "View issue" });
+    expect(link).toHaveAttribute("href", "https://linear.app/acme/issue/ENG-750");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
   it("asks to connect a source when none is connected", async () => {
     const { onConnectSource } = renderPage(createFixtureTaskClient("none"));
     expect(await screen.findByRole("heading", { name: "Connect Linear or GitHub" })).toBeInTheDocument();

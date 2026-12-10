@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { ArrowRight, ListTodo, Play, Plug } from "lucide-react";
+import { ArrowRight, ExternalLink, ListTodo, Play, Plug } from "lucide-react";
 import type { Task, TaskClient } from "@matrix-os/contracts/tasks";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -48,6 +48,9 @@ function TaskRow({ client, initial, onOpen }: { client: TaskClient; initial: Tas
           <span className="tsk-agent"><Status status={task.agent.status} />{task.agent.agent} {AGENT_WORDS[task.agent.status]}</span>
           <Button tone="studio" variant="outline" size="sm" onClick={() => onOpen(task)}><ArrowRight size={14} aria-hidden /> Open</Button>
         </>
+      ) : task.url ? (
+        // A Linear or GitHub issue with no board task: Start agent is for board tasks only (spec 2797).
+        <a className="tsk-link" href={task.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} aria-hidden /> View issue</a>
       ) : (
         <Button tone="studio" variant="outline" size="sm" className="tsk-start" disabled={busy} onClick={() => { void start(); }}><Play size={14} aria-hidden /> Start agent</Button>
       )}

@@ -20,6 +20,12 @@
 .tsk-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .tsk-text strong { font: var(--studio-text-body-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tsk-text span { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.tsk-link {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 8px; border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-md); color: var(--studio-text-primary); font: var(--studio-text-small-medium); text-decoration: none;
+}
+.tsk-link:hover { background: var(--studio-surface-hover); }
+.tsk-link:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
 .tsk-agent { display: inline-flex; align-items: center; gap: 6px; flex: none; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .tsk-error { flex: none; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
 .tsk-hint { margin: 12px 28px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
