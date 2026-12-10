@@ -1,5 +1,6 @@
 import { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
 export { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
+import { paintStudioPalette, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
 import type { ChromeColors, CustomTheme } from "./index";
 import { getThemeChrome, getUnifiedTheme } from "./index";
 
@@ -39,5 +40,6 @@ export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: Cus
   for (const [name, value] of Object.entries(vars)) {
     root.style.setProperty(name, value);
   }
+  paintStudioPalette(root.style, studioPaletteVars(chrome, effective));
   return { mode: effective, chrome, paletteId };
 }
