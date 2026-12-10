@@ -15,6 +15,7 @@ export * from "./activity.js";
 export * from "./skills.js";
 export * from "./templates.js";
 export * from "#rabbits/template-transfer";
+export * from "#rabbits/template-session";
 export * from "./warrens.js";
 export * from "./relationships.js";
 export * from "./routine.js";
