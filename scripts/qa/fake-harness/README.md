@@ -48,8 +48,10 @@ The installer records the sha256 of every file it writes in `qa-identity.json`.
 ## Preflight (before enabling the fixture)
 
 ```bash
-node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude]
+node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude] [--require-pool]
 ```
+
+Run it from a checkout whose gateway dependencies are built (`bun run test:prepare`), because `codex.account_proven` imports the Settings store and the run account proof.
 
 The preflight reads the gateway's environment from `/proc/<pid>/environ`. It reports variable names only, never values.
 
@@ -68,7 +70,40 @@ It exits non-zero, and the fixture must not be enabled, unless all of these hold
 - the gateway composes the source and Pi workspace providers (`MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS`);
 - for Codex, the runner's control socket `<home>/system/coding-agents/provider-events/sess_<uuid>.sock` fits the 108-byte Unix socket path limit;
 - the gateway environment has no `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_*`, `CODEX_*` or `CHATGPT_*` variable;
-- `MATRIX_FUNDED_AI_ENABLED` and `MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED` are both exactly `false`.
+- `MATRIX_FUNDED_AI_ENABLED` and `MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED` are both exactly `false`;
+- for Codex, `codex.admission_ready`: the gateway's real Codex Chat admission admits the runtime owner;
+- for Codex, `codex.account_proven`: a Codex run would record `owner_codex`, a personal subscription.
+
+### `codex.account_proven`
+
+The check runs the gateway's run account proof: `proveRunAccount(createChatRunAccountProof(store), { driverKind: "codex", id: "codex_default" })` must return `owner_codex`, and the proof's `kindOf("owner_codex")` must return `personal_subscription`.
+
+`store` is a real `ProviderSettingsStore`:
+
+- Its canonical V3 reader is `AiProviderService`, which is file-backed.
+- Its native Codex identity reader is the same native Codex runtime that `codex.admission_ready` builds.
+- It has no coordinators. It never recovers a native connection and never probes usage.
+
+It is read-only:
+
+- The store runs on a private copy of the saved Provider Settings and the consent alias, so any reconciliation lands in the copy.
+- Driver detection runs only the verified fake (`codex --version`). Other agents are reported missing without running.
+
+The check also looks at the owner's account pool, but only when `DATABASE_URL` is a loopback or Unix-socket database:
+
+- It opens a `default_transaction_read_only` session and creates no table.
+- It then calls the gateway's `findPoolMember("codex", "owner_codex")`.
+- Without a local owner database, or before the pools are installed, the check passes with a note. With `--require-pool`, those cases fail `no_pool_member`.
+
+| Reason | Meaning |
+| --- | --- |
+| `consent_not_ready` | Settings has not yet saved the native login's consent (no single Codex row with a consent generation and revision). |
+| `account_unproven` | The proof records no account, or another account, for a Codex run. |
+| `wrong_kind` | `owner_codex` is not classified as a personal subscription. |
+| `no_pool_member` | The codex pool has no `owner_codex` member. With `--require-pool`, also when the pool cannot be read (the note says why). |
+| `read_failed` | Settings, the gateway modules or the pool could not be read (the note gives the error code). |
+
+Notes on success: `pool_member_found`, `pools_not_installed`, `pool_member_not_checked_no_owner_database`, `pool_member_not_checked_owner_database_not_local`.
 
 ## Egress watch (the whole fixture window)
 

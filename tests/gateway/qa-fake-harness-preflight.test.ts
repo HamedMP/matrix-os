@@ -70,10 +70,10 @@ async function realStub(directory: string, name: string, marker?: string): Promi
   return path;
 }
 
-function preflight(pid: number, source: "codex" | "claude" = "codex") {
-  const result = spawnSync(process.execPath, ["--conditions=development", "--import", TSX, PREFLIGHT, "--gateway-pid", String(pid), "--source", source],
+function preflight(pid: number, source: "codex" | "claude" = "codex", extra: string[] = []) {
+  const result = spawnSync(process.execPath, ["--conditions=development", "--import", TSX, PREFLIGHT, "--gateway-pid", String(pid), "--source", source, ...extra],
     { encoding: "utf8", timeout: 60_000, cwd: resolve(__dirname, "../..") });
-  let report: { ok: boolean; checks: Array<{ id: string; ok: boolean; reason?: string; resolved?: string; names?: string[] }> } | null = null;
+  let report: { ok: boolean; checks: Array<{ id: string; ok: boolean; reason?: string; resolved?: string; names?: string[]; note?: string }> } | null = null;
   try {
     report = JSON.parse(result.stdout);
   } catch (error: unknown) {
@@ -84,6 +84,7 @@ function preflight(pid: number, source: "codex" | "claude" = "codex") {
 
 const failed = (report: ReturnType<typeof preflight>["report"]) => report?.checks.filter((check) => !check.ok).map((check) => check.id) ?? [];
 const admission = (result: ReturnType<typeof preflight>) => result.report!.checks.find((check) => check.id === "codex.admission_ready");
+const accountProven = (result: ReturnType<typeof preflight>) => result.report!.checks.find((check) => check.id === "codex.account_proven");
 
 /** The synthetic ChatGPT principal the fake reports, observed through the gateway's native account reader. */
 async function fakeCodexPrincipal(f: Fakes): Promise<string> {
@@ -94,13 +95,16 @@ async function fakeCodexPrincipal(f: Fakes): Promise<string> {
   return generation;
 }
 
-/** Saved Codex consent, as Settings saves it after a verified login (tests/helpers/codex-production-path.ts). */
+/**
+ * Saved Codex consent, as Settings saves it after a verified login: login completion accepts only a route model that
+ * the owner OpenAI profile offers, which is `provider-default` ("Selected in Codex").
+ */
 async function writeCodexConsent(f: Fakes, generation: string): Promise<void> {
   await mkdir(join(f.home, "system", "ai-providers"), { recursive: true });
   await writeFile(join(f.home, "system", "ai-providers", "settings.json"), JSON.stringify({ schemaVersion: 1, revision: 3,
     harnesses: [{ id: "codex", driverId: "codex", harness: "codex", displayName: "Codex", accentColor: null, enabled: true,
       selectedAccountId: "owner_codex", accessSourceId: "owner_openai_profile", nativeAccountGeneration: generation, nativeAccountConsentRevision: 1,
-      route: { kind: "fixed", providerId: "openai", modelId: "openai/gpt-5.6" } }],
+      route: { kind: "fixed", providerId: "openai", modelId: "provider-default" } }],
     accountProfiles: [], gatewayPolicy: null, receipts: [] }));
 }
 
@@ -126,7 +130,7 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
     expect(result.report!.checks.map((check) => check.id)).toEqual(expect.arrayContaining([
       "gateway.identity", "gateway.credentials", "gateway.funded_ai", "install.hashes", "install.reviewed_source",
       "gateway.workspace_providers", "resolve.chat.codex", "resolve.settings.codex", "gateway.codex_control_socket",
-      "codex.admission_ready", "resolve.chat.pi", "resolve.settings.pi"]));
+      "codex.admission_ready", "codex.account_proven", "resolve.chat.pi", "resolve.settings.pi"]));
     expect(result.report!.checks.find((check) => check.id === "resolve.chat.codex")!.resolved).toBe(join(fakes.prefix, "bin", "codex"));
   }, 90_000);
 
@@ -252,8 +256,9 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
     })));
     expect(result.status).toBe(1);
     // A CODEX_HOME outside the runtime home is refused by the gateway's native Codex profile, so admission cannot read the account.
-    expect(failed(result.report)).toEqual(["gateway.credentials", "gateway.funded_ai", "codex.admission_ready"]);
+    expect(failed(result.report)).toEqual(["gateway.credentials", "gateway.funded_ai", "codex.admission_ready", "codex.account_proven"]);
     expect(admission(result)).toMatchObject({ ok: false, reason: "native_account_unavailable" });
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "account_unproven" });
     expect(result.report!.checks.find((check) => check.id === "gateway.credentials")!.names!.sort())
       .toEqual(["ANTHROPIC_API_KEY", "CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
     expect(result.stdout + result.stderr).not.toContain("chatgpt-secret");
@@ -297,8 +302,9 @@ describe("preflight: codex.admission_ready runs the gateway's real Codex Chat ad
     const before = await homeDigest(fakes.home);
     const result = preflight(await codexGateway(fakes));
     expect(result.status).toBe(1);
-    expect(failed(result.report)).toEqual(["codex.admission_ready"]);
+    expect(failed(result.report)).toEqual(["codex.admission_ready", "codex.account_proven"]);
     expect(admission(result)).toMatchObject({ ok: false, reason: "no_consent_row" });
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "consent_not_ready" });
     expect(await homeDigest(fakes.home)).toBe(before);
   }, 90_000);
 
@@ -348,6 +354,149 @@ describe("preflight: codex.admission_ready runs the gateway's real Codex Chat ad
     expect(admission(result)).toMatchObject({ ok: false, reason: "unavailable" });
     expect(await homeDigest(fakes.home)).toBe(before);
     expect(existsSync(join(fakes.home, "system", "ai-providers", "codex-execution-revocation.json"))).toBe(false);
+  }, 90_000);
+});
+
+// #24e: admission accepted the native Codex identity, but run admission recorded no account, so the usage
+// limit named no pool member and no automatic switch could be planned. codex.account_proven runs the gateway's
+// own run account proof (createChatRunAccountProof + proveRunAccount) over a real Provider Settings store whose
+// native identity reader is the same native Codex runtime admission uses.
+// User outcome: the #24e window opens only when a Codex run on QA Main would record owner_codex, the account the
+// pool switch acts on. Faults caught: an unproven run account, consent not yet written (told apart from a real
+// failure), a missing pool member once pools are installed, and a preflight that writes.
+describe("preflight: codex.account_proven runs the gateway's real run account proof, read-only", () => {
+  const codexGateway = (f: Fakes, extra: Record<string, string> = {}) =>
+    standInGateway(qaGatewayEnv(f, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi", ...extra }));
+
+  it("proves owner_codex as a personal subscription, prints no account detail and changes no file", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const generation = await fakeCodexPrincipal(fakes);
+    await writeCodexConsent(fakes, generation);
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    // No owner database: pools are not installed yet, so the member lookup is skipped and says so.
+    expect(accountProven(result)).toEqual({ id: "codex.account_proven", ok: true, note: "pool_member_not_checked_no_owner_database" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+    for (const detail of [generation, "owner_codex", "qa-codex-limit@studio-qa.invalid", "qa-codex-subscription"]) {
+      expect(result.stdout + result.stderr).not.toContain(detail);
+    }
+  }, 90_000);
+
+  it("fails account_unproven, not consent_not_ready, when the saved consent names another account", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, createHash("sha256").update("another ChatGPT account").digest("hex"));
+    const before = await homeDigest(fakes.home);
+    const result = preflight(await codexGateway(fakes));
+    expect(result.status).toBe(1);
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "account_unproven" });
+    expect(await homeDigest(fakes.home)).toBe(before);
+  }, 90_000);
+
+  it("does not run on anything but the verified fake", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    await rm(join(fakes.prefix, "bin", "codex"));
+    const marker = join(fakes.root, "real-codex-ran");
+    await realStub(join(fakes.root, "gateway-path"), "codex", marker);
+    const result = preflight(await codexGateway(fakes));
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "account_unproven", note: "not_run_codex_is_not_the_verified_fake" });
+    expect(existsSync(marker)).toBe(false);
+  }, 90_000);
+
+  it("with --require-pool, fails no_pool_member when the pool cannot be read", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    const result = preflight(await codexGateway(fakes), "codex", ["--require-pool"]);
+    expect(result.status).toBe(1);
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "no_pool_member", note: "no_owner_database" });
+  }, 90_000);
+
+  it("never reads the pool from a non-local database (no network)", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    const result = preflight(await codexGateway(fakes, { DATABASE_URL: "postgresql://user:db-secret@db.example.invalid:5432/owner" }),
+      "codex", ["--require-pool"]);
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "no_pool_member", note: "owner_database_not_local" });
+    expect(result.stdout + result.stderr).not.toContain("db-secret");
+  }, 90_000);
+});
+
+// The owner database half needs a real PostgreSQL server the preflight child can reach (PGlite has no socket):
+// disposable loopback PostgreSQL via MATRIX_TEST_POSTGRES_URL, the same rule as the joint switch suite.
+const nativeUrl = process.env.MATRIX_TEST_POSTGRES_URL;
+describe.skipIf(!nativeUrl)("preflight: codex.account_proven reads the owner's pool read-only (native PostgreSQL)", () => {
+  let database: string | undefined;
+  let admin: import("pg").Pool | undefined;
+  afterEach(async () => {
+    if (admin && database) await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+    await admin?.end();
+    admin = undefined;
+    database = undefined;
+  });
+
+  async function ownerDatabase(seed?: (db: import("kysely").Kysely<any>) => Promise<void>): Promise<string> {
+    const address = new URL(nativeUrl!);
+    if (!["127.0.0.1", "localhost"].includes(address.hostname) || !address.pathname.includes("test")) {
+      throw new Error("Disposable loopback PostgreSQL is required");
+    }
+    const pg = (await import("pg")).default;
+    admin = new pg.Pool({ connectionString: nativeUrl, max: 1 });
+    database = `qa_pool_${createHash("sha256").update(String(Math.random())).digest("hex").slice(0, 16)}`;
+    await admin.query(`CREATE DATABASE "${database}"`);
+    const url = new URL(nativeUrl!);
+    url.pathname = `/${database}`;
+    if (seed) {
+      const { Kysely, PostgresDialect } = await import("kysely");
+      const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url.toString(), max: 2 }) }) });
+      try { await seed(db); } finally { await db.destroy(); }
+    }
+    return url.toString();
+  }
+
+  const seedPool = (members: Array<{ accountRef: string; kind: "personal_subscription" | "api_key" }>) => async (db: import("kysely").Kysely<any>) => {
+    const { AccountPoolRepository } = await import("../../packages/gateway/src/ai-accounts/repository");
+    const pool = new AccountPoolRepository(db);
+    await pool.bootstrap();
+    await pool.update({ harness: "codex", onLimit: "handoff", autoContinue: false, baseRevision: 0, midTaskAutoSwitch: true,
+      askBeforePayAsYouGo: false, members: members.map((member) => ({ ...member, label: "QA", provider: "openai", enabled: true })) });
+  };
+
+  it("requires the seeded owner_codex member, and finds it", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    const url = await ownerDatabase(seedPool([{ accountRef: "owner_codex", kind: "personal_subscription" }]));
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi", DATABASE_URL: url })),
+      "codex", ["--require-pool"]);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(accountProven(result)).toEqual({ id: "codex.account_proven", ok: true, note: "pool_member_found" });
+  }, 90_000);
+
+  it("fails no_pool_member when the codex pool has no owner_codex member", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    const url = await ownerDatabase(seedPool([{ accountRef: "owner_openai", kind: "api_key" }]));
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi", DATABASE_URL: url })));
+    expect(result.status).toBe(1);
+    expect(accountProven(result)).toMatchObject({ ok: false, reason: "no_pool_member" });
+  }, 90_000);
+
+  it("skips with a note before pools are installed, creating no table", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    await writeCodexConsent(fakes, await fakeCodexPrincipal(fakes));
+    const url = await ownerDatabase();
+    const env = qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi", DATABASE_URL: url });
+    const skipped = preflight(await standInGateway(env));
+    expect(skipped.status, skipped.stdout + skipped.stderr).toBe(0);
+    expect(accountProven(skipped)).toEqual({ id: "codex.account_proven", ok: true, note: "pools_not_installed" });
+    gateway?.kill("SIGKILL");
+    const required = preflight(await standInGateway(env), "codex", ["--require-pool"]);
+    expect(accountProven(required)).toMatchObject({ ok: false, reason: "no_pool_member", note: "pools_not_installed" });
+    const pg = (await import("pg")).default;
+    const owner = new pg.Pool({ connectionString: url, max: 1 });
+    try {
+      expect((await owner.query("SELECT to_regclass('ai_account_pool_policy') AS policy")).rows[0].policy).toBeNull();
+    } finally { await owner.end(); }
   }, 90_000);
 });
 

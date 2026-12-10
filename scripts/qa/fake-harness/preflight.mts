@@ -20,6 +20,11 @@
 //                           fake, the saved consent row) admits the runtime owner now. Read-only: no
 //                           session is started, registered or stopped and no file is written; it is
 //                           independent of the Settings page's cached account status.
+//   codex.account_proven    the gateway's run account proof (createChatRunAccountProof + proveRunAccount over a
+//                           real ProviderSettingsStore fed by the same native Codex runtime) records owner_codex,
+//                           a personal subscription, for a Codex run now; with a loopback owner database, the
+//                           codex pool has that member (findPoolMember). consent_not_ready before Settings saves
+//                           the login's consent; --require-pool turns "pools not installed" into no_pool_member.
 //   resolve.chat.claude     buildClaudeChatLaunch + claudeChatLaunchEnvironment + resolveClaudeNativeProtocol
 //                           (the absolute command Chat probes and launches; the same PATH lookup as
 //                           agent-launcher detection and the SDK model inventory, which spawn `claude`
@@ -149,25 +154,21 @@ function admissionSnapshot(read: () => Promise<SavedSettings | null>) {
  * registry stops them and records a revocation when it cannot) and a legacy consent match (the admission saves the
  * upgrade alias). Account ids, emails and principals are never reported.
  */
-async function codexAdmissionReady(home: string, executable: string, env: Map<string, string>): Promise<Check> {
-  const id = "codex.admission_ready";
-  const fail = (reason: AdmissionReason, note?: string): Check => ({ id, ok: false, reason, ...(note ? { note } : {}) });
+/**
+ * server.ts terminalRuntimeOwnerIds and createNativeCodexRuntime, shared by codex.admission_ready and
+ * codex.account_proven so both answer through the same native Codex identity reader. The profile guard asks the
+ * terminal service whether a provider login tab is running (a concurrency guard, not an admission input); the
+ * session runtime is never called by either check.
+ */
+async function nativeCodexComposition(home: string, executable: string, env: Map<string, string>) {
   const { buildAgentRuntimeEnvironment } = await import(join(GATEWAY_SOURCE, "agent-launcher.ts"));
   const { codexNativeEnvironment } = await import(join(GATEWAY_SOURCE, "ai-providers/codex-native-environment.ts"));
   const { createNativeCodexRuntime } = await import(join(GATEWAY_SOURCE, "server/native-codex-runtime.ts"));
   const { readSavedProviderSettingsConfiguration } = await import(join(GATEWAY_SOURCE, "ai-providers/provider-settings-persistence.ts"));
-  const { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint, verifyNativeAccountMetadata } =
-    await import(join(GATEWAY_SOURCE, "ai-providers/native-account-metadata-binding.ts"));
-  const { readCodexConsentAlias, savedCodexConsentMatches } = await import(join(GATEWAY_SOURCE, "coding-agents/codex-consent-alias.mjs"));
-  const providers = join(home, "system", "ai-providers");
-  const readSaved = (): Promise<SavedSettings | null> => readSavedProviderSettingsConfiguration(join(providers, "settings.json"));
-
-  // server.ts terminalRuntimeOwnerIds: the only principal the gateway admits.
+  const readSaved = (): Promise<SavedSettings | null> =>
+    readSavedProviderSettingsConfiguration(join(home, "system", "ai-providers", "settings.json"));
   const configuredOwner = env.get("MATRIX_USER_ID") ?? env.get("MATRIX_CLERK_USER_ID");
   const ownerIds = configuredOwner ? [configuredOwner] : env.get("NODE_ENV") === "production" ? [] : ["default"];
-  if (!ownerIds.length) return fail("unavailable", "no_runtime_owner");
-  // server.ts createNativeCodexRuntime. The profile guard asks the terminal service whether a provider login tab is
-  // running (a concurrency guard, not an admission input); the session runtime is never called by start().
   const runtime = createNativeCodexRuntime({
     homePath: home, executable, ownerIds,
     environment: () => codexNativeEnvironment(home, buildAgentRuntimeEnvironment(home), env.get("CODEX_HOME")),
@@ -175,6 +176,19 @@ async function codexAdmissionReady(home: string, executable: string, env: Map<st
     getSettings: () => ({ getSnapshot: admissionSnapshot(readSaved) }) as never,
     getRuntime: () => null,
   });
+  return { runtime, ownerIds, readSaved };
+}
+
+async function codexAdmissionReady(home: string, executable: string, env: Map<string, string>): Promise<Check> {
+  const id = "codex.admission_ready";
+  const fail = (reason: AdmissionReason, note?: string): Check => ({ id, ok: false, reason, ...(note ? { note } : {}) });
+  const { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint, verifyNativeAccountMetadata } =
+    await import(join(GATEWAY_SOURCE, "ai-providers/native-account-metadata-binding.ts"));
+  const { readCodexConsentAlias, savedCodexConsentMatches } = await import(join(GATEWAY_SOURCE, "coding-agents/codex-consent-alias.mjs"));
+  const providers = join(home, "system", "ai-providers");
+  // The only principal the gateway admits, and the gateway's native Codex runtime.
+  const { runtime, ownerIds, readSaved } = await nativeCodexComposition(home, executable, env);
+  if (!ownerIds.length) return fail("unavailable", "no_runtime_owner");
 
   let reason: AdmissionReason | undefined;
   let note: string | undefined;
@@ -222,6 +236,152 @@ async function codexAdmissionReady(home: string, executable: string, env: Map<st
   }
 }
 
+type AccountProvenReason = "consent_not_ready" | "account_unproven" | "wrong_kind" | "no_pool_member" | "read_failed";
+const NATIVE_CODEX_ACCOUNT = "owner_codex";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * The owner's pool, read through the gateway's own lookup (createAccountSwitcher().findPoolMember over
+ * AccountPoolRepository), on a read-only session of the gateway's owner database. Only a loopback or Unix-socket
+ * database is opened (no network). Tables are never created: a missing pool policy means pools are not installed.
+ */
+async function codexPoolMember(env: Map<string, string>, home: string): Promise<"found" | "missing" | "not_installed" | "no_owner_database" | "owner_database_not_local"> {
+  const databaseUrl = env.get("DATABASE_URL");
+  if (!databaseUrl) return "no_owner_database";
+  let url: URL;
+  try { url = new URL(databaseUrl); } catch (error: unknown) {
+    if (error instanceof TypeError) return "owner_database_not_local";
+    throw error;
+  }
+  const socketHost = url.searchParams.get("host");
+  const local = (url.hostname === "" && (!socketHost || socketHost.startsWith("/"))) || LOOPBACK_HOSTS.has(url.hostname);
+  if (!local || (socketHost && !socketHost.startsWith("/"))) return "owner_database_not_local";
+  const pg = (await import("pg")).default;
+  const { Kysely, PostgresDialect, sql } = await import("kysely");
+  const { AccountPoolRepository } = await import(join(GATEWAY_SOURCE, "ai-accounts/repository.ts"));
+  const { createAccountSwitcher } = await import(join(GATEWAY_SOURCE, "ai-accounts/switch-events.ts"));
+  const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: databaseUrl, max: 1,
+    connectionTimeoutMillis: 5_000, statement_timeout: 5_000, options: "-c default_transaction_read_only=on" }) }) });
+  try {
+    const installed = await sql<{ policy: string | null }>`SELECT to_regclass('ai_account_pool_policy')::text AS policy,
+      to_regclass('ai_account_pool_members')::text AS members`.execute(db);
+    const row = installed.rows[0] as { policy: string | null; members: string | null } | undefined;
+    if (!row?.policy || !row.members) return "not_installed";
+    const policy = await db.selectFrom("ai_account_pool_policy").select("harness").where("harness", "=", "codex").executeTakeFirst();
+    if (!policy) return "not_installed";
+    const pool = new AccountPoolRepository(db);
+    const switcher = createAccountSwitcher({ homePath: home, pool: async () => pool, events: async () => null, env: {} });
+    return await switcher.findPoolMember("codex", NATIVE_CODEX_ACCOUNT) ? "found" : "missing";
+  } finally {
+    await db.destroy();
+  }
+}
+
+/**
+ * codex.account_proven: the account a Codex Chat run on QA Main would record at admission, through the gateway's own
+ * run account proof (createChatRunAccountProof + proveRunAccount) over a real ProviderSettingsStore. The store reads
+ * the canonical V3 inventory (AiProviderService, file-backed) and the native Codex identity from the SAME native runtime
+ * codex.admission_ready builds; it has no coordinators, never recovers a native connection and never probes usage.
+ * Read-only: the store runs on a private copy of the saved Provider Settings, so any reconciliation lands in the
+ * copy. Its driver inventory runs only the verified fake (`codex --version`); other agents are reported missing
+ * without running. Reason codes only: no account ids, emails, principals or database values are reported.
+ */
+async function codexAccountProven(home: string, executable: string, env: Map<string, string>, requirePool: boolean): Promise<Check> {
+  const id = "codex.account_proven";
+  const fail = (reason: AccountProvenReason, note?: string): Check => ({ id, ok: false, reason, ...(note ? { note } : {}) });
+  const { runtime, readSaved } = await nativeCodexComposition(home, executable, env);
+  // Before Settings saves the native login's consent (runbook step 5), the proof cannot hold: say so distinctly.
+  let saved: SavedSettings | null;
+  try {
+    saved = await readSaved();
+  } catch (error: unknown) {
+    return fail("read_failed", `settings_unreadable_${errorCode(error).toLowerCase()}`);
+  }
+  const rows = saved?.harnesses.filter((row) => row.harness === "codex") ?? [];
+  if (rows.length !== 1 || !rows[0]!.nativeAccountGeneration || rows[0]!.nativeAccountConsentRevision === undefined) {
+    return fail("consent_not_ready");
+  }
+
+  const { mkdtemp, copyFile, mkdir, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  let modules;
+  try {
+    // The Settings store and the run proof import the built kernel package (`bun run test:prepare` builds it).
+    modules = await Promise.all([
+      import(join(GATEWAY_SOURCE, "ai-providers/provider-settings-store.ts")), import(join(GATEWAY_SOURCE, "ai-providers/service.ts")),
+      import(join(GATEWAY_SOURCE, "ai-providers/codex-native-key-readiness.ts")), import(join(GATEWAY_SOURCE, "ai-providers/provider-driver-inventory.ts")),
+      import(join(GATEWAY_SOURCE, "agent-launcher.ts")), import(join(GATEWAY_SOURCE, "coding-agents/codex-consent-alias.mjs")),
+      import(join(GATEWAY_SOURCE, "chat/run-account-proof.ts")),
+    ]);
+  } catch (error: unknown) {
+    return fail("read_failed", `gateway_modules_unavailable_${errorCode(error).toLowerCase()}`);
+  }
+  const [{ ProviderSettingsStore }, { AiProviderService }, { createCodexNativeKeyReadinessReader }, { createProviderDriverInventoryReader },
+    { createAgentLauncher }, { CODEX_CONSENT_ALIAS_PATH }, { createChatRunAccountProof, proveRunAccount }] = modules;
+
+  const scratch = await mkdtemp(join(tmpdir(), "qa-account-proven-"));
+  try {
+    const copyHome = join(scratch, "home");
+    await mkdir(join(copyHome, "system", "ai-providers"), { recursive: true });
+    for (const relative of ["system/ai-providers/settings.json", CODEX_CONSENT_ALIAS_PATH]) {
+      try {
+        await copyFile(join(home, relative), join(copyHome, relative));
+      } catch (error: unknown) {
+        if (errorCode(error) !== "ENOENT") throw error;
+      }
+    }
+    // server.ts agentCredentialLauncher detection, restricted to the verified fake.
+    const launcher = createAgentLauncher({ cwd: home, runtimeHome: home, codexExecutable: executable,
+      runCommand: async (command: string, args: string[], options: { cwd: string; timeout: number; env: Record<string, string> }) => {
+        if (command !== executable) throw Object.assign(new Error("not probed by the preflight"), { code: "ENOENT" });
+        const { execFile } = await import("node:child_process");
+        const { promisify } = await import("node:util");
+        const { stdout, stderr } = await promisify(execFile)(command, args, { cwd: options.cwd, timeout: options.timeout,
+          encoding: "utf-8", maxBuffer: 1024 * 1024, env: { ...process.env, ...options.env } });
+        return { stdout, stderr };
+      } });
+    const store = new ProviderSettingsStore({
+      homePath: copyHome, privateRootPath: join(scratch, "private"),
+      providerSnapshotReader: new AiProviderService({
+        homePath: home, exposeClaudeProfileAccount: true,
+        codexNativeKeyReadiness: createCodexNativeKeyReadinessReader({ homePath: home }),
+        driverInventory: createProviderDriverInventoryReader({
+          detectAgentInstallations: launcher.detectAgentInstallations,
+          // Hermes and OpenClaw runtimes are not part of a Codex run's account.
+          runtimeSource: async () => ({ runtime: { options: [] } }) as never,
+        }),
+      }),
+      codexNativeAccountMetadataReader: runtime.readAccount,
+    });
+    const proof = createChatRunAccountProof(store);
+    // proveRunAccount records an unreadable Settings snapshot as unverified; read once directly to tell them apart.
+    let view: Awaited<ReturnType<typeof proof.read>>;
+    try {
+      view = await proof.read({ nativeAccountHarness: "codex" });
+    } catch (error: unknown) {
+      return fail("read_failed", `settings_read_${errorCode(error).toLowerCase()}`);
+    }
+    if (await proveRunAccount(proof, { driverKind: "codex", id: "codex_default" }) !== NATIVE_CODEX_ACCOUNT) return fail("account_unproven");
+    if (view.kindOf(NATIVE_CODEX_ACCOUNT) !== "personal_subscription") return fail("wrong_kind");
+  } catch (error: unknown) {
+    return fail("read_failed", errorCode(error).toLowerCase());
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+
+  let member: Awaited<ReturnType<typeof codexPoolMember>>;
+  try {
+    member = await codexPoolMember(env, home);
+  } catch (error: unknown) {
+    return fail("read_failed", `pool_${errorCode(error).toLowerCase()}`);
+  }
+  if (member === "found") return { id, ok: true, note: "pool_member_found" };
+  if (member === "missing") return fail("no_pool_member");
+  const note = member === "not_installed" ? "pools_not_installed" : member;
+  if (requirePool) return fail("no_pool_member", note);
+  return { id, ok: true, note: member === "not_installed" ? "pools_not_installed" : `pool_member_not_checked_${member}` };
+}
+
 /** A probe child that never runs anything: resolveClaudeNativeProtocol keeps the resolved command. */
 function noExecSpawn() {
   const child = Object.assign(new EventEmitter(), {
@@ -231,7 +391,7 @@ function noExecSpawn() {
   return child;
 }
 
-export async function runPreflight(pid: number, source: Source = "codex"): Promise<{ ok: boolean; checks: Check[] }> {
+export async function runPreflight(pid: number, source: Source = "codex", options: { requirePool?: boolean } = {}): Promise<{ ok: boolean; checks: Check[] }> {
   const checks: Check[] = [];
   const harnesses = [source, "pi"] as const;
   const env = readGatewayEnvironment(pid);
@@ -379,9 +539,13 @@ export async function runPreflight(pid: number, source: Source = "codex"): Promi
         : socketCheck(socket, { note: "runtime_dir_created_0700_at_first_codex_launch" }));
     }
     const chatCodex = checks.find((check) => check.id === "resolve.chat.codex")?.resolved;
-    checks.push(home && chatCodex && ADMISSION_PREREQUISITES.every((id) => checks.find((check) => check.id === id)?.ok)
-      ? await codexAdmissionReady(home, chatCodex, env)
+    const verifiedFake = Boolean(home && chatCodex && ADMISSION_PREREQUISITES.every((id) => checks.find((check) => check.id === id)?.ok));
+    checks.push(verifiedFake
+      ? await codexAdmissionReady(home!, chatCodex!, env)
       : { id: "codex.admission_ready", ok: false, reason: "native_account_unavailable", note: "not_run_codex_is_not_the_verified_fake" });
+    checks.push(verifiedFake
+      ? await codexAccountProven(home!, chatCodex!, env, options.requirePool === true)
+      : { id: "codex.account_proven", ok: false, reason: "account_unproven", note: "not_run_codex_is_not_the_verified_fake" });
   } else {
     const launch = buildClaudeChatLaunch({
       input: { executionRoot: runtimeHome, selection: { instanceId: "claude_code_default", model: "claude-sonnet-5" }, interactionMode: "default" },
@@ -408,11 +572,11 @@ if (process.argv[1] && realOrNull(process.argv[1]) === realOrNull(fileURLToPath(
   const sourceIndex = process.argv.indexOf("--source");
   const source = sourceIndex > 0 ? process.argv[sourceIndex + 1] : "codex";
   if (!Number.isSafeInteger(pid) || pid <= 1 || (source !== "codex" && source !== "claude")) {
-    process.stderr.write("usage: preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude]\n");
+    process.stderr.write("usage: preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude] [--require-pool]\n");
     process.exit(2);
   }
   try {
-    const report = await runPreflight(pid, source);
+    const report = await runPreflight(pid, source, { requirePool: process.argv.includes("--require-pool") });
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     process.stderr.write(report.ok ? "preflight: OK, the fixture may be enabled\n"
       : `preflight: FAILED (${report.checks.filter((check) => !check.ok).map((check) => check.id).join(", ")}); do not enable the fixture\n`);
