@@ -1,7 +1,7 @@
 import type { ActivityInboxItem } from "@matrix-os/contracts/agents-orchestration";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import type { NodeEntry, RunningStatus } from "./running-model";
-import { nodeStatus } from "./running-model";
+import { nodeStatus, visibleOnRunning } from "./running-model";
 
 export type SwarmChip = "all" | "needs-you" | "working" | "done" | "failed";
 
@@ -20,9 +20,10 @@ export function questionFor(entry: NodeEntry, items: readonly ActivityInboxItem[
   )) ?? null;
 }
 
-export function swarmRows(nodes: readonly NodeEntry[], items: ReadonlyArray<{ item: ActivityInboxItem; slot: string }>): SwarmRow[] {
+export function swarmRows(nodes: readonly NodeEntry[], items: ReadonlyArray<{ item: ActivityInboxItem; slot: string }>, now: Date = new Date()): SwarmRow[] {
   return nodes
-    .filter((entry) => !entry.node.archived && entry.node.state !== "removed")
+    // The same agents Agents › Running counts (done ones only from today), so the two pages agree.
+    .filter((entry) => visibleOnRunning(entry.node, now))
     .map((entry) => {
       const question = questionFor(entry, items.filter((candidate) => candidate.slot === entry.slot).map((candidate) => candidate.item));
       const status = question ? "needs-you" : nodeStatus(entry.node);

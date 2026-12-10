@@ -41,6 +41,16 @@ describe("Swarm overview (5.2)", () => {
     expect(matchesQuery(rows[0]!, "IOS")).toBe(true);
     expect(matchesQuery(rows[0]!, "billing")).toBe(false);
   });
+
+  it("counts the same agents as Agents › Running: a finished one only on the day it finished", () => {
+    const now = new Date("2026-12-10T14:00:00Z");
+    const rows = swarmRows([
+      { node: node("live"), slot: "primary" },
+      { node: node("today", { agentStatus: "done", lastProgressAt: "2026-12-10T09:00:00Z" }), slot: "primary" },
+      { node: node("last-week", { agentStatus: "done", lastProgressAt: "2026-12-03T09:00:00Z" }), slot: "primary" },
+    ], [], now);
+    expect(rows.map((row) => row.entry.node.id).sort()).toEqual(["live", "today"]);
+  });
 });
 
 describe("New goal form", () => {
