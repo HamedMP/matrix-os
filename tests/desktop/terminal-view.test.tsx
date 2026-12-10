@@ -6,6 +6,9 @@ import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
 import { assertSoftResizeLifecycle, installSoftResizeGeometry, type SoftResizeTerminal } from "../helpers/terminal-soft-resize-regression";
 import type { ShellSocketEvents } from "@desktop/renderer/src/lib/shell-socket";
 import TerminalView from "@desktop/renderer/src/features/terminal/TerminalView";
+import { requestDesktopTerminalLineReveal } from "@desktop/renderer/src/features/terminal/terminal-line-reveal";
+import { parseTerminalRefKey } from "@desktop/renderer/src/lib/terminal-workspaces";
+import { advanceRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
 import { useAppearance } from "@desktop/renderer/src/stores/appearance";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useTerminalAppearance } from "@desktop/renderer/src/stores/terminal-appearance";
@@ -58,6 +61,9 @@ const { createdFitAddons, createdTerminals, resizeObserverCallbacks } = vi.hoist
     clearSelection: ReturnType<typeof vi.fn>;
     clear: ReturnType<typeof vi.fn>;
     reset: ReturnType<typeof vi.fn>;
+    scrollToLine: ReturnType<typeof vi.fn>;
+    parsed?: () => void;
+    buffer: { active: { length: number; getLine(row: number): { isWrapped: boolean; translateToString(): string } | undefined } };
   }>,
   resizeObserverCallbacks: [] as ResizeObserverCallback[],
 }));
@@ -104,6 +110,8 @@ vi.mock("@xterm/xterm", () => ({
       this.selection = "";
     });
     reset = vi.fn();
+    scrollToLine = vi.fn();
+    parsed?: () => void;
 
     constructor(options: FakeTerminal["initialOptions"]) {
       this.initialOptions = options;
@@ -135,6 +143,10 @@ vi.mock("@xterm/xterm", () => ({
     onBinary(callback: (data: string) => void): { dispose: () => void } {
       this.binaryCallback = callback;
       return { dispose: () => {} };
+    }
+    onWriteParsed(callback: () => void): { dispose: () => void } {
+      this.parsed = callback;
+      return { dispose: () => { if (this.parsed === callback) this.parsed = undefined; } };
     }
     onSelectionChange(callback: () => void): { dispose: () => void } {
       this.selectionChangeCallback = callback;
@@ -253,6 +265,37 @@ describe("TerminalView session switching", () => {
     } else {
       Reflect.deleteProperty(navigator, "platform");
     }
+  });
+
+  it("reveals a queued search result only in the attached Studio pane for its computer", () => {
+    const ref = parseTerminalRefKey(TERMINAL_REF_KEY)!;
+    const text = "deploy result";
+    expect(requestDesktopTerminalLineReveal({ runtimeSlot: "other", ref, text })).toBe(false);
+    expect(requestDesktopTerminalLineReveal({ runtimeSlot: "primary", ref, text })).toBe(true);
+    render(<TerminalView sessionName={TERMINAL_REF_KEY} revealSearchHits />);
+    const events = attachMock.mock.calls[0]![1] as ShellSocketEvents;
+    const terminal = createdTerminals[0]!;
+    expect(terminal.scrollToLine).not.toHaveBeenCalled();
+    act(() => events.onState("attached"));
+    terminal.buffer.active = { length: 60, getLine: (row) => row === 45
+      ? { isWrapped: false, translateToString: () => text } : undefined };
+    act(() => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300);
+      terminal.parsed?.();
+      vi.restoreAllMocks();
+    });
+    expect(terminal.scrollToLine).toHaveBeenCalledExactlyOnceWith(33);
+  });
+
+  it("cannot use a pending reveal from a prior runtime generation", () => {
+    const ref = parseTerminalRefKey(TERMINAL_REF_KEY)!;
+    const { rerender } = render(<TerminalView sessionName={TERMINAL_REF_KEY} revealSearchHits focused={false} />);
+    const events = attachMock.mock.calls[0]![1] as ShellSocketEvents;
+    act(() => events.onState("attached"));
+    expect(requestDesktopTerminalLineReveal({ runtimeSlot: "primary", ref, text: "https://example.org/desktop-terminal" })).toBe(true);
+    advanceRuntimeGeneration();
+    rerender(<TerminalView sessionName={TERMINAL_REF_KEY} revealSearchHits focused />);
+    expect(createdTerminals[0]!.scrollToLine).not.toHaveBeenCalled();
   });
 
   it("insets terminal glyphs while keeping the xterm surface fitted and theme-matched", () => {

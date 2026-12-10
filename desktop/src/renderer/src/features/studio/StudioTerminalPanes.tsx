@@ -269,6 +269,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       visualScale,
       followAppTheme,
       paneTheme: studioPaneXtermTheme(overrideId),
+      revealSearchHits: terminalThemes,
       controlsHost: splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null,
       findRequest: finds.byTerminal[leaf.terminal] ?? 0,
       onPaneAction: (action: TerminalPaneAction) => onPaneAction(leaf.terminal, action),

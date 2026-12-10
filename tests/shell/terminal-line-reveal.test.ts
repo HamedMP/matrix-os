@@ -43,4 +43,28 @@ describe("terminal line reveal", () => {
     expect(revealPendingTerminalLine("ws:c", target, 15_001)).toBe(false);
     expect(revealPendingTerminalLine("ws:c", terminal(["never"]), 15_002)).toBe(false);
   });
+
+  it("finds the final replay chunk even when it arrives inside the scan interval", () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const lines = ["$ "];
+    const target = terminal(lines);
+    let parsed: () => void = () => undefined;
+    const dispose = watchTerminalLineReveal({ ...target,
+      onWriteParsed: (listener) => { parsed = listener; return { dispose: vi.fn() }; },
+      loadAddon: () => undefined,
+    }, () => "ws:final-chunk");
+    try {
+      requestTerminalLineReveal("ws:final-chunk", "last replay line");
+      vi.advanceTimersByTime(20);
+      lines.push("last replay line");
+      target.buffer.active.length = lines.length;
+      parsed();
+      expect(target.scrollToLine).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(250);
+      expect(target.scrollToLine).toHaveBeenCalledExactlyOnceWith(0);
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
+  });
 });

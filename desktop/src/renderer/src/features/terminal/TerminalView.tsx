@@ -12,6 +12,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { watchTerminalLineReveal } from "@matrix-os/ui/terminal-search";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "../../design/primitives";
@@ -49,6 +50,7 @@ import { useDesktopTerminalControls } from "./use-desktop-terminal-controls";
 import { useTerminalShortcutClaims } from "./use-terminal-shortcut-claims";
 import { NativeTerminalClipboardError, readNativeTerminalClipboardFiles } from "./terminal-native-clipboard";
 import { TerminalFindBar } from "./TerminalFindBar";
+import { desktopTerminalLineRevealKey } from "./terminal-line-reveal";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const GAP_MARKER = "\r\n\x1b[2m── output gap ──\x1b[0m\r\n";
@@ -122,6 +124,8 @@ interface TerminalViewProps {
   controlsHost?: HTMLElement | null;
   /** Changes each time the person asks to find text (Cmd+F in the Terminal window). */
   findRequest?: number;
+  /** The Studio pane can reveal a result from terminal output search. */
+  revealSearchHits?: boolean;
   /** The Terminal window's own panes take the pane buttons and keys instead of Zellij (spec 2706). */
   onPaneAction?: (action: TerminalPaneAction) => void;
   /**
@@ -189,6 +193,7 @@ export default function TerminalView({
   onRecreate,
   controlsHost,
   findRequest = 0,
+  revealSearchHits = false,
   onPaneAction,
   attachManager: attachManagerProp,
   snapshotKey: snapshotKeyProp,
@@ -246,6 +251,7 @@ export default function TerminalView({
   const gridWriterRef = useRef(false);
   const serializeRef = useRef<SerializeAddon | null>(null);
   const attachmentRef = useRef<ActiveAttachment | null>(null);
+  const revealAttachmentKey = useRef<string | null>(null);
   // The display facts the attachment was last told, so only changes are sent.
   const sentFactsRef = useRef("");
   const sendDisplayFacts = useCallback(() => {
@@ -701,8 +707,10 @@ export default function TerminalView({
     if (endedRef.current) return;
 
     const manager = (attachManagerProp ?? getAttachManager());
+    const revealKey = revealSearchHits ? desktopTerminalLineRevealKey(sessionName) : null;
     const attachment = manager.attach(sessionName, {
       onState: (state) => {
+        revealAttachmentKey.current = state === "attached" ? revealKey : null;
         setSocketState(state);
         if (state !== "attached") { nativeHistoryRef.current?.attach(false); return; }
         // Attached: the program's colour and size queries are answered from this view.
@@ -754,9 +762,10 @@ export default function TerminalView({
       binaryDisposable.dispose();
       nativeHistoryRef.current?.attach(false);
       attachmentRef.current = null;
+      revealAttachmentKey.current = null;
       if (manager.activeSessionName === sessionName) manager.detachActive();
     };
-  }, [sessionName, chatId, active, leaseAttempt, attachManagerProp, sendSize, sendDisplayFacts]);
+  }, [sessionName, chatId, active, leaseAttempt, attachManagerProp, sendSize, sendDisplayFacts, revealSearchHits]);
 
   // A pane that becomes the focused one takes the keyboard; attaching already focuses it the first time.
   const takesFocusRef = useRef(takesFocus);
@@ -771,6 +780,14 @@ export default function TerminalView({
     const onOwnControl = active instanceof HTMLElement && surface?.contains(active) && !active.classList.contains("xterm-helper-textarea");
     if (!onOwnControl) termRef.current?.focus();
   }, [takesFocus]);
+
+  useEffect(() => {
+    const terminal = termRef.current;
+    const key = revealAttachmentKey.current;
+    if (!revealSearchHits || !active || !takesFocus || socketState !== "attached" || !terminal || !key) return;
+    return watchTerminalLineReveal(terminal, () => revealAttachmentKey.current === key
+      && desktopTerminalLineRevealKey(sessionName) === key ? key : null);
+  }, [revealSearchHits, active, takesFocus, socketState, sessionName]);
 
   useEffect(() => {
     const host = hostRef.current;
