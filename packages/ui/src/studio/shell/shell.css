@@ -362,11 +362,11 @@
 .st-shortcut-sheet-header { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px 20px; flex: none; }
 .st-shortcut-sheet-title { margin: 0; font: 600 15px/20px var(--studio-font-sans); color: var(--studio-text-primary); }
 .st-shortcut-sheet-spacer { flex: 1; min-width: 8px; }
-.st-shortcut-sheet-header > .st-shortcut-sheet-search { width: 240px; flex: none; height: 28px; }
+.st-shortcut-sheet-header > .st-shortcut-sheet-search { width: 240px; flex: none; height: var(--studio-size-control, 28px); }
 .st-shortcut-sheet-columns { column-count: 3; column-gap: 24px; padding: 8px 20px 20px; overflow-y: auto; min-height: 0; }
 .st-shortcut-group { break-inside: avoid; display: flex; flex-direction: column; gap: 2px; margin-bottom: 20px; }
 .st-shortcut-group-label { font: var(--studio-text-caption-medium); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); margin-bottom: 4px; }
-.st-shortcut-row { display: flex; align-items: center; gap: 6px; height: 28px; font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-primary); }
+.st-shortcut-row { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row, 28px); font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-primary); }
 .st-shortcut-row > .st-menu-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-shortcut-keys { display: inline-flex; gap: 6px; flex: none; }
 .st-shortcut-sheet-footer { display: flex; align-items: center; height: 36px; padding: 0 20px; flex: none; border-top: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-faint); }
@@ -468,7 +468,7 @@
 .st-apps-title { margin: 0; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); color: var(--studio-text-primary); }
 .st-apps-count { font: var(--studio-text-body); color: var(--studio-text-faint); }
 .st-apps-spacer { flex: 1; min-width: 8px; }
-.st-apps-header > .st-apps-search { width: 240px; flex: none; height: 28px; }
+.st-apps-header > .st-apps-search { width: 240px; flex: none; height: var(--studio-size-control, 28px); }
 .st-apps-header > .st-btn svg { width: 14px; height: 14px; }
 .st-apps-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, 188px); gap: 16px; }
 .st-apps-tile {

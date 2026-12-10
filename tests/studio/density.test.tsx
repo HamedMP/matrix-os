@@ -83,6 +83,26 @@ describe("Studio density", () => {
     expect(root.getAttribute("data-studio-density")).toBe("spacious");
   });
 
+  it("sizes Studio rows and controls from the density tokens, at Figma's 28px by default", () => {
+    const rule = (file: string, selector: string) => {
+      const css = readFileSync(`packages/ui/src/${file}`, "utf8");
+      const at = css.indexOf(`${selector} {`);
+      return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+    };
+    const cases: Array<[string, string, "row" | "control" | "tab"]> = [
+      ["studio/shell/shell.css", ".st-shortcut-row", "row"],
+      ["studio/shell/shell.css", ".st-apps-header > .st-apps-search", "control"],
+      ["source-control/source-control.css", ".st-sc-panel-row", "row"],
+      ["agents/agents-page.css", ".agents-page-header", "row"],
+      ["mission-control/mission-control.css", ".mc-row", "row"],
+      ["studio/primitives/chat-transcript.css", ".st-approval-btn", "control"],
+      ["store/store.css", "[data-studio-v2] .mxst-searchbox", "control"],
+    ];
+    for (const [file, selector, token] of cases) {
+      expect(rule(file, selector), `${file} ${selector}`).toContain(`var(--studio-size-${token}, 28px)`);
+    }
+  });
+
   it("grows rows, tabs and controls past Figma for each roomier density", () => {
     const css = readFileSync("packages/ui/src/studio/studio.css", "utf8");
     const px = (density: string, token: string) => {
