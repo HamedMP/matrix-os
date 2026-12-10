@@ -66,7 +66,8 @@ export function AccountEventsHost({ client, now = currentTime, harnessLabel = (h
         if (fresh && !controller.signal.aborted) { setToast(fresh); setResumeState("idle"); }
       }, (failure: unknown) => console.warn("[ai-accounts] switch events unavailable", failure instanceof Error ? failure.name : typeof failure));
       void client.exhausted(controller.signal).then((prompts) => {
-        if (!controller.signal.aborted) setPrompt((current) => current ?? prompts[0] ?? null);
+        if (!controller.signal.aborted) setPrompt((current) =>
+          current && prompts.some((next) => next.eventId === current.eventId) ? current : prompts[0] ?? null);
       }, (failure: unknown) => console.warn("[ai-accounts] exhausted prompts unavailable", failure instanceof Error ? failure.name : typeof failure));
     };
     poll();

@@ -21,6 +21,7 @@ import type { AccountPoolRepository } from "./repository.js";
 import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { resolveHarnessAccountEnv } from "./profile-dirs.js";
 import type { ExhaustedPromptRepository } from "./exhausted.js";
+import { isPassiveTerminalLimit, passiveTerminalEvent } from "./passive-terminal-limit.js";
 
 /**
  * Account switching at a limit (spec 2792 LC-19). The switch event row is
@@ -137,7 +138,7 @@ export class SwitchEventRepository {
 
   async recent(limit = 20, includePending = true): Promise<AccountSwitchEvent[]> {
     let query = this.db.selectFrom("ai_account_switch_events").selectAll();
-    if (!includePending) query = query.where("automatic_target", "is", null);
+    if (!includePending) query = query.where("automatic_target", "is", null).where(sql<boolean>`NOT (${passiveTerminalEvent})`);
     const rows = await query.orderBy("decided_at", "desc").limit(Math.min(50, limit)).execute();
     return (rows as SwitchRow[]).map(toEvent);
   }
@@ -145,6 +146,7 @@ export class SwitchEventRepository {
   async currentOffer(id: string): Promise<AccountSwitchEvent | null> {
     const row = await sql<SwitchRow>`SELECT e.* FROM ai_account_switch_events e
       WHERE e.id = ${id} AND e.outcome = 'asked' AND e.to_member IS NOT NULL AND e.limit_window IS NOT NULL AND e.automatic_target IS NULL
+      AND NOT (${passiveTerminalEvent})
       AND NOT EXISTS (SELECT 1 FROM ai_account_switch_events later WHERE later.session_ref = e.session_ref
         AND later.id <> e.id AND later.decided_at >= e.decided_at)`.execute(this.db);
     return row.rows[0] ? toEvent(row.rows[0]) : null;
@@ -269,9 +271,22 @@ export function createAccountSwitcher(deps: {
     },
     async onLimitSignal(input, execute) {
       const signal = HarnessLimitSignalSchema.parse(input);
-      const [pool, events] = await Promise.all([deps.pool(), deps.events()]);
-      if (!pool || !events) throw new Error("account pool unavailable");
+      const events = await deps.events();
+      if (!events) throw new Error("account switch history unavailable");
       const at = now();
+      const identity = { sessionRef: signal.sessionRef, limitEventId: signal.limitEventId, harness: signal.harness,
+        fromMemberId: signal.memberId, window: signal.window, model: signal.model, resetsAt: signal.resetsAt, decidedAt: at.toISOString() };
+      const verifyReplay = (event: AccountSwitchEvent) => {
+        if (event.harness !== signal.harness || event.fromMemberId !== signal.memberId || event.model !== signal.model)
+          throw new Error("account limit replay does not match the recorded run");
+      };
+      if (isPassiveTerminalLimit(signal.sessionRef, signal.memberId, signal.model)) {
+        const event = await events.record({ ...identity, fromLabel: null, toMemberId: null, toLabel: null, outcome: "asked" });
+        verifyReplay(event);
+        return event;
+      }
+      const pool = await deps.pool();
+      if (!pool) throw new Error("account pool unavailable");
       const current = await pool.get(signal.harness, at);
       const enabled = execute && await canSwitch();
       const planned = enabled ? await automaticTarget(pool, current, signal, at, deps.unavailable?.()) : undefined;
@@ -279,14 +294,12 @@ export function createAccountSwitcher(deps: {
       const target = current.offerResumeOnAnotherAccount ? next : undefined;
       const source = current.members.find((member) => member.id === signal.memberId);
       const { event, created, automatic } = await events.recordDecision({
-        sessionRef: signal.sessionRef, limitEventId: signal.limitEventId, harness: signal.harness,
-        fromMemberId: signal.memberId, fromLabel: source?.label ?? null, window: signal.window,
+        ...identity, fromLabel: source?.label ?? null,
         toMemberId: target?.id ?? null, toLabel: target?.label ?? null,
-        model: signal.model, outcome: planned || next ? "asked" : "exhausted", resetsAt: signal.resetsAt, decidedAt: at.toISOString(),
+        outcome: planned || next ? "asked" : "exhausted",
       }, source ? signal : undefined, planned && { ...planned, fallbackExhausted: !next });
 
-      if (event.harness !== signal.harness || event.fromMemberId !== signal.memberId || event.model !== signal.model)
-        throw new Error("account limit replay does not match the recorded run");
+      verifyReplay(event);
 
       let final = event;
       let kind = target?.kind ?? null;
