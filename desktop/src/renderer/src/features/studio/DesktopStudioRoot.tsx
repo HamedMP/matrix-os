@@ -2,7 +2,7 @@ import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
   useSidebarCollapsed,
@@ -267,7 +267,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
-  useFollowTabRail(activeTabId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
+  const homeRailOffRail = useFollowTabRail(activeTabId, activeRail, railPane.select, useRailItemOnRail(isFlagOn, railCustomize?.prefs), railPane.activeId);
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
   const scope = desktopTabScope(activeTabEntry, computerId);
@@ -402,7 +403,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           const leavePage = pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
           railPane.select(id);
