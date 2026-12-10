@@ -136,7 +136,10 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     expect(onIncarnation).toHaveBeenCalledExactlyOnceWith(incarnation);
     expect(setup.resize).toHaveBeenCalledWith(101, 27);
     expect(actions()).toContainEqual(expect.objectContaining({ type: "presence_subscribe", incarnation }));
-    expect(within(screen.getByRole("region", { name: "Terminal input control" })).getByText("Read only")).toBeTruthy();
+    const controls = screen.getByRole("region", { name: "Terminal input control" });
+    expect(within(controls).getByText("Read only")).toBeTruthy();
+    expect(within(controls).getByRole("textbox", { name: "Input is off for viewers" })).toHaveProperty("disabled", true);
+    expect(within(controls).getByText("Typing, paste, resize and stop are blocked for viewers.")).toBeTruthy();
     output("retained pane output");
     expect(screen.getByText("retained pane output")).toBeTruthy();
     act(() => setup.receiveInput?.("disallowed"));
@@ -153,6 +156,8 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     const { actions, presence } = await attach(world);
     presence("owner", "shared");
     expect(await screen.findByText("Member pressed Enter")).toBeTruthy();
+    expect(screen.getByText("For attribution, Matrix keeps no keystrokes, only who and when.")).toBeTruthy();
+    expect(screen.getByText(/Shared input: you and editors can type/)).toBeTruthy();
     expect(screen.getByText("3 here")).toBeTruthy();
     const roster = screen.getByRole("list", { name: "People in this terminal" });
     expect(within(roster).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
@@ -165,6 +170,7 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     const control = await screen.findByRole("region", { name: "Terminal input control" });
     expect(within(control).getByText("You have control. Editors are paused.")).toBeTruthy();
     expect(within(control).getByRole("button", { name: "Hand back" })).toBeTruthy();
+    expect(within(control).getByText("Hand back resumes shared input for every editor.")).toBeTruthy();
     expect(screen.getByText("Member pressed Enter")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Hand back" }));
     await screen.findByRole("button", { name: "Take control" });

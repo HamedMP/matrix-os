@@ -134,6 +134,7 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
       style={{ backgroundColor: appearance.theme.background }} />
     {lastActor ? <div className="st-team-terminal-attribution" aria-label="Last terminal submission">
       <Pill tone="info">{lastActor} pressed Enter</Pill>
+      <p className="st-team-terminal-note">For attribution, Matrix keeps no keystrokes, only who and when.</p>
     </div> : null}
     {projection ? <StudioTeamTerminalInputControl watching={watching} isOwner={isOwner} canControl={state.status === "connected"}
       paused={mode === "owner"} pending={state.controlPending === true}

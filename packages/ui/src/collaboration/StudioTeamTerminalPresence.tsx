@@ -3,6 +3,7 @@ import { SquareTerminal, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import type { CollaborationTeamTerminalParticipant, TeamTerminalProjection } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import type { StudioTeamTerminalState } from "./studio-team-terminal.js";
 
@@ -66,7 +67,8 @@ type Props = {
 export function StudioTeamTerminalPresence({ projection, presence, actorId, isOwner, canControl, controlPending, watching, onControl }: Props) {
   const mode = presence?.inputMode ?? projection.inputMode;
   const participants = presence?.participants ?? [];
-  const activity = watching ? "Watching only" : mode === "owner" ? "Owner has control" : "Shared input";
+  const sharedInput = isOwner ? "Shared input: you and editors can type" : "Shared input: the owner and editors can type";
+  const activity = watching ? "Watching only" : mode === "owner" ? "Owner has control" : sharedInput;
   const control = isOwner && canControl && mode === "shared" ? <Button tone="studio" size="sm" disabled={controlPending}
     onClick={onControl}>Take control</Button> : null;
   return <header className="st-team-terminal-header">
@@ -97,11 +99,16 @@ export function StudioTeamTerminalInputControl({ watching, isOwner, canControl, 
   return <section className="st-team-terminal-control" aria-label="Terminal input control"
     data-control={watching ? "viewer" : isOwner ? "owner" : "paused"}>
     <h3>{watching ? "Read only" : isOwner ? "You took control" : "Owner has control"}</h3>
-    <div>
+    <div className="st-team-terminal-control-state">
       <p>{watching ? "You are viewing. Only editors and the owner can type." : isOwner
         ? "You have control. Editors are paused." : "Owner has control. Your typing is paused."}</p>
       {!watching && isOwner && canControl ? <Button tone="studio" size="sm" disabled={pending}
         onClick={onHandBack}>Hand back</Button> : null}
     </div>
+    {watching ? <>
+      <Input tone="studio" aria-label="Input is off for viewers" placeholder="Input is off for viewers" disabled />
+      <p className="st-team-terminal-note">Typing, paste, resize and stop are blocked for viewers.</p>
+    </> : isOwner ? <p className="st-team-terminal-note">Hand back resumes shared input for every editor.</p>
+      : <Input tone="studio" aria-label="Input is paused" placeholder="Input is paused" disabled />}
   </section>;
 }
