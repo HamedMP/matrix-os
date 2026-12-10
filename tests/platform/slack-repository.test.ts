@@ -26,6 +26,18 @@ beforeEach(async () => {
 afterEach(async () => { await destroyFixture?.(); destroyFixture = undefined; });
 
 describe("durable Slack authorization metadata", () => {
+  it("binds a private link to the installation that issued it across an active reinstall", async () => {
+    const challenge = { hash: "before", appId: "A123", teamId: "T123", slackUserId: "U123" };
+    const complete = { actorId: "user_employee", organizationId: installation.organizationId };
+    await repository.createChallenge({ ...challenge, expectedGeneration: 1 });
+    await repository.saveInstallation(installation);
+    await expect(repository.createChallenge({ ...challenge, hash: "late", expectedGeneration: 1 })).rejects.toMatchObject({code: "conflict"});
+    await expect(repository.completeLink({ ...complete, hash: challenge.hash })).rejects.toMatchObject({code: "conflict"});
+    expect(await repository.getLink("A123", "T123", "U123")).toBeNull();
+    await repository.createChallenge({ ...challenge, hash: "current", expectedGeneration: 2 });
+    await repository.completeLink({ ...complete, hash: "current" });
+    expect(await repository.getLink("A123", "T123", "U123")).toMatchObject({actorId: complete.actorId});
+  });
   it("uses the live default clock and caps outstanding OAuth and private challenges",async()=>{
     const live=new SlackRepository(db);await live.createOAuthState({appId:"A123",hash:"live",actorId:"user_live",organizationId:"org_company"});expect(await live.getOAuthState("live")).not.toBeNull();
     for(let index=0;index<20;index++)await repository.createOAuthState({appId:"A123",hash:`state${index}`,actorId:"user_admin",organizationId:"org_company"});

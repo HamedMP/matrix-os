@@ -362,6 +362,22 @@ describe('WhatsApp durable jobs', () => {
     const done = await sql<{payload: string | null}>`SELECT payload FROM whatsapp_jobs WHERE id='wamid.a'`.execute(db.kysely);
     expect(done.rows[0]!.payload).toBeNull();
   });
+  it('keeps approval checkpoints visible to predecessor capacity, sender exclusion and unlink queries', async () => {
+    await repo.enqueue({id:'approval',sender,payload:{kind:'run'},expiresAt:now+120_000});
+    const job=await repo.lease();
+    expect(await repo.markSending(job!.id,job!.fence,{kind:'run',notified:['a']})).toBe(true);
+    await repo.enqueue({id:'follow-up',sender,payload:{kind:'incoming'},expiresAt:now+120_000});
+    const active=await sql<{count:number}>`SELECT count(*)::int AS count FROM whatsapp_jobs
+      WHERE sender=${sender} AND state IN ('ready','leased','sending')`.execute(db.kysely);
+    expect(active.rows[0]?.count).toBe(2);
+    const eligible=await sql`SELECT id FROM whatsapp_jobs candidate WHERE state='ready' AND NOT EXISTS
+      (SELECT FROM whatsapp_jobs busy WHERE busy.sender=candidate.sender AND busy.state IN ('leased','sending'))`.execute(db.kysely);
+    expect(eligible.rows).toEqual([]);
+    await sql`UPDATE whatsapp_jobs SET state='revoked',payload=NULL,fence=NULL,lease_expires_at=NULL
+      WHERE sender=${sender} AND state IN ('ready','leased','sending')`.execute(db.kysely);
+    expect(await repo.lease()).toBeNull();
+    expect((await sql`SELECT id FROM whatsapp_jobs WHERE payload IS NOT NULL`.execute(db.kysely)).rows).toEqual([]);
+  });
   it('serializes sender jobs, recovers expired leases and fences stale workers', async () => {
     await enqueue('wamid.a'); await enqueue('wamid.b'); await enqueue('wamid.c', '46707654321');
     const a = await repo.lease();

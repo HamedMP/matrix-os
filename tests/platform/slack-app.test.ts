@@ -161,6 +161,13 @@ describe("Slack app ingress", () => {
     expect((await app.request(callback)).status).toBe(200);
     expect(await repo.getInstallation("A123", "T999")).toMatchObject({ state: "active" });
   });
+  it("reports a conflict when an administrator disconnects an earlier installation", async () => {
+    const previous = await repo.getInstallation("A123", "T123");
+    const callback = await startOAuth();
+    expect((await app.request(callback)).status).toBe(200);
+    expect((await mutation("/api/slack/workspaces/T123", "DELETE", {generation:previous!.generation})).status).toBe(409);
+    expect(await repo.getInstallation("A123", "T123")).toMatchObject({state:"active",generation:previous!.generation+1});
+  });
   it("retains pending reinstall permits when a nonadministrator requests removal", async () => {
     await repo.revokeInstallation("A123", "T123");
     const callback = await startOAuth();

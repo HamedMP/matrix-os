@@ -10,6 +10,14 @@ import {createSlackOwnerClient} from "../../packages/gateway/src/startup/slack-o
 describe("Slack owner client",()=>{
   const scopedRuntime = { token: "b".repeat(64), machineId: "runtime_original", runtimeSlot: "primary" };
   const envelope={event:{teamId:"T123",eventId:"Ev123"}} as never;
+  it("keeps the original reply queued across a platform rollback and resumes on upgrade", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(Response.json({error:"Unauthorized"},{status:401}))
+      .mockResolvedValueOnce(Response.json({sent:true,messageTs:"123.45"}));
+    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),scopedRuntime,fetchImpl});
+    expect(await client.sendReply({envelope,text:"answer"})).toEqual({status:"retryable",reason:"receipt_not_ready"});
+    expect(await client.sendReply({envelope,text:"answer"})).toEqual({status:"sent",messageTs:"123.45"});
+  });
   it("sends the scoped identity for every callback", async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "posted" }))

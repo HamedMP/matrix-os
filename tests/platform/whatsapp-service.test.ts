@@ -313,7 +313,7 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
     expect(repo.checkpoint).toHaveBeenCalledWith('wamid.message', 'fence_1', expect.objectContaining({ failures: 0 }));
     expect(repo.retry).toHaveBeenCalledWith('wamid.message', 'fence_1', 2000); expect(send).not.toHaveBeenCalled();
   });
-  it.each(['sender queue full', 'maximum-length message ID', 'approval send release fails'])(
+  it.each(['sender queue full', 'maximum-length message ID', 'approval send release fails', 'approval requires Matrix'])(
     'delivers the final answer from the original job when %s', async (scenario) => {
       const { db } = await createTestPlatformDb();
       const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);
@@ -337,12 +337,12 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
         if (scenario === 'approval send release fails') {
           vi.spyOn(durable, 'retry').mockRejectedValueOnce(new Error('Approval send could not be released'));
         }
-        const approval = { state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review the plan', risk: 'low' } };
+        const approval = { state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review the plan', risk: scenario === 'approval requires Matrix' ? 'high' : 'low' } };
         agent.poll.mockResolvedValueOnce(approval).mockResolvedValueOnce(approval)
           .mockResolvedValue({ state: 'complete', text: 'Final answer' });
 
         await runtime.tick();
-        expect(send).toHaveBeenCalledExactlyOnceWith(sender, expect.stringContaining(url));
+        expect(send).toHaveBeenCalledExactlyOnceWith(sender, expect.stringContaining(scenario === 'approval requires Matrix' ? '/open?chat=chat_1' : url));
         if (scenario === 'approval send release fails') {
           now += 60_001;
           // A predecessor platform worker knows only the ordinary sending state.

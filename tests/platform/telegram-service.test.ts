@@ -368,24 +368,25 @@ describe("Telegram queue recovery", () => {
     expect(api.sendMessage.mock.calls).toEqual([["42", "Booked for 7pm."]]);
   });
 
-  it("keeps polling for the final reply even when the approval link goes out at the queue cap", async () => {
+  it.each(["medium", "high"])("keeps polling for the final reply after a %s risk approval notice at the queue cap", async (risk) => {
     const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
     const { routes, service, repository } = runtime(async () => approvalUrl);
     await link(repository);
     now += 1_000;
-    agent.poll.mockResolvedValueOnce({ state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } });
+    agent.poll.mockResolvedValueOnce({ state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk } });
     expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
     await service.tick(); // Admit the request before filling the queue behind it.
     await sql`INSERT INTO telegram_jobs (id, sender, state, available_at, expires_at, created_at)
       SELECT 'tg:backlog:' || n, '42', 'ready', ${now + 90_000}, ${now + 120_000}, ${now}
       FROM generate_series(1, 99) AS n`.execute(db.kysely);
     await service.tick();
-    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(approvalUrl));
+    const noticeUrl = risk === "high" ? "/open?chat=chat_1" : approvalUrl;
+    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(noticeUrl));
 
     now += 5_000;
     await service.tick();
     expect(api.sendMessage.mock.calls).toEqual([
-      ["42", expect.stringContaining(approvalUrl)],
+      ["42", expect.stringContaining(noticeUrl)],
       ["42", "Booked for 7pm."],
     ]);
   });

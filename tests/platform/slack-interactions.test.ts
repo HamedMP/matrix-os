@@ -181,6 +181,21 @@ describe("Slack progress checklist (R-S4)", () => {
 });
 
 describe("Requester-only approvals (R-S5, R-X3)", () => {
+  it("offers only the canonical decision and leaves the prompt available after an unsupported click",async()=>{
+    expect((await progress({items:items(false),prompt:{...prompt,allowedDecisions:["decline"]}})).status).toBe(200);
+    const buttons=api.postMessage.mock.calls.find(args=>args[0].blocks)?.[0].blocks[1].elements;
+    expect(buttons.map((button:{text:{text:string}})=>button.text.text)).toEqual(["Decline"]);
+    const actionId=buttons[0].action_id;
+    await click("U123",actionId.replace("mx:decline:","mx:approve:"));
+    expect(await prompts()).toEqual([{approval_id:prompt.approvalId,state:"pending",decision:null}]);
+    expect(relay).not.toHaveBeenCalled();
+  });
+  it("links a proof-bound approval to its Matrix Chat without a decision button",async()=>{
+    expect((await progress({items:items(false),prompt:{...prompt,allowedDecisions:[]}})).status).toBe(200);
+    const buttons=api.postMessage.mock.calls.find(args=>args[0].blocks)?.[0].blocks[1].elements;
+    expect(buttons).toEqual([expect.objectContaining({url:expect.stringContaining("/open?chat=chat_1")})]);
+    expect(relay).not.toHaveBeenCalled();
+  });
   it("posts the prompt as its own message with buttons and the requester-only hint", async () => {
     const actionId = await postPrompt();
     expect(actionId).toMatch(/^mx:approve:[A-Za-z0-9_-]{43}$/);

@@ -8,6 +8,20 @@ async function signed(envelope:unknown){const path="/api/internal/slack/events",
 function transport(){return {receive:vi.fn().mockResolvedValue({accepted:true}),drain:vi.fn().mockResolvedValue(undefined),close:vi.fn().mockResolvedValue(undefined)};}
 afterEach(()=>vi.useRealTimers());
 describe("owner Slack composition",()=>{
+ it("admits a scoped event only on the gateway with the matching callback credential",async()=>{
+  const app=new Hono(),personal=transport(),scopedToken="b".repeat(64);
+  const runtime=registerOwnerSlack({app,ownerId,token,scopedEventToken:scopedToken,authority:{authorize:vi.fn()},personal,now,startDrain:false});
+  const dm={ownerId,actorId:ownerId,organizationId:"org_company",event};
+  const path="/api/internal/slack/scoped-events",body=JSON.stringify(dm);
+  const deliver=async(key:string)=>app.request(path,{method:"POST",body,headers:{"content-type":"application/json",
+    ...await signSlackBridgeRequest({token:key,path,body,now:now()})}});
+  try{
+   expect((await deliver(token)).status).toBe(401);
+   expect(personal.receive).not.toHaveBeenCalled();
+   expect((await deliver(scopedToken)).status).toBe(202);
+   expect(personal.receive).toHaveBeenCalledExactlyOnceWith(dm);
+  }finally{await runtime.close();}
+ });
  it("routes signed DMs only to personal transport and mentions only to the company transport",async()=>{
   const app=new Hono(),personal=transport(),company=transport(),authority={authorize:vi.fn()};
   const runtime=registerOwnerSlack({app,ownerId,token,authority,personal,company,now,startDrain:false});
