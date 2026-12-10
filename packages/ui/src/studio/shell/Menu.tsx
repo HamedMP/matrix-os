@@ -10,6 +10,8 @@ export interface MenuEntry {
   icon?: LucideIcon;
   shortcut?: string;
   destructive?: boolean;
+  /** When set, expose this entry as one choice in a mutually exclusive group. */
+  checked?: boolean;
   disabled?: boolean;
   onSelect: () => void;
   /** A submenu (L10.1 "Move to project ›"): → opens it, ← closes it; `onSelect` is not used. */
@@ -21,6 +23,8 @@ export interface MenuSection { id: string; label?: string; items: readonly MenuE
 /** The Radix parts one menu kind renders with; context and dropdown menus share the markup. */
 interface MenuKit {
   Item: typeof ContextMenuPrimitive.Item | typeof DropdownPrimitive.Item;
+  RadioItem: typeof ContextMenuPrimitive.RadioItem | typeof DropdownPrimitive.RadioItem;
+  RadioGroup: typeof ContextMenuPrimitive.RadioGroup | typeof DropdownPrimitive.RadioGroup;
   Separator: typeof ContextMenuPrimitive.Separator | typeof DropdownPrimitive.Separator;
   Label: typeof ContextMenuPrimitive.Label | typeof DropdownPrimitive.Label;
   Sub: typeof ContextMenuPrimitive.Sub | typeof DropdownPrimitive.Sub;
@@ -30,10 +34,12 @@ interface MenuKit {
 }
 
 const CONTEXT_KIT: MenuKit = {
+  RadioGroup: ContextMenuPrimitive.RadioGroup, RadioItem: ContextMenuPrimitive.RadioItem,
   Item: ContextMenuPrimitive.Item, Separator: ContextMenuPrimitive.Separator, Label: ContextMenuPrimitive.Label,
   Sub: ContextMenuPrimitive.Sub, SubTrigger: ContextMenuPrimitive.SubTrigger, SubContent: ContextMenuPrimitive.SubContent, Portal: ContextMenuPrimitive.Portal,
 };
 const DROPDOWN_KIT: MenuKit = {
+  RadioGroup: DropdownPrimitive.RadioGroup, RadioItem: DropdownPrimitive.RadioItem,
   Item: DropdownPrimitive.Item, Separator: DropdownPrimitive.Separator, Label: DropdownPrimitive.Label,
   Sub: DropdownPrimitive.Sub, SubTrigger: DropdownPrimitive.SubTrigger, SubContent: DropdownPrimitive.SubContent, Portal: DropdownPrimitive.Portal,
 };
@@ -58,15 +64,25 @@ function MenuEntryItem({ item, kit, container }: { item: MenuEntry; kit: MenuKit
       </Item>
     );
   }
+  const choices = item.children.filter(child => child.checked !== undefined);
+  const { RadioGroup, RadioItem } = kit;
   return (
     <Sub>
-      <SubTrigger className="st-menu-item" data-destructive={destructive} disabled={item.disabled}>
+      <SubTrigger className="st-menu-item" data-submenu={item.id} data-destructive={destructive} disabled={item.disabled}>
         <EntryBody item={item} />
         <ChevronRight aria-hidden strokeWidth={1.75} className="st-menu-item-chevron" />
       </SubTrigger>
       <Portal container={container ?? undefined}>
-        <SubContent className="st-root st-menu" sideOffset={2} collisionPadding={8}>
-          {item.children.map((child) => <MenuEntryItem key={child.id} item={child} kit={kit} container={container} />)}
+        <SubContent className="st-root st-menu" data-submenu={item.id} sideOffset={2} collisionPadding={8}>
+          {choices.length > 0 && (
+            <RadioGroup className="st-menu-radio-group" aria-label={item.label} value={choices.find(choice => choice.checked)?.id}
+              onValueChange={id => choices.find(choice => choice.id === id)?.onSelect()}>
+              {choices.map(choice => <RadioItem key={choice.id} value={choice.id} className="st-menu-item" disabled={choice.disabled}>
+                <EntryBody item={choice} />
+              </RadioItem>)}
+            </RadioGroup>
+          )}
+          {item.children.filter(child => child.checked === undefined).map((child) => <MenuEntryItem key={child.id} item={child} kit={kit} container={container} />)}
         </SubContent>
       </Portal>
     </Sub>
