@@ -13,6 +13,8 @@
 .matrix-ap-route button.matrix-ap-signin-here::after { content: none; }
 .matrix-ap-route:has(.matrix-ap-signin-here) td:last-child::after { display: none; }
 .matrix-ap-routes-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+/* 93.7 All harnesses: the back link keeps its own width, as on Accounts. */
+.matrix-ap-subview-head { display: flex; justify-content: flex-start; }
 .matrix-ap-routes h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
 .matrix-ap-routes header p { margin: 2px 0 0; color: var(--matrix-ap-muted); font-size: 12px; }
 .matrix-ap-routes-scroll {

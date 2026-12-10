@@ -336,10 +336,11 @@ function VerifiedAgentsProvidersView({
             setHarnessesPage(false);
           }
         } : undefined}>
-        {harnessesPage ? (
+        {/* Its own row, so the workspace grid doesn't stretch the back link to full width (QA 64d1d1defe). */}
+        {harnessesPage ? <div className="matrix-ap-subview-head">
           <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
             onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
-        ) : null}
+        </div> : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
           catalogView={harnessesPage}
