@@ -7,6 +7,7 @@
 //! clients build against: the states, the identity, its number, and the
 //! request envelope.
 
+pub mod bundle;
 pub mod keep;
 pub mod launch;
 pub mod runtime;
