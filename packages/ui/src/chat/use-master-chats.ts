@@ -23,9 +23,10 @@ const scopeOrder = (scope: ChatMasterScope) => (scope === "global" ? 0 : scope.s
 
 /**
  * The owner's master chats on this computer's gateway, global first: ensures the global master (idempotent) and lists
- * the others. Empty while loading, when off, or on any failure (logged by error name only).
+ * the others. Empty while loading, when off, or on any failure (logged by error name only). A new `revision` re-lists,
+ * for a host that just ensured another scope's master (the 5.1 scope switch).
  */
-export function useMasterChats(client: Pick<Ws5ChatClient, "ensureMaster" | "listMasters"> | null, enabled: boolean): MasterChatRow[] {
+export function useMasterChats(client: Pick<Ws5ChatClient, "ensureMaster" | "listMasters"> | null, enabled: boolean, revision = 0): MasterChatRow[] {
   const [rows, setRows] = useState<MasterChatRow[]>([]);
   useEffect(() => {
     if (!enabled || !client) return;
@@ -43,6 +44,6 @@ export function useMasterChats(client: Pick<Ws5ChatClient, "ensureMaster" | "lis
       }
     })();
     return () => { live = false; };
-  }, [client, enabled]);
+  }, [client, enabled, revision]);
   return enabled && client ? rows : [];
 }

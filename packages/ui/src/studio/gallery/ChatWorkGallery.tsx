@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
+import { ChatApprovalDockProvider } from "../../chat/chat-approval-dock.js";
 import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
 import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
 import { ChatPlanCard } from "../../chat/ChatPlanCard.js";
@@ -51,11 +52,14 @@ export function ChatWorkGallery() {
         <ChatNoticeCard label="Agent work failed" failed actions={[{ key: "retry", label: "Retry" }]} onAction={() => undefined}>
           The model stopped before finishing. Your message is saved.
         </ChatNoticeCard>
-        <SupervisedToolApprovalCard
-          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, allowForChat: true, decline: true }}
-          context="in matrix-os · Main computer"
-          onDecision={() => undefined}
-        />
+        {/* Studio copy (Figma 4.2) comes from the dock context: the agent's name over the bare command. */}
+        <ChatApprovalDockProvider studio context="in matrix-os · Main computer" agent="claude">
+          <SupervisedToolApprovalCard
+            approval={{ kind: "waiting", title: "Run a command · “bun run test -- terminal/reconnect”", summary: "Matrix wants to run a command on your computer. Nothing runs until you allow it.",
+              bar: "Run a command", ask: "run a command", subject: "bun run test -- terminal/reconnect", allowOnce: true, allowForChat: true, decline: true }}
+            onDecision={() => undefined}
+          />
+        </ChatApprovalDockProvider>
         <div style={{ width: 360, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 12, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-dialog)" }}>
           <ChatRunOnMenu selectedId="mac" onSelect={() => undefined} localLabel="this Mac" computers={[
             { id: "mac", name: "This Mac", harnesses: ["Claude", "Codex", "Pi"], mark: <ComputerMark identity={{ emoji: "💻", color: "cyan" }} /> },
