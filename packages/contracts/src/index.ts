@@ -4,7 +4,10 @@ export * from "#preview-pair";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { OwnedMachineDisplayNameSchema } from "#owned-machine";
 export * from "#browser-chat-approval";
-export { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+export {
+  LocalComputerBootstrapIdentitySchema, LocalComputerOwnerIdSchema, LocalComputerRuntimeSlotSchema,
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema,
+} from "#contract-primitives";
 export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
 export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";

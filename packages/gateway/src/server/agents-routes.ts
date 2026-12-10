@@ -274,6 +274,7 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
   }
   const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
   if (isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name)) && hasVerifiedRuntimeBearer(c)) return false;
+  if (principal.source === "local-owner") return isInteractiveOwnerPrincipal(c, principal, { allowLocalOwner: true });
   if (principal.source === "dev-default") return env.NODE_ENV !== "production";
   if (!isInteractiveOwnerPrincipal(c, principal)) return false;
   if (principal.source === "jwt") {

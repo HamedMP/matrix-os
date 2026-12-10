@@ -227,7 +227,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     harnessDiscoveryEnabled: async () => process.getuid?.() !== 0 && await options.harnessDiscoveryEnabled?.() === true,
     canEditHarnessPaths: (c) => {
       const principal = requireRequestPrincipal(c);
-      return principal.userId === options.runtimeOwnerId && isInteractiveOwnerPrincipal(c, principal);
+      return principal.userId === options.runtimeOwnerId && isInteractiveOwnerPrincipal(c, principal, { allowLocalOwner: true });
     },
     canReadManagedCredit: createManagedCreditOwnerAuthorization(options.runtimeOwnerId, requireRequestPrincipal),
     canReadNativeAccountMetadata: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
