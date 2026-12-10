@@ -73,10 +73,10 @@ interface PanelsProps {
   onChangeDate(date: string): void;
 }
 
-function Captures({ captured, onCapture }: { captured: BrainDailyResponse["captured"]; onCapture(): void }) {
+function Captures({ captured, heading, onCapture }: { captured: BrainDailyResponse["captured"]; heading: string; onCapture(): void }) {
   return (
-    <section className="mxb-daily__entries" aria-label="Captured today">
-      <h3 className="mxb-daily__heading">Captured today</h3>
+    <section className="mxb-daily__entries" aria-label={heading}>
+      <h3 className="mxb-daily__heading">{heading}</h3>
       {captured.length === 0 ? (
         <p className="mxb-daily__empty">Nothing captured yet. <button type="button" className="mxb-link" onClick={onCapture}>Capture something</button></p>
       ) : (
@@ -121,7 +121,7 @@ function Panels({ daily, client, today, changeSeq, onOpenNote, onChangeDate }: P
   );
 }
 
-function DayEntries({ daily, onCapture }: { daily: BrainDailyResponse; onCapture(): void }) {
+function DayEntries({ daily, isToday, onCapture }: { daily: BrainDailyResponse; isToday: boolean; onCapture(): void }) {
   const calendar = !daily.unavailablePanels.includes("calendar") && daily.calendar;
   const tasks = !daily.unavailablePanels.includes("tasks") && daily.tasks;
   return (
@@ -136,7 +136,7 @@ function DayEntries({ daily, onCapture }: { daily: BrainDailyResponse; onCapture
           </ul>
         </section>
       )}
-      <Captures captured={daily.captured} onCapture={onCapture} />
+      <Captures captured={daily.captured} heading={isToday ? "Captured today" : "Captures"} onCapture={onCapture} />
       {tasks && tasks.length > 0 && (
         <section className="mxb-daily__entries" aria-label="Tasks">
           <h3 className="mxb-daily__heading">Tasks</h3>
@@ -174,7 +174,7 @@ export function DailyNote({ client, date, today, changeSeq, editor, toolbarActio
         <section className="mxb-daily__note" aria-label="Day’s entries">
           <h1 className="mxb-daily__title">{longDate(date)}</h1>
           {error && <p className="mxb-search__note mxb-search__note--error" role="alert">{error}</p>}
-          {daily ? <><DayEntries daily={daily} onCapture={onCapture} /><div className="mxb-daily__editor">{editor}</div></> : showSkeleton && <div className="mxb-skeleton" />}
+          {daily ? <><DayEntries daily={daily} isToday={date === today} onCapture={onCapture} /><div className="mxb-daily__editor">{editor}</div></> : showSkeleton && <div className="mxb-skeleton" />}
         </section>
         {daily && <Panels daily={daily} client={client} today={today} changeSeq={changeSeq} onOpenNote={onOpenNote} onChangeDate={onChangeDate} />}
       </div>

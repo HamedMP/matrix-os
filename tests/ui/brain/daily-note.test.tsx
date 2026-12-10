@@ -17,13 +17,13 @@ const daily: BrainDailyResponse = {
   unavailablePanels: ["calendar", "tasks", "brief"],
 };
 
-function setup(response = daily, toolbarActions?: React.ReactNode) {
+function setup(response = daily, toolbarActions?: React.ReactNode, today = "2026-12-08") {
   const client = {
     daily: { open: vi.fn(async () => response), get: vi.fn(async () => response) },
     vault: { tree: vi.fn(async () => ({ dir: "Daily", entries: [], nextCursor: null })) },
   };
   const props = { onOpened: vi.fn(), onOpenNote: vi.fn(), onChangeDate: vi.fn(), onCapture: vi.fn() };
-  render(<DailyNote client={client} date="2026-12-08" today="2026-12-08" changeSeq={0} editor={<p>editor</p>} toolbarActions={toolbarActions} {...props} />);
+  render(<DailyNote client={client} date="2026-12-08" today={today} changeSeq={0} editor={<p>editor</p>} toolbarActions={toolbarActions} {...props} />);
   return { client, ...props };
 }
 
@@ -45,6 +45,13 @@ describe("Brain DailyNote", () => {
     expect(screen.queryByText(/calendar/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Tasks$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/morning brief/i)).not.toBeInTheDocument();
+  });
+
+  it("labels captures on a previous date with a date-neutral heading and landmark", async () => {
+    setup(daily, undefined, "2026-12-09");
+    const captures = await screen.findByRole("region", { name: "Captures", exact: true });
+    expect(within(captures).getByRole("heading", { name: "Captures", exact: true })).toBeVisible();
+    expect(within(captures).getByText("Book the ramen place Leo mentioned")).toBeVisible();
   });
 
   it("hides On this day when there is nothing, and says nothing was captured yet", async () => {
