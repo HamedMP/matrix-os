@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /** A chosen run, numbered so asking for the same run again is a new request. */
-export interface RunRequest { runId: string; seq: number }
+/** A chosen run, numbered so asking again is a new request. `runId` null: the open Chat has no active run. */
+export interface RunRequest { runId: string | null; seq: number }
 
 /** A one-value store with a bounded listener set: a chosen run travels to a surface that has no route parameter. */
 function runSlot() {
@@ -15,7 +16,7 @@ function runSlot() {
     return () => { listeners.delete(listener); };
   };
   return {
-    set(runId: string): void {
+    set(runId: string | null): void {
       seq += 1;
       value = { runId, seq };
       for (const listener of listeners) listener();
@@ -39,5 +40,5 @@ export function useFocusedBrowserRun(): string | null { return watched.use()?.ru
  * the watched run, so reviewing never turns an open Browser into the run's view.
  */
 const reviewed = runSlot();
-export function showRunInAgentPanel(runId: string): void { reviewed.set(runId); }
+export function showRunInAgentPanel(runId: string | null): void { reviewed.set(runId); }
 export function useAgentPanelRun(): RunRequest | null { return reviewed.use(); }

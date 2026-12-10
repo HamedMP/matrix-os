@@ -125,6 +125,20 @@ describe("Agent browser panel follows the open Chat's run (84.1)", () => {
   });
 });
 
+// t1jb (#28b): the panel never shows another Chat's run. A Chat whose run is finished, stopped or not on this
+// computer leaves the panel empty, as Figma 84.6-84.8 show.
+describe("Agent browser panel shows only the open Chat's run", () => {
+  it("is empty for a Chat with no active run, instead of following the computer's newest run", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    render(<ChatBrowserRuns client={client} chatId="chat-done" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel.findByText("No agent is browsing for this chat")).toBeTruthy();
+    expect(panel.queryByTestId("browser-control-bar")).toBeNull();
+    expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
+  });
+});
+
 // UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
 describe("Agent browser review requests", () => {
   it("publishes a new request each time, even for the same run", () => {
