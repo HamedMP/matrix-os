@@ -89,9 +89,12 @@ export const AiProviderReadinessSchema = z.object({
   }
 });
 
-/** Evidence of local CLI configuration only. It never establishes remote access. */
+/**
+ * Evidence of local CLI configuration only. It never establishes remote access. `not_required`: the provider
+ * needs no sign-in (OpenCode's built-in free models), so there is nothing to observe and no funding to claim.
+ */
 export const AiProviderLocalObservationSchema = z.object({
-  state: z.enum(["present_unverified", "absent", "unknown"]),
+  state: z.enum(["present_unverified", "absent", "unknown", "not_required"]),
   checkedAt: NullableTimestampSchema,
   staleAfter: NullableTimestampSchema,
 }).strict();

@@ -5,3 +5,8 @@ export function chatPermissionModeLabel(mode: string): string {
     .map((word) => `${word.charAt(0).toLocaleUpperCase()}${word.slice(1)}`)
     .join(" ");
 }
+
+/** Studio's wording (Figma 3b.2 context row): Supervised reads as what it does; other modes keep their names. */
+export function studioPermissionModeLabel(mode: string): string {
+  return mode === "supervised" ? "Ask before commands" : chatPermissionModeLabel(mode);
+}

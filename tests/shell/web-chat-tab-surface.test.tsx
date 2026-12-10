@@ -118,7 +118,7 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(catalog())));
     render(<WebChatTabSurface chat={chatState()} active visible computerLabel="Main computer" />);
     const row = await screen.findByTestId("composer-context-row");
-    await waitFor(() => expect(within(row).getByRole("button", { name: /Permission mode/ })).toHaveTextContent("Supervised"));
+    await waitFor(() => expect(within(row).getByRole("button", { name: /Permission mode/ })).toHaveTextContent("Ask before commands"));
     expect(within(row).getByText("Main computer")).toBeInTheDocument();
     const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
     expect(within(toolbar).queryByRole("button", { name: /Permission mode/ })).toBeNull();

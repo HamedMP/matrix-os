@@ -48,7 +48,9 @@ describe("Web Chat failure recovery", () => {
     renderFailure(legacySignIn, { onRetryTurn: vi.fn() });
     const notice = screen.getByRole("status", { name: "Codex could not finish" });
     expect(notice.textContent).toContain("Sign-in required. Reconnect in Agents & providers on this computer.");
-    expect(notice.style.borderColor).toBe("var(--danger)");
+    // Failed styling (danger border, Studio failed tint) comes from .st-chat-notice[data-failed] in chat-transcript.css.
+    expect(notice.className).toContain("st-chat-notice");
+    expect(notice.getAttribute("data-failed")).toBe("true");
     expect(screen.queryByRole("button", { name: /^Retry / })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Agents & providers Codex could not finish" }));
     expect(opened).toHaveBeenCalledTimes(1);

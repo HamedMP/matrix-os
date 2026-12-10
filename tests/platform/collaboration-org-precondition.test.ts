@@ -57,6 +57,7 @@ describe("S20 platform organization precondition: fail-closed composition", () =
     expect(warn).toHaveBeenCalledWith("[platform-collaboration] wiring fail-closed", "signing_configuration_missing");
     warn.mockClear();
     const responses = await Promise.all([
+      app.request("/api/organizations"),
       app.request("/api/collaboration/inbox"),
       app.request("/api/collaboration/scopes/10000000-0000-4000-8000-000000000001/connection-tickets", {
         method: "POST", body: "{}",

@@ -1,6 +1,14 @@
 export type UsageAgent = "claude" | "codex";
+export type UsageSpeed = "standard" | "fast";
+export interface UsageSpeedTotal {
+  speed: UsageSpeed;
+  requests: number;
+  estimatedUsd: number | null;
+  unpriced: number;
+}
 /** Content-free telemetry. Input excludes the disjoint cache counters. */
 export interface UsageEvent {
+  observedSpeed?: UsageSpeed | "other";
   id: string;
   session: string;
   agent: UsageAgent;
@@ -30,6 +38,7 @@ export interface UsageTotals {
   unpriced: number;
 }
 export interface UsageSummary extends UsageTotals {
+  bySpeed?: UsageSpeedTotal[];
   sessions: number;
   activeDays: number;
   daily: Array<UsageTotals & { day: string }>;

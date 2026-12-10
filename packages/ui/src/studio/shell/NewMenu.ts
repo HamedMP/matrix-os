@@ -47,3 +47,8 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newAgentSes
     return sections.filter((section) => section.items.length > 0);
   }, [registered, isFlagOn, newChat, newTerminal, newAgentSession, newProject]);
 }
+
+/** The New… menu for one place (a sidebar computer's "+"): the named items run the place's own handler instead. */
+export function scopeNewMenu(sections: readonly MenuSection[], scoped: Readonly<Record<string, () => void>>): MenuSection[] {
+  return sections.map((section) => ({ ...section, items: section.items.map((item) => (scoped[item.id] ? { ...item, onSelect: scoped[item.id]! } : item)) }));
+}

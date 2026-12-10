@@ -230,6 +230,14 @@ function withQuery(path: string, values: Record<string, string | number | undefi
   return query ? `${path}?${query}` : path;
 }
 
+/** The same bounded navigation snapshot used by Chat and the Agents source filters. */
+export async function readDesktopChatNavigation(api: Pick<ApiClient, "get">, signal?: AbortSignal): Promise<CanonicalChatNavigationResponse> {
+  markChatNavigation("request");
+  return CanonicalChatNavigationResponseSchema.parse(await api.get("/api/chat-navigation?version=1&limit=100", {
+    maxBytes: 2 * 1024 * 1024, headers: { "X-Matrix-Chat-Import-Source": "1" }, ...(signal ? { signal } : {}),
+  }));
+}
+
 export function createCanonicalChatClient(
   transport: Pick<ApiClient, "get" | "post" | "patch" | "delete"> & Partial<Pick<ApiClient, "forSession">>,
   options: {
@@ -261,10 +269,7 @@ export function createCanonicalChatClient(
           : method === "DELETE" ? transport.delete(path)
             : transport.patch(path, body);
     }),
-    async navigation() {
-      markChatNavigation("request");
-      return CanonicalChatNavigationResponseSchema.parse(await transport.get("/api/chat-navigation?version=1&limit=100", {maxBytes:2*1024*1024, headers:{"X-Matrix-Chat-Import-Source":"1"}}));
-    },
+    navigation: () => readDesktopChatNavigation(transport),
     async navigationPage(input) {
       const query = CanonicalChatNavigationPageQuerySchema.parse(input);
       return CanonicalChatNavigationPageResponseSchema.parse(await transport.get(withQuery("/api/chat-navigation/page", {

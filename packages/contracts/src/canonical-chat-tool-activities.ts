@@ -14,6 +14,10 @@ export interface CanonicalToolActivity {
   preview?: string;
   previewKind?: "command" | "path" | "text";
   detail?: string;
+  /** First event for this step (ISO). With `endedAt` it gives the step's duration (Figma 3b.3 tool rows). */
+  startedAt?: string;
+  /** Last event once the step settled (completed, failed, cancelled or partial); absent while it runs. */
+  endedAt?: string;
 }
 
 export function canonicalChatToolActivityState(
@@ -61,14 +65,16 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
   const agentActivities = new Map<string, Extract<CanonicalChatRunActivity, { type: "agent.activity" }>>();
   const toolOutput = new Map<string, string[]>();
   const order: Array<{ type: "tool" | "agent"; id: string }> = [];
+  // First event per step (bounded by the 500-activity window above).
+  const firstAt = new Map<string, { id: string; occurredAt: string }>();
 
   for (const activity of ordered) {
     if (activity.type === "tool.progress") {
-      if (!toolProgress.has(activity.toolCallId)) order.push({ type: "tool", id: activity.toolCallId });
+      if (!toolProgress.has(activity.toolCallId)) { order.push({ type: "tool", id: activity.toolCallId }); firstAt.set(`tool:${activity.toolCallId}`, { id: activity.id, occurredAt: activity.occurredAt }); }
       toolProgress.set(activity.toolCallId, activity);
     } else if (activity.type === "agent.activity") {
       if (isDuplicateProviderModelStatus(run, activity)) continue;
-      if (!agentActivities.has(activity.activityId)) order.push({ type: "agent", id: activity.activityId });
+      if (!agentActivities.has(activity.activityId)) { order.push({ type: "agent", id: activity.activityId }); firstAt.set(`agent:${activity.activityId}`, { id: activity.id, occurredAt: activity.occurredAt }); }
       agentActivities.set(activity.activityId, activity);
     } else if (activity.type === "tool.output") {
       // Managed Pi publishes bounded complete snapshots, not append-only chunks.
@@ -78,17 +84,28 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
     }
   }
 
+  // An end time needs a separate settle event: a step seen only as its completion has no known duration.
+  const timing = (key: string, last: { id: string; occurredAt: string }, state: CanonicalToolActivityState) => {
+    const first = firstAt.get(key);
+    if (!first) return {};
+    return { startedAt: first.occurredAt, ...(state !== "running" && last.id !== first.id ? { endedAt: last.occurredAt } : {}) };
+  };
+
+
   return order.flatMap(({ type, id }): CanonicalToolActivity[] => {
     if (type === "agent") {
       const activity = agentActivities.get(id);
       if (!activity) return [];
       const preview = activity.preview ?? activity.summary;
       const detail = canonicalChatToolDetail(activity.detail ?? activity.summary, toolOutput.get(activity.activityId), activity.previewKind === "command" ? activity.preview : undefined);
+      const state = canonicalChatToolActivityState(run, activity.status);
       return [{
         id: activity.activityId,
         kind: activity.kind,
-        state: canonicalChatToolActivityState(run, activity.status),
+        state,
         label: activity.label,
+        // A typed step is one row updated in place: its end is the recorded settle time.
+        ...timing(`agent:${id}`, { id: activity.settledAt ? `${activity.id}:settled` : activity.id, occurredAt: activity.settledAt ?? activity.occurredAt }, state),
         ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
         ...(preview ? { preview, previewKind: activity.previewKind ?? "text" } : {}),
         ...(detail ? { detail } : {}),
@@ -97,11 +114,13 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
     const activity = toolProgress.get(id);
     if (!activity) return [];
     const detail = canonicalChatToolDetail(undefined, toolOutput.get(activity.toolCallId));
+    const state = canonicalChatToolActivityState(run, activity.status);
     return [{
       id: activity.toolCallId,
       kind: "tool",
-      state: canonicalChatToolActivityState(run, activity.status),
+      state,
       label: activity.label,
+      ...timing(`tool:${id}`, activity, state),
       ...(detail ? { detail } : {}),
     }];
   });

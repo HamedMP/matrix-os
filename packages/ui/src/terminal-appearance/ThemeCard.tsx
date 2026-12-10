@@ -31,7 +31,7 @@ export function ThemeCard(props: {
   selected: boolean;
   focused: boolean;
   onSelect(): void;
-  onHover(entering: boolean): void;
+  onHover?(entering: boolean): void;
 }): ReactElement {
   const { theme, selected } = props;
   const badge = SOURCE_BADGE[theme.source];
@@ -45,10 +45,10 @@ export function ThemeCard(props: {
       className="matrix-terminal-theme-card"
       data-selected={selected ? "true" : undefined}
       onClick={props.onSelect}
-      onPointerEnter={() => props.onHover(true)}
-      onPointerLeave={() => props.onHover(false)}
-      onFocus={() => props.onHover(true)}
-      onBlur={() => props.onHover(false)}
+      onPointerEnter={() => props.onHover?.(true)}
+      onPointerLeave={() => props.onHover?.(false)}
+      onFocus={() => props.onHover?.(true)}
+      onBlur={() => props.onHover?.(false)}
     >
       <TerminalThemeSample theme={theme} />
       <span className="matrix-terminal-theme-card__row">

@@ -8,6 +8,8 @@ import { mTokens } from "@/lib/m-tokens";
 import { MORE_GROUPS } from "@/lib/studio/more-links";
 
 const SECTIONS = MORE_GROUPS.map((group) => ({ title: group.title, data: group.links }));
+// A short, fixed list: render every row (and its section header) at once, so Settings at the end is there on first paint.
+const ROW_COUNT = SECTIONS.reduce((count, section) => count + section.data.length + 2, 0);
 
 export default function MoreTab() {
   const router = useRouter();
@@ -17,6 +19,7 @@ export default function MoreTab() {
       contentContainerStyle={styles.content}
       sections={SECTIONS}
       keyExtractor={(link) => link.id}
+      initialNumToRender={ROW_COUNT}
       ListHeaderComponent={<MNavBar title="More" />}
       renderSectionHeader={({ section }) => (
         <Text accessibilityRole="header" style={styles.groupTitle}>{section.title}</Text>

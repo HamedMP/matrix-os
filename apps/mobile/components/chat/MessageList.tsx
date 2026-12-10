@@ -155,6 +155,7 @@ function Message({
         text={message.text}
         attachments={message.attachments}
         chatId={chatId}
+        messageId={message.delivery ? undefined : message.id}
         renderComputerPhoto={renderComputerPhoto}
         delivery={message.delivery}
         scheduled={message.scheduled}

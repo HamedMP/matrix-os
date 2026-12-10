@@ -6,7 +6,7 @@
 // a window's claims when the window blurs, navigates or closes.
 import { useEffect, useMemo, type RefObject } from "react";
 import { terminalShortcutClaims } from "@matrix-os/contracts/keyboard-shortcuts";
-import type { TerminalKeyboardPreferences } from "@matrix-os/contracts";
+import { terminalKeyboardPlatform, type TerminalKeyboardPreferences } from "@matrix-os/contracts";
 import { invoke } from "../../lib/operator";
 
 function report(bindings: string[]): void {
@@ -26,7 +26,7 @@ export function useTerminalShortcutClaims(
   const { preferences, isMac, enabled } = options;
   // A string, so the effect re-runs only when the claimed keys change.
   const claimKey = useMemo(
-    () => (enabled ? terminalShortcutClaims(preferences, isMac).join("\n") : ""),
+    () => (enabled ? terminalShortcutClaims(preferences, terminalKeyboardPlatform(isMac, navigator.platform)).join("\n") : ""),
     [enabled, preferences, isMac],
   );
 

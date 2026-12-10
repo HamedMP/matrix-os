@@ -1,3 +1,5 @@
+import type { ReadMissionGoalWorkers } from "@matrix-os/contracts/mission-goal-workers";
+import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import type { AppOsCallName, AppOsCallReply, AppOsInput } from "@matrix-os/contracts/app-os";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
@@ -13,6 +15,8 @@ export type OperationCaller = { kind: "owner" } | { kind: "app"; identity: strin
 export interface OperationContext {
   isEnabled(flag: StudioV2Flag): Promise<boolean>;
   caller: OperationCaller;
+  readPermittedPlacements?: ReadPermittedPlacements;
+  readMissionGoalWorkers?: ReadMissionGoalWorkers;
   /** Aborted when the public API request disconnects or reaches its deadline. */
   signal?: AbortSignal;
 }
@@ -47,10 +51,12 @@ export function registerOperationHandler<N extends AppOsCallName>(
 export function createOperationHandlerLookup(context: Pick<OperationContext, "isEnabled">): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
   return (operation) => {
     const handler = registry.get(operation);
-    return handler && ((principal, input, app, signal) => handler(principal, input, {
+    return handler && ((principal, input, app, signal, readPermittedPlacements, readMissionGoalWorkers) => handler(principal, input, {
       ...context,
       caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity, binding: app.binding },
       signal,
+      ...(readMissionGoalWorkers ? { readMissionGoalWorkers } : {}),
+      ...(readPermittedPlacements ? { readPermittedPlacements } : {}),
     }));
   };
 }

@@ -68,12 +68,16 @@ const PAGES: SettingsPage[] = [
     // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: ServerIcon, keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }] = await Promise.all([
+      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }, { McpStudioPage }, { WebMcpApprovals }] = await Promise.all([
         import("./sections/McpStatusPanel"), import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
+        import("./sections/McpStudioPage"), import("./sections/WebMcpApprovals"),
       ]);
-      // Core MCP status (Figma 12.1) lives here, not on Connect apps.
+      // Core MCP status (Figma 12.1) lives here, not on Connect apps. Figma 3g.19 splits it into Core MCP / Connectors;
+      // its Approvals card (owner policy) follows Add MCP by URL, above the pending external writes.
       return function McpPage() {
-        return <><McpStatusPanel /><CustomMcpServersPanel /><ShellExternalMcpApprovalsSection /></>;
+        return <McpStudioPage
+          core={<><McpStatusPanel /><CustomMcpServersPanel view="core" /><WebMcpApprovals /><ShellExternalMcpApprovalsSection /></>}
+          connectors={<CustomMcpServersPanel view="connectors" />} />;
       };
     },
   },
@@ -97,14 +101,17 @@ const PAGES: SettingsPage[] = [
   {
     // Same id as Electron (`runtime`); Web's old `computers` id redirects here. Self-hosted keeps it too.
     id: "runtime", group: "workspace", order: 1, label: "Computers", icon: MonitorIcon, keywords: ["computers", "connect", "rename"],
-    load: async () => (await import("./sections/ComputersSection")).ComputersSection,
+    load: async () => {
+      const { ComputersSection } = await import("./sections/ComputersSection");
+      return function ComputersPage() { return <ComputersSection studio />; };
+    },
   },
   {
     id: "chat-import", group: "workspace", order: 0, label: "Import chats", icon: UploadIcon,
     load: async () => {
       const { ChatImportSection } = await import("./sections/ChatImportSection");
       return function ImportPage({ context }) {
-        return <ChatImportSection onOpenChat={ctx(context).onOpenImportedChat} />;
+        return <ChatImportSection studio onOpenChat={ctx(context).onOpenImportedChat} />;
       };
     },
   },
@@ -117,7 +124,7 @@ const PAGES: SettingsPage[] = [
     load: async () => {
       const { NotificationsSection } = await import("./sections/NotificationsSection");
       return function NotificationsPage({ context }) {
-        return <NotificationsSection mobile={ctx(context).mobile} />;
+        return <NotificationsSection studio mobile={ctx(context).mobile} />;
       };
     },
   },

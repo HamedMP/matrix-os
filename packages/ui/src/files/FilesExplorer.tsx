@@ -312,7 +312,8 @@ function FilesList({
   );
 }
 
-function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+/** Shared folder-error copy for the window and the right-panel tree. */
+export function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
   switch (code) {
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };

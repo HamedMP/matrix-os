@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { createTaskWorktreeResolver } from "./task-worktree.js";
 import { createLaunchProjects, type LaunchProjectLookup, type LaunchProjects } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
@@ -12,7 +13,7 @@ import { createTerminalEventHub, type TerminalEventHub } from "./events.js";
 import { createTerminalSeenStore } from "./seen-store.js";
 import { createTerminalInputActivity, type TerminalInputActivity } from "./input-activity.js";
 import { createTerminalAgentRegistry, MAX_TERMINAL_LABELS } from "./registry.js";
-import { createTerminalAgentStatusSource, type TerminalAgentStatusSource } from "./status-source.js";
+import { createTerminalAgentStatusSource, terminalRefKey, type TerminalAgentStatusSource } from "./status-source.js";
 import { startTerminalAgentSupervisor } from "./supervisor.js";
 import { createTerminalTemplates, type TerminalTemplates } from "./templates.js";
 import { createTerminalAgentVerbs, type TerminalAgentVerbs } from "./verbs.js";
@@ -61,14 +62,14 @@ export interface AdmittedTerminalCalls {
    * The project is the one named or, when none is, the one that owns `cwd`: a launch that gives
    * only a folder passes the same fence and lands in that project's workspace.
    */
-  run(input: TerminalRunInput & { requestId?: string }): Promise<TerminalRunResult>;
+  run(input: TerminalRunInput & { requestId?: string; worktreePrepared?: true }): Promise<TerminalRunResult>;
   /** The fence of a project (slug or id) for work that starts no terminal, such as a worktree operation. */
   forProject<T>(project: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
   /** The fence of whichever project owns `path`, such as for a test command run in it; none when no project does. */
   forPath<T>(path: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
   send(ref: TerminalRef, text: string): Promise<void>;
   interrupt(ref: TerminalRef): Promise<void>;
-  stop(ref: TerminalRef): Promise<void>;
+  stop(ref: TerminalRef, expectedIncarnation?: string): Promise<void>;
   /** Ends exactly the tab a launch made when that launch could not be recorded. Cleanup, so no admission. */
   discard(ref: TerminalRef, incarnation?: string): Promise<void>;
   /** The running tab an earlier launch for this request id made, if any. */
@@ -101,6 +102,7 @@ export function createTerminalAgentServices(options: {
   };
   const admitWorkspace = async <T>(workspaceId: string, operation: () => Promise<T>): Promise<T> =>
     options.projectAdmission.withWorkspace(ownerId(), workspaceId, "run", operation);
+  const taskWorktree = createTaskWorktreeResolver(homePath);
   const launchProjects = createLaunchProjects({ homePath, ...(options.projects ? { lookup: options.projects } : {}) });
   // Projects this call chain is already admitted to. The fence is one queue per project and not
   // re-entrant: a launch made from inside a project's admission (the kernel's spawn) is part of it.
@@ -125,7 +127,11 @@ export function createTerminalAgentServices(options: {
     runtime: pipelineRuntime,
     inputActivity,
     agentStatus: async (ref) => (await status.get(ref))?.status,
-    onSent: (ref) => status.noteSent?.(ref),
+    onSent: (ref, turn) => status.noteSent?.(ref, turn),
+    // The turn read costs a status scan per send, so it runs only with untimed statuses on (D58).
+    ...(process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" && status.observeSendTurn
+      ? { observeSendTurn: (ref: TerminalRef) => status.observeSendTurn!(ref) }
+      : {}),
   });
   const waiter = createTerminalWaiter({ runtime: pipelineRuntime, status });
   // When each tab was last opened, shared by every window and device (spec 2706).
@@ -133,13 +139,24 @@ export function createTerminalAgentServices(options: {
   const seenLoaded = seen.load().catch((error: unknown) => {
     console.warn("[gateway] terminal seen load failed", error instanceof Error ? error.name : "unknown_error");
   });
-  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen });
+  const registry = createTerminalAgentRegistry({ homePath });
+  // Registry children (agents/run) are children on screen too (spec 2772 agent-status S3).
+  // The registry is a file; the event hub polls every second, so its parents are cached briefly.
+  let parentsCache: { at: number; value: ReadonlyMap<string, string> } | null = null;
+  const parents = async (): Promise<ReadonlyMap<string, string>> => {
+    if (parentsCache && Date.now() - parentsCache.at < 2_000) return parentsCache.value;
+    const value = new Map((await registry.list()).flatMap((record) => (
+      record.parent ? [[terminalRefKey(record.ref), terminalRefKey(record.parent)] as const] : [])));
+    parentsCache = { at: Date.now(), value };
+    return value;
+  };
+  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen, parents });
   const templates = createTerminalTemplates({ homePath });
   const agents = createTerminalAgents({
     runtime,
     verbs,
     status,
-    registry: createTerminalAgentRegistry({ homePath }),
+    registry,
     templates,
     admitWorkspace,
   });
@@ -194,7 +211,7 @@ export function createTerminalAgentServices(options: {
     return { ids, tabs };
   };
   const admitted: AdmittedTerminalCalls = {
-    run: async ({ requestId, ...input }) => {
+    run: async ({ requestId, worktreePrepared, ...input }) => {
       // The label is a convenience only: a launch that uses every label slot simply has none.
       const tagged = requestId && Object.keys(input.labels ?? {}).length < MAX_TERMINAL_LABELS;
       const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
@@ -212,9 +229,12 @@ export function createTerminalAgentServices(options: {
           tabId = ids.find((id) => !tabs.some((used) => used.tab.id === id));
           if (!tabId) throw new TerminalAgentVerbError("finished");
         }
+        const cwd = projectId && requestId && !worktreePrepared
+          ? await taskWorktree(ownerId(), projectId, requestId, input.cwd)
+          : input.cwd;
         await new Promise<void>((started, failed) => {
           launched = agents.run({
-            ...input, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}), ...(tabId ? { tabId } : {}),
+            ...input, cwd, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}), ...(tabId ? { tabId } : {}),
             onStarted: (start) => {
               try {
                 input.onStarted?.(start);
@@ -233,7 +253,7 @@ export function createTerminalAgentServices(options: {
     send: async (ref, text) => { await admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })); },
     interrupt: async (ref) => { await admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)); },
     // `agents.stop` admits the workspace itself.
-    stop: (ref) => agents.stop(ref),
+    stop: (ref, expectedIncarnation) => agents.stop(ref, expectedIncarnation),
     discard: (ref, incarnation) => runtime.terminateTab(ref, incarnation),
     findLaunch: async (requestId) => {
       const running = (await launchTabs(requestId)).tabs

@@ -1,6 +1,7 @@
 import type { ChangeEvent, KeyboardEvent, Ref } from "react";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { Kbd } from "./Kbd.js";
+import { studioShortcut } from "../model/shortcuts.js";
 
 export interface SidebarSearchProps {
   value: string;
@@ -12,7 +13,7 @@ export interface SidebarSearchProps {
 }
 
 /** Figma Sidebar search `3030:179` (default, focus). */
-export function SidebarSearch({ value, onChange, placeholder = "Search", shortcut = "Mod+K", onKeyDown, inputRef }: SidebarSearchProps) {
+export function SidebarSearch({ value, onChange, placeholder = "Search", shortcut = studioShortcut("studio.palette"), onKeyDown, inputRef }: SidebarSearchProps) {
   const Icon = STUDIO_KIND_ICONS.search;
   return (
     <label className="st-sidebar-search">

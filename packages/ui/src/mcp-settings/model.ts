@@ -1,5 +1,13 @@
 import type { McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
 
+/**
+ * One outage, one voice across the MCP page (lead 3g.19): "<thing> are unavailable right now." and one Retry label
+ * (Figma's failed-server card). Agent-facing tool text keeps contracts' CUSTOM_MCP_UNAVAILABLE_MESSAGE.
+ */
+export const MCP_SERVERS_UNAVAILABLE_COPY = "MCP servers are unavailable right now.";
+export const MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY = "Connected servers are unavailable right now.";
+export const MCP_RETRY_LABEL = "Retry";
+
 const MAX_LOG_LINES = 20;
 const MAX_LOG_LINE = 200;
 

@@ -159,6 +159,18 @@ export function useChatProviderState(
         }, delay);
       }
     };
+    // Without any catalog a new Chat has no route and Send stays disabled, so a failed first read (a gateway restart)
+    // retries on its own with backoff: 2, 4, 8, 16, then every 30 seconds while the window is visible and online.
+    let firstReadRetries = 0;
+    const scheduleFirstReadRetry = () => {
+      clearTimeout(observationTimer);
+      if (document.visibilityState !== "visible" || !isOnline()) return;
+      const delay = Math.min(30_000, 2_000 * 2 ** firstReadRetries);
+      firstReadRetries = Math.min(5, firstReadRetries + 1);
+      observationTimer = setTimeout(() => {
+        if (document.visibilityState === "visible" && isOnline()) void refresh();
+      }, delay);
+    };
     async function refresh(force = false) {
       if (cancelled) return;
       forcePending = forcePending || force;
@@ -205,6 +217,7 @@ export function useChatProviderState(
           if (!cancelled && requestAuthorityGeneration === authorityGeneration) {
             setUnavailable(true);
             if (observedCatalog) scheduleObservationCheck(observedCatalog);
+            else scheduleFirstReadRetry();
           }
         }
       } while (!cancelled && pending && isOnline());

@@ -1,4 +1,5 @@
 export * from "./session-tree.js";
+export * from "./master-chats.js";
 export * from "./fleet-health.js";
 export * from "./tabs-model.js";
 export * from "./layout.js";
@@ -10,3 +11,4 @@ export * from "./optimistic.js";
 export * from "./palette-score.js";
 export * from "./rail-layout.js";
 export * from "./terminal-presence.js";
+export * from "./sidebar-collapsed.js";

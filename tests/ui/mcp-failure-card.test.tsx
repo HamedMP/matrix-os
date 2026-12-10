@@ -74,7 +74,7 @@ describe("Matrix MCP card", () => {
     expect(card.textContent).toContain("matrix-core");
     expect(screen.getByText("Running")).toBeTruthy();
     expect(screen.getByText("19 tools")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("Connected servers didn't load right now.");
+    expect(screen.getByRole("status").textContent).toBe("Connected servers are unavailable right now.");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

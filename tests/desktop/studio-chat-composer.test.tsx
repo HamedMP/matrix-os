@@ -42,9 +42,20 @@ it("shows the mic just before Send, disabled as 'Dictation unavailable', when sp
   expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-it("keeps provider setup available from the Studio model menu", async () => {
-  render(<StudioDraft />);
+// Fault: dropping the M5.4 menu's settings gear also dropped the harness's own setup actions.
+it("keeps provider setup available from the Studio model menu through the harness's setup actions", async () => {
+  const onProviderSetup = vi.fn();
+  const support = { rootChat: true, resume: true, cancellation: true, attachments: ["file"], tools: [], approvals: false, userInput: false,
+    worktrees: "optional", resources: ["project"], interactionModes: ["default"], permissionModes: ["supervised"] };
+  const catalog = { revision: "setup", drivers: [{ kind: "codex", displayName: "Codex", adapterVersion: "1.0.0", capabilityClass: "coding_agent" }],
+    instances: [{ id: "codex_default", driverKind: "codex", displayName: "Codex", availability: "auth_required", unavailabilityReason: "authentication_required",
+      workspaceRequirement: "project_optional", catalogRevision: "setup", models: [], options: [], skills: [], commands: [],
+      setupActions: [{ id: "connect", kind: "open_settings", label: "Connect Codex" }], supports: support }] } as unknown as React.ComponentProps<typeof SharedChatComposer>["catalog"];
+  render(<SharedChatComposer value="" onChange={vi.fn()} onSubmit={vi.fn()} busy={false} catalog={catalog} selection={null}
+    onSelectionChange={vi.fn()} instanceLocked={false} onProviderSetup={onProviderSetup} />);
   expect(screen.queryByRole("button", { name: "Open Agents & providers settings" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Choose model and provider" }));
-  expect(await screen.findByRole("button", { name: "Open Agents & providers settings" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Codex" }));
+  expect(onProviderSetup).toHaveBeenCalledWith(expect.objectContaining({ id: "codex_default" }), expect.objectContaining({ id: "connect" }));
+  expect(screen.queryByRole("button", { name: "Open Agents & providers settings" })).toBeNull();
 });

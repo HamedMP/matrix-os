@@ -1,24 +1,18 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod/v4";
 import { scanUsageRoots, usageRoots } from "@matrix-os/contracts/ai-usage/node";
-/** Browsers report legacy aliases (Asia/Calcutta) that canonical zone lists omit; ask the runtime itself. */
-function knownTimeZone(zone: string) {
-  if (!/^[A-Za-z0-9_+/-]+$/.test(zone)) return false;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: zone });
-    return true;
-  } catch (error: unknown) {
-    if (error instanceof RangeError) return false;
-    throw error;
-  }
-}
-/** The only request input: the viewer's reporting timezone. Owner and folders are never selectable. */
+import { CreditUsageIntervalSchema, knownUsageTimeZone, UsageExportSchema } from "@matrix-os/contracts/ai-usage";
+import type { MatrixCreditReader } from "./credit-reader.js";
+
 const querySchema = z.strictObject({
-  timeZone: z.string().min(1).max(80).refine(knownTimeZone).optional(),
+  timeZone: z.string().refine(knownUsageTimeZone).optional(),
+  creditFrom: z.iso.date().optional(),
+  creditThrough: z.iso.date().optional(),
 });
 /** Only the configured computer owner may inspect its local coding history. */
 export function createAiUsageRoutes(options: {
   homePath: string;
+  matrixCredit?: MatrixCreditReader;
   runtimeOwnerId?: string;
   getOwnerId(c: Context): string | null;
   scan?: typeof scanUsageRoots;
@@ -29,6 +23,15 @@ export function createAiUsageRoutes(options: {
   const routes = new Hono();
   let pending: ReturnType<typeof scanUsageRoots> | null = null;
   const scan = options.scan ?? scanUsageRoots;
+  async function scanOnce() {
+    const task = pending ?? scan(usageRoots(options.homePath), AbortSignal.timeout(60_000));
+    pending = task;
+    try {
+      return await task;
+    } finally {
+      if (pending === task) pending = null;
+    }
+  }
   routes.get("/api/ai-usage", async (c) => {
     c.header("Cache-Control", "no-store");
     try {
@@ -46,19 +49,22 @@ export function createAiUsageRoutes(options: {
       );
       if (!query.success || raw.some(([, values]) => values.length !== 1))
         return c.json({ error: "Invalid usage request" }, 400);
-      if (options.history)
-        return c.json(await options.history.read(query.data.timeZone));
-      if(!options.scan) return c.json({error:"Usage unavailable"},503);
-      // One bounded scan per computer; simultaneous authenticated requests coalesce.
-      const task =
-        pending ??
-        scan(usageRoots(options.homePath), AbortSignal.timeout(60_000));
-      pending = task;
-      try {
-        return c.json(await task);
-      } finally {
-        if (pending === task) pending = null;
+      const { timeZone, creditFrom, creditThrough } = query.data;
+      const interval = CreditUsageIntervalSchema.safeParse({ fromDay: creditFrom, throughDay: creditThrough, timeZone: timeZone ?? "UTC" });
+      if ((creditFrom || creditThrough) && !interval.success) return c.json({ error: "Invalid usage request" }, 400);
+      if (!options.history && !options.scan) return c.json({ error: "Usage unavailable" }, 503);
+      const report = options.history ? await options.history.read(timeZone) : await scanOnce();
+      if (!interval.success) return c.json(report);
+      const credit = options.matrixCredit;
+      let matrixCredit = null;
+      if (credit?.ownerId === owner) {
+        try {
+          matrixCredit = await credit.read(interval.data, AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(5_000)]));
+        } catch (error: unknown) {
+          console.warn("[ai-usage] credit ledger unavailable", error instanceof Error ? error.name : "UnknownError");
+        }
       }
+      return c.json({ ...UsageExportSchema.parse(report), matrixCredit });
     } catch (error: unknown) {
       console.warn(
         "[ai-usage] scan unavailable",

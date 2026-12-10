@@ -747,7 +747,7 @@ Operational rules:
 - Installing updated terminal user-unit files requires only
   `systemctl --user daemon-reload`; never restart active `matrix-zellij@*`
   instances as part of a bundle refresh.
-- Host bundle sync may replace `/opt/matrix/app` only. It must not overwrite owner files under `/home/matrix/home`; protected template paths such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, layouts, sessions, logs, conversations, memory, and state are user data.
+- Host bundle sync may replace `/opt/matrix/app` only. It must not overwrite owner files under `/home/matrix/home`; protected template paths such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, layouts, sessions, logs, conversations, memory, and state are user data. Exceptions: the seven OS-bundled wallpapers, and OS-shipped icons in `system/icons/`, which are added when missing and replaced only while the home copy matches a version recorded in `home/.shipped-icons.json`.
 - Record the checksum/release version after publishing and mention which customer VPSes were refreshed.
 
 Verification after deploying a host bundle:

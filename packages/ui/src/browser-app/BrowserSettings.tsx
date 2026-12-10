@@ -31,9 +31,13 @@ export interface BrowserPreferences {
 export interface BrowserSettingsSource {
   profiles: readonly BrowserProfileSummary[];
   preferences: BrowserPreferences;
-  onManageProfile(computerId: string): void;
+  /** Opens a computer's profile; without one, rows show no Manage button. */
+  onManageProfile?(computerId: string): void;
   onChange(change: Partial<BrowserPreferences>): void;
 }
+
+/** One card per Settings › Browser tab (84.16); without a section, all three (Figma 20.7). */
+export type BrowserSettingsSection = "profiles" | "routing" | "downloads";
 
 const DEFAULT_ROUTE: Record<BrowserPreferences["defaultRoute"], string> = { project: "Project computer", this_mac: "This Mac", ask: "Ask each time" };
 const ROUTE_LOST: Record<BrowserPreferences["onRouteLost"], string> = { ask: "Stop and ask", this_mac: "Offer This Mac" };
@@ -61,17 +65,19 @@ function KindIcon({ kind }: { kind: BrowserProfileSummary["kind"] }) {
 }
 
 /** Settings · Browser (Figma 20.7 `3114:64281`): profiles per computer, routing and downloads. */
-export function BrowserSettings({ source }: { source: BrowserSettingsSource }) {
+export function BrowserSettings({ source, section }: { source: BrowserSettingsSource; section?: BrowserSettingsSection }) {
   const { preferences, onChange } = source;
+  const show = (name: BrowserSettingsSection) => section === undefined || section === name;
   return (
     <div className="mx-browser-settings">
-      <Region label="Profiles per computer">
+      {show("profiles") ? <Region label="Profiles per computer">
         <SettingsCard title="Profiles per computer" description="Cookies stay on each computer · profiles isolated.">
           <ul>
             {source.profiles.map((entry) => (
               <li key={entry.computerId} aria-label={entry.computerName} className="mx-settings-row">
                 <span className="opacity-70"><KindIcon kind={entry.kind} /></span>
-                <div className="mx-settings-row__text">
+                {/* Takes the free space so the name sits by its icon, not mid-row (QA 84.16). */}
+                <div className="mx-settings-row__text flex-1">
                   <span className="mx-settings-row__label">{entry.computerName}</span>
                   <span className="mx-settings-row__description">Profile “{entry.profile}”</span>
                 </div>
@@ -79,18 +85,20 @@ export function BrowserSettings({ source }: { source: BrowserSettingsSource }) {
                   <span className="text-[12px]" style={{ color: "var(--text-secondary, var(--muted-foreground))" }}>
                     {entry.signIns === 1 ? "1 sign-in" : `${entry.signIns} sign-ins`}{entry.bytes !== undefined ? ` · ${formatFileSize(entry.bytes, "file")}` : ""}
                   </span>
-                  <button type="button" aria-label={`Manage ${entry.computerName} profile`} onClick={() => source.onManageProfile(entry.computerId)}
-                    className="inline-flex h-7 items-center rounded-lg border px-2.5 text-[12px] font-medium"
-                    style={{ borderColor: "var(--border-strong, rgba(0,0,0,.16))" }}>
-                    Manage
-                  </button>
+                  {source.onManageProfile ? (
+                    <button type="button" aria-label={`Manage ${entry.computerName} profile`} onClick={() => source.onManageProfile?.(entry.computerId)}
+                      className="inline-flex h-7 items-center rounded-lg border px-2.5 text-[12px] font-medium"
+                      style={{ borderColor: "var(--border-strong, rgba(0,0,0,.16))" }}>
+                      Manage
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))}
           </ul>
         </SettingsCard>
-      </Region>
-      <Region label="Routing">
+      </Region> : null}
+      {show("routing") ? <Region label="Routing">
         <SettingsCard title="Routing">
           <SettingsRow label="Default route for new tabs" description="Tabs opened from a project use that project's computer."
             control={<Choice label="Default route for new tabs" value={preferences.defaultRoute} options={DEFAULT_ROUTE} onChange={(defaultRoute) => onChange({ defaultRoute })} />} />
@@ -101,13 +109,13 @@ export function BrowserSettings({ source }: { source: BrowserSettingsSource }) {
           <SettingsRow label="Agents can open and drive tabs" description="You can always watch and take control."
             control={<Switch aria-label="Agents can open and drive tabs" checked={preferences.agentsCanDrive} onCheckedChange={(agentsCanDrive) => onChange({ agentsCanDrive })} />} />
         </SettingsCard>
-      </Region>
-      <Region label="Downloads">
+      </Region> : null}
+      {show("downloads") ? <Region label="Downloads">
         <SettingsCard title="Downloads">
           <SettingsRow label="Save downloads to"
             control={<Choice label="Save downloads to" value={preferences.saveDownloadsTo} options={SAVE_TO} onChange={(saveDownloadsTo) => onChange({ saveDownloadsTo })} />} />
         </SettingsCard>
-      </Region>
+      </Region> : null}
     </div>
   );
 }

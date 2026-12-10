@@ -24,6 +24,11 @@ export interface BrowserSurfaceProps {
   ensureSession(signal: AbortSignal, options?: BrowserSessionOptions): Promise<void>;
   onOpenCloudDesktop?: () => void;
   onOpenBrowser?: () => void;
+  /**
+   * "embedded" inside another surface's toolbar (Studio's Browser preview, Figma 3b.15): no header row;
+   * Reconnect moves into the placeholder. Default "full".
+   */
+  chrome?: "full" | "embedded";
 }
 export type BrowserConnection = "connecting" | "connected" | "disconnected" | "unavailable" | "inactive";
 export interface BrowserSurfaceState {

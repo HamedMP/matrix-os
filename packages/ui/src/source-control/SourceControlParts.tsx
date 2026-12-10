@@ -1,7 +1,9 @@
 import { useId, type ReactNode } from "react";
-import { FileText } from "lucide-react";
+import { FileText, RotateCw } from "lucide-react";
+import { Button } from "../Button.js";
+import { EmptyState } from "../studio/shell/EmptyState.js";
 import { DANGER_TEXT_COLOR } from "../status-text.js";
-import { SOURCE_CONTROL_STATUS_COLOR, SOURCE_CONTROL_STATUS_LABEL } from "./source-control-model.js";
+import { SOURCE_CONTROL_COPY, SOURCE_CONTROL_STATUS_COLOR, SOURCE_CONTROL_STATUS_LABEL } from "./source-control-model.js";
 import type { SourceControlFile, SourceControlFileStatus } from "./source-control-port.js";
 
 export function SourceControlStatusLetter({ status }: { status: SourceControlFileStatus }) {
@@ -24,6 +26,24 @@ export function SourceControlLineCounts({ additions, deletions, hideZeroDeletion
 
 export function SourceControlAlert({ children }: { children: ReactNode }) {
   return <p className="st-sc-alert" role="alert" style={{ color: DANGER_TEXT_COLOR }}>{children}</p>;
+}
+
+/**
+ * A failed status read. With nothing loaded yet it is the empty-state card with Try again; over a stale list it is
+ * a one-line alert with Try again, so the old list stays readable.
+ */
+export function SourceControlLoadError({ stale, onRetry, notRepository = false }: { stale: boolean; onRetry: () => void; notRepository?: boolean }) {
+  const title = notRepository ? SOURCE_CONTROL_COPY.notRepositoryTitle : SOURCE_CONTROL_COPY.loadErrorTitle;
+  const description = notRepository ? SOURCE_CONTROL_COPY.notRepositoryDescription : SOURCE_CONTROL_COPY.loadErrorDescription;
+  const retry = (
+    <Button tone="studio" variant="outline" size="sm" onClick={onRetry}>
+      <RotateCw aria-hidden strokeWidth={1.75} />Try again
+    </Button>
+  );
+  if (stale) {
+    return <div className="st-sc-alert-row"><SourceControlAlert>{title}.</SourceControlAlert>{retry}</div>;
+  }
+  return <EmptyState icon={RotateCw} title={title} description={description} actions={retry} />;
 }
 
 export interface SourceControlFileButtonProps {

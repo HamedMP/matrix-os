@@ -22,7 +22,7 @@ const computers = [{ id: "primary", label: "This computer" }, { id: "build", lab
 describe("AiUsagePage", () => {
   it("shows the empty card, never $0.00, before any run", async () => {
     render(<AiUsagePage computers={computers} load={async () => snapshot([])} timeZone="UTC" />);
-    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(await screen.findByText("No usage yet")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
   });
 
@@ -31,14 +31,14 @@ describe("AiUsagePage", () => {
       ...snapshot([]), history: { reports: [], coverage: { machines: [], files: 0, bytes: 0, indexedBytes: 0, oldest: null, newest: null, issues: 0, failedRoots: 0, indexedAt: NOW.toISOString(), indexing: true } },
     })} />);
     expect(await screen.findByText(/still being read/)).toBeTruthy();
-    expect(screen.queryByText("No AI usage yet")).toBeNull();
+    expect(screen.queryByText("No usage yet")).toBeNull();
   });
 
   it("says usage is unavailable, not empty, when no computer answered", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<AiUsagePage computers={computers} load={async () => { throw new TypeError("offline"); }} timeZone="UTC" />);
     expect((await screen.findByRole("alert")).textContent).toContain("unavailable");
-    expect(screen.queryByText("No AI usage yet")).toBeNull();
+    expect(screen.queryByText("No usage yet")).toBeNull();
     vi.restoreAllMocks();
   });
 
@@ -159,7 +159,7 @@ describe("indexed history: today, sessions and partial spend", () => {
     render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4)]) as never} timeZone="UTC" />);
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "90d" }), { button: 0 });
     expect(await screen.findByText(/This range isn't available for This computer yet/)).toBeTruthy();
-    expect(screen.queryByText("No AI usage yet")).toBeNull();
+    expect(screen.queryByText("No usage yet")).toBeNull();
   });
 
   it("names the one computer it shows instead of offering 'All computers' (Codex review P1)", async () => {
@@ -177,5 +177,58 @@ describe("indexed history: today, sessions and partial spend", () => {
     expect(screen.getByText("Days follow UTC time on this computer.")).toBeTruthy();
     expect(screen.getByText(/Partial: 1 request has no price yet/)).toBeTruthy();
     vi.useRealTimers();
+  });
+});
+
+
+// Figma L6.6 `3185:130225`: before any run, AI usage is only its heading and one empty card with Start a task; the
+// filters and the extras below (budgets, chat usage) wait for the first run. Fault: an empty page full of controls.
+describe("AI usage first run (L6.6)", () => {
+  it("shows only the empty card with Start a task", async () => {
+    const onStartTask = vi.fn();
+    render(<AiUsagePage computers={computers} load={async () => snapshot([])} timeZone="UTC" onStartTask={onStartTask}>
+      <p>Budgets below</p>
+    </AiUsagePage>);
+    expect(await screen.findByText("No usage yet")).toBeTruthy();
+    expect(screen.getByText("Cost and tokens appear after your first run.")).toBeTruthy();
+    expect(screen.getByText("All computers · all harnesses")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Cost" })).toBeNull();
+    expect(screen.queryByText("Budgets below")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start a task" }));
+    expect(onStartTask).toHaveBeenCalled();
+  });
+
+  it("keeps filters and extras once there is usage", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot([event("a", "claude-opus-5", 1000)])} timeZone="UTC">
+      <p>Budgets below</p>
+    </AiUsagePage>);
+    expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Cost" })).toBeTruthy();
+    expect(screen.getByText("Budgets below")).toBeTruthy();
+  });
+});
+
+// Figma 3g.2 `3077:27602` (lead 22:10 on QA 47834facdc): the daily chart has a value axis and dates; the breakdown is
+// ranked rows with a share and a bar, and switches between Model and Day. Faults: axis-less bars, a plain table.
+describe("AI usage chart and breakdown (3g.2)", () => {
+  const usage = [event("a", "claude-opus-5", 3_000_000), event("b", "gpt-5.5", 1_000_000)];
+
+  it("labels the daily chart's value axis and dates", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const chart = await screen.findByRole("figure", { name: "Daily cost" });
+    expect(chart.querySelectorAll(".mx-usage-chart__y").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelectorAll(".mx-usage-chart__x").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelector("svg path.mx-usage-chart__line")).not.toBeNull();
+  });
+
+  it("ranks models with share, and switches the breakdown to days", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const table = await screen.findByRole("table", { name: "Breakdown" });
+    const rows = table.querySelectorAll("tbody tr");
+    expect(rows[0]!.textContent).toMatch(/^1claude-opus-5/);
+    expect(rows[0]!.textContent).toMatch(/\d+(\.\d)?%/);
+    expect(rows[0]!.querySelector(".mx-usage-breakdown__bar")).not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Day" }), { button: 0 });
+    expect(screen.getByRole("columnheader", { name: "Day" })).toBeTruthy();
   });
 });

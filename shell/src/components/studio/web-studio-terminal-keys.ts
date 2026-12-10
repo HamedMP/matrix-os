@@ -12,6 +12,8 @@ interface KeyLike { key: string; code: string; metaKey: boolean; ctrlKey: boolea
 export function webStudioTerminalKey(event: KeyLike, mac: boolean): WebStudioTerminalAction | null {
   if (event.key === "F2" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "rename";
   if (mac && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.code === "KeyF") return "find";
+  // Off macOS the sheet's Ctrl+Shift+F finds (plain Ctrl+F stays the shell's forward-char).
+  if (!mac && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && event.code === "KeyF") return "find";
   if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey) {
     if (event.code === "KeyT") return "new-terminal";
     if (event.code === "KeyW") return "close";

@@ -273,6 +273,40 @@ export const BrowserRunEventSchema = z.discriminatedUnion("type", [
 ]);
 export type BrowserRunEvent = z.infer<typeof BrowserRunEventSchema>;
 
+/** Settings › Browser (84.16 tabs, Figma 20.7): the owner's browser choices, one revisioned row. */
+export const BrowserPreferencesSchema = z.strictObject({
+  defaultRoute: z.enum(["project", "this_mac", "ask"]),
+  onRouteLost: z.enum(["ask", "this_mac"]),
+  allowStreamed: z.boolean(),
+  agentsCanDrive: z.boolean(),
+  saveDownloadsTo: z.enum(["routing", "this_mac"]),
+  revision: z.number().int().nonnegative(),
+});
+export type BrowserPreferences = z.infer<typeof BrowserPreferencesSchema>;
+
+/** A computer's browser profile as Settings lists it; read-only. `bytes` is omitted when unknown. */
+export const BrowserProfileSummarySchema = z.strictObject({
+  computerId: ComputerId,
+  computerName: z.string().max(64),
+  kind: z.enum(["cloud", "this_mac", "ssh"]),
+  profile: z.string().min(1).max(64),
+  signIns: z.number().int().nonnegative().max(10_000),
+  bytes: z.number().int().nonnegative().optional(),
+});
+export type BrowserProfileSummary = z.infer<typeof BrowserProfileSummarySchema>;
+
+export const BrowserSettingsResponseSchema = z.strictObject({
+  profiles: z.array(BrowserProfileSummarySchema).max(32),
+  preferences: BrowserPreferencesSchema,
+});
+export type BrowserSettingsResponse = z.infer<typeof BrowserSettingsResponseSchema>;
+
+/** A change to some preferences, against the revision the owner saw. */
+export const BrowserPreferencesSetRequestSchema = BrowserPreferencesSchema.omit({ revision: true }).partial().extend({
+  baseRevision: z.number().int().nonnegative(),
+}).strict();
+export type BrowserPreferencesSetRequest = z.infer<typeof BrowserPreferencesSetRequestSchema>;
+
 /** `browser.stream.open`: the live view's 60 s single-use ticket, the socket's second factor. */
 export const BrowserStreamOpenRequestSchema = z.strictObject({ runId: Id });
 export const BrowserStreamOpenResponseSchema = z.strictObject({ ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiresAt: Timestamp });

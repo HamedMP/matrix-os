@@ -12,3 +12,5 @@ export * from "./ImportThemesDialog";
 export * from "./TerminalLooksPanel";
 export * from "./use-terminal-looks";
 export * from "./terminal-settings-page";
+
+export * from "./FirstRunTerminalLook";

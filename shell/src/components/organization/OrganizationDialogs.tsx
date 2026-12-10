@@ -31,7 +31,7 @@ export function InviteMembersDialog({ organization, open, onOpenChange, onSubmit
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="ph-no-capture sm:max-w-[440px]">
         <DialogHeader><DialogTitle>Invite to {organization.name}</DialogTitle><DialogDescription className="sr-only">Invite people by email and choose their organization role.</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={(event) => {
           event.preventDefault();
@@ -77,7 +77,7 @@ export function LeaveOrganizationDialog({ organization, open, onOpenChange, onCo
 }) {
   const title = `Leave ${organization.name}?`;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent role="alertdialog" aria-label={title} className="sm:max-w-[420px]">
+    <DialogContent role="alertdialog" aria-label={title} className="ph-no-capture sm:max-w-[420px]">
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription asChild><ul className="space-y-2 text-left">
         <li>· You’ll lose access to everything shared with you in {organization.name}.</li>
         <li>· What you shared with {organization.name} stops being shared. It stays on your computer.</li>
@@ -98,7 +98,7 @@ export function DeleteOrganizationDialog({ organization, open, onOpenChange, onC
 }) {
   const title = `Delete ${organization.name}?`;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent role="alertdialog" aria-label={title} className="sm:max-w-[420px]">
+    <DialogContent role="alertdialog" aria-label={title} className="ph-no-capture sm:max-w-[420px]">
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>This permanently deletes the organization and removes access for every member.</DialogDescription></DialogHeader>
       {!onConfirm ? <p role="note" className="text-xs text-muted-foreground">Deletion will be enabled with the organization actions service.</p> : null}
       <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={!onConfirm || busy} onClick={() => { void onConfirm?.(); }}>{busy ? "Deleting…" : "Delete organization"}</Button></DialogFooter>
@@ -115,7 +115,7 @@ export function RenameOrganizationDialog({ organization, open, onOpenChange, onS
 }) {
   const [name, setName] = useState(organization.name);
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="sm:max-w-[420px]">
+    <DialogContent className="ph-no-capture sm:max-w-[420px]">
       <DialogHeader><DialogTitle>Rename organization</DialogTitle><DialogDescription>Choose the name shown to everyone in this organization.</DialogDescription></DialogHeader>
       <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); void onSubmit(name.trim()); }}>
         <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
@@ -138,7 +138,7 @@ export function RemoveMemberDialog({ member, open, onOpenChange, onConfirm, busy
   if (!member) return null;
   const title = `Remove ${member.displayName}?`;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent role="alertdialog" aria-label={title} className="sm:max-w-[420px]">
+    <DialogContent role="alertdialog" aria-label={title} className="ph-no-capture sm:max-w-[420px]">
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>They’ll lose access to everything shared with the organization. An Admin can invite them again later.</DialogDescription></DialogHeader>
       <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={busy} onClick={() => { void onConfirm(); }}>{busy ? "Removing…" : "Remove member"}</Button></DialogFooter>
     </DialogContent>
@@ -155,7 +155,7 @@ export function MakeAdminDialog({ members, open, onOpenChange, onConfirm, busy =
   const candidates = members.filter((member) => member.role === "org:member");
   const [actorId, setActorId] = useState(candidates[0]?.actorId ?? "");
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="sm:max-w-[420px]">
+    <DialogContent className="ph-no-capture sm:max-w-[420px]">
       <DialogHeader><DialogTitle>Make someone Admin</DialogTitle><DialogDescription>Choose another member to manage the organization.</DialogDescription></DialogHeader>
       <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); if (actorId) void onConfirm(actorId); }}>
         <select aria-label="Member to make Admin" value={actorId} onChange={(event) => setActorId(event.target.value)} className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs">

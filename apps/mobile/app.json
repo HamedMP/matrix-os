@@ -19,7 +19,7 @@
       "bundleIdentifier": "com.matrixos.mobile",
       "usesAppleSignIn": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan Matrix OS codes",
+        "NSCameraUsageDescription": "Scan Matrix OS codes and take photos to send in chat",
         "NSMicrophoneUsageDescription": "Voice input for chat messages",
         "NSFaceIDUsageDescription": "Biometric authentication to secure your Matrix OS data",
         "NSAppTransportSecurity": {
@@ -69,13 +69,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Matrix OS to scan QR codes"
+          "cameraPermission": "Allow Matrix OS to scan QR codes and take photos to send in chat"
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Choose photos to attach to your chat messages"
+          "photosPermission": "Choose photos to attach to your chat messages",
+          "cameraPermission": "Allow Matrix OS to scan QR codes and take photos to send in chat"
         }
       ],
       [

@@ -8,7 +8,7 @@ import { createShellCollaborationApi, releaseShellCollaborationApi } from "@/lib
 
 export type ShellOrganizationListing =
   | { state: "loading" }
-  | { state: "loaded"; organizations: OrganizationManagementSummary[] }
+  | { state: "loaded"; complete: boolean; organizations: OrganizationManagementSummary[] }
   | { state: "failed" };
 
 export function useShellOrganizations(refreshKey = 0): ShellOrganizationListing {
@@ -42,7 +42,7 @@ export function useShellOrganizationsFor(userId: string | null, refreshKey = 0):
     };
     void api.get("/api/organizations").then((value) => {
       if (!active) return;
-      setResult({ requestKey, listing: { state: "loaded", organizations: OrganizationManagementListSchema.parse(value).organizations } });
+      setResult({ requestKey, listing: { state: "loaded", ...OrganizationManagementListSchema.parse(value) } });
     }).catch((error: unknown) => {
       console.warn("[organization-management] organizations unavailable", error instanceof Error ? error.name : "UnknownError");
       if (active) setResult({ requestKey, listing: { state: "failed" } });

@@ -276,7 +276,7 @@ export const UpdateCommentBodySchema = CreateCommentBodySchema;
 export const StartTaskBodySchema = z.object({
   kind: z.enum(["chat", "terminal"]),
   harness: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/).optional(),
-  worktree: z.enum(["new", "existing", "none"]).default("new"),
+  worktree: z.enum(["new", "existing", "none"]).optional(),
   message: z.string().max(TASK_LIMITS.comment).optional(),
   /** With a model selection the server sends the first chat turn; without one it returns `firstMessage` for the composer. */
   selection: CanonicalChatModelSelectionSchema.optional(),

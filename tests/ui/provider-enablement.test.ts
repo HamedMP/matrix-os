@@ -25,4 +25,32 @@ describe("provider enablement prerequisites", () => {
     const relay = { ...ownerSource, id: "matrix", kind: "matrix_gateway", accountId: null, fundingKind: "matrix_included" } as ProviderAccessSource;
     expect(providerEnablementBlockReason(agent({ accessSourceId: relay.id }), [relay])).toBe("Connect an account before enabling this agent.");
   });
+  // A free OpenCode route (fb89990cf3) can be switched on without a fresh observation or a sign-in.
+  it("lets a free OpenCode route be enabled however old its observation", () => {
+    const keyless = { id: "harness_opencode_opencode", kind: "harness_profile", harness: "opencode", providerId: "opencode",
+      accountId: null, fundingKind: "owner_account", eligibleModelIds: ["opencode:big-pickle"],
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "not_required", checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: "2026-12-09T17:00:05.000Z" } } as ProviderAccessSource;
+    const opencode = agent({ id: "harness_opencode", harness: "opencode", accessSourceId: keyless.id,
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+    expect(providerEnablementBlockReason(opencode, [keyless], new Date("2026-12-09T18:00:00.000Z"))).toBeNull();
+  });
+});
+
+// fid-chat on QA (5a15ef516c): a saved-off free OpenCode route showed no way to switch it on, because the
+// "Connect saved connection" gate (hasConfiguredConnection) wanted a sign-in or a fresh credential.
+describe("free OpenCode route as a configured connection", () => {
+  it("counts a keyless OpenCode route as connectable however old its observation, and nothing else", async () => {
+    const { hasConfiguredConnection } = await import("../../packages/ui/src/agents-providers/harness-connection");
+    const keyless = { id: "harness_opencode_opencode", kind: "harness_profile", harness: "opencode", providerId: "opencode",
+      accountId: null, fundingKind: "owner_account", eligibleModelIds: ["opencode:big-pickle"],
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "not_required", checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: "2026-12-09T17:00:05.000Z" } } as ProviderAccessSource;
+    const opencode = agent({ id: "harness_opencode", harness: "opencode", authState: "unknown", accessSourceId: keyless.id,
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+    expect(hasConfiguredConnection({ ...opencode, configuredEnabled: true, enabled: true }, keyless)).toBe(true);
+    // A model the free catalog doesn't list, or a credentialed provider, still needs a real connection.
+    expect(hasConfiguredConnection({ ...opencode, configuredEnabled: true, enabled: true, route: { kind: "configurable", providerId: "opencode", modelId: "opencode:paid" } }, keyless)).toBe(false);
+    expect(hasConfiguredConnection({ ...opencode, configuredEnabled: true, enabled: true }, { ...keyless, localObservation: { ...keyless.localObservation!, state: "absent" } })).toBe(false);
+  });
 });

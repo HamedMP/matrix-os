@@ -108,6 +108,19 @@ export const OwnedComputerSummarySchema = z.object({
 }).strict();
 export type OwnedComputerSummary = z.infer<typeof OwnedComputerSummarySchema>;
 
+export const WORKSPACE_HOST_PATH = "/api/auth/workspace-host";
+
+export const OwnedWorkspaceHostResponseSchema = z.object({
+  host: z.object({
+    machineId: z.uuid(),
+    name: OwnedMachineNameSchema,
+    runtimeSlot: OwnedMachineRuntimeSlotSchema,
+    status: z.enum(["online", "offline"]),
+    path: z.string().max(256),
+  }).nullable(),
+  setupUrl: z.literal("/connect?host=1"),
+});
+
 export const OwnedComputerListResponseSchema = z.object({
   computers: z.array(OwnedComputerSummarySchema).max(OWNED_MACHINE_LIMIT_PER_ACCOUNT),
   limit: z.number().int().positive(),

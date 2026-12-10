@@ -74,9 +74,9 @@
   border-radius: var(--studio-radius-xl, 16px);
   box-shadow: none;
 }
+/* Figma 3b.2 / 4.2: the composer is focused nearly always, so focus is only a hairline shift, never the ring colour. */
 .matrix-chat-composer[data-studio-chat] .prompt-card:focus-within {
-  border-color: var(--studio-focus-color, var(--composer-focus, var(--accent)));
-  box-shadow: var(--shadow-2);
+  border-color: var(--studio-border-strong, var(--composer-focus, var(--accent)));
 }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] { min-height: 44px; padding: 12px 14px 6px; }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-placeholder"] { inset: 12px 14px auto; }
@@ -87,6 +87,15 @@
   color: var(--chat-prompt-surface) !important;
   opacity: 1;
 }
+
+/* Figma 18.2: while dictating, the toolbar holds only Send, and it ends the
+   pill's row instead of taking a row of its own. Dense placement puts Send
+   beside the editor slot even when attachments sit above or notices below. */
+.prompt-card[data-send-inline] { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row dense; }
+.prompt-card[data-send-inline] > * { grid-column: 1 / -1; }
+.prompt-card[data-send-inline] > [data-slot="chat-dictation"] { grid-column: 1; padding: 12px 0 12px 14px; }
+.prompt-card[data-send-inline] > [data-slot="prompt-input-toolbar"] { grid-column: 2; align-self: end; min-height: 0; padding: 0 10px 12px 12px; }
+.prompt-card[data-send-inline] > [data-slot="prompt-input-toolbar"] > :empty { display: none; }
 
 /* Setup answers share the Chat composer with less vertical chrome. Keep room
    for multiline drafts and let the existing control rows wrap on narrow panes. */

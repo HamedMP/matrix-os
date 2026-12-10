@@ -215,3 +215,28 @@ describe("coding harness credential resolution", () => {
     expect(resolveCredentialLaunch).not.toHaveBeenCalled();
   });
 });
+
+// Execution side of the keyless OpenCode rule: a free model runs with no auth.json and an unknown auth state.
+describe("free OpenCode models", () => {
+  it("runs a free OpenCode route without a sign-in or a fresh observation", async () => {
+    const value = snapshot("opencode", "matrix_included");
+    value.accessSources = [{
+      ...value.accessSources[0]!,
+      id: "harness_opencode_opencode", kind: "harness_profile", harness: "opencode", fundingKind: "owner_account",
+      providerId: "opencode", accountId: null, displayName: "OpenCode account", eligibleModelIds: ["opencode:big-pickle"],
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "not_required", checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: "2026-12-09T17:00:05.000Z" },
+    }];
+    Object.assign(value.harnesses[0]!, {
+      accessSourceId: "harness_opencode_opencode", authState: "unknown", connectivity: "offline",
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" },
+    });
+    const resolveCredentialLaunch = vi.fn();
+    const resolver = createCodingHarnessCredentialResolver({
+      harness: "opencode", homePath: "/home/matrix/home", settings: { getSnapshot: async () => value }, resolveCredentialLaunch,
+      now: () => new Date("2026-12-09T18:00:00.000Z"),
+    });
+    await expect(resolver()).resolves.toEqual({ env: {} });
+    expect(resolveCredentialLaunch).not.toHaveBeenCalled();
+  });
+});

@@ -80,6 +80,19 @@ describe('Private Preview normal computer inventory and selection', () => {
     delete process.env.MATRIX_API_ORIGIN;
   });
 
+  it('negotiates the hosted region for the signed-in desktop while keeping older responses compatible', async () => {
+    const token = await sourceToken(db);
+    await db.executor.updateTable('user_machines').set({ location: 'ash' }).where('handle', '=', 'alice-main').execute();
+    const app = appFor(db);
+    const prior = await inventoryRequest(app, token);
+    expect((await prior.json()).items[0]).not.toHaveProperty('hostedRegion');
+    const next = await app.request('/api/auth/computers?include=owned&includeHostedRegion=1', {
+      headers: { host: 'app.matrix-os.com', authorization: `Bearer ${token}` },
+    });
+    expect(next.status).toBe(200);
+    expect((await next.json()).items[0]).toMatchObject({ runtimeSlot: 'primary', hostedRegion: 'us-east' });
+  });
+
   it('preserves the internal private provisioning class without reclassifying its authorization', async () => {
     await insertUserMachine(db, privateRow());
     await expect(listUserRuntimeComputersByClerkId(db, owner, 21)).resolves.toEqual([{

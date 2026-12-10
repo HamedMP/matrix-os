@@ -4,6 +4,9 @@ import React from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { readUpdateInventory } from "../../desktop/src/renderer/src/features/updates/studio-update-inventory";
+import { StudioUpdateButton } from "../../desktop/src/renderer/src/features/updates/StudioUpdateButton";
 import DesktopUpdateButton from "../../desktop/src/renderer/src/features/updates/DesktopUpdateButton";
 import DesktopUpdateExperience from "../../desktop/src/renderer/src/features/updates/DesktopUpdateExperience";
 import ManualUpdateDialog from "../../desktop/src/renderer/src/features/updates/ManualUpdateDialog";
@@ -27,6 +30,38 @@ describe("desktop update experience", () => {
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps a staged Studio update until the owner restarts and shows the observed local agent count", async () => {
+    const invoke = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("operator", { invoke });
+    useDesktopUpdate.setState({ snapshot: { status: "ready", version: "1.2.3", release: { version: "1.2.3", notes: "" } } });
+    render(<StudioUpdateButton activeAgents={2} />);
+    fireEvent.click(screen.getByRole("button", { name: "View update progress" }));
+    expect(await screen.findByText("2 terminal agents keep running")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(invoke).not.toHaveBeenCalledWith("update:install", {});
+    fireEvent.click(screen.getByRole("button", { name: "View update progress" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restart app" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("update:install", {}));
+  });
+
+  it("retains the signed-in desktop when optional node inventory requires a newer credential", async () => {
+    const onUnauthorized = vi.fn();
+    const host = { machineId: "4f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f", name: "Lab computer",
+      runtimeSlot: "owned-1234abcd", status: "offline", path: "/vm/alice/~runtime/owned-1234abcd/" };
+    const fetchFn = vi.fn(async (url: string) => url.endsWith("/workspace-host")
+      ? Response.json({ host, setupUrl: "/connect?host=1" }) : Response.json({ error: "unauthorized" }, { status: 401 }));
+    const api = createApiClient({ baseUrl: "https://fixture.invalid", getRuntimeSlot: () => "owned-1234abcd", onUnauthorized, fetchFn });
+    const result = await readUpdateInventory(api, new AbortController().signal);
+    expect(result.host).toEqual(host);
+    expect(result.nodes).toBeUndefined();
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+      "https://fixture.invalid/api/auth/workspace-host", "https://fixture.invalid/api/auth/compute-nodes",
+    ]);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    await expect(api.get("/api/me")).rejects.toThrow();
+    expect(onUnauthorized).toHaveBeenCalledOnce();
   });
 
   it("waits for native embeds to suspend before painting an update dialog", async () => {

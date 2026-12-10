@@ -217,7 +217,7 @@ describe("/ws/terminal/tab attach lifecycle", () => {
     await vi.waitFor(() => expect(route.streams).toHaveLength(1));
     route.streams[0]!.input.onError(new Error("/run/private.sock"));
     expect(runtimeFailure.sent).toEqual([{ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" }]);
-    expect(runtimeFailure.close).toHaveBeenCalledOnce();
+    expect(runtimeFailure.close.mock.calls[0]?.[0]).toBe(1013);
     expect(route.captureTerminalEvent).toHaveBeenLastCalledWith("runtime-error", { client: "browser" });
 
     const mutationFailure = await route.open();
@@ -226,7 +226,8 @@ describe("/ws/terminal/tab attach lifecycle", () => {
     mutationFailure.message(input("x"));
     await vi.waitFor(() => expect(mutationFailure.close).toHaveBeenCalledOnce());
     expect(mutationFailure.sent)
-      .toEqual([{ type: "error", code: "authorization_failed", message: "Terminal operation unavailable" }]);
+      .toEqual([{ type: "error", code: "runtime_unavailable", message: "Terminal operation unavailable" }]);
+    expect(mutationFailure.close.mock.calls[0]?.[0]).toBe(1013);
   });
 
   it("rejects the app client kind, which belongs to the App OS transport", async () => {

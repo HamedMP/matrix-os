@@ -1,3 +1,4 @@
+import type { VerifyComputeTransport } from "./transport-readiness.js";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -45,6 +46,7 @@ export function createManagedEnrollmentApp(deps: {
   humanOwner(request: Request): Promise<string | null>;
   canIssue(): Promise<boolean>; edgeSecret?: string;
   /** Published SHA-256 of the matrix-node installer (WS-2 release); Studio's command needs it. */
+  verifyTransport?: VerifyComputeTransport;
   installerSha256?: string;
   publishableKey?: string;
   allowHttpLoopback?: boolean;
@@ -83,7 +85,7 @@ export function createManagedEnrollmentApp(deps: {
     if (!await deps.canIssue()) return c.json({ error: "unavailable" }, 503);
     const id = ComputeNodeIdSchema.safeParse(c.req.param("nodeId"));
     if (!id.success) return c.json({ error: "invalid_request" }, 400);
-    const result = await readOwnerComputeReadiness(deps.db, who, id.data);
+    const result = await readOwnerComputeReadiness(deps.db, who, id.data, deps.verifyTransport);
     return result ? c.json(result) : c.json({ error: "not_found" }, 404);
   });
   app.post("/api/compute-nodes/enroll/start", limit(8192), async c => {
@@ -157,7 +159,7 @@ export function createManagedEnrollmentApp(deps: {
     if (issued === "capacity") return c.json({error:"limited"},429);
     return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin, { allowHttpLoopback: deps.allowHttpLoopback }), sha256, ...issued });
   });
-  registerStudioComputeProjections(app, { db: deps.db, owner });
+  registerStudioComputeProjections(app, { db: deps.db, owner, verifyTransport: deps.verifyTransport, managedNetworkAvailable: Boolean(deps.managed) });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
     const who = await owner(c);
     if (typeof who !== "string") return who;

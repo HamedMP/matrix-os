@@ -1,14 +1,15 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
-import type { SidebarRow } from "../model/session-tree.js";
+import type { SidebarRow, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
-import { ComputerRow, ProjectRow, SessionRow, SidebarItem } from "./SidebarRows.js";
+import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
-import { Status } from "../primitives/Status.js";
-import { STUDIO_KIND_ICONS } from "../icon-map.js";
+import type { MenuSection } from "./Menu.js";
 
-export const SIDEBAR_ROW_HEIGHT = 28;
+/** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
+export const SIDEBAR_ROW_HEIGHT = 29;
 
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
@@ -19,6 +20,11 @@ export interface SidebarTreeProps {
   /** Hover intent (prefetch after 120 ms is the host's job). */
   onHover?: (row: SidebarRow | null) => void;
   onNewInComputer?: (computerId: string) => void;
+  /**
+   * A computer's or project's "+" opens this New… menu (Figma L7.1) scoped to that place; wins over `onNewInComputer`.
+   * `project` is set for a project row (not the loose Terminals group).
+   */
+  newMenuFor?: (computerId: string, project?: TreeProject) => readonly MenuSection[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -50,7 +56,7 @@ function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
+export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
   const [focusIndex, setFocusIndex] = useState(0);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
@@ -109,10 +115,10 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
     let element: RowElement;
     switch (row.type) {
       case "computer":
-        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;
+        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} />;
         break;
       case "project":
-        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;
+        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} newMenu={row.project.loose ? undefined : newMenuFor?.(row.computerId, row.project)} />;
         break;
       case "workspace":
         element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={14} />;
@@ -120,11 +126,10 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       case "session":
         element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"} />;
         break;
-      case "chat": {
-        const Icon = STUDIO_KIND_ICONS.chat;
-        element = <SidebarItem {...common} label={row.chat.title} meta={row.chat.meta} lead={<><Status status={row.chat.status} /><Icon aria-hidden strokeWidth={1.75} /></>} />;
+      case "chat":
+        // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
+        element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} icon={row.pinned ? Globe : undefined} />;
         break;
-      }
       case "section":
         return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;
       case "cap":

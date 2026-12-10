@@ -46,6 +46,14 @@ export function createFailClosedPlatformCollaboration(input: {
     register(app) {
       if (registered) throw new Error("Platform collaboration routes are already registered");
       registered = true;
+      const unavailable = (c: Context) => {
+        logDenial();
+        c.header("Cache-Control", "no-store");
+        return c.json({ error: "Collaboration unavailable" }, 503);
+      };
+      // The configured organization directory mounts with collaboration. Its missing route
+      // would otherwise fall through to the platform's generic authentication response.
+      app.get("/api/organizations", unavailable);
       for (const prefix of ["/api/collaboration/*", "/internal/collaboration/*"]) {
         app.on(
           ["POST", "PUT", "PATCH", "DELETE"],
@@ -60,9 +68,7 @@ export function createFailClosedPlatformCollaboration(input: {
         );
         app.all(prefix, async (c) => {
           await drainBody(c);
-          logDenial();
-          c.header("Cache-Control", "no-store");
-          return c.json({ error: "Collaboration unavailable" }, 503);
+          return unavailable(c);
         });
       }
     },

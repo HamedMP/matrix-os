@@ -30,7 +30,7 @@ export async function createPiExtensionFiles() {
         }
         if (Date.now() - lastTouched < 31 * 60_000) continue;
         const files = await readdir(path);
-        if (files.length > 3 || files.some(file => ![".lease", "ask-user.ts", "routines.mjs"].includes(file))) continue;
+        if (files.length > 4 || files.some(file => ![".lease", "ask-user.ts", "routines.mjs", "permission-gate.mjs"].includes(file))) continue;
         const stats = await Promise.all(files.map(file => lstat(join(path, file))));
         if (stats.some(file => !file.isFile() || file.isSymbolicLink())) continue;
         for (const file of files) await unlink(join(path, file));

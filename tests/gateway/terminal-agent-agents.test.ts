@@ -152,6 +152,16 @@ describe("terminal agents: run", () => {
   });
 });
 
+it("keeps a reused tab running when Stop came from its predecessor", async () => {
+  const h = await harness();
+  const ref = { workspaceId, tabId: parentId };
+  h.tabs.get(parentId)!.incarnation = "replacement";
+  await expect(h.agents.stop(ref, "predecessor")).rejects.toMatchObject({ code: "not_found" });
+  expect(h.terminated).toEqual([]);
+  await h.agents.stop(ref, "replacement");
+  expect(h.terminated).toEqual([parentId]);
+});
+
 describe("terminal agents: labels, reports and children", () => {
   it("sets and removes labels and persists them in the owner's home", async () => {
     const h = await harness();

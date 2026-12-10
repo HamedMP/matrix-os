@@ -1,3 +1,4 @@
+import { recordMemberLimit } from "./member-limit.js";
 import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -78,17 +79,20 @@ export class SwitchEventRepository {
   }
 
   /** As `record`, and says whether this call made the decision (false for a replay). */
-  async recordDecision(event: Omit<AccountSwitchEvent, "id" | "undoneAt">): Promise<{ event: AccountSwitchEvent; created: boolean }> {
+  async recordDecision(event: Omit<AccountSwitchEvent, "id" | "undoneAt">, signal?: HarnessLimitSignal): Promise<{ event: AccountSwitchEvent; created: boolean }> {
     const id = randomUUID();
-    await sql`
-      INSERT INTO ai_account_switch_events (id, session_ref, limit_event_id, harness, from_member, to_member, to_label, model, outcome, resets_at, decided_at, from_label, limit_window)
-      VALUES (${id}, ${event.sessionRef}, ${event.limitEventId}, ${event.harness}, ${event.fromMemberId}, ${event.toMemberId},
-              ${event.toLabel}, ${event.model}, ${event.outcome}, ${event.resetsAt}, ${event.decidedAt}, ${event.fromLabel ?? null}, ${event.window ?? null})
-      ON CONFLICT (session_ref, limit_event_id) DO NOTHING`.execute(this.db);
-    const row = await this.db.selectFrom("ai_account_switch_events").selectAll()
-      .where("session_ref", "=", event.sessionRef).where("limit_event_id", "=", event.limitEventId).executeTakeFirstOrThrow();
-    const stored = toEvent(row as SwitchRow);
-    return { event: stored, created: stored.id === id };
+    return this.db.transaction().execute(async (tx) => {
+      await sql`
+        INSERT INTO ai_account_switch_events (id, session_ref, limit_event_id, harness, from_member, to_member, to_label, model, outcome, resets_at, decided_at, from_label, limit_window)
+        VALUES (${id}, ${event.sessionRef}, ${event.limitEventId}, ${event.harness}, ${event.fromMemberId}, ${event.toMemberId},
+                ${event.toLabel}, ${event.model}, ${event.outcome}, ${event.resetsAt}, ${event.decidedAt}, ${event.fromLabel ?? null}, ${event.window ?? null})
+        ON CONFLICT (session_ref, limit_event_id) DO NOTHING`.execute(tx);
+      const row = await tx.selectFrom("ai_account_switch_events").selectAll()
+        .where("session_ref", "=", event.sessionRef).where("limit_event_id", "=", event.limitEventId).executeTakeFirstOrThrow();
+      const stored = toEvent(row as SwitchRow);
+      if (stored.id === id && signal?.memberId) await recordMemberLimit(tx, id, signal, event.decidedAt);
+      return { event: stored, created: stored.id === id };
+    });
   }
 
   async undo(id: string, at: Date): Promise<AccountSwitchEvent | null> {
@@ -153,7 +157,7 @@ export function createAccountSwitcher(deps: {
     async selectForNewRun(harness, limitedMemberId) {
       const pool = await deps.pool();
       if (!pool) return { outcome: "asked", to: null };
-      return decideSwitch({ pool: await pool.get(harness), signal: { memberId: limitedMemberId },
+      return decideSwitch({ pool: await pool.get(harness, now()), signal: { memberId: limitedMemberId },
         autoSwitchEnabled: await lifecycleFlagOn(deps.flagOn, deps.env, "account_pool_autoswitch"),
         ...(deps.unavailable ? { unavailable: deps.unavailable() } : {}) });
     },
@@ -161,16 +165,16 @@ export function createAccountSwitcher(deps: {
       const events = await deps.events();
       const event = await events?.currentOffer(eventId);
       if (!event?.toMemberId || event.resumedAt || (event.resetsAt && Date.parse(event.resetsAt) <= now().getTime())) return null;
-      const pool = await (await deps.pool())?.get(event.harness);
+      const pool = await (await deps.pool())?.get(event.harness, now());
       const target = pool?.members.find((member) => member.id === event.toMemberId);
-      if (!pool?.offerResumeOnAnotherAccount || !target?.enabled || !target.autoSwitchTarget || deps.unavailable?.().has(target.id)) return null;
+      if (!pool?.offerResumeOnAnotherAccount || !target?.enabled || !target.autoSwitchTarget || target.observedLimit || deps.unavailable?.().has(target.id)) return null;
       return { eventId, sessionRef: event.sessionRef, harness: event.harness, memberId: target.id, model: event.model };
     },
     async onLimitSignal(input) {
       const signal = HarnessLimitSignalSchema.parse(input);
       const [pool, events] = await Promise.all([deps.pool(), deps.events()]);
       if (!pool || !events) throw new Error("account pool unavailable");
-      const current = await pool.get(signal.harness);
+      const current = await pool.get(signal.harness, now());
       const next = nextPoolMember(current, signal.memberId, deps.unavailable?.());
       const target = current.offerResumeOnAnotherAccount ? next : undefined;
       const source = current.members.find((member) => member.id === signal.memberId);
@@ -179,7 +183,7 @@ export function createAccountSwitcher(deps: {
         fromMemberId: signal.memberId, fromLabel: source?.label ?? null, window: signal.window,
         toMemberId: target?.id ?? null, toLabel: target?.label ?? null,
         model: signal.model, outcome: next ? "asked" : "exhausted", resetsAt: signal.resetsAt, decidedAt: now().toISOString(),
-      });
+      }, source ? signal : undefined);
       if (created) captureDecision(deps.capture, signal, event, target?.kind ?? null);
       if (event.outcome === "exhausted" && deps.prompts) {
         // Asked once per session: the prompt row is unique on session_ref.

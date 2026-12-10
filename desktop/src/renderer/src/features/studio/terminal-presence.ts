@@ -17,14 +17,8 @@ export function presenceStale(presence: Pick<TerminalPresence, "observedAt" | "s
   return typeof presence?.observedAt === "number" && now - presence.observedAt > STALE_AFTER_MS;
 }
 
-const NEEDS_LABEL = { permission: "Needs approval", question: "Asked a question", auth: "Needs sign-in" } as const;
-
-/** The header's activity line: why it needs you first, then what it is doing. */
-export function presenceActivity(presence: TerminalPresence | null | undefined): string | null {
-  if (!presence) return null;
-  const needs = presence.status === "needs-you" && presence.kind ? NEEDS_LABEL[presence.kind] : null;
-  return [needs, presence.activity].filter(Boolean).join(" · ") || null;
-}
+/** Shared with Web Studio (packages/ui/src/studio/model/terminal-presence.ts). */
+export { presenceActivity } from "@matrix-os/ui/studio/model";
 
 /**
  * A Studio terminal's presence: This Mac / SSH terminals from herdr-core's facts (agent, status, status line,

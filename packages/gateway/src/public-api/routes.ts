@@ -1,3 +1,5 @@
+import type { ReadMissionGoalWorkers } from "@matrix-os/contracts/mission-goal-workers";
+import type { PlacementInventory } from "@matrix-os/contracts/mission-placements";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
@@ -49,6 +51,8 @@ export interface PublicApiDeps {
   dispatch: ReturnType<typeof createAppOsDispatch>;
   gate: FeatureGate;
   resolveOwner: AppOsOwnerResolver;
+  bindWorkerReads?: (request: Request, caller: PublicApiCaller, operation: string, input: unknown) => ReadMissionGoalWorkers | undefined;
+  bindPlacements?: (request: Request, caller: PublicApiCaller, operation: string) => ((signal: AbortSignal) => Promise<PlacementInventory>) | undefined;
   timeoutMs?: number;
   /** This computer's runtime slot, matched against a token's computers. */
   runtimeSlot?: string;
@@ -136,22 +140,22 @@ export function createPublicCallRunner(
   deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs" | "runtimeSlot" | "auditLog">,
   auditTokenCall = createTokenCallAuditor(deps),
 ) {
-  const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope, request: AbortSignal) => {
+  const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope, request: AbortSignal, read?: (signal: AbortSignal) => Promise<PlacementInventory>, workers?: ReadMissionGoalWorkers) => {
     const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input };
     try {
-      return await withDeadline((signal) => deps.dispatch(operation, caller.principal, authorization, signal),
+      return await withDeadline((signal) => deps.dispatch(operation, caller.principal, authorization, signal, read ? () => read(signal) : undefined, workers),
         deps.timeoutMs ?? PUBLIC_API_OPERATION_TIMEOUTS[operation] ?? PUBLIC_API_DEFAULT_TIMEOUT_MS, request);
     } catch (error: unknown) {
       console.warn("[public-api] call failed", { operation, name: error instanceof Error ? error.name : "UnknownError" });
       return appOsFailure("unavailable");
     }
   };
-  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown, signal: AbortSignal): Promise<AppOsCallReply> => {
+  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown, signal: AbortSignal, read?: (signal: AbortSignal) => Promise<PlacementInventory>, workers?: ReadMissionGoalWorkers): Promise<AppOsCallReply> => {
     const definition = APP_OS_OPERATIONS[operation];
     const parsed = definition.input.safeParse(rawInput);
     if (!parsed.success) return appOsFailure("invalid_request");
     const scope = requiredAppOsScope(operation, parsed.data);
-    if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope, signal);
+    if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope, signal, read, workers);
 
     const admission = await auditTokenCall(caller, operation, parsed.data, scope);
     if (!admission.ok) return admission;
@@ -162,7 +166,7 @@ export function createPublicCallRunner(
       logAuditWriteFailure(error);
       return appOsFailure("unavailable");
     }
-    const reply = await dispatch(caller, operation, parsed.data, scope, signal);
+    const reply = await dispatch(caller, operation, parsed.data, scope, signal, read, workers);
     await log.settle(id, reply.ok ? "ok" : "error", reply.ok ? null : reply.error.code).catch((error: unknown) => {
       console.warn("[public-api] audit settle failed", error instanceof Error ? error.name : "UnknownError");
     });
@@ -235,7 +239,9 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
     const body = await readJson(context);
     if (!body.ok) return body.response;
-    return reply(context, await run(callerOf(context), name, body.value, context.req.raw.signal), name);
+    const caller = callerOf(context);
+    return reply(context, await run(caller, name, body.value, context.req.raw.signal, deps.bindPlacements?.(context.req.raw, caller, name),
+      deps.bindWorkerReads?.(context.req.raw, caller, name, body.value)), name);
   });
 
   return {

@@ -153,7 +153,7 @@ it.each(["anthropic", "openrouter"] as const)("qualifies and persists %s only wh
 it("releases a proven read-only discovery failure after session drain but fences an uncertain PUT",async()=>{
  const {mkdir,mkdtemp,rm}=await import("node:fs/promises"),{join}=await import("node:path"),{tmpdir}=await import("node:os");
  const {createGenericNativeWriter,guardGenericNativeKeys}=await import("../../packages/gateway/src/ai-providers/generic-native-writer.js");
- const root=await mkdtemp(join(tmpdir(),"opencode-discovery-")),home=join(root,"home");await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"opencode-discovery-")),home=join(root,"home");await mkdir(home, { mode: 0o700 });
  const failed=mockSession({"/global/health":{healthy:false,version:"1.18.34"}}),next=mockSession();
  const sessions=vi.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce(next);
  const create=()=>guardGenericNativeKeys(createGenericNativeWriter(home),"opencode",createOpenCodeSettingsConnection({session:sessions,enableConnected:vi.fn(),fetch:async()=>new Response(null,{status:200})}));
@@ -171,10 +171,11 @@ it("releases a proven read-only discovery failure after session drain but fences
 it("keeps OpenCode read-only failure fenced when native session cleanup cannot prove drain",async()=>{
  const {mkdir,mkdtemp,rm}=await import("node:fs/promises"),{join}=await import("node:path"),{tmpdir}=await import("node:os");
  const {createGenericNativeWriter,guardGenericNativeKeys}=await import("../../packages/gateway/src/ai-providers/generic-native-writer.js");
- const root=await mkdtemp(join(tmpdir(),"opencode-no-drain-")),home=join(root,"home");await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"opencode-no-drain-")),home=join(root,"home");await mkdir(home, { mode: 0o700 });
  const session=mockSession({"/global/health":{healthy:false}});session.close.mockRejectedValue(new Error("unknown native liveness"));
  const connection=guardGenericNativeKeys(createGenericNativeWriter(home),"opencode",createOpenCodeSettingsConnection({session:async()=>session,enableConnected:vi.fn()}));
  try{await expect(connection.verifyKey({harnessInstanceId:"opencode",providerId:"openai",apiKey:"synthetic"})).rejects.toThrow();
+  expect(session.close).toHaveBeenCalled();
   await expect(createGenericNativeWriter(home).run("opencode",async()=>"unsafe")).rejects.toThrow();
  }finally{await expect(connection.close()).rejects.toMatchObject({code:"unavailable"});await rm(root,{recursive:true,force:true});}
 });

@@ -21,7 +21,8 @@ import {
   type ResolveCodexOwnerIdentity,
 } from "./codex-owner-identity.js";
 
-const MAX_RESPONSE_BYTES = 512 * 1024;
+import { readBoundedBody } from "../bounded-response-body.js";
+export { readBoundedBody } from "../bounded-response-body.js";
 const MAX_IN_FLIGHT = 8;
 const INFERENCE_TIMEOUT_MS = 30_000;
 const EGRESS_TIMEOUT_MS = 10_000;
@@ -101,33 +102,6 @@ function failure(
     | "capacity_exceeded" | "provider_unavailable" | "response_too_large",
 ): ScopeRuntimeBrokerResponse {
   return ScopeRuntimeBrokerResponseSchema.parse({ version: 1, requestId, ok: false, error });
-}
-
-export async function readBoundedBody(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) throw new RangeError("response_too_large");
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > maxBytes) {
-        await reader.cancel().catch((error: unknown) => {
-          console.warn("[collaboration] scope broker response cancellation failed:",
-            error instanceof Error ? error.name : "UnknownError");
-        });
-        throw new RangeError("response_too_large");
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks, size).toString("utf8");
 }
 
 export async function discard(response: Response): Promise<void> {

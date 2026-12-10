@@ -89,6 +89,7 @@ import {
   sanitizeProxyResponseHeaders,
 } from './proxy-headers.js';
 import { appOrigin } from './origins.js';
+import { createComputerHealthReader } from './public-api/computer-health.js';
 import {
   createStripeBillingClient,
   createUnavailableStripeBillingClient,
@@ -115,6 +116,7 @@ import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { registerDevOwnedComputerInventory } from './owned-machines/inventory.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
@@ -354,6 +356,7 @@ export function createApp(deps: {
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  ownedSlotActions?: import('./owned-machines/runtime.js').OwnedMachinesRuntime['slotActions'];
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** PostHog runtime switches (the Store rollout switch reads it). */
   featureFlags?: ServerFeatureFlags;
@@ -602,7 +605,9 @@ export function createApp(deps: {
   }
   const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
-    gate: studioGate, logRouteError: logPlatformRouteError,
+    computerHealth: createComputerHealthReader(db, { platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher }),
+    appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
+    workerChannel: { substrates, fetchDispatcher: customerVpsProxyDispatcher },
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {
@@ -615,7 +620,13 @@ export function createApp(deps: {
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
-  else app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  else {
+    const owner = devTokenOwner(appEnv);
+    if (owner && clerkAuth && appEnv.CLERK_JWT_KEY?.trim() && !appEnv.CLERK_SECRET_KEY) {
+      registerDevOwnedComputerInventory(app, { db, owner, clerkAuth, noStore: applyNoStoreHeaders, log: logPlatformRouteError });
+    }
+    app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  }
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({

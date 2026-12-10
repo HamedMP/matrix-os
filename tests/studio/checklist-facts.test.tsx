@@ -5,7 +5,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { checklistProgress, SetupChecklist, SETUP_CHECKLIST } from "@matrix-os/ui/studio";
+import { checklistProgress, SetupChecklist, SETUP_CHECKLIST, StudioHome } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
 
@@ -36,6 +36,21 @@ describe("setup checklist", () => {
       Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
       render(<SetupChecklist facts={[]} />);
       expect(screen.getByText("Open a terminal (⌘T).")).toBeInTheDocument();
+    } finally {
+      if (platform) Object.defineProperty(navigator, "platform", platform);
+      else Reflect.deleteProperty(navigator, "platform");
+    }
+  });
+
+  // fid-shell 2bdc2964af: Web binds Alt+Shift+T (the browser keeps Ctrl+T). The checklist row must name the key the
+  // host really receives, the same one as the home hint row.
+  it("names the host's terminal key on the checklist row", () => {
+    const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    try {
+      Object.defineProperty(navigator, "platform", { configurable: true, value: "Linux x86_64" });
+      render(<StudioHome place="Main computer" onNewChat={() => {}} onNewTerminal={() => {}} checklist={{ facts: [] }} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} />);
+      expect(screen.getByText("Open a terminal (Alt+Shift+T).")).toBeInTheDocument();
+      expect(screen.queryByText("Open a terminal (Ctrl+T).")).toBeNull();
     } finally {
       if (platform) Object.defineProperty(navigator, "platform", platform);
       else Reflect.deleteProperty(navigator, "platform");

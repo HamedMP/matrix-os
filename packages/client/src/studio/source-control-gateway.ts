@@ -1,0 +1,55 @@
+/**
+ * Gateway calls behind Studio Source control (Figma 3h.1 / 83.7): one project's git work tree,
+ * `/api/studio/source-control/*`. Views get these through `@matrix-os/client` (spec 2773): the host passes its
+ * authenticated request; results are raw JSON that the view adapter validates against the contracts.
+ */
+import type { StudioRequest } from "./schedule-gateways.js";
+
+const READ_TIMEOUT_MS = 15_000;
+/** The gateway lets a commit run the repo's hooks for 120 s; push and pull talk to the remote. */
+const WRITE_TIMEOUT_MS = 130_000;
+
+/** A gateway answer other than 2xx: its status and, when it sent one, its short error code (never other text). */
+export class StudioSourceControlGatewayError extends Error {
+  constructor(readonly status: number, readonly code: string | null) {
+    super(code ?? `gateway_${status}`);
+    this.name = "StudioSourceControlGatewayError";
+  }
+}
+
+const ERROR_CODE = /^[a-z_]{1,64}$/;
+
+/** A project named by its folder path (the right panel) or slug. */
+export type StudioSourceControlProject = { project: string } | { slug: string };
+
+export function createStudioSourceControlGateway(request: StudioRequest) {
+  async function call(path: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
+    const response = await request(path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) {
+      let code: string | null = null;
+      try {
+        const body = await response.json() as { error?: unknown };
+        if (typeof body.error === "string" && ERROR_CODE.test(body.error)) code = body.error;
+      } catch (error: unknown) {
+        console.warn("[source-control] error answer unreadable", error instanceof Error ? error.name : typeof error);
+      }
+      throw new StudioSourceControlGatewayError(response.status, code);
+    }
+    return response.json();
+  }
+  const query = (project: StudioSourceControlProject, extra: Record<string, string> = {}) => new URLSearchParams({ ...project, ...extra }).toString();
+  const post = (action: string, body: Record<string, unknown>) => call(`/api/studio/source-control/${action}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }, WRITE_TIMEOUT_MS);
+  return {
+    status: (project: StudioSourceControlProject) => call(`/api/studio/source-control/status?${query(project)}`, {}, READ_TIMEOUT_MS),
+    diff: (project: StudioSourceControlProject, path: string) => call(`/api/studio/source-control/diff?${query(project, { path })}`, {}, READ_TIMEOUT_MS),
+    commit: (project: StudioSourceControlProject, message: string, paths?: readonly string[]) =>
+      post("commit", { ...project, message, ...(paths ? { paths: [...paths] } : {}) }),
+    push: (project: StudioSourceControlProject) => post("push", { ...project }),
+    pull: (project: StudioSourceControlProject) => post("pull", { ...project }),
+    pullRequest: (project: StudioSourceControlProject) => call(`/api/studio/source-control/pull-request?${query(project)}`, {}, READ_TIMEOUT_MS),
+    createPullRequest: (project: StudioSourceControlProject) => post("pull-request", { ...project }),
+  };
+}
+export type StudioSourceControlGateway = ReturnType<typeof createStudioSourceControlGateway>;

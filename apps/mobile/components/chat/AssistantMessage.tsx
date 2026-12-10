@@ -68,6 +68,7 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
         // it. The text is offered once the reply has finished.
         <ChatContextMenu
           chatId={chatId}
+          messageId={message.isRunning ? undefined : message.id}
           messageText={message.isRunning ? null : message.text}
           cornerRadius={theme.v2.radius.card}
           inset={theme.v2.space[10]}

@@ -49,6 +49,13 @@ describe("terminalShortcutClaims", () => {
     expect(claims).not.toContain("Ctrl+Shift+Backspace");
   });
 
+  it("claims both visible Windows bindings and their silent aliases only while active", () => {
+    const claims = terminalShortcutClaims(mac, "windows");
+    expect(claims).toEqual(expect.arrayContaining(["Ctrl+Alt+Shift+D", "Ctrl+Shift+E", "Ctrl+Alt+Shift+Enter", "Ctrl+Shift+Enter", "Ctrl+Alt+Left", "Ctrl+Shift+Left"]));
+    expect(terminalShortcutClaims({ ...mac, overrides: { "split-down": null } }, "windows")).not.toContain("Ctrl+Shift+E");
+    expect(terminalShortcutClaims(mac, "linux")).not.toContain("Ctrl+Alt+Left");
+  });
+
   it("leaves window arrangement keys alone under the default macOS profile", () => {
     const claims = terminalShortcutClaims(mac, true);
     expect(claims).toContain("Cmd+Alt+Left");

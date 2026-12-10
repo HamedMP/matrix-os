@@ -29,7 +29,9 @@ export function createComputeHeartbeatRoutes(db: PlatformDB, enabled: () => Prom
       let withdrawn = false;
       const verified = await admitComputeRequest(db, c.req.raw, body, async (trx, node, timestampMs) => {
         const updated = await sql`UPDATE compute_nodes SET last_seen_at=clock_timestamp(), last_heartbeat_ms=${timestampMs},
-        capacity=${JSON.stringify(capacity)}::jsonb, reach=${JSON.stringify(reach)}::jsonb, agent_version=${agentVersion}
+        capacity=${JSON.stringify(capacity)}::jsonb, reach=${JSON.stringify(reach)}::jsonb, agent_version=${agentVersion},
+        engine_version=${report.data.engineVersion ?? null},
+        os_label=${report.data.osLabel ?? null}, machine_type=${report.data.machineType ?? null}
         WHERE id=${node.nodeId} AND owner_id=${node.owner} AND revoked_at IS NULL
           AND (last_seen_at IS NULL OR last_seen_at <= clock_timestamp() - interval '10 seconds')
           AND (last_heartbeat_ms IS NULL OR last_heartbeat_ms < ${timestampMs}) RETURNING id`.execute(trx.executor);

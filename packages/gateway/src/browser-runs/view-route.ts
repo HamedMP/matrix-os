@@ -52,7 +52,8 @@ export function registerBrowserViewWebSocket(options: {
         };
         const sink: ViewSink = {
           sendJson(message) { if (backedUp()) return false; ws.send(JSON.stringify(message)); return true; },
-          sendBinary(bytes) { if (backedUp()) return false; ws.send(bytes); return true; },
+          // Frames are Node Buffers over a plain ArrayBuffer (never shared memory), so the narrower type holds.
+          sendBinary(bytes) { if (backedUp()) return false; ws.send(bytes as Uint8Array<ArrayBuffer>); return true; },
           close() { ws.close(1000, "View closed"); },
         };
         handle = options.relay.attach({ ownerId: options.ownerId, runId, sink });

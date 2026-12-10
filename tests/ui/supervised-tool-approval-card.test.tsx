@@ -13,6 +13,7 @@ const waiting: SupervisedToolApproval = {
   details: "{\"query\":\"AI agent pricing\"}",
   bar: "Search the web",
   allowOnce: true,
+  allowForChat: false,
   decline: true,
 };
 
@@ -26,6 +27,23 @@ describe("Supervised tool approval card", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(onDecision.mock.calls.map((call) => call[0])).toEqual(["approve", "decline"]);
+  });
+
+  // Fault: a session grant was offered for a request that refuses it, or the button sent a one-time approval.
+  it("offers Approve for this chat between Allow once and Not now only when the request allows it", () => {
+    const onDecision = vi.fn();
+    const view = render(<SupervisedToolApprovalCard approval={waiting} onDecision={onDecision} />);
+    expect(screen.queryByRole("button", { name: "Approve for this chat" })).toBeNull();
+    view.rerender(<SupervisedToolApprovalCard approval={{ ...waiting, allowForChat: true }} onDecision={onDecision} />);
+    const button = screen.getByRole("button", { name: "Approve for this chat" });
+    expect(button).toHaveAttribute("data-variant", "secondary");
+    const order = screen.getAllByRole("button").map((item) => item.textContent);
+    expect(order.indexOf("Allow once")).toBeLessThan(order.indexOf("Approve for this chat"));
+    expect(order.indexOf("Approve for this chat")).toBeLessThan(order.indexOf("Not now"));
+    fireEvent.click(button);
+    expect(onDecision).toHaveBeenCalledWith("approve_for_session");
+    view.rerender(<SupervisedToolApprovalCard approval={{ ...waiting, allowForChat: true }} submitting onDecision={onDecision} />);
+    expect(screen.getByRole("button", { name: "Approve for this chat" })).toBeDisabled();
   });
 
   it("switches to Full access and approves the current request so the run continues", () => {

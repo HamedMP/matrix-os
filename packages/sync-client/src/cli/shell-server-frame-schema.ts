@@ -34,6 +34,13 @@ export const ShellServerFrameSchema = z.discriminatedUnion("type", [
     canonicalSize: TerminalGridSizeSchema,
     nextSeq: z.number().int().min(0),
     capabilities: z.array(z.string().min(1).max(80)).max(8).optional(),
+    // Only with credit-v1, which the CLI does not ask for; kept for strict-schema parity.
+    credit: z.object({
+      attachment: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+      window: z.number().int().min(1).max(64 * 1024 * 1024),
+      bufferBytes: z.number().int().min(0).max(64 * 1024 * 1024),
+      repaintAfterBytes: z.number().int().min(0).max(1024 * 1024 * 1024),
+    }).strict().optional(),
     ownership: z.enum(["writer", "observer"]).optional(),
     leaseEpoch: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   }).strict(),
@@ -52,6 +59,7 @@ export const ShellServerFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("output"),
     seq: z.number().int().min(0),
     data: z.string().min(1).max(64 * 1024),
+    end: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   }).strict(),
   TerminalServerEventBaseSchema.extend({ type: z.literal("replay-start"), fromSeq: z.number().int().min(0) }).strict(),
   TerminalServerEventBaseSchema.extend({

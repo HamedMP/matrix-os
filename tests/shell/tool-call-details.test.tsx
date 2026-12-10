@@ -46,6 +46,16 @@ it("treats the live tail of an active run as working even between tool calls", (
   expect(screen.getAllByText("Searched")).toHaveLength(2);
 });
 
+// Figma 3b.3: each tool row shows how long it took ("0.1s", "12s") once it settled.
+it("shows each settled step's duration on its row", () => {
+  const { container } = render(<ToolCallGroup tools={[
+    tool("a", "dynamic_tool", "Read", "completed", "src/a.ts", { metadata: { runActive: true }, toolDisplay: { id: "a", kind: "dynamic_tool", state: "completed", label: "Read", preview: "src/a.ts", startedAt: "2026-12-09T18:00:00.000Z", endedAt: "2026-12-09T18:00:00.100Z" } }),
+    tool("b", "command", "Run command", "completed", "bun test", { toolDisplay: { id: "b", kind: "command", state: "completed", label: "Run command", preview: "bun test", startedAt: "2026-12-09T18:00:01.000Z", endedAt: "2026-12-09T18:00:13.000Z" } }),
+    tool("c", "command", "Run command", "running", "bun test --repeat 20", { toolDisplay: { id: "c", kind: "command", state: "running", label: "Run command", preview: "bun test --repeat 20", startedAt: "2026-12-09T18:00:14.000Z" } }),
+  ]} />);
+  expect([...container.querySelectorAll(".st-work-row")].map((row) => row.querySelector(".st-work-meta")?.textContent ?? null)).toEqual(["0.1s", "12s", null]);
+});
+
 it("says how long finished work took when the run end is known", () => {
   render(<ToolCallGroup tools={[
     tool("a", "file_change", "Update file", "completed", "src/a.ts", { metadata: { runCompletedAt: 1_000_000 + 72_000 } }),

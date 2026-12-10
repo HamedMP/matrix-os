@@ -89,6 +89,7 @@
 .employee-computer-card p, .employee-desktop-banner p { color: var(--studio-text-muted); margin: 4px 0 8px; }
 .employee-desktop-banner { border: 0; border-radius: 0; padding: 6px 16px; background: var(--studio-brand-accent); color: var(--studio-brand-on-accent); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .employee-desktop-banner > div { flex: 1; }
+.employee-desktop-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .employee-desktop-viewport { flex: 1; min-height: 0; overflow: auto; background: var(--studio-surface-base); border: 1px solid var(--studio-border-default); }
 .employee-desktop-canvas { position: relative; height: 100%; }
 .employee-desktop-banner p { color: inherit; margin: 0; }

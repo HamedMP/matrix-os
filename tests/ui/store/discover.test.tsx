@@ -69,6 +69,16 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
   return { port, opened, built };
 }
 
+// UI review (8f11780da9). Fault: session replay recorded member names, request reasons and Shared-with
+// names shown in the Store.
+describe("Store privacy in session replay", () => {
+  it("the Store root is masked from replay", async () => {
+    const { port } = gatewayPort();
+    const { container } = render(<StoreView port={port} />);
+    expect(container.querySelector(".matrix-store")?.classList.contains("ph-no-capture")).toBe(true);
+  });
+});
+
 describe("StoreView Discover (79.1)", () => {
   it("opens the publishing app picker from the Store header", async () => {
     const { port } = gatewayPort();
@@ -199,8 +209,11 @@ describe("StoreView Discover filter chips (79.1)", () => {
     // The chip names integrations the way the Store's listings do, so it fills in once Home has loaded.
     await screen.findByRole("heading", { name: "Made by Matrix" });
     await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
-    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: true })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: true })).toBeTruthy();
     expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
+    // Figma 79.2: with results and a filter on, the filter bar offers Clear filters.
+    await screen.findByRole("list", { name: "Results" });
+    expect(within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name: "Clear filters" })).toBeTruthy();
   });
 
   // "Org only" is not offered until an org catalog filter exists (Codex r6 P1-4).
@@ -224,23 +237,31 @@ describe("StoreView search (79.2, 79.26)", () => {
     const heading = await screen.findByRole("heading", { name: /apps? for “stripe” · sorted by best match/ });
     expect(heading).toBeTruthy();
     expect(screen.getAllByText(/Matched in .*works with/).length).toBeGreaterThan(0);
+    // Figma 79.2: each result is a card with its integration chips.
+    const results = screen.getByRole("list", { name: "Results" });
+    expect(within(results).getAllByLabelText(/^Stripe(,|$)/).length).toBeGreaterThan(0);
   });
 
-  it("no exact match falls back to Close matches, and nothing at all offers Build it with Matrix with the gallery prompt", async () => {
+  it("no exact match says so and lists Close matches, and nothing at all offers Build it with Matrix with the gallery prompt (79.26)", async () => {
     const { port, built } = gatewayPort();
     render(<StoreView port={port} />);
     await screen.findByRole("heading", { name: "Made by Matrix" });
     const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
     fireEvent.change(box, { target: { value: "stripe chess" } });
-    await screen.findByRole("heading", { name: /No exact matches for “stripe chess” · Close matches/ });
+    await screen.findByRole("heading", { name: "No apps for “stripe chess”" });
+    expect(within(screen.getByRole("region", { name: "Close matches" })).getAllByRole("button", { name: /details$/ }).length).toBeGreaterThan(0);
     fireEvent.change(box, { target: { value: "qqqzzz" } });
     await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
     // Figma 79.26 copy; Clear filters only appears when a filter is on.
     expect(screen.getByText("Try fewer words, clear filters, or build it.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    // Figma 79.26: Build it carries the sparkle icon.
+    expect(screen.getByRole("button", { name: "Build it with Matrix" }).querySelector("svg")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Build it with Matrix" }));
     expect(built).toHaveLength(1);
     expect(built[0]).toContain("[BUILD] Build an app for my Matrix computer: qqqzzz.");
+    // Nothing shared a word with the query, so there are no close matches to show.
+    expect(screen.queryByRole("region", { name: "Close matches" })).toBeNull();
   });
 
   it("an empty search with a filter on offers Clear filters, which turns the filter off (79.26)", async () => {
@@ -248,10 +269,10 @@ describe("StoreView search (79.2, 79.26)", () => {
     render(<StoreView port={port} />);
     await screen.findByRole("heading", { name: "Made by Matrix" });
     fireEvent.change(screen.getByRole("searchbox", { name: "Search the Matrix Store" }), { target: { value: "qqqzzz" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Works with gmail", pressed: false }));
-    await screen.findByRole("button", { name: "Works with gmail", pressed: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Works with Gmail", pressed: false }));
+    await screen.findByRole("button", { name: "Works with Gmail", pressed: true });
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: false })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: false })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 

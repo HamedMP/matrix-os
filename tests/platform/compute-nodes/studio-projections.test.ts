@@ -134,3 +134,37 @@ it("denies a pending machine", async () => {
   expect(await (await post("/api/auth/compute-enrollments/studio/decide", { userCode, decision: "deny" }, a)).json()).toEqual({ status: "denied", nodeId: null });
   expect((await post("/api/auth/compute-enrollments/studio/lookup", { userCode }, a)).status).toBe(404);
 });
+
+// Figma 87.3 subline "Ubuntu 24.04 · Laptop · Free": the node describes its machine in the heartbeat (matrix-node
+// ea1d44a677, fixture shared with the Rust node). Faults caught: the description is dropped, a stale one outlives the
+// node's silence, or a label the node would never send (control characters, unknown machine type) is accepted.
+it("shows the OS label and machine type the node's heartbeat reported, and only while it keeps reporting them", async () => {
+  const { post, get, a } = await setup();
+  const { userCode, started, privateKey } = await startNode(post, a);
+  await post("/api/auth/compute-enrollments/studio/decide", { userCode, decision: "approve" }, a);
+  const ready = await (await post("/api/compute-nodes/enroll/poll", { deviceCode: started.deviceCode })).json();
+  const beatPath = "/api/compute-nodes/heartbeat";
+  const beat = (body: object) => {
+    const nonce = randomBytes(16).toString("base64url");
+    const timestampMs = Date.now();
+    const bytes = computeNodeSigningMessage({ ownerId: "owner_a", nodeId: ready.nodeId, revision: ready.revision, nonce, timestampMs, method: "POST", path: beatPath,
+      bodySha256: createHash("sha256").update(JSON.stringify(body)).digest("hex") });
+    return post(beatPath, body, { "x-matrix-node-id": ready.nodeId, "x-matrix-node-timestamp": String(timestampMs), "x-matrix-node-nonce": nonce,
+      "x-matrix-node-signature": sign(null, Buffer.from(bytes), privateKey).toString("base64url") });
+  };
+  const studioNode = async () => ComputeNodeSchema.parse((await (await get("/api/auth/compute-nodes/studio", a)).json()).items[0]);
+  const fixture = async (name: string) => JSON.parse(await readFile(new URL(`../../../crates/matrix-node/tests/fixtures/${name}`, import.meta.url), "utf8"));
+
+  const described = await fixture("heartbeat-request-described.json");
+  for (const body of [{ ...described, osLabel: "" }, { ...described, osLabel: "Evil\u001b[2J" }, { ...described, osLabel: " Ubuntu" },
+    { ...described, osLabel: "x".repeat(49) }, { ...described, machineType: "mainframe" }]) {
+    expect((await beat(body)).status).toBe(400);
+  }
+  expect((await beat(described)).status).toBe(200);
+  expect(await studioNode()).toMatchObject({ osLabel: "Ubuntu 24.04", hardwareLabel: "Laptop" });
+
+  // Heartbeats are at most one per 10 s; move the last one back instead of waiting.
+  await db!.executor.updateTable("compute_nodes" as never).set({ last_seen_at: new Date(Date.now() - 60_000) } as never).execute();
+  expect((await beat(await fixture("heartbeat-request.json"))).status).toBe(200);
+  expect(await studioNode()).toMatchObject({ osLabel: null, hardwareLabel: null });
+});

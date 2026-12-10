@@ -7,13 +7,16 @@ import { prepareOpenCodeRoutineBootstrap, type OpenCodeRoutineBootstrap } from "
 import type { UserInputAnswerRequest } from "@matrix-os/contracts";
 import { spawnIsolatedProviderProcess } from "./provider-process-isolation.js";
 import { createOpenCodeInputController } from "./opencode-input.js";
+import {
+  createOpenCodePermissionController,
+  OPENCODE_READ_ONLY_PERMISSIONS,
+  OPENCODE_SUPERVISED_PERMISSIONS,
+  type OpenCodePermissionProfile,
+} from "./opencode-permissions.js";
 import { logCodingAgentWarning } from "./diagnostics.js";
 import type { OpenCodeProcess, OpenCodeSpawnFn } from "./opencode-provider.js";
 
-export const OPENCODE_READ_ONLY_PERMISSIONS = [
-  { permission: "*", pattern: "*", action: "deny" },
-  ...["read", "glob", "grep", "list", "question"].map(permission => ({ permission, pattern: "*", action: "allow" })),
-];
+export { OPENCODE_READ_ONLY_PERMISSIONS } from "./opencode-permissions.js";
 const MAX_BODY = 1024 * 1024;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,511}$/;
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -33,9 +36,10 @@ async function boundedJson(response: Response): Promise<unknown> {
 }
 /** Per-run loopback server, with a child-process-shaped stream for the existing bounded collector. */
 export function createOpenCodeServerProcess(
-  command: string, args: string[], options: { cwd: string; env: Record<string, string> },
+  command: string, args: string[], options: { cwd: string; env: Record<string, string>; permissionProfile?: OpenCodePermissionProfile },
   dependencies: { spawn?: OpenCodeSpawnFn; fetch?: typeof fetch } = {},
 ): OpenCodeProcess {
+  const profile = options.permissionProfile ?? "read_only";
   const events = new EventEmitter(); const stdout = new EventEmitter(); const stderr = new EventEmitter();
   const controller = new AbortController(); const requestFetch = dependencies.fetch ?? fetch;
   const password = randomBytes(32).toString("hex");
@@ -88,16 +92,21 @@ export function createOpenCodeServerProcess(
   }
   const submissions = new Set<Promise<void>>(); // At most 16 active questions; cleared as requests settle.
   const inputs = createOpenCodeInputController(emit, async (path, body) => boundedJson(await request(path, body)));
+  // After Stop the run's channels are aborted, so a closing reject gets its own short deadline.
+  const approvals = createOpenCodePermissionController({ profile, emit, reply: async (nativeId, reply) => boundedJson(await fetchOwned(
+    `/permission/${encodeURIComponent(nativeId)}/reply`, { reply }, "POST",
+    stopped ? AbortSignal.timeout(2_000) : AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+  )) });
   function end(code: number | null) {
     endRoutine();
-    if (ended) return; ended = true; stopped = true; controller.abort(); inputs.clear();
+    if (ended) return; ended = true; stopped = true; controller.abort(); inputs.clear(); approvals.clear();
     if (killTimer) clearTimeout(killTimer); if (readyTimer) clearTimeout(readyTimer);
     stdout.emit("end"); events.emit("exit", code);
   }
   function stop(code: number | null, signal: NodeJS.Signals = "SIGTERM") {
     endRoutine();
     if (stopped) { if (signal === "SIGKILL") child?.kill(signal); return; }
-    stopped = true; desiredExit = code; controller.abort(); inputs.clear();
+    stopped = true; desiredExit = code; controller.abort(); inputs.clear(); approvals.close();
     if (readyTimer) clearTimeout(readyTimer);
     if (!child) { end(code); return; }
     const signalChild = (value: NodeJS.Signals) => {
@@ -140,6 +149,8 @@ export function createOpenCodeServerProcess(
     if (event?.type === "message.part.updated" && part) routine?.observePart(part);
     if (event?.type === "question.asked") inputs.asked(properties);
     if ((event?.type === "question.replied" || event?.type === "question.rejected") && typeof properties.requestID === "string") inputs.resolved(properties.requestID, event.type === "question.replied" ? "answered" : "cancelled");
+    if (event?.type === "permission.asked") approvals.asked(properties);
+    if (event?.type === "permission.replied" && typeof properties.requestID === "string") approvals.replied(properties.requestID);
     if (event?.type === "session.error") throw new Error("OpenCode session failed");
     if (event?.type === "message.part.updated" && part) publishPart(part);
   }
@@ -154,7 +165,8 @@ export function createOpenCodeServerProcess(
       catch (error) { endRoutine(); logCodingAgentWarning("OpenCode routines unavailable", error); }
     }
     if (stopped) { endRoutine(); cleanupBootstrap(); return; }
-    const permissions = bootstrap ? [...OPENCODE_READ_ONLY_PERMISSIONS, { permission: "matrix_routines", pattern: "*", action: "allow" }] : OPENCODE_READ_ONLY_PERMISSIONS;
+    const rules = profile === "supervised" ? OPENCODE_SUPERVISED_PERMISSIONS : OPENCODE_READ_ONLY_PERMISSIONS;
+    const permissions = bootstrap ? [...rules, { permission: "matrix_routines", pattern: "*", action: "allow" }] : rules;
     const spawn = dependencies.spawn ?? ((cmd, argv, opts) => spawnIsolatedProviderProcess(cmd, argv, { ...opts, stdio: opts.stdio ?? ["ignore", "pipe", "pipe"] }));
     const ready = new Promise<void>((resolve, reject) => {
       child = spawn(command, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { ...options, ...(bootstrap ? { stdio: ["ignore", "pipe", "pipe", "pipe"] as const } : {}), env: { ...options.env, ...bootstrap?.environment, OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password, OPENCODE_PURE: "1", OPENCODE_ENABLE_QUESTION_TOOL: "1" } });
@@ -192,7 +204,7 @@ export function createOpenCodeServerProcess(
     const verified = object(await boundedJson(await request(path)));
     if (verified?.id !== sessionId || verified.directory !== options.cwd || (!Array.isArray(verified.permission) || verified.permission.length !== permissions.length
       || verified.permission.some((value, index) => { const rule = object(value); const expected = permissions[index]!;
-        return rule?.permission !== expected.permission || rule.pattern !== expected.pattern || rule.action !== expected.action; }))) throw new Error("OpenCode read-only session verification failed");
+        return rule?.permission !== expected.permission || rule.pattern !== expected.pattern || rule.action !== expected.action; }))) throw new Error("OpenCode session permission verification failed");
     emit({ type: "step_start", sessionID: sessionId });
     const subscribed = await executionRequest("/event", undefined, true);
     const eventStream = stream(subscribed).catch(fail);
@@ -227,6 +239,14 @@ export function createOpenCodeServerProcess(
     async submitInput(requestId: string, input: UserInputAnswerRequest) {
       if (stopped || submissions.size >= 16) throw new Error("OpenCode run unavailable");
       const submission = inputs.submit(requestId, input); submissions.add(submission);
+      try { await submission; } finally { submissions.delete(submission); }
+    },
+    async submitApproval(approvalId, request) {
+      if (stopped || submissions.size >= 16) throw new Error("OpenCode approval unavailable");
+      const submission = approvals.submit(approvalId, request).then(accepted => {
+        if (!accepted) throw new Error("OpenCode approval unavailable");
+      });
+      submissions.add(submission);
       try { await submission; } finally { submissions.delete(submission); }
     },
   };

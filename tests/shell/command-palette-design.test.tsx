@@ -29,7 +29,8 @@ describe("web CommandPalette design", () => {
     const input = screen.getByPlaceholderText("Type a command or search…");
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(input.className).toContain("focus-visible:shadow-none");
-    expect(screen.getByText("⌘K")).toBeTruthy();
+    // The hint chip uses the platform's modifier (jsdom reports Linux): Ctrl+K here, ⌘K on macOS.
+    expect(screen.getByText(/Mac/.test(navigator.userAgent) ? "⌘K" : "Ctrl+K")).toBeTruthy();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "All",
       "Apps",

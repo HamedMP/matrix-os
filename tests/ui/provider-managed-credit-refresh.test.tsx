@@ -32,6 +32,17 @@ function setup() {
   const controller = new ProviderSettingsController({ identityKey: "owner/runtime", transport, onCatalogChanged });
   return { original, transport, getSnapshot, getManagedCredit, onCatalogChanged, controller };
 }
+it("keeps an opted-in daily amount current on a quiet refresh", async () => {
+  const t = setup();
+  Object.assign(t.original.accessSources[0]!.usage, { spentTodayMicrousd: 0 });
+  const next = observation();
+  next.usage.spentTodayMicrousd = 250;
+  t.getManagedCredit.mockResolvedValue(next);
+  await t.controller.refresh({ refresh: false });
+  await t.controller.refreshManagedCredit();
+  expect(t.getManagedCredit).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+  expect(t.controller.getState().snapshot?.accessSources[0]?.usage).toHaveProperty("spentTodayMicrousd", 250);
+});
 it("quietly replaces only authoritative credit and budget, without discovery callbacks or busy", async () => {
   const t = setup(); await t.controller.refresh({ refresh: false });
   const before = t.controller.getState().snapshot!;

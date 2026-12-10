@@ -1,4 +1,5 @@
 import { Gauge, Sparkles, X } from "lucide-react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { FleetAccount, FleetAgentShare, FleetLimit, FleetSnapshot } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -7,7 +8,8 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { age, ago, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 const POLICY_TEXT = { ask: "Ask at limit · pauses safely.", hand_off: "Hand off at limit · moves automatically.", stop: "Stop at limit." } as const;
 
@@ -24,7 +26,7 @@ function plural(n: number, word: string): string {
 function AccountCard({ account, topAgent, now }: { account: FleetAccount; topAgent: string | null; now: Date }) {
   const flagged = account.level !== "ok";
   const weekly = account.weeklyPct === null ? "no weekly" : `${pct(account.weeklyPct)} · ${untilReset(account.weeklyResetsAt, now)}`;
-  const meta = [plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
+  const meta = [account.agentCount === null ? "Agent count unavailable" : plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
   return (
     <li className="mc-account" data-level={account.level} data-dim={account.stale ? "true" : undefined} aria-label={account.label}>
       <div className="mc-row">
@@ -100,9 +102,12 @@ function LimitCallout({ limit, onMove }: { limit: FleetLimit; onMove: (nodeIds: 
 function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; onMove: (nodeIds: string[]) => void }) {
   return (
     <>
-      <span className="sx-meta">Account usage · computer load · {age(fleet.observedAt, now)} ago</span>
+      <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
       <div className="mc-block-head"><span>Accounts</span><span>5-hour and weekly windows</span></div>
-      {fleet.accounts.length === 0 ? <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span> : (
+      {/* Only a completed account read can say the inventory is empty (85.13); a missing source says so instead. */}
+      {fleet.accounts.length === 0 ? (fleet.accountsSource === "unavailable"
+        ? <span className="sx-meta">Usage unavailable · this computer can't read provider accounts yet</span>
+        : <span className="sx-meta">No accounts yet · Connect one in <button type="button" className="mc-link" onClick={() => studioHost.host.openSettings("agents-providers")}>Agents &amp; providers</button></span>) : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
           {fleet.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} topAgent={topAgentOf(fleet.agents, account.accountId)} />)}
         </ul>
@@ -125,6 +130,7 @@ export interface FleetDrawerProps {
 /** Fleet drawer (Figma 85.5): usage per account in 5-hour and weekly windows, credit, per-agent share and limits. */
 export function FleetDrawer({ client, onClose, onMove, now = new Date() }: FleetDrawerProps) {
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet");
+  useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error", busy: fleet.status === "loading" });
   return (
     <div className="mc-drawer" data-testid="fleet-drawer">
       <div className="mc-drawer-head">

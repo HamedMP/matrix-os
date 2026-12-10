@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { normalizeTerminalShortcut, terminalBindings, type TerminalKeyboardPreferences } from "#terminal-keyboard";
+import { normalizeTerminalShortcut, terminalCommandChords, type TerminalKeyboardPlatform, type TerminalKeyboardPreferences } from "#terminal-keyboard";
 
 // Pure registry shared by the Electron main process and the renderers.
 // No DOM, React or Node imports.
@@ -172,7 +172,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("app.tile-top", "apps", "Move app to top half", "Place the selected app on the top half of the desktop.", ...arrange("Up")),
   action("app.tile-bottom", "apps", "Move app to bottom half", "Place the selected app on the bottom half of the desktop.", ...arrange("Down")),
   action("app.restore-size", "apps", "Restore app size", "Return the selected app to its size before it was moved to a half or made full size.", ...arrange("Backspace")),
-  action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...mod("K")),
+  // Off macOS Ctrl+K is the shell's kill-line, so the palette takes Ctrl+Shift+K (t14m, as in Herdr).
+  action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...herdr("Cmd+K")),
   action("nav.quick-open", "navigation", "Go to file", "Find and open a file by name.", ...mod("P")),
   action("nav.settings", "navigation", "Settings", "Open Settings.", ...mod(",")),
   action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),
@@ -372,13 +373,12 @@ export function bindingFromTerminalShortcut(value: string, platform: ShortcutPla
 }
 
 /** The registry bindings a focused Terminal with these preferences handles itself. */
-export function terminalShortcutClaims(preferences: TerminalKeyboardPreferences, isMac: boolean): string[] {
+export function terminalShortcutClaims(preferences: TerminalKeyboardPreferences, host: TerminalKeyboardPlatform | boolean): string[] {
   // resolveTerminalShortcut ignores every binding, overrides included, here.
   if (preferences.profile === "passthrough") return [];
-  const platform: ShortcutPlatform = isMac ? "mac" : "other";
+  const platform: ShortcutPlatform = host === true || host === "mac" ? "mac" : "other";
   const claims = new Set<string>();
-  for (const bound of Object.values(terminalBindings(preferences, isMac))) {
-    if (typeof bound !== "string") continue;
+  for (const bound of terminalCommandChords(preferences, host).keys()) {
     const binding = bindingFromTerminalShortcut(bound, platform);
     if (binding !== null) claims.add(binding);
   }

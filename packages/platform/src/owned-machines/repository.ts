@@ -453,6 +453,7 @@ export async function updateOwnedComputer(db: PlatformDB, input: {
 }
 
 export type OwnedRevocationHook = (trx: PlatformDB, machine: UserMachineRecord, now: Date) => Promise<void>;
+export class OwnedNameConflict extends Error {}
 
 /**
  * Revocation commits before any Cloudflare call: the machine row is deleted,
@@ -463,15 +464,17 @@ export type OwnedRevocationHook = (trx: PlatformDB, machine: UserMachineRecord, 
 export async function revokeOwnedMachine(db: PlatformDB, input: {
   machineId: string;
   clerkUserId?: string;
+  confirmName?: string;
   now: Date;
   hooks?: readonly OwnedRevocationHook[];
 }): Promise<boolean> {
   return db.transaction(async (trx) => {
-    let query = trx.executor.selectFrom('owned_machine_links').select(['machine_id', 'tunnel_id', 'revoked_at'])
+    let query = trx.executor.selectFrom('owned_machine_links').select(['machine_id', 'tunnel_id', 'revoked_at', 'display_name'])
       .where('machine_id', '=', input.machineId);
     if (input.clerkUserId) query = query.where('clerk_user_id', '=', input.clerkUserId);
     const link = await query.forUpdate().executeTakeFirst();
     if (!link || link.revoked_at) return false;
+    if (input.confirmName !== undefined && link.display_name !== input.confirmName) throw new OwnedNameConflict();
     await trx.executor.updateTable('owned_machine_links').set({
       revoked_at: input.now,
       tunnel_state: link.tunnel_id ? 'deleting' : 'deleted',

@@ -1,4 +1,11 @@
 import { TerminalGridSizeSchema, type TerminalRef, type TerminalWorkspace } from "@matrix-os/contracts";
+import { storedTabEngine } from "./engine-routing-adapter.js";
+import type { TerminalRuntimeWorkspaceState } from "./workspace-store.js";
+
+/** Spec 2772 tab-sizing: herdr terminals are sized by their own viewers. Off by default. */
+export function tabSizingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.MATRIX_TERMINAL_TAB_SIZING === "1";
+}
 
 export interface TerminalSizeListener {
   onDisconnect?: () => void | Promise<void>;
@@ -13,6 +20,15 @@ interface ResizeAttachment {
   ref: TerminalRef;
   handle: { resize(cols: number, rows: number): Promise<void> };
   viewers: Map<string, ResizeViewer>;
+}
+
+export function* zellijResizeAttachments(workspace: TerminalRuntimeWorkspaceState,
+  attachments: Iterable<ResizeAttachment>): Iterable<ResizeAttachment> {
+  for (const attachment of attachments) {
+    if (attachment.ref.workspaceId !== workspace.id) continue;
+    const tab = workspace.tabs[attachment.ref.tabId];
+    if (tab && storedTabEngine(workspace, tab) === "zellij") yield attachment;
+  }
 }
 
 /** Runs under the runtime's workspace mutation queue, including PTY application and notification. */

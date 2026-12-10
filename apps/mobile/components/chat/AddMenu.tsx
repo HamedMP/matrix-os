@@ -38,6 +38,8 @@ export interface AddMenuProps {
   /** The photo library or the file browser is open: the rows wait for it. */
   busy: boolean;
   onPhotos: () => void;
+  /** M5.5: takes a photo with the camera. No row when left out. */
+  onCamera?: () => void;
   onFiles: () => void;
   onMatrixFiles?: () => void;
   onShowSkills: () => void;
@@ -64,6 +66,7 @@ export function AddMenu({
   skills,
   busy,
   onPhotos,
+  onCamera,
   onFiles,
   onMatrixFiles,
   onShowSkills,
@@ -81,6 +84,9 @@ export function AddMenu({
   const photos = attachmentRow(
     kinds.includes("image"), remaining, "Choose from your library", "The selected model cannot read photos",
   );
+  const camera = attachmentRow(
+    kinds.includes("image"), remaining, "Take a photo", "The selected model cannot read photos",
+  );
   const files = attachmentRow(
     kinds.includes("file"), remaining, "Browse the files on this phone", "The selected model cannot read files",
   );
@@ -94,6 +100,7 @@ export function AddMenu({
       <Text accessibilityRole="header" style={styles.title}>Add to message</Text>
       <View testID="add-menu-attach" style={styles.group}>
         <MenuRow icon={PhotoIcon} label="Photos" detail={photos.detail} disabled={busy || !photos.enabled} onPress={onPhotos} />
+        {onCamera ? <MenuRow icon={PhotoIcon} label="Camera" detail={camera.detail} disabled={busy || !camera.enabled} onPress={onCamera} /> : null}
         <MenuRow icon={DocumentIcon} label="Files" detail={files.detail} disabled={busy || !files.enabled} onPress={onFiles} />
         {onMatrixFiles ? <MenuRow icon={DocumentIcon} label="Matrix Files" detail={matrixFiles.detail}
           disabled={busy || !matrixFiles.enabled} opensPage onPress={onMatrixFiles} /> : null}

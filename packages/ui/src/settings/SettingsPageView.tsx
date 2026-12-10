@@ -11,7 +11,7 @@ type LoadState =
 const SKELETON_DELAY_MS = 150;
 
 /** Renders one page; a skeleton only after 150 ms, and a failed load as an error with Retry. */
-export function SettingsPageView({ page, context, tab }: { page: SettingsPage; context: SettingsHostContext; tab?: string }) {
+export function SettingsPageView({ page, context, tab, onNavigate }: { page: SettingsPage; context: SettingsHostContext; tab?: string; onNavigate?: (pageId: string) => void }) {
   const [state, setState] = useState<LoadState>({ status: "loading", page });
   const [attempt, setAttempt] = useState(0);
   const [slow, setSlow] = useState(false);
@@ -36,7 +36,8 @@ export function SettingsPageView({ page, context, tab }: { page: SettingsPage; c
 
   if (current.status === "ready") {
     const { Component } = current;
-    return tab === undefined ? <Component context={context} /> : <Component context={context} tab={tab} />;
+    const navigation = onNavigate ? { onNavigate } : {};
+    return tab === undefined ? <Component context={context} {...navigation} /> : <Component context={context} tab={tab} {...navigation} />;
   }
   if (current.status === "failed") {
     return (

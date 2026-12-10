@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
-import { inboxRowKey, inboxRows, type InboxRowModel } from "./inbox-model.js";
+import { inboxPill } from "@matrix-os/contracts/agents-orchestration";
+import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
 
@@ -63,9 +63,10 @@ export function useAgentToasts(store: AgentsInboxStore): AgentToasts {
 
   const toasts = useMemo(() => rows.filter(row => {
     const key = inboxRowKey(row);
-    return readyComputers.has(row.computerId) && !baseline.has(key) && !dismissed.has(key) && !ALREADY_TOASTED.has(row.item.source);
+    return readyComputers.has(row.computerId) && !baseline.has(key) && !dismissed.has(key) && !ALREADY_TOASTED.has(row.item.source)
+      && row.item.kind !== MAYBE_INPUT_KIND;
   }).slice(0, AGENT_TOAST_MAX_VISIBLE), [rows, baseline, dismissed, readyComputers]);
-  const needsYou = useMemo(() => rows.filter((row) => isNeedsYou(row.item.kind)).length, [rows]);
+  const needsYou = useMemo(() => rows.filter((row) => countsAsNeedsYou(row.item.kind)).length, [rows]);
 
   useEffect(() => {
     const folding = toasts.filter((row) => inboxPill(row.item.kind) === "done" || inboxPill(row.item.kind) === "failed");

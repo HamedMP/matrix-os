@@ -11,7 +11,7 @@ const WS = `matrix-h-${"a".repeat(32)}`;
 const workspaceId = `tws_${"1".repeat(32)}`;
 const tabId = `tt_${"1".repeat(32)}`;
 const adapters: HerdrCoreRuntimeAdapter[] = [];
-afterEach(() => { for (const adapter of adapters.splice(0)) adapter.close(); vi.useRealTimers(); });
+afterEach(() => { for (const adapter of adapters.splice(0)) adapter.close(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 function indexWith(terminal: Record<string, unknown>) {
   const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/nonexistent/hc.sock", homePath: "/nonexistent", mode: { managed: false } } as never);
@@ -25,6 +25,7 @@ function indexWith(terminal: Record<string, unknown>) {
 
 describe("untimed herdr status", () => {
   it("keeps the same fact without a time across polls, so it never postdates a send", async () => {
+    vi.stubEnv("MATRIX_TERMINAL_UNTIMED_STATUS", "1");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
     const index = indexWith({ status: { state: "done" }, status_ms: null });
@@ -36,6 +37,13 @@ describe("untimed herdr status", () => {
     expect(second[0]).toMatchObject({ status: "done" });
     expect(second[0]!.reportedAt).toBeUndefined();
     expect(reportPredatesSend(second[0]!, sentAt)).toBe(true);
+  });
+
+  it("keeps the previous read-time fallback while the switch is off", async () => {
+    vi.stubEnv("MATRIX_TERMINAL_UNTIMED_STATUS", "");
+    const index = indexWith({ status: { state: "done" }, status_ms: null });
+    const [entry] = await index.list();
+    expect(entry!.reportedAt).toEqual(expect.any(String));
   });
 
   it("keeps the core's own time when it gives one", async () => {

@@ -269,7 +269,7 @@ describe("Web Chat composer matches Electron Desktop", () => {
 
   it("marks a Chat's missing project as unavailable and hides the picker without a handler", async () => {
     const view = render(<ChatApp {...base} messages={conversation} chatProjectId="proj_gone" onSetChatProject={vi.fn()} />);
-    expect(within(toolbar()).getByRole("button", { name: "Project proj_gone, unavailable" })).toBeInTheDocument();
+    expect(within(toolbar()).getByRole("button", { name: "Project Project, unavailable" })).toBeInTheDocument();
     view.rerender(<ChatApp {...base} messages={conversation} />);
     expect(within(toolbar()).queryByRole("button", { name: /project/i })).toBeNull();
   });

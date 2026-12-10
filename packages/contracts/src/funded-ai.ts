@@ -399,6 +399,8 @@ export const FundedAiPolicyCheckResponseSchema = z.object({
 });
 
 export const FundedAiFundingSummarySchema = z.object({
+  /** Settled promotional and add-on debits since UTC midnight for this runtime. */
+  spentTodayMicrousd: MicrousdSchema.optional(),
   /** Platform-authoritative capability; local runtime JSON cannot enable purchases. */
   topUpEnabled: z.boolean().optional(),
   asOf: IsoTimestampSchema,

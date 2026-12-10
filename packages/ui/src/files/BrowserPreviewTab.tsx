@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ExternalLink, Lock, Monitor, RotateCw, Smartphone, SquareTerminal } from "lucide-react";
+import { ArrowLeft, ChevronDown, ExternalLink, Lock, Monitor, RotateCw, Smartphone, Terminal } from "lucide-react";
 import { DesktopDropdownMenu } from "../desktop/DesktopContextMenu";
+import { formatShortcut } from "../studio/primitives/primitive-model";
 
 /** A dev server on the active computer (ports from WS-3's 17.3 status segment). */
 export interface PreviewPort {
@@ -28,7 +29,7 @@ export interface Ws9BrowserPreviewSource<Context = unknown> {
   renderLocalSimulator?: (props: { active: boolean }) => ReactNode;
 }
 
-const ICON = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
+const ICON = "preview-icon-btn rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
 const MUTED = { color: "var(--text-secondary, var(--muted-foreground))" };
 
 function plural(count: number, word: string): string {
@@ -77,12 +78,12 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
   }
 
   return (
-    <section aria-label="Browser preview" className="flex h-full min-h-0 flex-col text-[13px]"
+    <section aria-label="Browser preview" data-browser-preview="" className="flex h-full min-h-0 flex-col text-[13px]"
       onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); promote(); } }}>
-      <div role="toolbar" aria-label="Preview" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <div role="toolbar" aria-label="Preview" data-preview-toolbar="" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <button type="button" aria-label="Back" className={ICON} disabled><ArrowLeft size={14} /></button>
         <button type="button" aria-label="Reload" className={ICON} disabled={!port || showSimulator}><RotateCw size={14} /></button>
-        <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+        <div data-preview-url="" className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
           <Lock size={12} aria-hidden="true" className="shrink-0 opacity-60" />
           <span className="min-w-0 flex-1 truncate">{showSimulator ? "Local simulator" : port ? port.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "No dev server"}</span>
           {port && ports.length > 1 ? (
@@ -105,18 +106,19 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
         {targetToggle}
         <button type="button" aria-label="Open in a Browser tab" className={ICON} disabled={!port || showSimulator} onClick={promote}><ExternalLink size={14} /></button>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div data-preview-page="" className="relative min-h-0 flex-1">
         {showSimulator && source.renderLocalSimulator ? source.renderLocalSimulator({ active: true })
           : port ? source.renderPage(context, port.url)
           : current.ports === null ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Looking for dev servers…</p>
           : current.failed ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Couldn't check for dev servers.</p>
           : <p role="status" className="p-4 text-[12px]" style={MUTED}>No dev server is running on this computer.</p>}
       </div>
-      <div className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-        <SquareTerminal size={12} aria-hidden="true" />
+      <div data-preview-console="" className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        <Terminal size={12} aria-hidden="true" />
         <span className="font-medium" style={{ color: "var(--text-primary, var(--foreground))" }}>Console</span>
         {counts ? <span>{plural(counts.errors, "error")} · {plural(counts.warnings, "warning")}</span> : null}
-        <span className="ml-auto">Opens in a tab with ⌘↵</span>
+        {/* The platform's key for the handler above (Mod+Enter), shown only while there is a page to open. */}
+        {port && !showSimulator ? <span className="ml-auto">Opens in a tab with {formatShortcut("Mod+Enter")}</span> : null}
       </div>
     </section>
   );

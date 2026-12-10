@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { MissionId, MissionTimestamp } from "./goals.js";
+import { MissionId, MissionTimestamp } from "#agents-orchestration/mission/goals";
 
 /** Capacity and job computers (spec 2782 capacity-and-job-computers.md, Figma 85.19-85.23). */
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { mcpTokens as t } from "./mcp-settings-tokens.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 
 export type McpCustomAuthMode = "none" | "oauth" | "bearer" | "api_key";
 
@@ -36,24 +37,30 @@ export function McpCustomServerForm(props: McpCustomServerFormProps) {
           <span>Name</span>
           <input aria-label="MCP server name" value={name} onChange={event => props.onNameChange(event.target.value)} placeholder="Research tools" maxLength={100} className={field} style={fieldStyle} />
         </label>
-        <label className="space-y-1.5 text-xs font-medium sm:col-span-5" style={{ color: t.secondary }}>
+        {/* URL 4 / Sign-in 3: in the 720 px Settings column a 2-column Select clipped "MCP OAuth" (QA 3835b447f6). */}
+        <label className="space-y-1.5 text-xs font-medium sm:col-span-4" style={{ color: t.secondary }}>
           <span>Server URL</span>
           <input aria-label="MCP server URL" value={url} onChange={event => props.onUrlChange(event.target.value)} placeholder="https://example.com/mcp" maxLength={2048} className={field} style={{ ...fieldStyle, fontFamily: t.mono }} />
         </label>
-        <label className="space-y-1.5 text-xs font-medium sm:col-span-2" style={{ color: t.secondary }}>
+        <label className="space-y-1.5 text-xs font-medium sm:col-span-3" style={{ color: t.secondary }}>
           <span>Sign-in</span>
-          <select aria-label="Authentication mode" value={authMode} onChange={event => props.onAuthModeChange(event.target.value as McpCustomAuthMode)} className={field} style={fieldStyle}>
-            <option value="oauth">MCP OAuth</option>
-            <option value="none">No authentication</option>
-            <option value="bearer">Bearer token</option>
-            <option value="api_key">X-API-Key</option>
-          </select>
+          {/* Project rule: the shared shadcn Select, not a styled native control (lead 3g.19). */}
+          <Select value={authMode} onValueChange={value => props.onAuthModeChange(value as McpCustomAuthMode)}>
+            <SelectTrigger aria-label="Authentication mode" className="h-9 w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="oauth">MCP OAuth</SelectItem>
+              <SelectItem value="none">No authentication</SelectItem>
+              <SelectItem value="bearer">Bearer token</SelectItem>
+              <SelectItem value="api_key">X-API-Key</SelectItem>
+            </SelectContent>
+          </Select>
         </label>
         <div className="flex items-end sm:col-span-2">
-          <button type="button" disabled={!canSubmit} onClick={props.onSubmit}
+          {/* Figma 3g.19 "Add server": short enough for the 720 px Settings column (the long label clipped). */}
+          <button type="button" aria-label="Add MCP server" disabled={!canSubmit} onClick={props.onSubmit}
             className="h-9 w-full whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors disabled:opacity-50"
             style={{ background: t.primary, color: t.primaryFg }}>
-            Add MCP server
+            Add server
           </button>
         </div>
         {needsCredential ? (

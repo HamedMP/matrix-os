@@ -483,7 +483,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
               ) : null}
 
               {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect }} /> : null}
-              <IntegrationMarketplace variant={studio ? "studio" : "default"} services={services} connectedIds={connectedIds} connectingId={connecting}
+              <IntegrationMarketplace variant={studio ? "studio" : "default"}
+                expiredIds={connected.filter(connection => connection.status === "expired").map(connection => connection.service)} services={services} connectedIds={connectedIds} connectingId={connecting}
                 preselectId={preselectService} {...(onPreselectShown ? { onPreselectShown } : {})}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />

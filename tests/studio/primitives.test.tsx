@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Plus } from "lucide-react";
 import {
-  AGENT_MARKS, AgentMark, formatShortcut, IconButton, Kbd, MachineChip, PageTabs, Pill, PILL_TONES, SidebarSearch, Status,
+  AGENT_MARKS, AgentMark, formatShortcut, studioShortcut, IconButton, Kbd, MachineChip, PageTabs, Pill, PILL_TONES, SidebarSearch, Status,
   StatusItem, STUDIO_STATUS_ICONS, Switch, type StudioStatusKind,
 } from "@matrix-os/ui/studio";
 import { Button } from "../../packages/ui/src/Button";
@@ -122,10 +122,12 @@ describe("Studio primitives", () => {
   it("SidebarSearch: hides the shortcut once the user typed", () => {
     const onChange = vi.fn();
     const { rerender } = render(<SidebarSearch value="" onChange={onChange} />);
-    expect(screen.getByText(formatShortcut("Mod+K"))).toBeInTheDocument();
+    // The hint is the palette key Studio binds here (Ctrl+Shift+K off macOS, t14m).
+    const hint = formatShortcut(studioShortcut("studio.palette"));
+    expect(screen.getByText(hint)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "fix" } });
     expect(onChange).toHaveBeenCalledWith("fix");
     rerender(<SidebarSearch value="fix" onChange={onChange} />);
-    expect(screen.queryByText(formatShortcut("Mod+K"))).toBeNull();
+    expect(screen.queryByText(hint)).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import type {
   ComputeNode, ComputeNodeUpdateRequest, EnrollmentDecision, InstallCommand, InstallCommandRequest, PendingEnrollment, Readiness,
+  StudioEnrollmentLookupRequest, StudioEnrollmentDecisionRequest,
 } from "@matrix-os/contracts/compute-nodes";
 import type { CallOptions } from "../transport.js";
 
@@ -11,8 +12,8 @@ import type { CallOptions } from "../transport.js";
 export interface ComputeNodesClient {
   installCommand(input: InstallCommandRequest, options?: CallOptions): Promise<InstallCommand>;
   enrollments: {
-    lookup(input: { userCode: string }, options?: CallOptions): Promise<PendingEnrollment>;
-    decide(input: { userCode: string; decision: "approve" | "deny" }, options?: CallOptions): Promise<EnrollmentDecision>;
+    lookup(input: StudioEnrollmentLookupRequest, options?: CallOptions): Promise<PendingEnrollment>;
+    decide(input: StudioEnrollmentDecisionRequest, options?: CallOptions): Promise<EnrollmentDecision>;
   };
   readiness(input: { nodeId: string }, options?: CallOptions): Promise<Readiness>;
   list(options?: CallOptions): Promise<ComputeNode[]>;

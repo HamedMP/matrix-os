@@ -45,7 +45,7 @@ it.runIf(Boolean(url))(
           message: {
             id: "m",
             model: "unknown",
-            usage: { input_tokens: 2, output_tokens: output },
+            usage: { input_tokens: 2, output_tokens: output, speed: "fast" },
           },
         });
       const file = join(root, "one.jsonl");
@@ -131,6 +131,8 @@ it.runIf(Boolean(url))(
           (r: any) => r.id === "all" && r.agent === "",
         ).summary.tokens,
       ).toBe(11);
+      const combined = report.history.reports.find((r: any) => r.id === "all" && r.agent === "");
+      expect(combined.summary.bySpeed).toEqual([{ speed: "fast", requests: 1, estimatedUsd: null, unpriced: 1 }]);
       expect(report.history.coverage.files).toBe(7);
       expect(report.history.coverage.oldestActivity).toBe(
         "2023-01-01T00:00:00Z",

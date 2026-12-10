@@ -59,9 +59,22 @@ const store = vi.hoisted(() => ({
   consumeViewRequest: vi.fn(() => true),
 }));
 
-vi.mock("@/hooks/useFileBrowser", () => ({
-  useFileBrowser: (selector: (value: typeof store) => unknown) => selector(store),
-}));
+// Like zustand: a selector re-renders its own component when the store changes (`storeChanged()`). A selector
+// with no subscription only "worked" while a root rerender reached every child (not under the React Compiler).
+const storeSignal = vi.hoisted(() => ({ version: 0, listeners: new Set<() => void>() }));
+function storeChanged(): void {
+  storeSignal.version += 1;
+  for (const listener of storeSignal.listeners) listener();
+}
+vi.mock("@/hooks/useFileBrowser", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useFileBrowser: (selector: (value: typeof store) => unknown) => {
+      useSyncExternalStore((listener) => { storeSignal.listeners.add(listener); return () => { storeSignal.listeners.delete(listener); }; }, () => storeSignal.version);
+      return selector(store);
+    },
+  };
+});
 
 const preview = vi.hoisted(() => ({ openFile: vi.fn() }));
 vi.mock("@/hooks/usePreviewWindow", () => ({
@@ -268,6 +281,7 @@ describe("FileBrowser Windows XP explorer", () => {
     expect(store.goForward).not.toHaveBeenCalled();
 
     store.historyIndex = 0;
+    act(() => storeChanged());
     await act(async () => {
       rerender(<FileBrowser windowId="win-files" />);
       await Promise.resolve();

@@ -379,6 +379,35 @@ describe("OpenCode coding-agent provider", () => {
     expect(JSON.stringify(result)).not.toContain("secret upstream detail");
   });
 
+  // Figma 3b.3 step durations: OpenCode reports a tool once it finished, with its own start and end times.
+  it("dates a tool's start and end by OpenCode's own times, ignoring ones that cannot be real", async () => {
+    const at = (offsetMs: number) => now.getTime() + offsetMs;
+    const tool = (id: string, time: unknown) => line("tool_use", {
+      part: { id: `part_${id}`, type: "tool", callID: id, tool: "read", state: { status: "completed", output: "ok", time } },
+    });
+    const fake = fakeSpawn([
+      tool("call_real", { start: at(-5_000), end: at(-1_500) }),
+      tool("call_epoch", { start: 1, end: 2 }),
+      tool("call_reversed", { start: at(-1_000), end: at(-2_000) }),
+      tool("call_future", { start: at(-1_000), end: at(3_600_000) }),
+      tool("call_text", { start: "soon", end: "later" }),
+    ]);
+    const result = await provider(fake.spawnFn).startThread({
+      principal, thread: thread(), request: request(), now: () => now, nextEventId: ids(),
+    });
+    const timesOf = (toolCallId: string) => Object.fromEntries(result.events
+      .filter((event) => "toolCallId" in event && event.toolCallId === toolCallId)
+      .map((event) => [event.type, event.occurredAt]));
+    expect(timesOf("call_real")).toEqual({
+      "tool.started": new Date(at(-5_000)).toISOString(),
+      "tool.output": new Date(at(-1_500)).toISOString(),
+      "tool.completed": new Date(at(-1_500)).toISOString(),
+    });
+    for (const id of ["call_epoch", "call_reversed", "call_future", "call_text"]) {
+      expect(new Set(Object.values(timesOf(id)))).toEqual(new Set([now.toISOString()]));
+    }
+  });
+
   it("bounds oversized tool output before canonical contract parsing", async () => {
     const rawOutput = "x".repeat(4_001);
     const fake = fakeSpawn([

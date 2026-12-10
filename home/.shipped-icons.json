@@ -1,0 +1,498 @@
+{
+  "version": 1,
+  "generatedBy": "scripts/generate-shipped-icons-manifest.mjs",
+  "icons": {
+    "2048.png": [
+      "2126ca53399f017ac3275d1223b025675c5cacd6bde6bbcecbfae4bc78e73d3f"
+    ],
+    "2048.svg": [
+      "1ae88f093cc227b778e6656175e518ba2c84f4558bd1fec60aaaf03889e03933"
+    ],
+    "agenda.svg": [
+      "0ec1e0d459ea16071349d9741d3caf00e2746c87f07dcb6bb040c2a3b634e684"
+    ],
+    "analytics.svg": [
+      "e7bb9957e485912f2e7e4af7c8b6b2329c73a759c770bdbdd0cc675d5b30bf4f"
+    ],
+    "app-gallery.png": [
+      "2af1597e505d8581bd1bdd16e18317f3709a5ec957a81f5a9586f93b1defc67a"
+    ],
+    "app-gallery.svg": [
+      "53bfa740de6e219810053e1a67e9928ba63206206fcd6aa9b15c5e4c2d8453d1"
+    ],
+    "atlas.svg": [
+      "8a1801fb2338964bec6bbde5ba0e624fb94d3fb2ca85b8b284f4e8a0f9b54839"
+    ],
+    "backgammon.png": [
+      "a8fa3d7084f0ce17344d7c69edebca127a8455f9f66762e2052a5a1b790799ab"
+    ],
+    "backgammon.svg": [
+      "146a0c85a947d90936701df0f20f278eefc0d9dfc4a9cc16ba525822b1cf48f2"
+    ],
+    "birthdays.png": [
+      "2fcc51ce66a9f3ab93269a209635b311cf5f63fd1620b3f1316904d606666690",
+      "5191d1d7fe786d07449ecb4283c714f1c19491afa0a766347a058dddd48d3ee3"
+    ],
+    "book-open.svg": [
+      "ec49d4c9ea6e636d2d25c03ce30ecabbc60aae6cda10bd8926541e4c21adc556"
+    ],
+    "brain-people.png": [
+      "138eac8190d6559e30178936bf62b66b00281829d87ed03fccff3da485f14486",
+      "760ae0aae0ef32a2609e07611db61f1b43a2d38c0edcaff8dc961a5164a1eafc"
+    ],
+    "brain-subscriptions.png": [
+      "41863f981cc38e6dc694fe01650c5c9bb9127cfb69ffbad25658d97741fd1c7e",
+      "42033acea0f4e6b417f2798c7c69fdd689d63f5d3cb96bbb340cc087eb9bd68d"
+    ],
+    "brain.png": [
+      "4e3a61a12d6f2169c310c7808ec18320d12259b1fcc27f91505bf579980cea79"
+    ],
+    "brain.svg": [
+      "7edf77da8a36f9d910847b50b16f7492438afda946cb57a43b0b7b485925df83"
+    ],
+    "briefcase.svg": [
+      "38be177d6f2a9a1bef56380efeb6f0f4730d9f29d28d68241a5784edd63b7b77"
+    ],
+    "calculator.png": [
+      "39d16b8542c393c3b051073c83724bacbf67a9e7fb4b6119db11deae4644abcd",
+      "b45b230bbbb470d585264e0059dbadf7616b00a40d96d59cea16454c26357165"
+    ],
+    "calculator.svg": [
+      "706589394cae0cfa885722b1dc323f2f87fdf62671ae239e4f22c327267da173",
+      "d57ca3e05415f4d239a309789b5c3ad0dc0513de54b1891c2708213a05689c9a"
+    ],
+    "calendar.svg": [
+      "f80255065c2847381acec861e8f370fe2bd2f15423485351b1cdc8ecda73f4b0"
+    ],
+    "camera.svg": [
+      "6642c822070fdc467397c0167987a021ad318428954a340d206995710aa6c7e1"
+    ],
+    "campaigns.svg": [
+      "300bda3fb77b58d25a70e8ded7bbc4a95b3b368cce6900471ce155fbe61fc54f"
+    ],
+    "canvas.svg": [
+      "1b6bb157a5e5cdd360cba60c25b8e8ff9052394aaa4ff53e06b28e59e85827f5"
+    ],
+    "cashflow.svg": [
+      "aef75d63fc88eeec057d6b83405dcaaae009675201121e59314728764da151f3"
+    ],
+    "chart.svg": [
+      "02d9a2583a46b36647296e45e9d8337a7d4ca935c4dbc9e09a8ec622cb01136c"
+    ],
+    "chat.png": [
+      "378450b16927de2a3a8885091240e5abdff24e34df0fce068d0760ae7a7241f5"
+    ],
+    "chat.svg": [
+      "5f9350e154a5569e430462c2c1ad15969e7d928b7298e71767b89cdb1d9d433c",
+      "e7a84e1ac0dd136bcfe14b5037e149981c4703698a38ef452b742de836c1f8f8"
+    ],
+    "chess.png": [
+      "b291ae2ec318de44186f789ec329d564f8e65354ece4db9344155c08330eb16d"
+    ],
+    "chess.svg": [
+      "704869ea009e22e0de620e0fbaf0c87ca68e30fd06c51b4abdf8a36411a99f7a"
+    ],
+    "chores.png": [
+      "7d83d93697e66fd2e626ac7e6cb5f8a54aa8ca0bc113ed3fc60cfea457354d67",
+      "be415d063a58643bfac8d43a2871bf00cde19fa3bd638f2b60c5672e38d8d619"
+    ],
+    "clock.png": [
+      "472896bb123740a055c494e0ea6d6e287903a68904af47f7e838fbb7d5c959a5",
+      "a1e11e9c68fd751309dc9fcb65010fb4e829661503dcbdc7a77d44705046359f"
+    ],
+    "clock.svg": [
+      "20a4329ad4bdbbc9f7b16e9df2d5574750439cd95535fe6eda08d7ef5322a7dd"
+    ],
+    "code.png": [
+      "bd7109995405d937f50926d6bf72f18d1490644412d06b4c787519dc63a83633"
+    ],
+    "code.svg": [
+      "abeafd205147e98ac625ccc4b505c0975ef695b69a579a2b9a5f28d8ecc49c14"
+    ],
+    "company-spend.svg": [
+      "d163d7330cf44446753535f54f7732ea6d1bdd490627e428bc0d86bbd5779166"
+    ],
+    "deliveries.svg": [
+      "bdcdbf4d9e8bda2bf39bc576a4f7edbaeedaaa8cd24b5f9e58352f11fa1739ab"
+    ],
+    "desktop.svg": [
+      "108f3d6a24071251c82bfecdf6426c26fd87af7f9fd7aae09ce840841d937c52"
+    ],
+    "document.svg": [
+      "66d402f99a4507d3f3ca61db4d3e64de8030d053fedb3583bebf4f6768e7c789"
+    ],
+    "dumbbell.svg": [
+      "fc1a66100706f48ea915576fd6b7d7e71d19886cf5a24853540ee5136aa707e0"
+    ],
+    "events.png": [
+      "52ca3a9eae8d2aa2473926ab6c3620da3d3a8a6b703698fc914433f13fbd9080",
+      "81c9f67ba4000f1b9a351da7f8a6e7f46d3b5d7791dbafad0ce0adc27e17390b"
+    ],
+    "expense-tracker.png": [
+      "3ff933fe80f761e57b1a73476fc181a579a600b9bcf9e6e3bba1814c30a878fe",
+      "a19899b8fa1f7ad09012786cee815bf7285c6188c9784d72f93a53affa84332b",
+      "dd043d8ef9df2f352172ca5ffc8c5d00b38368916baab534d5e168bf7ecc1668"
+    ],
+    "expense-tracker.svg": [
+      "650aad287df739970908cc6969f7ee5302152cba6e633a35d6de02f78100d161",
+      "9a88af254ccbccd9e7a42c8747b06ccedb3dfcb702824193f8c052fa193e9e9a"
+    ],
+    "files.png": [
+      "3661610c9c198061fe1d7a6e0967142f4690819d4560f55a994b6b6bb607bda9",
+      "6938374e425420efd844f376d14f3cd2fa2b6d551e5942c105e2e5c322b0fc8d"
+    ],
+    "files.svg": [
+      "e5b2674527474adabc2fa6eeb2d7f771285988eed90ea954d6fc57eee8f698f5"
+    ],
+    "focus.svg": [
+      "3d8f8fae706792800da04554f0a39b0ee01ae4da7a31e85f7ab75bfbf7c7537f"
+    ],
+    "folder.svg": [
+      "2088f40424aef198486fd4d35bbef6d167cb28205e122922bf8fe3407f65c97a"
+    ],
+    "folio.svg": [
+      "d793a467cbf53c89b8f9c96b2a797ae520d2c1b67194bf1d5b40dd36287f2b5b"
+    ],
+    "follow-ups.svg": [
+      "3964b3fef523e447b2abb5e15bf6e453ffe01284a03ae5148521b0cee8634111"
+    ],
+    "gallery-agenda.png": [
+      "cfdcaf3bb74ece609333f687ba09647046b440b7f61dd1bd9c92f1e289751b95"
+    ],
+    "gallery-analytics.png": [
+      "536f97c9855a595ab805c3bc952521c3e06042d3e1eef393626a0060b9c8345e"
+    ],
+    "gallery-atlas.png": [
+      "652d1e5acfaff584a6830e6932251bb9c9c52299103678486d6b3f84695928e6"
+    ],
+    "gallery-campaigns.png": [
+      "50a2b3f46688a3148fdf52ac1eae7648d34ca95bf88c4f265ebffe7d933bb867"
+    ],
+    "gallery-cashflow.png": [
+      "8f1b15f33b3bec59160de865705d0d97262b55ea02d4a968eeda981c3d8c0e30"
+    ],
+    "gallery-chess-coach.png": [
+      "8dc125b47fc10c97569ceb674c35eb8b1731a5992a6628dd1a37476a887d8051"
+    ],
+    "gallery-company-spend.png": [
+      "68581813b49e5a320762692b0b35bb36b8c9e5cc64a4d5d391be42f3f0467a6b"
+    ],
+    "gallery-deliveries.png": [
+      "7b90925d34217e98a5658d26eb6d856ba54f10cc9812ca147c56bbd124ab4638"
+    ],
+    "gallery-files.png": [
+      "f14b3fa27850d4de7543df52e77fbd596e5651b9607d5be380934eb017d6200d"
+    ],
+    "gallery-focus.png": [
+      "474eaf0732d993fd5030f639e759a4880f33108d2622de059035c144831c1f3b"
+    ],
+    "gallery-folio.png": [
+      "28473aa26792c0f41ac0a441417856d9e6c31d2a8b3617098a8fe8b3101e523a"
+    ],
+    "gallery-follow-ups.png": [
+      "8e9447ab27da8b3b614cee180db4848bb9b3937c45dde48eaa871bc7e5cfe1c6"
+    ],
+    "gallery-habits.png": [
+      "581a4e5378d8474c5f54499794d5a2f8e5765075effe18d20287e9bc2ee419ac"
+    ],
+    "gallery-hiring.png": [
+      "54ba593f24f0cdf12b35d8daec997cfe8606321c9cae61175238073e33c53931"
+    ],
+    "gallery-job-search.png": [
+      "062f9b2d8d043a551fee8a2f5fd0a54cf746c14a92c3d4f80784b63763636462"
+    ],
+    "gallery-journal-memory.png": [
+      "3759ad8d72cda5346b609b219361f685c70316bbbd6b16b4292e05406b1548cf"
+    ],
+    "gallery-knowledge.png": [
+      "595a41773094cc8b9ea1d50965dee5d9461608802c8004ce63f732c5bb7e6dd3"
+    ],
+    "gallery-meal-planner.png": [
+      "b6f7f37a19b34e26ead628c74726bdbe44c84c4be615f7f9dd9fb09281c5d747"
+    ],
+    "gallery-meeting-briefs.png": [
+      "c9e146bb191c5b934b5a6930e9b614c94bf8d3d679d312e597d26cd8aa9eb6a4"
+    ],
+    "gallery-notes.png": [
+      "d245f2a4cec84a26884652b6d8424e31e8ec11a16ce9f5d068bee64d27adec8a"
+    ],
+    "gallery-paycheck-runway.png": [
+      "8b9f5e246dc793c1fba5f571a39a795cae4271f1372cf72cd08b108c86d70863"
+    ],
+    "gallery-people.png": [
+      "d4b429e7755e6b304da6636b68bdd2e50a20a8eb25212e136e598d1c74841e44"
+    ],
+    "gallery-pipeline.png": [
+      "d034a30441ff88d4ee642060233f54efad86243b27f2c6f6b3973df94dc209be"
+    ],
+    "gallery-projects.png": [
+      "88f607e102e001696c26434106fc31e29181ae378799412036e707e6ad984a6d"
+    ],
+    "gallery-reading-library.png": [
+      "c82deb0caca3bc135d0b8563331e7089bf49d3342a02cfe0ab8e6db4212095d6"
+    ],
+    "gallery-releases.png": [
+      "75f8841dc8e99a8fe479f81c1cf89d98875aa1c7e793dc5b039640124e5b50ee"
+    ],
+    "gallery-revenue.png": [
+      "eb93af803a2e754822114386a78a54b372666ebb589eac773c53d1465605f5b6"
+    ],
+    "gallery-study-notes.png": [
+      "66667863968b31fd543e789ebbf5afffafa6bd931a47ea2e4be9998b451bc72a"
+    ],
+    "gallery-subscriptions.png": [
+      "2e1020cd62c47183c34e9f7182f8191d98f622918ed4cfb782f32d8dd82c9f68"
+    ],
+    "gallery-support.png": [
+      "460694f29364d4cb52cf9287ba4e72d0b40b4c034241f69581a8ad1ca51656be"
+    ],
+    "gallery-workout-coach.png": [
+      "a2982632670192d052a61fd65c37c9b8dac643dc7347e42814b6decc32a4afb5"
+    ],
+    "game-center.png": [
+      "3b64129cdcc14a8a2f7742cd6bcb2636b361781a7053085dad988074027ff6f8",
+      "4702408133f82c74e702d88c2fe315e23deed6c5c1f36ab9f704f684295d1753",
+      "ff3b1ce7b442bccc730ed9ef67cc56e073d1d1eba1ec27daa2ca4014ab583727"
+    ],
+    "game-center.svg": [
+      "58133150537d38a9ecb14fd7e84e5945b8b019e45b8f026bc007a3ec72e9eefa"
+    ],
+    "game.svg": [
+      "3fb497f735426efcb351de1cbd52877411bf01dc7bf3de34f1884ab18178370c"
+    ],
+    "globe.svg": [
+      "516c1748a7df68db9826a485be5700e6c22766e520e2e329f37445eab01d73c4"
+    ],
+    "grid.svg": [
+      "5cae135e0ff5dbace6f09211f9a646fd3a90c6df3b99f65bdd7ff33d2096bf8e"
+    ],
+    "habits.svg": [
+      "1e74ad13478a8f2ef37e75c4d41a121224379a9aaa35203a298545a768909dd6"
+    ],
+    "hiring.svg": [
+      "cfbe50e566ce777bda9da9b9b15f1461e692ac9b0e7517e38b484dbfb544b569"
+    ],
+    "knowledge.svg": [
+      "0970f9e8d510ec5b3c6f81a14f0946beff54a03a1e3562094ba333717edf48ea"
+    ],
+    "layers.svg": [
+      "bf79a979319b75fba515293744f85042aa5ec895ea55c764db5210354874a3bc"
+    ],
+    "mail.svg": [
+      "0be16d7dbc5b30b2bba4df6326918c0fc99b9d48966031a107e6a98e054360f4"
+    ],
+    "meeting-briefs.svg": [
+      "e639c05d7d51f86f58cb229ab947e081bb67a93a3bacdcb4e1394699a81b57bc"
+    ],
+    "messages.svg": [
+      "a04ab55a39b4e8006a125e6dea08b8c22ac4f7f3581abf6e5f548041792f86a2"
+    ],
+    "minesweeper.png": [
+      "bcd0857c9f1baffcaa282d5c3554b178701979ad28c99fe9dd0dd07fc7eec15e"
+    ],
+    "minesweeper.svg": [
+      "c02cad39b0956c9c72d5329c487c3845bd9621d8e76f17a391a2b303dff19c3a"
+    ],
+    "music.svg": [
+      "25d72005128b6fd930d133c4d75e625b0c7b2b0bd01ace787ca90f7ff4ada604"
+    ],
+    "notebook.svg": [
+      "f53fd36cc7e316f5178cda1245bffafd27f269228a3469497a23a4cf68354e47"
+    ],
+    "notes.png": [
+      "17dda4a9d39259e0958352eefe6d32b0887ef544cc05bec8990d35cc709cda17",
+      "6df3815899c8a1cec99efdd770ef982436ee31741832500b602c62e71951ebc2"
+    ],
+    "notes.svg": [
+      "7c53e79e231e7e2dcc0eef87f16201655d886870492518b9d1ef7f90478a3e19"
+    ],
+    "people.svg": [
+      "8923f6c0c6dbd3b2d112b473d736283c036576fa2f554e75cf1de81e80deff4e"
+    ],
+    "pipeline.svg": [
+      "c298d33456a15c3086165f9ccce7afc8082fcf7bcc3d66f07f6b7274e7f7f5df"
+    ],
+    "pomodoro-timer.png": [
+      "3db00474c7007c0a4cdf89bd4cda629124a605fd1997ad5993fa0ead614a5926",
+      "62db6407bf8347311b7bf0f01a5c2563470817172725da12d1a242a6329e1d77"
+    ],
+    "profile.png": [
+      "4c3891de4f3adadb90f991b657b9e2c5017655928eb3c9974acd404c06a75b5c",
+      "c60566d8b87f95c3e421a5019fd2b9f2c67517bfdbb173183d4588f218b0a14c"
+    ],
+    "profile.svg": [
+      "b89d1e7a4b8184762930a668708c8ac317b4b6095256783610e3f819045e5d97"
+    ],
+    "projects.svg": [
+      "c52e4fb83a7bd03dab3b22859473108ae5905b958ac28d7857d45c1c2b26d772"
+    ],
+    "reading-library.svg": [
+      "2622629d89d5fd46bfe12894a9fcd10a4c943c5e63fd0b0bd4390ebaa315127a"
+    ],
+    "releases.svg": [
+      "f5acf9b52bd3eabf98ac54e3e9b59fe7aa99c2049b044c4d45ce32ea2f2e5e13"
+    ],
+    "resource-manager.png": [
+      "3b29e732ace1382a716d141d4e5d876a2f3701c62686353a4c3d6d83fc07e88f"
+    ],
+    "resource-manager.svg": [
+      "14e89fe42a6cc31e4a2b47c57994790d76b0b7dedb67e830f51d1d1b5790fce6"
+    ],
+    "revenue.svg": [
+      "552cba52961c1dab16e96a01800477659962b5a711347690d516bfdf58da3957"
+    ],
+    "search.svg": [
+      "7f89a114975d0635db678fb98fdbdf6e7ddf277dd0f1d62300eeb4f1abf7655c"
+    ],
+    "settings.svg": [
+      "8a1e67b582c2cd2e28985174b926014e3f688df923a67ae3d70924cc99840c77"
+    ],
+    "snake.png": [
+      "adac8efec981d9c20324eaecaadd3655c133b54fc3ca1d5020c5589890e32d02"
+    ],
+    "snake.svg": [
+      "72fdd7b96dadb6ad03b14a74aa4c581bafc1a690df4e4abf7a12a9d491ceeca7"
+    ],
+    "social.png": [
+      "7efd3a10fa6fd5eacc396fa561d6b316d638f8d9e0295b5b1100b68a278a8ee0",
+      "b3f9d62ede10a05a545277e5c8370842740a34e3cd05da49de481ee4bd8a768a"
+    ],
+    "solitaire.png": [
+      "095f64c8bfc39929b99769fb493944eafbca09c1af2980b193059578cb9632df"
+    ],
+    "solitaire.svg": [
+      "d4f23fb1fef43c650d0786994948a439d21e1f57f4b521e31bc115141a5a77bb"
+    ],
+    "stickies.svg": [
+      "dc812a7fa3dcad1322de812e55a1aa63c6024174fe02115af5bb71f5debfb27c"
+    ],
+    "sticky-notes.svg": [
+      "5f8abf3779b6fb4ec3408480cc22e2cd3b9208e15cb6281e3527d860166fa6d6"
+    ],
+    "subscriptions.svg": [
+      "8baa5c28d7163f9d903096200565d5ef74562b37895f2a1d231cb138da40a740"
+    ],
+    "support.svg": [
+      "e8ae177967ba200bb0c9281863d015de00557d0aaa36e3238b54dad94054110f"
+    ],
+    "task-manager.png": [
+      "44d178424d65dad8edf1cbd0442c22653118a0d5e3544517f12b681e1d822818",
+      "46191b47fb9514afebe63bfd7e8fa07fe8678c2a2b987c8e372ea6420e304faf"
+    ],
+    "terminal.png": [
+      "8c28d1fac5dfdb0eec6f441d05c43790ba9e12e3f45a5ef07fb8407a6c0e603b",
+      "e7afded524d2cd02d898f4a9e02db17acceb06784a5187e03f0586dcff7e2427"
+    ],
+    "terminal.svg": [
+      "1509e498efbfb3512e525105ea0d5b9bd70a87a352d4b2a6426ab1abffadcfbe",
+      "75504ea35e573229236ea8c34aab4111334b66da15ae368562c924bcb99da850"
+    ],
+    "tetris.png": [
+      "9ebf932eddaaf8b4c16619092440a1918e0a47e6b86f4e1526e1570734c31351"
+    ],
+    "tetris.svg": [
+      "4df6284fb866faf3f34a1701ae2c2b8da2c2fe85ae1b5d9055b82f1ea764c80f"
+    ],
+    "todo.png": [
+      "115dfc0599c3857c14417f47317b65c2f60dd0bb32270ea1d27ce8a7372f5154",
+      "2e26bc8c6ec4b328299ce3ac856da9ed98fa9245d3699ed716b2444d87d226ac",
+      "3c94430c52d79348337c6cbd6c3db0f10efed4d1c4b7e523749e8a77fae204a2"
+    ],
+    "todo.svg": [
+      "1443ac60ace085c3216336ece0302f44059272764f8295d8864d0af47a1c87df",
+      "8d58b6d783691f3be030ca0491338ceb52c3855f02e2da3884571c73350424ff"
+    ],
+    "utensils.svg": [
+      "4a901d1e95156c9e60d5313548dd82bb575264ca641a0c3b2400224b14fc791f"
+    ],
+    "v3-2048.png": [
+      "34b5225fad4879f7ae15076115be9671c54c05b16245a3a5a23905d174e01cb0"
+    ],
+    "v3-app-gallery.png": [
+      "1a302eb94c67e415132bc6546e00669277cc98643bd828640ed1d3fdde17dd1a"
+    ],
+    "v3-backgammon.png": [
+      "bea0610c51c9d9246c85d196ff743bec6d4583a2b74bf661a4d0a1d5d5e8c927"
+    ],
+    "v3-calculator.png": [
+      "aed299e223be2c319cf7647b6677f5f297f6c67c7452bf0f30c2842aa0538df8"
+    ],
+    "v3-calendar.png": [
+      "ceafb24d1b31eecb4fa5e7618c7d874c1d136571086315b21cce6396d2963f3f"
+    ],
+    "v3-chess.png": [
+      "e4984c28c4070d7108337e907d79da412f47b611d478514c0404dae8cd297930"
+    ],
+    "v3-clock.png": [
+      "94f818e9e9047f990f5c5332ccf129311d772a8a0afb079a2c945b08a50ce2d3"
+    ],
+    "v3-docs.png": [
+      "1e553e6399977a7617fc5a68c24858789ca3f024d241261f5d4a14e372768f98"
+    ],
+    "v3-expense-tracker.png": [
+      "76681873601ee7dc4a775a4b6fa72ade012ce65ba671a09b0b795fed4020e32b"
+    ],
+    "v3-game-center.png": [
+      "e9570dec7127e0d4ca6685f0043de669565173bc3750b582d3287a0f720ebb7d"
+    ],
+    "v3-mail.png": [
+      "bf910eac3a5332a6bfd26eb6db04823ad075ffb190903e597ad5a84a713d1fd2"
+    ],
+    "v3-minesweeper.png": [
+      "de3cb911f770b453586c24d10e20d5e4fab7bda528a6e161602f1a9c37fa64b4"
+    ],
+    "v3-pomodoro-timer.png": [
+      "483c0e45c5c2444e530986f2cd07fc3b58ea91ca1eed7467e9d78e32c6fe7326"
+    ],
+    "v3-resource-manager.png": [
+      "16eb674bbf11e58b05e7bff6a9b732e564b0deb608ce73d374db2df5a9101738"
+    ],
+    "v3-sheets.png": [
+      "5d63e34dc5a353658e1123f95f9388f107468d26440d90ac363337f561cf2a31"
+    ],
+    "v3-snake.png": [
+      "2708cc7ec6493143708bd9a749deafbd631124f447f4c6e5c83ec29551dcea74"
+    ],
+    "v3-solitaire.png": [
+      "27c8860d9b9e775d320beacfde5ceab574a81c0a3b41e18ba169c665a55f4926"
+    ],
+    "v3-task-manager.png": [
+      "271fe30d84b4a84655cbf749bc97df87a15595047c8b33a966e6a1164accd812"
+    ],
+    "v3-tetris.png": [
+      "60ebe31f6e77d782bbd863cabd71c6eda32e565dde57e2d843813a955806899b"
+    ],
+    "v3-todo.png": [
+      "fe670b2f430c6e4b5b983eba4ac1467873d55c2a72555035fafabd25a965af58"
+    ],
+    "v3-weather.png": [
+      "914b3bc675596f3753f6e43ca2c652116b4998cdd42da4ee466f70546d35c64a"
+    ],
+    "wallet.svg": [
+      "7f2afa00fddb3816d828e1cd8837c60b2e799e08c4f6bc0f07e7c93f85f95abb"
+    ],
+    "weather.png": [
+      "38d566868ed9c16d88dde47bdea660436188a94bfc5ac5ec0291ca09efcf1c38",
+      "96d21fba49234b1f1a48c4c99766e9abbba7b0306eba7a0d97bf6254cb6ff19b"
+    ],
+    "weather.svg": [
+      "78866e18fea336e204a6c4efc4027c2dd2ef63b07e7c3645aeb5d0bff0d585fb"
+    ],
+    "whiteboard.png": [
+      "809d631dd5040a88779ee3793218575001960be159d9ccc3eabcb60aa07a7627"
+    ],
+    "whiteboard.svg": [
+      "1c28cf61e751cb952b36aa01df5bff5c8ee1e79a84bac96b072c02c9e7a33adb",
+      "fc724a592f162ecbf984b1e46de16372966e995e3d601f1de0c6c4f8cccfcda3"
+    ],
+    "widgets.svg": [
+      "a6d5790deb239b5fe7a67690e813a81d46c2c483a15fb7822179284743671ce1"
+    ],
+    "workspace.png": [
+      "4b480c401f13d2353408158b31ab45d83c5643ba6d0994826d551cd5550e9f3e"
+    ],
+    "workspace.svg": [
+      "cba6d8baf39e4eb337ec753548bf226e4e241c4692c376518cb840a702798c05"
+    ]
+  }
+}

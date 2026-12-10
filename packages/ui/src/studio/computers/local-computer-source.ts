@@ -22,13 +22,7 @@ export function localComputerLabel(platform: string): string {
   return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
 }
 
-/**
- * Studio shows the platform's fixed computer labels ("Main Computer", "Preview Computer", …) in sentence case,
- * as Figma does; a name the owner chose is shown as typed.
- */
-export function displayComputerName(label: string): string {
-  return /^(Main|Preview|Additional|Own|This) Computer$/.test(label) ? label.replace(/ Computer$/, " computer") : label;
-}
+export { displayComputerName } from "@matrix-os/contracts/studio";
 
 export function localMachineMeta(state: LocalMachineState): string {
   return state === "connected" ? "ssh" : state === "connecting" ? "connecting" : state === "needs_login" ? "needs login" : "offline";

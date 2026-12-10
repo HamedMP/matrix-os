@@ -26,6 +26,16 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     expect(sessions[2]).toMatchObject({ status: "degraded", projectId: "matrix-os" });
   });
 
+  // Lead (QA 746e014ef4): a project's first terminal starts in projects/<slug>/repo but the pane header said ~/projects.
+  it("keeps each terminal's start folder (cwd, relative to home)", () => {
+    const body = { workspaces: [{ id: "tws_p", tabs: [
+      { id: "tt_1", name: "spry-sparrow", status: "running", cwd: "projects/fid-team-wt2/repo" },
+      { id: "tt_2", name: "home", status: "running", cwd: "" },
+    ] }] };
+    const sessions = webTerminalSessions(body);
+    expect(sessions.map((session) => session.cwd ?? null)).toEqual(["projects/fid-team-wt2/repo", null]);
+  });
+
   it("returns no sessions for a body that is not a workspace list", () => {
     expect(webTerminalSessions({ error: "x" })).toEqual([]);
   });

@@ -315,7 +315,9 @@ export function AccountsPanel({
                 : matrixSelected
                   ? "Choose a supported connection."
                   : selectedSource?.kind === "harness_profile"
-                    ? `${harness.displayName} manages this connection.`
+                    ? selectedSource.localObservation?.state === "not_required"
+                      ? "Free models · no sign-in needed."
+                      : `${harness.displayName} manages this connection.`
                     : harness.harness === "hermes" ||
                         harness.harness === "openclaw"
                       ? "Connect your provider account in Settings."

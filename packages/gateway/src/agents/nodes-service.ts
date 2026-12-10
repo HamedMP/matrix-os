@@ -3,6 +3,7 @@ import { sql, type Kysely } from "kysely";
 import type { AgentNode, LabelSendOutcome, SpaceNote } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
+import { terminalAgentsError } from "./terminal-errors.js";
 import { AgentsError } from "./errors.js";
 import { nodeFromRow, type TabRef } from "./spawn-service.js";
 
@@ -44,7 +45,7 @@ export interface NodesService {
 export function createNodesService(options: {
   db: Kysely<AgentsDatabase>;
   sendText: (ref: TabRef, text: string) => Promise<void>;
-  terminate: (ref: TabRef) => Promise<void>;
+  terminate: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
   envelope: (from: { tabId: string; name: string }, text: string) => string;
   now?: () => Date;
@@ -159,7 +160,11 @@ export function createNodesService(options: {
     async stop(ownerId, nodeId) {
       const row = await load(ownerId, nodeId);
       if (row.state !== "live" && row.state !== "starting") return;
-      await options.terminate({ workspaceId: row.workspace_id, tabId: row.tab_id });
+      try {
+        await options.terminate({ workspaceId: row.workspace_id, tabId: row.tab_id }, row.incarnation);
+      } catch (error) {
+        throw terminalAgentsError(error);
+      }
     },
 
     async nudge(ref) {

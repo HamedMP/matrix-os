@@ -39,7 +39,7 @@ export function AdoptedPaneHeader({ multiplexer, computerName, cwd, busy = false
 }) {
   return (
     <div className="cx-pane-header" data-testid="adopted-pane-header">
-      <Pill tone="info">Attached · {MULTIPLEXER_LABEL[multiplexer]}</Pill>
+      <Pill tone="info"><span className="cx-attached-dot" aria-hidden />Attached · {MULTIPLEXER_LABEL[multiplexer]}</Pill>
       <span className="cx-meta">{computerName} · {cwd}</span>
       <span className="cx-spacer" />
       <Button tone="studio" size="sm" disabled={busy} onClick={onMove}>Move engine</Button>

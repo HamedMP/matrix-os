@@ -43,6 +43,8 @@ export interface TerminalAgentStatusEntry {
    * reads of one fact can never look newer than a later send (D58).
    */
   reportedAt?: string;
+  /** herdr-core's turn for the terminal: it goes up each time the program stops working. */
+  turn?: number;
   source: "reporter" | "hook" | "osc";
 }
 
@@ -51,6 +53,7 @@ export const TerminalAgentStatusEntrySchema = z.object({
   status: TerminalAgentStatusWordSchema,
   message: z.string().max(MAX_MESSAGE_CHARS).optional(),
   reportedAt: z.string().max(64).optional(),
+  turn: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   source: z.enum(["reporter", "hook", "osc"]),
 }).strict();
 
@@ -175,6 +178,7 @@ export interface HerdrStatusFact {
   message?: string;
   /** The core's own report time; null when it gave none (D58: never a read time). */
   reportedAt: string | null;
+  turn?: number;
 }
 
 export interface HerdrStatusSource {
@@ -310,6 +314,7 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
               status: status.data,
               ...(message ? { message } : {}),
               ...(fact.reportedAt ? { reportedAt: fact.reportedAt } : {}),
+              ...(fact.turn !== undefined ? { turn: fact.turn } : {}),
               source: "osc",
             });
           }

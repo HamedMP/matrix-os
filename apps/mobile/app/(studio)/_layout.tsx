@@ -22,6 +22,11 @@ export default function StudioLayout() {
       <Stack.Screen name="session/[computer]/[ref]" />
       <Stack.Screen name="inbox-item/[computer]/[item]" />
       <Stack.Screen name="rabbit/[computer]/[id]" />
+      <Stack.Screen name="fleet/[computer]" />
+      <Stack.Screen name="agent/[computer]/[lineage]" />
+      <Stack.Screen name="browser-runs/index" />
+      <Stack.Screen name="browser-runs/[computer]/[run]" />
+      <Stack.Screen name="academy" />
       <Stack.Screen name="store/index" />
       <Stack.Screen name="store/[computer]/[id]" />
     </Stack>

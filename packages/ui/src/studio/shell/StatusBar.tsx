@@ -4,6 +4,7 @@ import { useRegistry } from "../registry/create-registry.js";
 import { statusSegments, visibleEntries } from "../registry/registries.js";
 import { StatusItem } from "../primitives/StatusItem.js";
 import { formatShortcut } from "../primitives/primitive-model.js";
+import { studioShortcut } from "../model/shortcuts.js";
 import { PaneErrorBoundary } from "./PaneErrorBoundary.js";
 
 export interface StatusBarProps {
@@ -28,7 +29,7 @@ export function StatusBar({ left, isFlagOn, onOpenPalette, onSegmentError }: Sta
       {render("left")}
       <span className="st-statusbar-spacer" />
       {render("right")}
-      <StatusItem icon={Command} onClick={onOpenPalette} label="Open command palette">{formatShortcut("Mod+K").replace(/^⌘/, "")}</StatusItem>
+      <StatusItem icon={Command} onClick={onOpenPalette} label="Open command palette">{formatShortcut(studioShortcut("studio.palette")).replace(/^⌘/, "")}</StatusItem>
     </footer>
   );
 }

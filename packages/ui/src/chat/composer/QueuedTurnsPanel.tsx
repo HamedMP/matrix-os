@@ -1,11 +1,12 @@
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
-import { GripVerticalIcon, MoreHorizontal, PencilIcon, Trash2 } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, GripVerticalIcon, MoreHorizontal, PencilIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { hasChatMentionParts } from "../../chat-agents/mentions.js";
 import { SubmittedBotAnswers, isBotAnswerContinuation } from "../../chat-agents/bots/SubmittedBotAnswers.js";
+import "./chat-steer-queue.css";
 
 function queuedTurnLabel(turn: CanonicalChatQueuedTurn): string {
   for (const part of turn.parts) {
@@ -118,14 +119,16 @@ export function QueuedTurnsPanel({
       data-attached-to-composer="true"
       data-queue-card-style="codex"
       data-queue-density="compact"
-      className="relative z-0 mx-3 -mb-2 overflow-hidden rounded-[18px] border pb-2"
+      className="st-queue relative z-0 mx-3 -mb-2 overflow-hidden rounded-[18px] border pb-2"
       style={{
         borderColor: "var(--border-default)",
         background: "color-mix(in srgb, var(--bg-surface) 82%, var(--bg-sunken))",
         boxShadow: "var(--shadow-1)",
       }}
     >
-      <ol className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+      {/* 5.12 head, shown in Studio only (chat-steer-queue.css). */}
+      <p className="st-queue-head"><span>Queued after this turn</span><span className="st-queue-count">{ordered.length}</span></p>
+      <ol className="st-queue-list divide-y" style={{ borderColor: "var(--border-subtle)" }}>
         {ordered.map((turn, index) => {
           const label = queuedTurnLabel(turn);
           const editing = editingQueuedTurnId === turn.id;
@@ -135,7 +138,7 @@ export function QueuedTurnsPanel({
             <li
               key={turn.id}
               data-drag-target={dragTargetId === turn.id ? "true" : undefined}
-              className="flex min-h-10 min-w-0 items-center gap-2 px-3 py-1.5 transition-colors data-[drag-target=true]:bg-[var(--bg-hover)]"
+              className="st-queue-row flex min-h-10 min-w-0 items-center gap-2 px-3 py-1.5 transition-colors data-[drag-target=true]:bg-[var(--bg-hover)]"
               onDragOver={(event: DragEvent<HTMLLIElement>) => {
                 if (!onReorder || !draggedTurnId.current || draggedTurnId.current === turn.id || rowDisabled) return;
                 event.preventDefault();
@@ -154,7 +157,7 @@ export function QueuedTurnsPanel({
                 draggable={!rowDisabled}
                 aria-label={`Reorder ${label}`}
                 disabled={rowDisabled}
-                className="flex size-7 shrink-0 cursor-grab items-center justify-center rounded-md outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:cursor-grabbing disabled:cursor-default disabled:opacity-35"
+                className="st-queue-grip flex size-7 shrink-0 cursor-grab items-center justify-center rounded-md outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:cursor-grabbing disabled:cursor-default disabled:opacity-35"
                 style={{ color: "var(--text-tertiary)" }}
                 onKeyDown={(event) => keyboardReorder(event, turn.id, index)}
                 onDragStart={(event) => {
@@ -169,7 +172,7 @@ export function QueuedTurnsPanel({
               >
                 <HugeiconsIcon icon={GripVerticalIcon} size={16} strokeWidth={1.5} aria-hidden />
               </button> : null}
-              <span className="min-w-0 flex-1 truncate text-[14px] font-medium leading-5" style={{ color: "var(--text-primary)" }}>
+              <span className="st-queue-label min-w-0 flex-1 truncate text-[14px] font-medium leading-5" style={{ color: "var(--text-primary)" }}>
                 {label}
               </span>
               <div className="flex shrink-0 items-center gap-1">
@@ -177,21 +180,21 @@ export function QueuedTurnsPanel({
                   type="button"
                   aria-label={`${steering ? "Steering" : "Steer"} ${label}`}
                   disabled={rowDisabled || !canSteer || hasChatMentionParts(turn.parts)}
-                  className="h-7 rounded-lg px-2 text-[13px] font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40"
+                  className="st-queue-steer h-7 rounded-lg px-2 text-[13px] font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40"
                   style={{ color: "var(--text-secondary)" }}
                   onClick={() => onSteer(turn.id)}
                 >
-                  {steering ? "Steering…" : "Steer"}
+                  {steering ? "Steering…" : "Steer now"}
                 </button>
                 <button
                   type="button"
                   aria-label={`Cancel ${label}`}
                   disabled={rowDisabled}
-                  className="flex size-7 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-35"
+                  className="st-queue-icon flex size-7 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-35"
                   style={{ color: "var(--text-tertiary)" }}
                   onClick={() => onCancel(turn.id)}
                 >
-                  <HugeiconsIcon icon={Trash2} size={15} strokeWidth={1.5} aria-hidden />
+                  <HugeiconsIcon icon={Cancel01Icon} size={15} strokeWidth={1.5} aria-hidden />
                 </button>
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger asChild>
@@ -199,7 +202,7 @@ export function QueuedTurnsPanel({
                       type="button"
                       aria-label={`More actions for ${label}`}
                       disabled={rowDisabled}
-                      className="flex size-7 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-35"
+                      className="st-queue-icon flex size-7 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-35"
                       style={{ color: "var(--text-tertiary)" }}
                     >
                       <HugeiconsIcon icon={MoreHorizontal} size={16} strokeWidth={1.5} aria-hidden />

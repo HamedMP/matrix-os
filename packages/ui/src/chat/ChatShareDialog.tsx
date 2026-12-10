@@ -1,5 +1,6 @@
 import { isPublicShareLink } from "@matrix-os/contracts";
 import { Dialog } from "../Dialog.js";
+import { Checkbox } from "../Checkbox.js";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -59,7 +60,7 @@ export function ChatShareDialog({ title, messages, confirmationKey, createLink, 
             </div>
           </div>)}
         </section>
-        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmation({ key: confirmationKey, checked: event.target.checked })} />
+        <label className="flex items-start gap-2 text-sm"><Checkbox className="mt-0.5" checked={confirmed} onCheckedChange={(checked) => setConfirmation({ key: confirmationKey, checked: checked === true })} />
           I reviewed the text for sensitive information and want anyone with the link to read it.
         </label>
         {link ? <div className="flex flex-wrap gap-2">

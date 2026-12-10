@@ -128,11 +128,8 @@ export const TerminalKeyboardPreferencesSchema = z
         message: "Clipboard and search shortcuts are reserved",
         path: ["overrides"],
       });
-    for (const isMac of [true, false]) {
-      const effective = Object.values({
-        ...terminalDefaultBindings(value.profile, isMac),
-        ...value.overrides,
-      })
+    for (const platform of ["mac", "linux", "windows"] as const) {
+      const effective = Object.values(terminalBindings(value, platform))
         .filter((v): v is string => typeof v === "string")
         .map(normalizeTerminalShortcut);
       if (new Set(effective).size !== effective.length) {
@@ -163,10 +160,19 @@ export const TerminalKeyboardPreferencesReadSchema = z.preprocess((input) => {
   };
 }, TerminalKeyboardPreferencesSchema);
 
+export type TerminalKeyboardPlatform = "mac" | "linux" | "windows";
+
+/** Callers that only know mac/non-mac retain the Linux-compatible focus keys. */
+export function terminalKeyboardPlatform(isMac: boolean, nativePlatform: string): TerminalKeyboardPlatform {
+  if (isMac) return "mac";
+  return /^win/i.test(nativePlatform) ? "windows" : "linux";
+}
+
 export interface TerminalKeyboardEvent {
   type: string;
   key: string;
   isMac: boolean;
+  platform?: TerminalKeyboardPlatform;
   metaKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
@@ -191,11 +197,12 @@ export type TerminalShortcut =
     };
 export function terminalDefaultBindings(
   profile: TerminalKeyboardPreferences["profile"],
-  isMac: boolean,
+  platform: TerminalKeyboardPlatform | boolean,
 ): Partial<Record<TerminalCommand, string>> {
   if (profile === "passthrough") return {};
+  const isMac = platform === true || platform === "mac";
   const mac = profile === "mac" && isMac;
-  const pane = mac ? "Alt+Meta" : "Ctrl+Shift";
+  const pane = mac ? "Alt+Meta" : platform === "windows" ? "Ctrl+Alt" : "Ctrl+Shift";
   const resize = mac ? "Alt+Shift+Meta" : "Ctrl+Alt+Shift";
   return {
     ...(mac
@@ -219,19 +226,61 @@ export function terminalDefaultBindings(
     "resize-up": `${resize}+ArrowUp`,
     "resize-down": `${resize}+ArrowDown`,
     "split-right": mac ? "Meta+D" : "Ctrl+Shift+D",
-    "split-down": mac ? "Shift+Meta+D" : "Ctrl+Shift+E",
-    fullscreen: mac ? "Shift+Meta+Enter" : "Ctrl+Shift+Enter",
+    "split-down": mac ? "Shift+Meta+D" : isMac ? "Ctrl+Shift+E" : "Ctrl+Alt+Shift+D",
+    fullscreen: mac ? "Shift+Meta+Enter" : isMac ? "Ctrl+Shift+Enter" : "Ctrl+Alt+Shift+Enter",
   };
 }
 export function terminalBindings(
   preferences: TerminalKeyboardPreferences,
-  isMac: boolean,
+  platform: TerminalKeyboardPlatform | boolean,
 ): Partial<Record<TerminalCommand, string | null>> {
-  return {
-    ...terminalDefaultBindings(preferences.profile, isMac),
-    ...preferences.overrides,
-  };
+  const defaults = terminalDefaultBindings(preferences.profile, platform);
+  // A saved override can predate a new default. Keep its assigned chord and
+  // show the former pane binding on the affected platform.
+  if (platform !== true && platform !== "mac" && Object.keys(preferences.overrides).length) {
+    const assigned = new Set(Object.values(preferences.overrides).flatMap(
+      (value) => typeof value === "string" ? [normalizeTerminalShortcut(value)] : [],
+    ));
+    for (const command of TERMINAL_COMMANDS) {
+      const current = defaults[command];
+      const former = LEGACY_PANE_KEYS[command];
+      if (current && former && assigned.has(current) && preferences.overrides[command] === undefined)
+        defaults[command] = former;
+    }
+  }
+  return { ...defaults, ...preferences.overrides };
 }
+const LEGACY_PANE_KEYS: Partial<Record<TerminalCommand, string>> = {
+  "split-down": "Ctrl+Shift+E",
+  fullscreen: "Ctrl+Shift+Enter",
+  "focus-left": "Ctrl+Shift+ArrowLeft",
+  "focus-right": "Ctrl+Shift+ArrowRight",
+  "focus-up": "Ctrl+Shift+ArrowUp",
+  "focus-down": "Ctrl+Shift+ArrowDown",
+};
+
+/** Dispatch and native key claims include aliases. Settings and hints use terminalBindings. */
+export function terminalCommandChords(
+  preferences: TerminalKeyboardPreferences,
+  platform: TerminalKeyboardPlatform | boolean,
+): Map<string, TerminalCommand> {
+  const commands = new Map<string, TerminalCommand>();
+  if (preferences.profile === "passthrough") return commands;
+  if (platform !== "mac" && platform !== true) {
+    for (const command of TERMINAL_COMMANDS) {
+      const alias = LEGACY_PANE_KEYS[command];
+      if (alias && preferences.overrides[command] === undefined) commands.set(alias, command);
+    }
+  }
+  const bindings = terminalBindings(preferences, platform);
+  for (const command of TERMINAL_COMMANDS) {
+    const binding = bindings[command];
+    const chord = binding && normalizeTerminalShortcut(binding);
+    if (chord) commands.set(chord, command);
+  }
+  return commands;
+}
+
 export function terminalCommandAction(
   command: TerminalCommand,
 ): TerminalShortcut {
@@ -327,10 +376,7 @@ export function resolveTerminalShortcut(
     ].join("+"),
   );
   if (!chord) return null;
-  const command = TERMINAL_COMMANDS.find((c) => {
-    const binding = terminalBindings(preferences, event.isMac)[c];
-    return binding && normalizeTerminalShortcut(binding) === chord;
-  });
+  const command = terminalCommandChords(preferences, event.platform ?? event.isMac).get(chord);
   if (!command) return null;
   const action = terminalCommandAction(command);
   if (

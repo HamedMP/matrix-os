@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { SquareTerminal, X } from "lucide-react";
-import { terminalDefaultBindings } from "@matrix-os/contracts";
+import { terminalDefaultBindings, terminalKeyboardPlatform } from "@matrix-os/contracts";
 import { AgentLogo } from "../../agent-logo.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
@@ -128,7 +128,7 @@ function paneKeys(binding: string | undefined, mac: boolean, key?: string): stri
  * (spec 2706 "Shortcuts (macOS)", `terminalDefaultBindings`), so the hint always names the key that works.
  */
 export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; label: string }> {
-  const bindings = terminalDefaultBindings("mac", mac);
+  const bindings = terminalDefaultBindings("mac", terminalKeyboardPlatform(mac, globalThis.navigator?.platform ?? ""));
   const hints = [
     { keys: paneKeys(bindings["split-right"], mac), label: "split right" },
     { keys: paneKeys(bindings["split-down"], mac), label: "split down" },
@@ -139,12 +139,13 @@ export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; la
 }
 
 /** `extra`: host keys after the pane keys (Web's browser-safe ⌥⇧T / ⌥⇧W). */
-export function StudioPaneHints({ summary, mac, extra = [] }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }> }) {
+/** `summarySlot`: a host that knows its panes later (Web) fills the right-hand summary through this element. */
+export function StudioPaneHints({ summary, mac, extra = [], summarySlot }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }>; summarySlot?: (element: HTMLElement | null) => void }) {
   return (
     <div className="st-pane-hints" role="note" aria-label="Pane keys">
       {[...studioPaneHints(mac), ...extra].map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
       <span className="st-pane-hints-spacer" />
-      {summary ? <span>{summary}</span> : null}
+      {summarySlot ? <span ref={summarySlot} /> : summary ? <span>{summary}</span> : null}
     </div>
   );
 }

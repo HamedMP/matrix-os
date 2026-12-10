@@ -10,6 +10,13 @@ async function check() {
   const rabbitName: string | undefined = firstRabbit && (await rabbits.get({ rabbitId: firstRabbit.rabbitId })).rabbit.name;
   // @ts-expect-error a rabbit get requires its ID
   await rabbits.get({});
+  const schedules = client.computer("build").schedules;
+  const firstSchedule = (await schedules.list({})).items[0];
+  const nextRunAt: string | null | undefined = firstSchedule?.nextAt;
+  const runs = await schedules.runs(firstSchedule ? { scheduleId: firstSchedule.id } : {});
+  const runCursor: string | null = runs.nextCursor;
+  // @ts-expect-error pausing needs the revision it read
+  await schedules.pause({ scheduleId: "job-1" });
   const description = await client.system.describe();
   const version: string = description.version;
   const flag: boolean = client.flags.get("studio_v2_api");
@@ -19,6 +26,6 @@ async function check() {
   client.kernel?.submit;
   // @ts-expect-error strict input
   await client.terminal.tabs.list({ extra: 1 });
-  return { ref, version, flag, rabbitName };
+  return { ref, version, flag, rabbitName, nextRunAt, runCursor };
 }
 void check;

@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { MissionId, MissionTimestamp } from "./goals.js";
+import { MissionId, MissionTimestamp } from "#agents-orchestration/mission/goals";
 
 /** Standing permission rules (85.8, 85.9). Hard-deny kinds can never become a rule. */
 

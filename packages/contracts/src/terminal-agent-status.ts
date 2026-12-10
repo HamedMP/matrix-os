@@ -403,6 +403,14 @@ export const TerminalAgentWireFactsSchema = z.strictObject({
   seenTurn: Count.nullable().optional(),
   /** The parent terminal's `workspaceId:tabId`, when it is a Matrix tab on the same computer. */
   parentKey: Text(80).optional(),
+  /** The screen-manifest fallback's verdict, only for agents that never reported 7501 (S4). */
+  screen: z.strictObject({
+    agent: Text(32),
+    state: z.enum(["idle", "working", "blocked", "unknown"]),
+    ruleId: Text(64),
+    priority: z.number().int().min(-100_000).max(100_000),
+    visibleBlocker: z.boolean(),
+  }).optional(),
   observedAtMs: Millis.nullable(),
 });
 export type TerminalAgentWireFacts = z.infer<typeof TerminalAgentWireFactsSchema>;

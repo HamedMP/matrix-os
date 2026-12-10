@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ProjectCi, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
+import type { ProjectCi, ProjectTestRun, ProjectTestsState, RerunFailedCiResponse } from "@matrix-os/contracts/agents-orchestration";
 import { TestsCiTab } from "../../../packages/ui/src/agents/TestsCiTab";
 import { checkDetail, failureTitle, runSummary } from "../../../packages/ui/src/agents/tests-ci-model";
 import type { AgentsClient } from "../../../packages/ui/src/agents/agents-client";
@@ -32,6 +32,7 @@ function fakeClient(state: ProjectTestsState, ci: ProjectCi = CI) {
     state: vi.fn(async () => state),
     run: vi.fn(async (_path: string, failedOnly: boolean) => ({ ...RUN, state: "running" as const, failedOnly })),
     ci: vi.fn(async () => ci),
+    rerunFailedCi: vi.fn(async (): Promise<RerunFailedCiResponse> => ({ state: "ok", runs: 1 })),
   };
   return { client: { projectTests } as unknown as AgentsClient, projectTests };
 }
@@ -88,5 +89,38 @@ describe("Tests & CI tab (83.8)", () => {
     expect(await screen.findByText("No test command found")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run tests" })).toBeNull();
     expect(await screen.findByText("Run gh auth login in a terminal to see CI")).toBeInTheDocument();
+  });
+
+  // Figma 3h.3: failing PR checks offer "Rerun failed checks"; it shows a pending state, says what happened,
+  // and re-reads CI. Faults detected: no CI rerun, a double request on a double click, an error shown as success.
+  it("reruns the PR's failed checks with a pending state and re-reads CI", async () => {
+    const { client, projectTests } = fakeClient({ command: ["pnpm", "test"], latest: RUN });
+    let answer: (value: RerunFailedCiResponse) => void = () => undefined;
+    projectTests.rerunFailedCi.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<TestsCiTab context={context("projects/app")} client={() => client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rerun failed checks" }));
+    const pending = screen.getByRole("button", { name: "Rerunning checks…" });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    expect(projectTests.rerunFailedCi).toHaveBeenCalledOnce();
+    expect(projectTests.rerunFailedCi).toHaveBeenCalledWith("projects/app");
+    const reads = projectTests.ci.mock.calls.length;
+    await act(async () => answer({ state: "ok", runs: 2 }));
+    expect(screen.getByRole("status")).toHaveTextContent("Rerunning 2 workflows on GitHub");
+    await waitFor(() => expect(projectTests.ci.mock.calls.length).toBe(reads + 1));
+
+    projectTests.rerunFailedCi.mockResolvedValueOnce({ state: "unavailable", reason: "gh_unauthenticated" });
+    fireEvent.click(screen.getByRole("button", { name: "Rerun failed checks" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Run gh auth login in a terminal to rerun checks");
+    projectTests.rerunFailedCi.mockRejectedValueOnce(new Error("HTTP 503"));
+    fireEvent.click(screen.getByRole("button", { name: "Rerun failed checks" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't rerun the checks. Try again."));
+  });
+
+  it("offers no CI rerun when no check failed", async () => {
+    const { client } = fakeClient({ command: ["pnpm", "test"], latest: RUN }, { ...CI, checks: [CI.state === "ok" ? CI.checks[0]! : (undefined as never)] });
+    render(<TestsCiTab context={context("projects/app")} client={() => client} />);
+    expect(await screen.findByText("Checks · PR #3761")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rerun failed checks" })).toBeNull();
   });
 });

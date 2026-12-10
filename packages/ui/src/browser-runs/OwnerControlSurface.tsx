@@ -17,10 +17,14 @@ export function OwnerControlSurface({ runId, openStream, connect }: {
 }) {
   const { frameUrl, send } = useLiveView({ runId, live: true, openStream, connect });
   const seq = useRef(0);
-  const point = (event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    if (box.width <= 0 || box.height <= 0) return null;
-    return { x: clamp((event.clientX - box.left) / box.width), y: clamp((event.clientY - box.top) / box.height) };
+  const screen = useRef<HTMLImageElement>(null);
+  /** The pointer's place on the agent's page (0..1), or null when it isn't over the screen. */
+  const point = (event: MouseEvent<HTMLDivElement> | WheelEvent<HTMLDivElement>) => {
+    const box = screen.current?.getBoundingClientRect();
+    if (!box || box.width <= 0 || box.height <= 0) return null;
+    const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return { x: clamp(x), y: clamp(y) };
   };
   const emit = (frame: BrowserViewClientFrame) => send(frame);
 
@@ -36,15 +40,15 @@ export function OwnerControlSurface({ runId, openStream, connect }: {
   };
 
   return (
-    <div role="application" aria-label="Agent browser, you have control" tabIndex={0} className="bu-owner-control" onKeyDown={onKeyDown}>
-      {frameUrl ? (
-        <img className="bu-frame" src={frameUrl} alt=""
-          onClick={(event) => { const at = point(event); if (at) emit({ t: "tap", seq: ++seq.current, ...at }); }}
-          onWheel={(event) => {
-            const at = point(event);
-            if (at) emit({ t: "scroll", seq: ++seq.current, ...at, dx: Math.max(-2000, Math.min(2000, event.deltaX)), dy: Math.max(-2000, Math.min(2000, event.deltaY)) });
-          }} />
-      ) : <span className="bu-live-tile-empty">Connecting to the agent's browser…</span>}
+    // The focusable application region takes the keys, taps and wheel; the screen image is only measured.
+    <div role="application" aria-label="Agent browser, you have control" tabIndex={0} className="bu-owner-control" onKeyDown={onKeyDown}
+      onClick={(event) => { const at = point(event); if (at) emit({ t: "tap", seq: ++seq.current, ...at }); }}
+      onWheel={(event) => {
+        const at = point(event);
+        if (at) emit({ t: "scroll", seq: ++seq.current, ...at, dx: Math.max(-2000, Math.min(2000, event.deltaX)), dy: Math.max(-2000, Math.min(2000, event.deltaY)) });
+      }}>
+      {frameUrl ? <img ref={screen} className="bu-frame" src={frameUrl} alt="" />
+        : <span className="bu-live-tile-empty">Connecting to the agent's browser…</span>}
     </div>
   );
 }

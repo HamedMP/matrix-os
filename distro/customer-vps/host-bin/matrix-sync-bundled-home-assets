@@ -40,6 +40,13 @@ const logMaxBytes = parsePositiveInt(process.env.TEMPLATE_SYNC_LOG_MAX_BYTES, 25
 const systemOwnedFirstPartyAppCache = new Map();
 const safeIconStem = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const maxIconClassificationBytes = 4 * 1024 * 1024;
+// OS icons are template-managed only while unchanged: an existing home icon is
+// replaced when its bytes match a version Matrix shipped, as recorded in
+// home/.shipped-icons.json (scripts/generate-shipped-icons-manifest.mjs).
+// Keep this rule in step with packages/kernel/src/shipped-icons.ts.
+const shippedIconsPath = join(templateDir, ".shipped-icons.json");
+const safeIconName = /^[a-z0-9][a-z0-9-]{0,63}\.(png|svg)$/;
+const sha256Hex = /^[a-f0-9]{64}$/;
 
 const userOwnedFiles = new Set([
   "system/activity.log",
@@ -175,6 +182,33 @@ function readRegularIcon(base, relPath) {
     return bytes.subarray(0, length);
   } finally {
     closeSync(fd);
+  }
+}
+
+// Any problem yields an empty map: no home icon counts as shipped (fail closed).
+function readShippedIcons() {
+  const shipped = new Map();
+  try {
+    const stat = lstatOrMissing(shippedIconsPath);
+    if (!stat) return shipped;
+    if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("not a bounded regular file");
+    const parsed = JSON.parse(readFileSync(shippedIconsPath, "utf8"));
+    const icons = parsed?.icons;
+    if (parsed?.version !== 1 || !icons || typeof icons !== "object" || Array.isArray(icons)) throw new Error("unexpected shape");
+    const entries = Object.entries(icons);
+    if (entries.length > 4096) throw new Error("too many icons");
+    for (const [name, hashes] of entries) {
+      if (!safeIconName.test(name) || !Array.isArray(hashes) || hashes.length > 256
+        || !hashes.every((hash) => typeof hash === "string" && sha256Hex.test(hash))) {
+        throw new Error("invalid icon entry");
+      }
+      shipped.set(name, new Set(hashes));
+    }
+    return shipped;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logLines.push(`[${now}] Ignoring invalid shipped icon manifest: ${message}`);
+    return new Map();
   }
 }
 
@@ -326,6 +360,7 @@ if (!existsSync(templateManifestPath)) {
 } else {
   const templateManifest = readJson(templateManifestPath);
   const installedManifest = readInstalledManifest(installedManifestPath);
+  const shippedIcons = readShippedIcons();
 
   for (const [rawRelPath, templateHash] of Object.entries(templateManifest).sort(([a], [b]) => a.localeCompare(b))) {
     const relPath = safeRelPath(rawRelPath);
@@ -360,8 +395,25 @@ if (!existsSync(templateManifestPath)) {
     if (isIconPath(relPath)) {
       const iconStat = lstatOrMissing(homePath);
       if (iconStat) {
-        if (iconStat.isFile() && !iconStat.isSymbolicLink()) installedManifest[relPath] = hashFile(homePath);
-        else logSkipped(relPath, "customized by user");
+        const iconName = relPath.slice("system/icons/".length);
+        let homeIcon = null;
+        try {
+          homeIcon = safeIconName.test(iconName) ? readRegularIcon(homeDir, relPath) : null;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          logLines.push(`[${now}] Unable to read ${relPath}: ${message}`);
+        }
+        const homeIconHash = homeIcon && createHash("sha256").update(homeIcon).digest("hex");
+        if (homeIconHash === templateHash) {
+          installedManifest[relPath] = templateHash;
+        } else if (homeIconHash && shippedIcons.get(iconName)?.has(homeIconHash)) {
+          copyTemplateFile(templatePath, homePath);
+          installedManifest[relPath] = templateHash;
+          updated.push(relPath);
+          logLines.push(`[${now}] Updated: ${relPath}`);
+        } else {
+          logSkipped(relPath, "customized by user");
+        }
         continue;
       }
       if (preserveLegacySvgSelection(relPath)) {

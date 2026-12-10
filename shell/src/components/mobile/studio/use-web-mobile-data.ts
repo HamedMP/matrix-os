@@ -48,6 +48,8 @@ export interface WebMobileData {
   updatedAt: Record<string, number>;
   /** Computers that cannot be reached right now: approvals there wait (Reconnect to approve). */
   unreachable: string[];
+  /** M2.12: false while the browser itself is offline; the screens keep the last known state. */
+  online: boolean;
   loading: boolean;
   failed: boolean;
   refresh: () => Promise<void>;
@@ -119,6 +121,7 @@ export function useWebMobileData(now: number): WebMobileData {
     connection,
     updatedAt,
     unreachable,
+    online,
     loading: computersQuery.isPending,
     failed: computersQuery.isError,
     refresh,
@@ -203,7 +206,9 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
       ]);
       const view = viewForResult(option, result);
       setViews((current) => withDecisionView(current, key, view));
-      if (view.phase === "applied" && view.undo === "available") {
+      // Kept while Undo is possible, and after a lost race so the detail still says what won once the
+      // refresh drops the row (Codex run 4 P1-3, same as Native Mobile).
+      if ((view.phase === "applied" && view.undo === "available") || view.phase === "elsewhere") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECISION_VIEWS - 1), [key]: item }));
       }
       // A changed request is a new question: the next tap is a new decision with its own id.

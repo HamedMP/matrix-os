@@ -3,9 +3,12 @@ import {
   Ws4InboxItemSchema,
   Ws4InboxListSchema,
   SUMMARY_MAX_IN_FLIGHT,
+  SpawnRequestSchema,
+  SpawnResultSchema,
   createRequestLimiter,
   MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
+  computerDisplayName,
   isWaitingWs4Item,
   decisionResultFromWs4,
   inboxItemFromWs4,
@@ -18,9 +21,10 @@ import {
   type ApprovalRevokeResult,
   type ComputerSummary,
   type InboxListResponse,
+  type SpawnRequest,
   type StudioComputer,
 } from "@matrix-os/contracts/mobile";
-import { MatrixComputerListSchema } from "@matrix-os/contracts";
+import { MatrixComputerListSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 
 // swarm-stub: Web Mobile reads computers, terminals and the WS-4 inbox over the
 // same endpoints as the Native adapter until WS-2 @matrix-os/client lands.
@@ -56,7 +60,7 @@ export async function listWebComputers(origin: string, gatewayUrl: string, fetch
         id: computerIdOf(item.handle, item.runtimeSlot),
         handle: item.handle,
         slot: item.runtimeSlot,
-        label: item.label,
+        label: computerDisplayName(item.label, item.kind),
         kind: item.kind,
         availability: item.availability,
         baseUrl: `${origin}${item.gatewayPath}`,
@@ -100,6 +104,64 @@ function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, st
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   return url.toString();
 }
+
+/**
+ * M2.1 "+": a new terminal tab in this computer's main workspace, as Native
+ * Mobile creates one. Returns its `workspace:tab` reference, or null when the
+ * computer did not make one (the caller shows a generic error).
+ */
+export async function createWebTerminal(gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const base = gatewayUrl.replace(/\/+$/, "");
+  const post = (path: string, body: unknown) => fetchImpl(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  const ensured = await post("/api/terminal/workspaces/ensure", {});
+  if (!ensured.ok) return null;
+  const workspaceId = ((await ensured.json()) as { workspace?: { id?: unknown } } | null)?.workspace?.id;
+  if (!TerminalWorkspaceIdSchema.safeParse(workspaceId).success) return null;
+  const created = await post(`/api/terminal/workspaces/${workspaceId}/tabs`, { name: "Terminal", cwd: "projects" });
+  if (!created.ok) return null;
+  const tabId = ((await created.json()) as { tab?: { id?: unknown } } | null)?.tab?.id;
+  return TerminalTabIdSchema.safeParse(tabId).success ? `${workspaceId as string}:${tabId as string}` : null;
+}
+
+/**
+ * M2.11 / MB-S6: start an agent in a new tab on this computer through WS-4
+ * `agents.spawn`, as Native does. Returns the new tab's `workspace:tab`
+ * reference, or null when the node does not name one yet. A computer
+ * without the agents API answers 404 (WebFeatureUnsupportedError).
+ */
+export async function spawnWebAgent(
+  gatewayUrl: string,
+  choice: { harness: SpawnRequest["harness"]; task: string; name: string; parentNodeId?: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const request = SpawnRequestSchema.parse({
+    target: "tab",
+    harness: choice.harness,
+    ...(choice.task ? { task: choice.task } : {}),
+    name: choice.name,
+    ...(choice.parentNodeId ? { parentNodeId: choice.parentNodeId } : {}),
+    background: true,
+    clientRequestId: globalThis.crypto.randomUUID(),
+  });
+  const response = await fetchImpl(`${gatewayUrl.replace(/\/+$/, "")}/api/agents/spawn`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(request),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (response.status === 404) throw new WebFeatureUnsupportedError();
+  if (!response.ok) throw new Error("Request failed");
+  const { node } = SpawnResultSchema.parse(await response.json());
+  const workspaceId = (node as Record<string, unknown>).workspaceId;
+  const tabId = (node as Record<string, unknown>).tabId;
+  return TerminalWorkspaceIdSchema.safeParse(workspaceId).success && TerminalTabIdSchema.safeParse(tabId).success ? `${workspaceId as string}:${tabId as string}` : null;
+}
+
 
 /** Every background read of this page shares one limit, as Native Mobile does (6 in flight). */
 const reads = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);

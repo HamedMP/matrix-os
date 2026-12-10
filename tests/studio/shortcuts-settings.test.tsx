@@ -33,6 +33,13 @@ describe("shortcut views share one registry", () => {
     expect(screen.getByRole("region", { name: "Brain" })).toBeInTheDocument();
   });
 
+  // Fault: a palette command for a core Studio key (Toggle right panel) listed twice on the sheet.
+  it("a registered command for a core Studio key is listed once", () => {
+    registerStudioCommand({ id: "studio.right-panel", title: "Toggle right panel", group: "General", shortcut: "Mod+Alt+B", run: () => undefined });
+    const page = render(<ShortcutsSettingsPage isFlagOn={() => true} />);
+    expect(titles(page.container).filter((title) => title === "Toggle right panel")).toHaveLength(1);
+  });
+
   // Figma 3b.12: one Kbd per key; off macOS, Ctrl+Meta reads "Ctrl Super", never "Ctrl Ctrl".
   it("draws one key per Kbd and names the Super key off macOS", () => {
     const sheet = render(<ShortcutSheet open onClose={() => undefined} isFlagOn={() => true} />);

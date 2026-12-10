@@ -89,8 +89,10 @@ import {
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
 import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
+import { createTerminalReconnectPolicy } from "./terminal-reconnect-policy";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
 import type { TerminalPaneProps } from "./terminal-pane-types";
 import {
@@ -191,7 +193,6 @@ export function TerminalPane({
   const hasReplayCursorRef = useRef(false);
   // No presentation has been painted yet, even if attach announces a replay cursor.
   const lastPresentationRevisionRef = useRef(-1);
-  const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingReconnectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsGenerationRef = useRef(0);
@@ -207,6 +208,8 @@ export function TerminalPane({
   const webglRecreateAttemptedRef = useRef(false);
   // One of the window's bounded WebGL contexts (spec 2772 P9); evicted, the pane draws with the DOM renderer.
   const webglLeaseRef = useRef<WebglLease | null>(null);
+  // credit-v1 acks (spec 2772 P7); kept across cache restores that reuse the socket and its offer.
+  const creditAckerRef = useRef<TerminalCreditAcker | null>(null);
   const onDataDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBinaryDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const binaryInputSupportedRef = useRef(false);
@@ -230,7 +233,7 @@ export function TerminalPane({
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
   const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
-  const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
+  const { controls, handleKeyEvent: handleControlKeyEvent, paneMenu } = useWebTerminalControls({
     paneId, sessionName: controlsConnection.sessionName,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
@@ -533,6 +536,7 @@ export function TerminalPane({
     // The server said this terminal is gone for good (session_not_found):
     // the pane keeps what it shows and stops reconnecting.
     let sessionEnded = false;
+    const reconnect = createTerminalReconnectPolicy();
     let lastRevision = -1;
     let lastWorkspaceRevision = -1;
     let destroyRequested = false;
@@ -568,7 +572,7 @@ export function TerminalPane({
           paneId,
           hasSession: Boolean(sessionIdRef.current),
           wsState: describeReadyState(wsRef.current),
-          reconnectAttempt: reconnectAttemptRef.current,
+          reconnectAttempt: reconnect.attempt,
           ...details,
         });
       };
@@ -652,6 +656,15 @@ export function TerminalPane({
       let searchAddon: unknown = null;
       let webglAddon: unknown = null;
       let cancelWebglAfterPaint: (() => void) | null = null;
+      // Acks ride the pane's current socket; a gateway without credit-v1 never gets one.
+      const creditAcker = creditAckerRef.current ??= createTerminalCreditAcker({
+        send: (ack) => {
+          const ref = parseTerminalRefKey(sessionIdRef.current);
+          if (ref && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "credit", terminalRef: ref, ...ack }));
+          }
+        },
+      });
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
       const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
@@ -1072,7 +1085,7 @@ export function TerminalPane({
           if (!isCurrentWs()) {
             return;
           }
-          reconnectAttemptRef.current = 0;
+          reconnect.opened();
           clearReconnectTimer();
           clearPendingReconnectBanner();
           setConnectionNotice(null);
@@ -1117,7 +1130,7 @@ export function TerminalPane({
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           replayVisibility.dispose();
           if (!isCurrentWs()) {
             return;
@@ -1132,7 +1145,7 @@ export function TerminalPane({
           log("ws-close", {
             disposed,
             isClosing: isClosingRef.current,
-            reconnectAttempt: reconnectAttemptRef.current,
+            reconnectAttempt: reconnect.attempt,
           });
           track("close", {
             disposed,
@@ -1144,48 +1157,48 @@ export function TerminalPane({
             return;
           }
 
-          // Attempt reconnection with exponential backoff
-          const attempt = reconnectAttemptRef.current;
-          if (sessionIdRef.current) {
-            clearReconnectTimer();
-            const delay = Math.round(
-              Math.min(30_000, Math.pow(2, Math.min(attempt, 5)) * 1_000) * (0.8 + Math.random() * 0.4),
-            );
-            reconnectAttemptRef.current = attempt + 1;
-            log("schedule-reconnect", { delayMs: delay, nextAttempt: reconnectAttemptRef.current });
-            track("schedule-reconnect", { delayMs: delay, nextAttempt: reconnectAttemptRef.current });
-            clearPendingReconnectBanner();
-            setConnectionNotice(null);
-            if (attempt > 0) {
-              pendingReconnectBannerTimerRef.current = setTimeout(() => {
-                pendingReconnectBannerTimerRef.current = null;
-                if (isCurrentWs() || (
-                  wsGenerationRef.current === generation
-                  && !disposed
-                  && !isClosingRef.current
-                  && wsRef.current === null
-                )) {
-                  setConnectionNotice("reconnecting");
-                }
-              }, 750);
-            }
-            reconnectTimerRef.current = setTimeout(() => {
-              reconnectTimerRef.current = null;
-              if (!disposed && !isClosingRef.current) {
-                log("run-reconnect");
-                connectWs();
+          // Backoff with jitter; stop on a definitive refusal; wait while the page is hidden.
+          const decision = sessionIdRef.current ? reconnect.closed(event?.code) : { kind: "stop" as const };
+          const delayMs = decision.kind === "retry" ? decision.delayMs : undefined;
+          log("schedule-reconnect", { decision: decision.kind, closeCode: event?.code, delayMs, nextAttempt: reconnect.attempt });
+          track("schedule-reconnect", { decision: decision.kind, closeCode: event?.code, delayMs, nextAttempt: reconnect.attempt });
+          clearReconnectTimer();
+          clearPendingReconnectBanner();
+          setConnectionNotice(decision.kind === "stop" ? "disconnected" : null);
+          if (decision.kind !== "retry") return;
+          if (decision.attempt > 0) {
+            pendingReconnectBannerTimerRef.current = setTimeout(() => {
+              pendingReconnectBannerTimerRef.current = null;
+              if (isCurrentWs() || (
+                wsGenerationRef.current === generation
+                && !disposed
+                && !isClosingRef.current
+                && wsRef.current === null
+              )) {
+                setConnectionNotice("reconnecting");
               }
-            }, delay);
-          } else {
-            setConnectionNotice("disconnected");
+            }, 750);
           }
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            if (!disposed && !isClosingRef.current && reconnect.due()) {
+              log("run-reconnect");
+              connectWs();
+            }
+          }, decision.delayMs);
         };
 
         ws.onmessage = (evt) => {
+          const raw = typeof evt.data === "string" ? evt.data : "";
           if (!isCurrentWs()) {
+            // Output this pane no longer shows still counts as taken under credit-v1;
+            // otherwise a socket kept across a cache restore would stall at its window.
+            if (wsRef.current === ws && raw.includes("\"end\"")) {
+              const dropped = parseTerminalServerMessage(raw);
+              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.token());
+            }
             return;
           }
-          const raw = typeof evt.data === "string" ? evt.data : "";
           const msg = parseTerminalServerMessage(raw);
           if (!msg) {
             return;
@@ -1208,6 +1221,7 @@ export function TerminalPane({
               binaryInputSupportedRef.current = msg.capabilities.includes("binary-input-v1");
               hasWriteOwnershipRef.current = msg.ownership === "writer";
               nativeHistory.attach(msg.capabilities.includes("native-scroll-v1"));
+              creditAcker.offer(msg.credit);
               hasExclusiveOwnershipRef.current = msg.leaseEpoch !== null;
               requestedOwnershipRef.current = hasExclusiveOwnershipRef.current
                 ? "exclusive"
@@ -1263,12 +1277,20 @@ export function TerminalPane({
               applyCanonicalGridSize(msg);
               break;
 
-            case "output":
-              term.write(transformTerminalOutputForCompat(
+            case "output": {
+              const outputText = transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
                 codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
-              ));
+              );
+              const creditEnd = msg.end;
+              if (creditEnd === null) {
+                term.write(outputText);
+              } else {
+                // credit-v1: the bytes count as consumed once xterm has parsed them.
+                const creditToken = creditAcker.token();
+                term.write(outputText, () => creditAcker.written(creditEnd, creditToken));
+              }
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
                 hasReplayCursorRef.current = true;
@@ -1298,6 +1320,16 @@ export function TerminalPane({
                   commandBlockBufferRef.current = commandBlockBufferRef.current.slice(-1_000_000);
                 }
               }
+              break;
+            }
+
+            case "resync":
+              // credit-v1: this viewer fell behind; an authoritative screen follows and replaces it.
+              log("credit-resync", { reason: msg.reason, generation: msg.generation });
+              creditAcker.resync(msg.generation);
+              hasReplayCursorRef.current = false;
+              clearLinkDetectTimer();
+              outputBufferRef.current = "";
               break;
 
             case "snapshot":
@@ -1353,6 +1385,7 @@ export function TerminalPane({
               });
               term.write(`\r\n\x1b[31m[Error: ${safeMsg}]\x1b[0m\r\n`);
               replayVisibility.revealAfterWrites();
+              reconnect.noteServerError(msg.code);
               if (msg.code === "session_not_found" && !sessionEnded) {
                 sessionEnded = true;
                 if (sessionIdRef.current) onSessionEndedRef.current?.(sessionIdRef.current);
@@ -1390,6 +1423,7 @@ export function TerminalPane({
           disposed
           || isClosingRef.current
           || sessionEnded
+          || !reconnect.mayConnect()
           || webSocketConnectPending
           || wsRef.current?.readyState === WebSocket.CONNECTING
           || wsRef.current?.readyState === WebSocket.OPEN
@@ -1425,7 +1459,7 @@ export function TerminalPane({
           wsPath,
           replayMode: replayRequest?.mode,
           requestedSeq: replayRequest?.requestedSeq,
-          reconnectAttempt: reconnectAttemptRef.current,
+          reconnectAttempt: reconnect.attempt,
         });
 
         void buildAuthenticatedWebSocketUrl(wsPath, query)
@@ -1502,7 +1536,7 @@ export function TerminalPane({
           setControlsConnection({ sessionName: null, connected: false });
           heartbeatRef.current?.stop();
         }
-        reconnectAttemptRef.current = 0;
+        reconnect.resume();
         setConnectionNotice(null);
         connectWs();
       };
@@ -1535,7 +1569,7 @@ export function TerminalPane({
             heartbeatRef.current?.pingNow();
           } else if (!disposed && !isClosingRef.current && sessionIdRef.current) {
             // Disconnected while hidden, reconnect now
-            reconnectAttemptRef.current = 0;
+            reconnect.resume();
             clearReconnectTimer();
             clearPendingReconnectBanner();
             setConnectionNotice(null);
@@ -1548,6 +1582,7 @@ export function TerminalPane({
       document.addEventListener("visibilitychange", onVisibilityChange);
 
       const onLinkContextMenu = (event: MouseEvent) => {
+        if (paneMenu) return; // Studio: the pane menu (Figma 19.5) owns right-click.
         const cell = terminalCellFromPointer(term, event.clientX, event.clientY);
         const link = cell ? findTerminalLinkAtCell(term, cell) : null;
         event.preventDefault();
@@ -1915,9 +1950,7 @@ export function TerminalPane({
               padding: "0 4px",
               lineHeight: 1,
             }}
-          >
-            x
-          </button>
+          >x</button>
         </div>
       )}
       {connectionNotice && !clipboardFeedback && (

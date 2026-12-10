@@ -36,3 +36,22 @@ it('answers not-found on a computer where history collection is switched off, bu
  expect((await app.request('/api/ai-usage')).status).toBe(403);owner='owner';
  expect((await app.request('/api/ai-usage')).status).toBe(404);expect(read).not.toHaveBeenCalled();
 });
+
+it("returns settled Matrix credit only for the requested interval and verified owner", async () => {
+  const range = { fromDay: "2026-08-01", throughDay: "2026-08-30", timeZone: "America/Los_Angeles" };
+  const credit = { ...range, spentMicrousd: 42, asOf: "2026-08-30T12:00:00.000Z" };
+  const read = vi.fn(async () => credit);
+  const app = createAiUsageRoutes({ homePath: "/owner", runtimeOwnerId: "owner", getOwnerId: c => c.req.header("x-owner") ?? null,
+    history: { read: async () => data }, matrixCredit: { ownerId: "owner", read } });
+  const get = (query: string, owner = "owner") => app.request("/api/ai-usage" + query, { headers: { "x-owner": owner } });
+  const query = "?creditFrom=2026-08-01&creditThrough=2026-08-30&timeZone=America%2FLos_Angeles";
+  expect(await (await get("")).json()).toEqual(data);
+  expect((await get(query, "other")).status).toBe(403);
+  expect((await get("?creditFrom=2026-08-01")).status).toBe(400);
+  expect((await get("?creditFrom=2025-01-01&creditThrough=2026-08-30")).status).toBe(400);
+  expect(read).not.toHaveBeenCalled();
+  expect(await (await get(query)).json()).toEqual({ ...data, matrixCredit: credit });
+  expect(read).toHaveBeenCalledWith(range, expect.any(AbortSignal));
+  read.mockRejectedValueOnce(new Error("ledger unavailable"));
+  expect(await (await get(query)).json()).toEqual({ ...data, matrixCredit: null });
+});

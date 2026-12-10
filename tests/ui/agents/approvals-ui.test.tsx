@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
-import { ApprovalCard } from "../../../packages/ui/src/agents/ApprovalCard";
+import { ApprovalCard, expiryText } from "../../../packages/ui/src/agents/ApprovalCard";
 import { useAgentToasts } from "../../../packages/ui/src/agents/agent-toasts";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
 import { createAgentsTestDb, OWNER, terminalItem } from "../../gateway/agents/support";
@@ -45,7 +45,11 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     const client = createAgentsClient(gatewayTransport(services));
     render(<ApprovalCard client={client} approvalId={approval.id} device={device} autoFocus />);
     expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
-    expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
+    // The card says a plain expiry; the prompt binding (gen, request, digest) is in its tooltip.
+    const expiry = screen.getByTestId("approval-expiry");
+    expect(expiry).toHaveTextContent(/^Expires in \d+ (h|min|s)/);
+    expect(expiry.title).toMatch(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/);
+    expect(expiry.title).toContain(`digest ${DIGEST.slice(0, 8)}`);
     expect(screen.getByRole("button", { name: "Approve" })).toHaveTextContent(shortcut);
     fireEvent.keyDown(window, { key: "Enter", [modifier]: true });
     expect(await screen.findByTestId("approval-done")).toHaveTextContent(`Approved on ${device}`);
@@ -82,4 +86,12 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     });
     await waitFor(() => expect(result.current.toasts).toHaveLength(0));
   });
+});
+
+it("says how long an approval waits in plain words", () => {
+  const now = Date.parse("2026-12-09T10:00:00.000Z");
+  expect(expiryText("2026-12-10T07:42:00.000Z", now)).toBe("Expires in 21 h 42 min");
+  expect(expiryText("2026-12-09T12:00:00.000Z", now)).toBe("Expires in 2 h");
+  expect(expiryText("2026-12-09T10:12:30.000Z", now)).toBe("Expires in 12 min");
+  expect(expiryText("2026-12-09T10:00:40.000Z", now)).toBe("Expires in 40 s");
 });

@@ -7,11 +7,12 @@ export {
   resolveNewChatSelection, NEW_CHAT_DEFAULT_UNAVAILABLE, PROJECT_DEFAULT_UNAVAILABLE,
   type NewChatSelectionSource, type ResolvedNewChatSelection,
 } from "./resolve-new-chat-selection.js";
-export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
+export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
-export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar.js";
+export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
+export { ChatReplyMeta, type ChatReplyMetaProps } from "./ChatReplyMeta.js";
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
@@ -19,6 +20,8 @@ export { RewindConfirm, RewindMarker } from "./RewindMarker.js";
 export { forkWholeChatOnce, wholeChatForkRequestId, wholeChatForkSettled } from "./fork-request-ids.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";
+export { ChatPlanReply, type ChatPlanReplyProps } from "./ChatPlanReply.js";
+export { parsePlanReply, type PlanReplySummary } from "./plan-reply.js";
 export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
@@ -27,6 +30,8 @@ export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRe
 export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";
 export { ComposerContextRow } from "./composer/ComposerContextRow.js";
+export { ChatRunOnControl } from "./composer/ChatRunOnControl.js";
+export { chatRunOnHarnessLabels, RUN_ON_STARTED_CHAT, type ChatRunOnChoice } from "./composer/chat-run-on.js";
 export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/studio-starters.js";
 export { ReplyChip } from "./composer/ReplyChip.js";
 export { ChatEffortControl } from "./composer/ChatEffortControl.js";

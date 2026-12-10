@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { MatrixComputerRuntimeSlotSchema, TerminalRefSchema } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, MatrixComputerRuntimeSlotSchema, TerminalRefSchema } from "@matrix-os/contracts";
 import type { InboxTarget } from "@matrix-os/contracts/agents-orchestration";
 import { useConnection } from "../../stores/connection";
 import { openTerminalSession } from "../mission-control/navigation-roots";
@@ -21,18 +21,30 @@ export async function openAgentTerminal(target: Extract<InboxTarget, { workspace
     return;
   }
   const sessionName = `${ref.data.workspaceId}:${ref.data.tabId}`;
+  return onAgentComputer(computerId, "terminal", () => openTerminalSession(sessionName));
+}
+
+export function openAgentChat(id: string, computerId: string, open: (chatId: string) => void): Promise<void> {
+  if (!CanonicalChatIdSchema.safeParse(id).success || !MatrixComputerRuntimeSlotSchema.safeParse(computerId).success) {
+    toast.error("Couldn't open that chat.");
+    return Promise.resolve();
+  }
+  return onAgentComputer(computerId, "chat", () => open(id));
+}
+
+async function onAgentComputer(computerId: string | undefined, kind: "chat" | "terminal", open: () => void): Promise<void> {
   const before = useConnection.getState();
   if (before.status !== "signed-in" || !before.userId) {
-    toast.error("Couldn't open that terminal.");
+    toast.error(`Couldn't open that ${kind}.`);
     return;
   }
   const current = before.runtimeSlot ?? "primary";
   if (!computerId || CURRENT.has(computerId) || computerId === current) {
-    openTerminalSession(sessionName);
+    open();
     return;
   }
   if (!MatrixComputerRuntimeSlotSchema.safeParse(computerId).success) {
-    toast.error("Couldn't open that terminal.");
+    toast.error(`Couldn't open that ${kind}.`);
     return;
   }
   const owner = { platformHost: before.platformHost, userId: before.userId };
@@ -51,12 +63,12 @@ export async function openAgentTerminal(target: Extract<InboxTarget, { workspace
   }
   const after = useConnection.getState();
   if (ownerChanged || after.status !== "signed-in" || after.userId !== owner.userId || after.platformHost !== owner.platformHost) {
-    toast.error("Couldn't open that terminal.");
+    toast.error(`Couldn't open that ${kind}.`);
     return;
   }
   if (after.runtimeSlot !== computerId || !after.api) {
     toast.error("Couldn't switch to that computer.");
     return;
   }
-  openTerminalSession(sessionName);
+  open();
 }

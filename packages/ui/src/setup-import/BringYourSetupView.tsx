@@ -58,30 +58,45 @@ function DetectStep({ scan, picked, onToggle, onPreview, onRescan, busy }: {
   );
 }
 
-/** Re-reads a running import until it stops; aborted on unmount or when the run changes. */
-function useRunPolling(client: SetupImportClient, run: ImportRun | null, onRun: (run: ImportRun) => void) {
+/** Longest wait between progress reads after failures. */
+export const RUN_POLL_MAX_MS = 15_000;
+
+/**
+ * Re-reads a running import until it stops. A failed read is retried with backoff (1.5 s, 3 s, 6 s … 15 s);
+ * after two in a row the page says it is reconnecting and offers Retry. Aborted on unmount.
+ */
+function useRunPolling(client: SetupImportClient, run: ImportRun | null, onRun: (run: ImportRun) => void): { reconnecting: boolean; retry: () => void } {
   const id = run?.id ?? null;
   const running = run?.status === "running";
-  const revision = run?.revision ?? 0;
+  const [failures, setFailures] = useState(0);
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!id || !running) return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      client.runs.get({ runId: id }, { signal: controller.signal }).then((next) => { if (!controller.signal.aborted) onRun(next); }, (cause: unknown) => {
-        if (!controller.signal.aborted) console.warn("[setup-import] progress read failed", cause instanceof Error ? cause.name : "UnknownError");
+      client.runs.get({ runId: id }, { signal: controller.signal }).then((next) => {
+        if (controller.signal.aborted) return;
+        setFailures(0);
+        setReads((value) => value + 1);
+        onRun(next);
+      }, (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[setup-import] progress read failed", cause instanceof Error ? cause.name : "UnknownError");
+        setFailures((value) => value + 1);
       });
-    }, RUN_POLL_MS);
+    }, Math.min(RUN_POLL_MS * 2 ** failures, RUN_POLL_MAX_MS));
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-    // A new revision schedules the next read; a failed read stops until the owner acts.
-  }, [client, id, running, revision, onRun]);
+  }, [client, id, running, failures, reads, onRun]);
+  return { reconnecting: running && failures >= 2, retry: () => { setFailures(0); setReads((value) => value + 1); } };
 }
 
 export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onUndo"> {
   client: SetupImportClient;
-  computerId: string;
+  /** A server scan target id; omitted, the first computer the server can scan is used (Studio ids are not scan ids). */
+  computerId?: string;
   showCrumbs?: boolean;
   /** Opens a folder picker for "Generic / any agent"; the chip is disabled without it. */
   onPickFolder?: () => void;
@@ -89,13 +104,19 @@ export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onU
   embedded?: boolean;
 }
 
+/** The importing page's title says what happened, never "imported" for a cancel or a failure. */
+const RUN_TITLE: Record<ImportRun["status"], string> = {
+  preview: "Review import", running: "Importing setup…", paused: "Import paused", completed: "Setup imported",
+  partial: "Import partly finished", cancelled: "Import cancelled", failed: "Import failed",
+};
+
 /** Section 87.5-87.8: detect → review → import with undo → Welcome Report. Nothing imports before Import. */
 export function BringYourSetupView({ client, computerId: initialComputer, showCrumbs = true, onPickFolder, onBackground, embedded = false, ...actions }: BringYourSetupViewProps) {
   const [run, setRun] = useState<ImportRun | null>(null);
   const [showReport, setShowReport] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useRunPolling(client, run, setRun);
+  const polling = useRunPolling(client, run, setRun);
   const crumbs = (trail: string[]) => (showCrumbs ? trail : undefined);
 
   const step = (write: () => Promise<ImportRun>) => {
@@ -107,11 +128,29 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
     }).finally(() => setBusy(false));
   };
   const apply = (choices: Record<string, ConflictChoice>, vaultHandoff: boolean) => run && step(() => client.runs.apply({ runId: run.id, choices, vaultHandoff, baseRevision: run.revision }));
-  const control = (action: "pause" | "resume" | "cancel" | "skip_insights") => run && step(() => client.runs.control({ runId: run.id, action, baseRevision: run.revision }));
-  // One undo at a time: each changes the run's revision.
-  const undo = (itemIds: string[]) => run && step(() => itemIds.reduce<Promise<ImportRun>>(
-    (previous, itemId) => previous.then(() => client.runs.undoItem({ runId: run.id, itemId })), Promise.resolve(run),
-  ));
+  // The shown revision may be behind (a missed progress read): read the latest before acting on it.
+  const control = (action: "pause" | "resume" | "cancel" | "skip_insights") => run && step(async () => {
+    const latest = await client.runs.get({ runId: run.id });
+    return client.runs.control({ runId: run.id, action, baseRevision: latest.revision });
+  });
+  // One undo at a time (each changes the run's revision); every result is shown as it lands, so a
+  // failure part-way reports exactly how many were undone.
+  const undo = (itemIds: string[]) => {
+    if (!run) return;
+    setBusy(true);
+    setError(null);
+    let undone = 0;
+    itemIds.reduce<Promise<void>>((previous, itemId) => previous.then(async () => {
+      setRun(await client.runs.undoItem({ runId: run.id, itemId }));
+      undone += 1;
+    }), Promise.resolve()).catch((cause: unknown) => {
+      console.warn("[setup-import] undo stopped", cause instanceof Error ? cause.name : "UnknownError");
+      setError(undone === 0 ? "That didn't go through. Nothing changed." : `Undid ${undone} of ${itemIds.length}. Try the rest again.`);
+      return client.runs.get({ runId: run.id }).then(setRun, (readError: unknown) => {
+        console.warn("[setup-import] run reread failed", readError instanceof Error ? readError.name : "UnknownError");
+      });
+    }).finally(() => setBusy(false));
+  };
 
   let page;
   if (!run) {
@@ -123,14 +162,18 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
   } else if (showReport) {
     page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])} actions={{ ...actions, onUndo: () => setShowReport(false) }} />;
   } else {
-    const active = run.status === "running" || run.status === "paused";
-    page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={active ? "Importing setup…" : "Setup imported"} subtitle="Streaming to ~/history/ on Main." />
-      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)} /></>;
+    page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={RUN_TITLE[run.status]} subtitle="Streaming to ~/history/ on Main." />
+      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)}
+        onStartAgain={() => setRun(null)} onRetry={() => step(() => client.runs.create({ computerId: run.computerId, sources: run.sources }))} /></>;
   }
 
   return (
-    <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">
+    <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
+      {polling.reconnecting ? (
+        <div className="cx-actions" role="status"><span className="cx-meta">Reconnecting…</span><span className="cx-meta">Progress may be out of date.</span>
+          <Button tone="studio" variant="secondary" size="sm" onClick={polling.retry}>Retry</Button></div>
+      ) : null}
       {page}
     </div>
   );
@@ -152,17 +195,35 @@ function TargetChips({ targets, computerId, onSelect, onPickFolder }: { targets:
 }
 
 /** 87.5: pick a computer, see what it has, choose what to bring. */
-function DetectPage({ client, initialComputer, crumbs, busy, onPickFolder, onPreview }: {
+interface DetectProps {
   client: SetupImportClient;
-  initialComputer: string;
+  initialComputer?: string;
   crumbs?: string[];
   busy: boolean;
   onPickFolder?: () => void;
   onPreview: (computerId: string, sources: ImportSource[]) => void;
-}) {
-  const [computerId, setComputerId] = useState(initialComputer);
+}
+
+/** 87.5: the computers the server can scan come first, so the page never scans a computer it did not name. */
+function DetectPage(props: DetectProps) {
+  const targets = useSectionResource((signal) => props.client.targets({ signal }), "scan-targets");
+  const list = targets.data;
+  const first = props.initialComputer ?? list?.[0]?.computerId;
+  return (
+    <>
+      <PageHero crumbs={props.crumbs} title="Bring your setup" subtitle="Detect tools on your computers. Originals stay untouched." info="Scans run on that computer and read counts only. No file leaves it until you press Import." />
+      {list && first ? <DetectBody {...props} targets={list} initial={first} /> : null}
+      {list && !first ? <EmptyState icon={Download} title="No computer to scan" description="Matrix can scan a computer once it is connected." /> : null}
+      {!list && targets.status === "error" ? <SectionError title="Computers unavailable" onRetry={targets.reload} /> : null}
+      {!list && targets.status !== "error" ? <SectionLoading slow={targets.slow} label="Loading computers" /> : null}
+    </>
+  );
+}
+
+function DetectBody({ client, targets, initial, busy, onPickFolder, onPreview }: DetectProps & { targets: readonly ScanTarget[]; initial: string }) {
+  const [computerId, setComputerId] = useState(initial);
   const [unpicked, setUnpicked] = useState<ReadonlySet<string>>(new Set());
-  const targets = useSectionResource((signal) => client.targets({ signal }), "scan-targets");
+  const name = targets.find((target) => target.computerId === computerId)?.computerName ?? computerId;
   const scan = useSectionResource((signal) => client.scan({ computerId }, { signal }), `scan:${computerId}`);
   const picked = new Set(scan.data ? defaultSelection(scan.data).filter((source) => !unpicked.has(source)) : []);
   const toggle = (source: ImportSource) => setUnpicked((prev) => {
@@ -173,8 +234,8 @@ function DetectPage({ client, initialComputer, crumbs, busy, onPickFolder, onPre
   const select = (next: string) => { setUnpicked(new Set()); setComputerId(next); };
   return (
     <>
-      <PageHero crumbs={crumbs} title="Bring your setup" subtitle="Detect tools on your computers. Originals stay untouched." info="Scans run on that computer and read counts only. No file leaves it until you press Import." />
-      <TargetChips targets={targets.data ?? []} computerId={computerId} onSelect={select} onPickFolder={onPickFolder} />
+      <TargetChips targets={targets} computerId={computerId} onSelect={select} onPickFolder={onPickFolder} />
+      <p className="cx-meta" role="note">Scanning {name}, where your Matrix runs.</p>
       {scan.data ? <DetectStep scan={scan.data} picked={picked} onToggle={toggle} busy={busy} onPreview={() => onPreview(computerId, [...picked])} onRescan={scan.reload} /> : null}
       {!scan.data && scan.status === "error" ? <SectionError title="Scan unavailable" onRetry={scan.reload} /> : null}
       {!scan.data && scan.status !== "error" ? <SectionLoading slow={scan.slow} label="Scanning" /> : null}

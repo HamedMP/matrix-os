@@ -4,15 +4,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  ApprovalCard, BrowserHandoffCard, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
+  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
 } from "../../../packages/ui/src/browser-runs/index.js";
+import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBrowserPanel.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
+import { renderHook } from "@testing-library/react";
+import { showRunInAgentPanel, useAgentPanelRun } from "../../../packages/ui/src/browser-runs/run-focus.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
 
 function mount(chatId: string, extra: Partial<React.ComponentProps<typeof ChatBrowserRuns>> = {}) {
   const client = createBrowserRunsFixtureClient({ now });
-  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} {...extra} />);
+  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
   return client;
 }
 
@@ -31,13 +35,23 @@ describe("Chat run card (84.1)", () => {
   });
 
   // Fault: a host binds the gateway after first render and the Chat keeps showing the fixture.
-  it("reloads from the gateway client when a host binds it after the first render", async () => {
-    render(<ChatBrowserRunsSlot chatId="chat-flights" />);
-    expect(await screen.findByTestId("browser-run-card")).toBeTruthy();
+  // Fault: before a host binds the gateway (Electron connecting, signed out) the Chat shows the fixture's
+  // fake "Pay $412.30" approval and accepts fake writes.
+  it("shows nothing until a host binds the gateway client, then reloads from it", async () => {
+    const { container } = render(<ChatBrowserRunsSlot chatId="chat-flights" />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.innerHTML).toBe("");
     let unbind = () => undefined as void;
-    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ scenario: "empty" })); });
-    await waitFor(() => expect(screen.queryByTestId("browser-run-card")).toBeNull());
+    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now })); });
+    expect(await screen.findByTestId("browser-run-card")).toBeTruthy();
     act(() => unbind());
+    await waitFor(() => expect(screen.queryByTestId("browser-run-card")).toBeNull());
+  });
+
+  it("says browser use is unavailable on the panel, the runs tab and Settings while unbound", () => {
+    render(<><AgentBrowserTab context={{ computerId: "computer:primary" } as never} /><BrowserRunsSurface /><BrowserSettingsPage context={{} as never} /></>);
+    expect(screen.getAllByText("Browser use is unavailable")).toHaveLength(3);
+    expect(screen.queryByText("Pay $412.30 · 1 ticket")).toBeNull();
   });
 
   it("renders nothing for a Chat that never browsed", async () => {
@@ -72,6 +86,39 @@ describe("Chat · risky step asks first (84.2)", () => {
     expect(document.activeElement).toBe(approval);
     fireEvent.keyDown(approval, { key: "Enter", metaKey: true });
     await waitFor(() => expect(screen.queryByTestId("browser-approval")).toBeNull());
+  });
+
+  // Figma 84.3 (WS-3 + WS-9, t1jb): Review sits beside the panel's Agent browser tab. It opens the right
+  // panel there, on this chat's run (not the computer's newest one), and still focuses the approval.
+  it("Review opens the right panel's Agent browser tab on this run", async () => {
+    const openRightPanel = vi.fn();
+    const release = studioHost.bind({ openTab: vi.fn(), openRightPanel } as never);
+    try {
+      const client = mount("chat-booking");
+      const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+      // Without a Review, the panel follows the computer's newest active run (run-flights, choose-flights).
+      await panel.findByTestId("browser-control-bar");
+      const card = await screen.findByTestId("browser-run-card");
+      fireEvent.click(within(card).getByRole("button", { name: "Review" }));
+      expect(openRightPanel).toHaveBeenCalledWith("agent-browser");
+      expect(document.activeElement).toBe(screen.getByTestId("browser-approval"));
+      expect(await panel.findByText("united.com/en/us/book/traveler-info")).toBeTruthy();
+      expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
+    } finally {
+      release?.();
+    }
+  });
+});
+
+// UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
+describe("Agent browser review requests", () => {
+  it("publishes a new request each time, even for the same run", () => {
+    const seen = renderHook(() => useAgentPanelRun());
+    act(() => showRunInAgentPanel("run-booking"));
+    const first = seen.result.current;
+    act(() => showRunInAgentPanel("run-booking"));
+    expect(seen.result.current?.runId).toBe("run-booking");
+    expect(seen.result.current).not.toBe(first);
   });
 });
 
@@ -121,6 +168,7 @@ describe("Chat · failed, stopped and queued (84.7)", () => {
     mount("chat-expenses", { onRetry });
     const cards = await screen.findAllByTestId("browser-run-card");
     expect(cards.map((card) => card.getAttribute("data-state"))).toEqual(["failed", "queued"]);
+    expect(within(cards[0]!).getByText("Failed")).toBeTruthy();
     expect(within(cards[0]!).getByText("Timed out (3 tries) · form not submitted")).toBeTruthy();
     fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalled();
@@ -169,10 +217,69 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
     expect(onDecide).toHaveBeenCalledWith("not_now");
   });
 
-  // Fault: a purchase whose page fields omit the price asks the owner to approve blind.
-  it("always shows the server-set amount of a purchase", () => {
-    render(<ApprovalCard approval={{ ...base, title: "Pixel wants to buy 1 ticket", riskClass: "purchase", amountMinor: 41230, currency: "USD" }} computerName="Main computer" onDecide={vi.fn()} />);
-    expect(screen.getByText("$412.30 USD")).toBeTruthy();
+  // Fault: a purchase whose page fields omit Merchant fabricates "Merchant" from a checkout/payment origin,
+  // misleading the approver; label fallback origin "Site" and show "Merchant" only when supplied.
+  it("normalizes purchase title with amount, drops duplicate Total, and labels fallback origin as Site (not Merchant)", () => {
+    render(
+      <ApprovalCard
+        approval={{
+          ...base,
+          title: "the rabbit wants to buy 1 ticket",
+          riskClass: "purchase",
+          origin: "checkout.stripe.com",
+          page: "Checkout",
+          amountMinor: 41230,
+          currency: "USD",
+          fields: [{ label: "Total", value: "$412.30", mono: true }, { label: "Card", value: null }],
+        }}
+        computerName="Main computer"
+        onDecide={vi.fn()}
+      />,
+    );
+    const card = screen.getByTestId("browser-approval");
+    expect(within(card).getByText("Pay $412.30 · 1 ticket")).toBeTruthy();
+    expect(within(card).getByText("Checkout · checkout.stripe.com")).toBeTruthy();
+    expect(within(card).getByText("Amount")).toBeTruthy();
+    expect(within(card).getByText("$412.30 USD")).toBeTruthy();
+    expect(within(card).queryByText("Total")).toBeNull();
+    expect(within(card).getByText("Card")).toBeTruthy();
+    expect(within(card).getByText("hidden")).toBeTruthy();
+    expect(within(card).queryByText("Merchant")).toBeNull();
+    expect(within(card).getByText("Site")).toBeTruthy();
+    expect(within(card).getByText("checkout.stripe.com")).toBeTruthy();
+    cleanup();
+
+    // When payload explicitly supplies Merchant, show Merchant and do not add an extra Site row.
+    render(
+      <ApprovalCard
+        approval={{
+          ...base,
+          title: "Pay $412.30 · 1 ticket",
+          riskClass: "purchase",
+          origin: "checkout.stripe.com",
+          page: "Checkout",
+          amountMinor: 41230,
+          currency: "USD",
+          fields: [{ label: "Card", value: null }, { label: "Merchant", value: "United Airlines", mono: true }],
+        }}
+        computerName="Main computer"
+        onDecide={vi.fn()}
+      />,
+    );
+    const explicit = screen.getByTestId("browser-approval");
+    expect(within(explicit).getByText("Merchant")).toBeTruthy();
+    expect(within(explicit).getByText("United Airlines")).toBeTruthy();
+    expect(within(explicit).queryByText("Site")).toBeNull();
+  });
+
+  // Fault: Chat RunCard shows a generic task title instead of naming the site ("Browsing example.com" / "Browsed example.org").
+  it("names the site on RunCard when a run has a URL", async () => {
+    const baseRun = await createBrowserRunsFixtureClient({ now }).get({ runId: "run-booking" });
+    render(<RunCard run={{ ...baseRun, title: "Book the 9:40 flight", url: "https://www.example.com/booking/details" }} />);
+    expect(screen.getByRole("heading", { name: "Browsing example.com" })).toBeTruthy();
+    cleanup();
+    render(<RunCard run={{ ...baseRun, state: "failed", title: "Download last month's receipts", url: "https://example.org/receipts" }} />);
+    expect(screen.getByRole("heading", { name: "Browsed example.org" })).toBeTruthy();
   });
 
   it("offers Approve once for a delete", () => {

@@ -14,6 +14,12 @@ describe("webStudioTerminalKey", () => {
     expect(webStudioTerminalKey(key("N", "KeyN", { altKey: true, shiftKey: true }), false)).toBe("new-chat");
   });
 
+  // Fault: the shortcut sheet promises Ctrl+Shift+F "Find in terminal" off macOS, but nothing answered it.
+  it("finds with Ctrl+Shift+F off macOS, as the shortcut sheet says", () => {
+    expect(webStudioTerminalKey(key("F", "KeyF", { ctrlKey: true, shiftKey: true }), false)).toBe("find");
+    expect(webStudioTerminalKey(key("F", "KeyF", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
   it("leaves shell and browser keys alone", () => {
     expect(webStudioTerminalKey(key("w", "KeyW", { ctrlKey: true }), false)).toBeNull();
     expect(webStudioTerminalKey(key("f", "KeyF", { ctrlKey: true }), false)).toBeNull();

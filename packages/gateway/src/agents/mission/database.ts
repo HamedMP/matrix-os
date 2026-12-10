@@ -12,6 +12,7 @@ type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json = ColumnType<unknown, string, string>;
 
 export interface MissionGoalsTable {
+  create_plan: ColumnType<unknown, string | undefined, never>;
   id: string;
   owner_id: string;
   program_id: string;
@@ -274,6 +275,11 @@ export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, na
     await sql`ALTER TABLE mission_job_quotes ADD COLUMN terms JSONB`.execute(trx);
     await sql`ALTER TABLE mission_job_computers ADD COLUMN allocation JSONB, ADD COLUMN approved_terms JSONB, ADD COLUMN shutdown_at TIMESTAMPTZ`.execute(trx);
     await sql`CREATE INDEX mission_jobs_by_quote ON mission_job_computers(owner_id, quote_id)`.execute(trx);
+  },
+}, {
+  version: 3, name: "board_goal_create_plan",
+  async up(trx) {
+    await sql`ALTER TABLE mission_goals ADD COLUMN create_plan JSONB`.execute(trx);
   },
 }];
 

@@ -9,6 +9,7 @@
   "scope": "personal",
   "icon": "v3-app-gallery",
   "category": "productivity",
+  "author": "system",
   "build": {
     "install": "pnpm install --frozen-lockfile",
     "command": "pnpm build",

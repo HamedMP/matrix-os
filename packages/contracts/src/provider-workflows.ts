@@ -37,9 +37,22 @@ export const ProviderWorkflowConnectionOptionSchema = z.object({
   && (option.authKind === 'subscription' ? option.method !== undefined : option.method === undefined)
   && (option.availability === 'unavailable' ? option.unavailableReason !== undefined : option.unavailableReason === undefined),
 { message: 'Invalid connection option combination' });
+/** OpenCode chooses the provider inside its CLI. This action opens Terminal without making a billing or account claim. */
+export const OPENCODE_TERMINAL_SIGN_IN = {
+  id: "opencode_connect",
+  command: "sh -lc 'export MATRIX_NODE_PREFIX=\"${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}\"; export PATH=\"$MATRIX_NODE_PREFIX/bin:$PATH\"; opencode auth login'",
+} as const;
+export const ProviderTerminalSignInSchema = z.strictObject({
+  id: z.literal(OPENCODE_TERMINAL_SIGN_IN.id),
+  command: z.literal(OPENCODE_TERMINAL_SIGN_IN.command),
+});
+export type ProviderTerminalSignIn = z.infer<typeof ProviderTerminalSignInSchema>;
+
 export const ProviderWorkflowCapabilityV2Schema = ProviderWorkflowCapabilitySchema.extend({
+  terminalSignIn: ProviderTerminalSignInSchema.optional(),
   connectionOptions: z.array(ProviderWorkflowConnectionOptionSchema).max(16),
-}).refine(row => new Set(row.connectionOptions.map(option => option.id)).size === row.connectionOptions.length,
+}).refine(row => !row.terminalSignIn || (row.harness === 'opencode' && row.installState === 'installed'),
+{ message: 'Terminal sign-in requires an installed OpenCode harness' }).refine(row => new Set(row.connectionOptions.map(option => option.id)).size === row.connectionOptions.length,
 { message: 'Duplicate connection option' });
 export const ProviderWorkflowCapabilitiesV2Schema = z.array(ProviderWorkflowCapabilityV2Schema).max(32);
 export const ProviderWorkflowStartV2Schema = z.object({ harnessInstanceId: ref, optionId: ref, idempotencyKey: ref }).strict();

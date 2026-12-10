@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { desktopRequestSessionKey, DESKTOP_REQUEST_SESSION_HEADER } from "../../desktop/src/shared/request-session";
 import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { createDesktopAccountPoolClient } from "../../desktop/src/renderer/src/features/settings/account-pool-client";
 import { DesktopAccountPool } from "../../desktop/src/renderer/src/features/settings/DesktopAccountPool";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 
@@ -28,4 +29,21 @@ it("sends account reads and policy changes to the runtime and credential generat
     expect(new URL(url).searchParams.get("runtime")).toBe(scope.runtimeSlot);
     expect(new Headers(init?.headers).get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey(scope));
   }
+});
+
+it("resets the observed limit on the displayed Electron session", async () => {
+  const memberId = "11111111-1111-4111-8111-111111111111";
+  const observationId = "22222222-2222-4222-8222-222222222222";
+  const receipt = { memberId, observationId, resetAt: new Date().toISOString() };
+  const scope = { authGeneration: 7, runtimeSlot: "preview" };
+  const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(receipt));
+  const api = createApiClient({ baseUrl: "https://computer.example", getRuntimeSlot: () => "primary", fetchFn: send });
+  const result = await createDesktopAccountPoolClient(api.forSession(scope)).resetLimit!(memberId, observationId);
+  expect(result).toEqual(receipt);
+  const [url, init] = send.mock.calls[0]!;
+  expect(new URL(url).pathname).toBe(`/api/ai/accounts/pool/${memberId}/reset-limit`);
+  expect(new URL(url).searchParams.get("runtime")).toBe("preview");
+  expect(init?.method).toBe("POST");
+  expect(init?.body).toBe(JSON.stringify({ observationId }));
+  expect(new Headers(init?.headers).get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey(scope));
 });

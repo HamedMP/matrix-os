@@ -173,9 +173,13 @@ export function projectAgentContextFilesPath(body: unknown): string | null {
     : null;
 }
 
-/** Use the existing owner Files handoff, constrained to the project's immutable identity. */
-export function projectAgentContextFileLocationRequest(slug: string, projectId: string, file?: string): string {
-  const query = new URLSearchParams({ projectId });
+/**
+ * Use the existing owner Files handoff, constrained to the project's immutable identity. A null id
+ * (a project list that has none) asks by slug alone.
+ */
+export function projectAgentContextFileLocationRequest(slug: string, projectId: string | null, file?: string): string {
+  const query = new URLSearchParams(projectId ? { projectId } : {});
   if (file !== undefined) query.set("file", file);
-  return `/api/projects/${encodeURIComponent(slug)}/files-location?${query}`;
+  const search = query.toString();
+  return `/api/projects/${encodeURIComponent(slug)}/files-location${search ? `?${search}` : ""}`;
 }

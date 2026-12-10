@@ -2,10 +2,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectCiSchema, ProjectTestRunSchema } from "@matrix-os/contracts/agents-orchestration";
+import { ProjectCiSchema, ProjectTestRunSchema, RerunFailedCiResponseSchema } from "@matrix-os/contracts/agents-orchestration";
 import { parseTestReport } from "../../../packages/gateway/src/agents/project-tests/report.js";
 import { detectTestCommand, failedOnlyCommand } from "../../../packages/gateway/src/agents/project-tests/command.js";
-import { mapCiChecks } from "../../../packages/gateway/src/agents/project-tests/ci.js";
+import { failedRunIds, mapCiChecks } from "../../../packages/gateway/src/agents/project-tests/ci.js";
 import { createProjectTestsService, type ProjectTestsService } from "../../../packages/gateway/src/agents/project-tests/service.js";
 import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 
@@ -209,6 +209,81 @@ describe("project tests service", () => {
   });
 });
 
+describe("CI Rerun failed (3h.3)", () => {
+  let home: string;
+  let service: ProjectTestsService | undefined;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "ci-rerun-"));
+    await mkdir(join(home, "projects/app"), { recursive: true });
+  });
+  afterEach(async () => {
+    await service?.close();
+    service = undefined;
+    await rm(home, { recursive: true, force: true });
+  });
+  const run = (id: number, name: string, conclusion: string) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion,
+    detailsUrl: `https://github.com/o/r/actions/runs/${id}/job/${id * 10}` });
+  const view = (rollup: unknown[]) => ({ exitCode: 0, stdout: JSON.stringify({ number: 41, url: "https://github.com/o/r/pull/41", statusCheckRollup: rollup }), stderr: "" });
+
+  // Outcome: Rerun failed reruns exactly the GitHub Actions runs that failed on the PR's latest checks, once each.
+  // Faults detected: rerunning passing runs, the same run twice, runs outside Actions, or unbounded fan-out.
+  it("reruns each failed Actions run of the PR once, with --failed", async () => {
+    const gh = vi.fn(async (argv: string[]) => argv[0] === "pr"
+      ? view([run(11, "unit", "FAILURE"), run(11, "lint", "FAILURE"), run(12, "build", "SUCCESS"), run(13, "e2e", "TIMED_OUT"),
+        { __typename: "StatusContext", context: "vercel", state: "FAILURE", targetUrl: "https://vercel.com/x" }])
+      : { exitCode: 0, stdout: "", stderr: "" });
+    service = createProjectTestsService({ homePath: home, runner: vi.fn(), gh });
+    expect(RerunFailedCiResponseSchema.parse(await service.rerunFailedCi("projects/app"))).toEqual({ state: "ok", runs: 2 });
+    const reruns = gh.mock.calls.filter(([argv]) => argv[0] === "run").map(([argv]) => argv);
+    expect(reruns).toEqual([["run", "rerun", "11", "--failed"], ["run", "rerun", "13", "--failed"]]);
+    expect(gh.mock.calls.every(([, cwd]) => cwd === join(home, "projects/app"))).toBe(true);
+  });
+
+  it("reads run ids only from github.com Actions URLs and caps them", () => {
+    const failed = (url: string) => ({ name: "x", state: "failed" as const, startedAt: null, completedAt: null, url });
+    expect(failedRunIds([failed("https://github.com/o/r/actions/runs/7/job/8"), failed("https://evil.example/o/r/actions/runs/9"),
+      failed("https://github.com/o/r/actions/runs/7"), { ...failed("https://github.com/o/r/actions/runs/5"), state: "passed" }])).toEqual(["7"]);
+    expect(failedRunIds(Array.from({ length: 40 }, (_, i) => failed(`https://github.com/o/r/actions/runs/${i + 1}`)))).toHaveLength(10);
+  });
+
+  it("says why it can't rerun, with generic reasons only", async () => {
+    const cases: Array<[NonNullable<Parameters<typeof createProjectTestsService>[0]["gh"]>, string]> = [
+      [async () => view([run(12, "build", "SUCCESS")]), "no_failed"],
+      [async () => ({ exitCode: 1, stdout: "", stderr: "no pull requests found for branch \"x\"" }), "no_pr"],
+      [async () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); }, "gh_missing"],
+      [async (argv) => argv[0] === "pr" ? view([run(11, "unit", "FAILURE")]) : { exitCode: 1, stdout: "", stderr: "HTTP 403: Resource not accessible by integration (https://api.github.com/...)" }, "error"],
+      [async (argv) => argv[0] === "pr" ? view([run(11, "unit", "FAILURE")]) : { exitCode: 4, stdout: "", stderr: "gh auth login" }, "gh_unauthenticated"],
+    ];
+    for (const [gh, reason] of cases) {
+      await service?.close();
+      service = createProjectTestsService({ homePath: home, runner: vi.fn(), gh });
+      expect(await service.rerunFailedCi("projects/app"), reason).toEqual({ state: "unavailable", reason });
+    }
+    await expect(service!.rerunFailedCi("../etc")).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("runs one rerun per project at a time and reads fresh CI afterwards", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gh = vi.fn(async (argv: string[]) => {
+      if (argv[0] === "pr") return view([run(11, "unit", "FAILURE")]);
+      await gate;
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    service = createProjectTestsService({ homePath: home, runner: vi.fn(), gh });
+    await service.ci("projects/app");
+    const first = service.rerunFailedCi("projects/app");
+    const second = service.rerunFailedCi("projects/app");
+    release();
+    expect(await first).toEqual({ state: "ok", runs: 1 });
+    expect(await second).toEqual({ state: "ok", runs: 1 });
+    expect(gh.mock.calls.filter(([argv]) => argv[0] === "run")).toHaveLength(1);
+    const reads = gh.mock.calls.filter(([argv]) => argv[0] === "pr").length;
+    await service.ci("projects/app");
+    expect(gh.mock.calls.filter(([argv]) => argv[0] === "pr").length).toBe(reads + 1);
+  });
+});
+
 describe("project tests routes", () => {
   it("owner only, validated at the boundary, generic errors", async () => {
     const { Hono } = await import("hono");
@@ -218,6 +293,7 @@ describe("project tests routes", () => {
       state: vi.fn(async () => ({ command: ["pnpm", "test"], latest: null })),
       run: vi.fn(async () => { throw new AgentsError("conflict"); }),
       ci: vi.fn(async () => ({ state: "unavailable", reason: "no_pr" })),
+      rerunFailedCi: vi.fn(async () => ({ state: "ok", runs: 2 })),
       close: vi.fn(),
     };
     let user = "owner_agents";
@@ -235,7 +311,17 @@ describe("project tests routes", () => {
     expect((await post(JSON.stringify({ projectPath: "projects/app", extra: 1 }))).status).toBe(400);
     expect((await post(JSON.stringify({ projectPath: "projects/app" }))).status).toBe(409);
     expect((await post(JSON.stringify({ projectPath: "x".repeat(9000) }))).status).toBe(413);
+    // CI Rerun failed (3h.3): POST, bounded body, exact shape.
+    const rerun = (body: string) => app.request("/api/agents/project-tests/ci/rerun-failed", { method: "POST", body, headers: { "content-type": "application/json" } });
+    expect(await (await rerun(JSON.stringify({ projectPath: "projects/app" }))).json()).toEqual({ state: "ok", runs: 2 });
+    expect(projectTests.rerunFailedCi).toHaveBeenCalledWith("projects/app");
+    expect((await rerun("{")).status).toBe(400);
+    expect((await rerun(JSON.stringify({ projectPath: "projects/app", runId: 1 }))).status).toBe(400);
+    expect((await rerun(JSON.stringify({ projectPath: "x".repeat(9000) }))).status).toBe(413);
+    expect((await app.request("/api/agents/project-tests/ci/rerun-failed")).status).toBe(404);
     user = "someone_else";
     expect((await app.request("/api/agents/project-tests?projectPath=projects/app")).status).toBe(404);
+    expect((await rerun(JSON.stringify({ projectPath: "projects/app" }))).status).toBe(404);
+    expect(projectTests.rerunFailedCi).toHaveBeenCalledOnce();
   });
 });

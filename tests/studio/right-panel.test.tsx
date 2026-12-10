@@ -59,4 +59,46 @@ describe("RightPanelHost", () => {
     expect(onWidthChange).toHaveBeenCalledTimes(1);
     expect(onWidthChange).toHaveBeenCalledWith(560);
   });
+
+  // Fault (t1jb on QA 3835b447f6, Figma 3b.14 over 83.7): six text tabs wrapped onto two lines. The strip is
+  // icon tabs named by their label (tooltip + accessible name), 83.7's count stays as a badge, and it collapses.
+  it("draws icon tabs named by their label, keeps the count as a badge, and collapses from the strip", () => {
+    registerRightPanelTab({ id: "changes", label: "Changes", icon: Folder, order: 1, component: () => <p>changes</p>, useCount: (c) => (c.computerId === "local" ? 3 : null) });
+    registerRightPanelTab({ id: "search", label: "Search", icon: Search, order: 2, component: () => <p>search</p> });
+    const onClose = vi.fn();
+    const onTabChange = vi.fn();
+    render(<RightPanelHost tabId="changes" onTabChange={onTabChange} width={380} isFlagOn={on} context={context} onClose={onClose} />);
+    const changes = screen.getByRole("tab", { name: "Changes" });
+    expect(changes).toHaveAttribute("title", "Changes");
+    expect(changes.querySelector("svg")).not.toBeNull();
+    expect(changes).toHaveTextContent(/^3$/);
+    const search = screen.getByRole("tab", { name: "Search" });
+    expect(search).toHaveTextContent(/^$/);
+    fireEvent.keyDown(changes, { key: "ArrowRight" });
+    expect(onTabChange).toHaveBeenCalledWith("search");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse right panel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // Fault (t1jb on QA 3835b447f6): Files and Changes tied at order 20, so a fresh panel opened on Changes.
+  it("the real tabs keep Figma's order, and a fresh panel opens on Files", async () => {
+    const { createWs9RightPanelTabs } = await import("@matrix-os/ui/files/right-panel-tabs");
+    const { registerBrowserRunsStudio } = await import("@matrix-os/ui/browser-runs");
+    const ws9 = createWs9RightPanelTabs({ computerFor: () => null, browserPreview: {} as never });
+    expect(ws9.map((tab) => [tab.id, tab.order])).toEqual([["files", 10], ["search", 30], ["browser-preview", 40]]);
+    const undo = registerBrowserRunsStudio({ openTab: vi.fn(), openSettings: vi.fn() } as never);
+    expect(rightPanelTabs.get("agent-browser")?.order).toBe(45);
+    undo();
+    // Changes registers at 20 (SOURCE_CONTROL_RIGHT_PANEL_ID); registered first here to prove order, not timing, wins.
+    registerRightPanelTab({ id: "changes", label: "Changes", icon: Folder, order: 20, component: () => <p>changes</p> });
+    for (const tab of ws9) registerRightPanelTab(tab);
+    render(<RightPanelHost tabId={null} onTabChange={vi.fn()} width={380} isFlagOn={on} context={context} />);
+    expect(screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["Files", "Changes", "Search", "Preview"]);
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens at Figma's 380 px by default", async () => {
+    const { STUDIO_RIGHT_PANEL_WIDTH } = await import("@matrix-os/contracts/studio");
+    expect(STUDIO_RIGHT_PANEL_WIDTH.default).toBe(380);
+  });
 });

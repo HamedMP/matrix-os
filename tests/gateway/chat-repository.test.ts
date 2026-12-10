@@ -1990,7 +1990,8 @@ describe("ChatRepository", () => {
     ]);
 
     expect((await repository.exportChat(owner, created.chat.id))?.activities).toEqual([
-      { ...failed, occurredAt: now, sequence: 1 },
+      // The row keeps the step's start (occurredAt) and records when it settled (Figma 3b.3 duration).
+      { ...failed, occurredAt: now, settledAt: "2026-08-25T00:00:05.000Z", sequence: 1 },
       expect.objectContaining({ id: "activity_after_command", sequence: 2 }),
     ]);
   });

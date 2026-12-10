@@ -1,8 +1,9 @@
 import {
-  MATRIX_HOSTED_BILLING_REGIONS,
   type MatrixBillingPublicEntitlement,
   type MatrixHostedBillingRegionSlug,
 } from '@matrix-os/contracts';
+import { resolveRuntimePlacement } from '../runtime-placement.js';
+export { resolveRuntimePlacement } from '../runtime-placement.js';
 import { withCheckoutSessionId } from './tracking-events.js';
 import { appOrigin, resolveReturnPath } from '../origins.js';
 import {
@@ -183,15 +184,6 @@ export function buildSubscriptionTelemetryProperties(input: {
     addon_runtime_slots: entitlement.addonRuntimeSlots,
     max_runtime_slots: entitlement.maxRuntimeSlots,
   };
-}
-
-export function resolveRuntimePlacement(
-  machineLocation: string | null | undefined,
-  fallbackRegionSlug: MatrixHostedBillingRegionSlug | null = null,
-) {
-  return MATRIX_HOSTED_BILLING_REGIONS.find((region) => region.location === machineLocation)
-    ?? MATRIX_HOSTED_BILLING_REGIONS.find((region) => region.slug === fallbackRegionSlug)
-    ?? null;
 }
 
 export function planPriceUsd(planSlug: MatrixBillingPlanSlug, interval: MatrixBillingInterval): number | undefined {

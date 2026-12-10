@@ -1,3 +1,4 @@
+import { bootstrapMemberLimits } from "./member-limit.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
@@ -25,6 +26,7 @@ export class PoolFull extends Error {
 
 interface MemberRow {
   id: string; harness: string; account_ref: string; label: string; provider: string;
+  observation_id: string | null; observed_at: Date | null; cooldown_until: Date | null;
   kind: string; position: number; enabled: boolean;
 }
 
@@ -55,21 +57,31 @@ export class AccountPoolRepository {
           enabled BOOLEAN NOT NULL DEFAULT true,
           UNIQUE (harness, account_ref)
         )`.execute(tx);
+      await bootstrapMemberLimits(tx);
       await sql`CREATE INDEX IF NOT EXISTS ai_account_pool_members_harness ON ai_account_pool_members (harness, position)`.execute(tx);
     });
   }
 
-  async get(harness: PoolHarness): Promise<AccountPool> {
+  async listMembers(harness?: PoolHarness, at = new Date()): Promise<AccountPool["members"]> {
+    let query = this.db.selectFrom("ai_account_pool_members").selectAll();
+    if (harness) query = query.where("harness", "=", harness);
+    const rows = await query.orderBy("harness").orderBy("position").execute() as MemberRow[];
+    return rows.map(row => ({
+      id: row.id, harness: row.harness as PoolHarness, accountRef: row.account_ref, label: row.label, provider: row.provider,
+      kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
+      ...(row.observation_id && row.observed_at && (!row.cooldown_until || new Date(row.cooldown_until) > at) ? {
+        observedLimit: { id: row.observation_id, observedAt: new Date(row.observed_at).toISOString(),
+          cooldownUntil: row.cooldown_until ? new Date(row.cooldown_until).toISOString() : null },
+      } : {}),
+      autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
+    }));
+  }
+
+  async get(harness: PoolHarness, at = new Date()): Promise<AccountPool> {
     const policy = await this.db.selectFrom("ai_account_pool_policy").selectAll().where("harness", "=", harness).executeTakeFirst();
-    const members = await this.db.selectFrom("ai_account_pool_members").selectAll()
-      .where("harness", "=", harness).orderBy("position").execute() as MemberRow[];
     return {
       harness,
-      members: members.map((row) => ({
-        id: row.id, harness, accountRef: row.account_ref, label: row.label, provider: row.provider,
-        kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
-        autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
-      })),
+      members: await this.listMembers(harness, at),
       onLimit: (policy?.on_limit as PoolLimitPolicy | undefined) ?? "ask",
       autoContinue: policy?.auto_continue ?? false,
       offerResumeOnAnotherAccount: policy?.offer_resume ?? true,

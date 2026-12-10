@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { StudioPaneHeader, StudioPaneHints, type StudioComputerIconKind } from "@matrix-os/ui/studio";
 import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { useTabs } from "../../stores/tabs";
+import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
 
@@ -32,6 +34,18 @@ export interface StudioTerminalPaneProps {
  */
 export function StudioTerminalPane({ title, cwd, computer, onClose, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  const handleClose = useEffectEvent((event: Event) => {
+    if (!tabId || (event as CustomEvent<unknown>).detail !== tabId) return;
+    const tab = useTabs.getState().tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    event.preventDefault();
+    requestTerminalPaneClose(tab, onClose, describe);
+  });
+  useEffect(() => {
+    const listener = (event: Event) => handleClose(event);
+    window.addEventListener(STUDIO_CLOSE_TERMINAL_PANE, listener);
+    return () => window.removeEventListener(STUDIO_CLOSE_TERMINAL_PANE, listener);
+  }, []);
   // Split: the panes carry their own headers, so the tab-level one steps aside.
   const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
   return (
@@ -42,7 +56,7 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, children, on
         <StudioPaneFindRequestContext.Provider value={findRequest}>
           <div className="st-terminal-pane-body">
             {children}
-            {tabId ? <EndTerminalConfirm tabId={tabId} onEnded={onClose} /> : null}
+            {tabId ? <EndTerminalConfirm tabId={tabId} rowOnly={split} onEnded={onClose} /> : null}
           </div>
         </StudioPaneFindRequestContext.Provider>
       </StudioPaneControlsHostContext.Provider>

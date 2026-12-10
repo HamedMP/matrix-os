@@ -164,7 +164,9 @@ describe("Team page review fixes (#4124)", () => {
       await waitFor(() => expect(screen.getAllByTestId("team-member")).toHaveLength(2));
       expect(screen.queryByText(/may be out of date/)).toBeNull();
       await act(async () => { vi.advanceTimersByTime(2_000); });
-      expect(screen.getByText(/may be out of date/)).toBeTruthy();
+      // React's passive effect that schedules the stale timer runs on the faked scheduler too, so the timer can land
+      // just past the 2 s window; findBy keeps polling while shouldAdvanceTime moves the fake clock on.
+      expect(await screen.findByText(/may be out of date/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

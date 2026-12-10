@@ -3,6 +3,8 @@ import { appOsFailure, type AppOsCallReply, type AppOsErrorCode } from "@matrix-
 import { registerOperationHandler, type OperationContext } from "../public-api/operation-handlers.js";
 import { BrowserRunLifecycle } from "./run-lifecycle.js";
 import { BrowserRunsError, BrowserRunsStore } from "./store.js";
+import { BrowserSettingsStore } from "./settings-store.js";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 
 /** How often expired holds stop and old runs are pruned. */
 export const BROWSER_RUNS_SWEEP_MS = 60_000;
@@ -26,6 +28,8 @@ export function registerBrowserRunOperations(deps: {
   viewTicket?: (run: { runId: string; windowId: string | null; state: string; phase: string }) => { ticket: string; expiresAt: string };
   /** The shared Chrome broker's control of a ledger run; false when the run isn't active there. */
   brokerControl?: (ledgerRunId: string, action: "takeover" | "resume") => Promise<boolean>;
+  /** This computer, for Settings › Browser's profile list (defaults to the runtime slot's Studio id). */
+  settingsComputer?: { computerId: string; computerName: string };
 }): {
   close(): Promise<void>;
   store(): Promise<BrowserRunsStore | null>;
@@ -42,6 +46,21 @@ export function registerBrowserRunOperations(deps: {
       return created;
     })().catch((error: unknown) => { ready = null; throw error; });
     return ready;
+  };
+
+  // Settings › Browser: bootstrapped after the runs store, whose agent access row it reads for sign-ins.
+  let settingsReady: Promise<BrowserSettingsStore> | null = null;
+  const settings = (): Promise<BrowserSettingsStore> => {
+    settingsReady ??= (async () => {
+      const db = deps.kysely();
+      if (!db) throw new Error("owner database unavailable");
+      const computer = deps.settingsComputer
+        ?? { computerId: studioComputerIdForSlot(process.env.MATRIX_RUNTIME_SLOT || "primary"), computerName: "Main computer" };
+      const created = new BrowserSettingsStore(db, computer);
+      await created.bootstrap();
+      return created;
+    })().catch((error: unknown) => { settingsReady = null; throw error; });
+    return settingsReady;
   };
 
   type Handler = (runs: BrowserRunsStore, ctx: OperationContext) => Promise<unknown>;
@@ -98,6 +117,8 @@ export function registerBrowserRunOperations(deps: {
   registerOperationHandler("browser.agentAccess.setMode", (_p, input, ctx) => serve(ctx, (runs) => runs.setMode(input.mode), true));
   registerOperationHandler("browser.preapprovals.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listPreapprovals()));
   registerOperationHandler("browser.preapprovals.revoke", (_p, input, ctx) => serve(ctx, (runs) => runs.revokePreapprovals(input.rabbitId, input.routineId), true));
+  registerOperationHandler("browser.settings.get", (_p, _input, ctx) => serve(ctx, async () => (await settings()).get()));
+  registerOperationHandler("browser.settings.set", (_p, input, ctx) => serve(ctx, async () => (await settings()).set(input), true));
 
   const sweep = setInterval(() => {
     void store().then((runs) => runs?.sweep()).catch((error: unknown) => {

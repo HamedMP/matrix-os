@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import { tabSurfaceMeta, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
+import { tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
@@ -10,6 +10,25 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
 };
 
 export type StudioComputerChip = TabView["computer"];
+
+/** A This Mac or SSH terminal's computer (`local`, `ssh:<name>`), from its herdr session name; else null. */
+function localTerminalComputerId(tab: Tab): string | null {
+  if (tab.kind !== "terminal" || !tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return null;
+  const localId = tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+  return localId.includes("/") ? `ssh:${localId.slice(0, localId.indexOf("/"))}` : "local";
+}
+
+/**
+ * The active tab's own computer and project for the right panel (D22): a registered surface's ref, a This
+ * Mac or SSH terminal's machine, otherwise the connected computer. The project id is looked up on that
+ * computer only (`projectPathsByComputer`), so a slug the connected computer also has never crosses over.
+ */
+export function desktopTabScope(tab: Tab | undefined, connectedComputerId: string): ActiveTabScope {
+  if (!tab) return { computerId: connectedComputerId, projectId: null, activeTab: null };
+  const ref = tab.studioRef ?? null;
+  if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? null, activeTab: ref };
+  return { computerId: localTerminalComputerId(tab) ?? connectedComputerId, projectId: tab.projectSlug ?? null, activeTab: null };
+}
 
 /**
  * Electron tabs → Studio tab strip entries, including the actual local/SSH terminal computer (R10) with its
@@ -24,9 +43,8 @@ export function desktopTabViews(
   presenceFor: (tab: Tab) => { agent: string | null; badge: TabView["badge"] } | null = () => null,
 ): TabView[] {
   return tabs.map((tab) => {
-    const localId = tab.kind === "terminal" && tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) : null;
-    const machine = localId?.includes("/") ? `ssh:${localId.slice(0, localId.indexOf("/"))}` : "local";
-    const local = localId ? localComputers.find((candidate) => candidate.id === machine) : undefined;
+    const machine = localTerminalComputerId(tab);
+    const local = machine ? localComputers.find((candidate) => candidate.id === machine) : undefined;
     const presence = tab.kind === "terminal" ? presenceFor(tab) : null;
     return {
       id: tab.id,
@@ -35,6 +53,7 @@ export function desktopTabViews(
       badge: presence?.badge ?? "none",
       agent: presence?.agent ?? null,
       scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
+      icon: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).icon : null,
       computer: local ? { name: local.label, kind: local.kind, connection: local.connection, identity: identityFor(local.id) } : computer,
     };
   });

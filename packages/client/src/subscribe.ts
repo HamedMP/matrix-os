@@ -32,6 +32,7 @@ const realTimers: SubscribeTimers = {
 
 export const RESUME_BACKOFF_INITIAL_MS = 250;
 export const RESUME_BACKOFF_MAX_MS = 10_000;
+const STABLE_CONNECTION_MS = 10_000;
 
 export interface SubscribeOptions<E> {
   connect: StreamConnector<E>;
@@ -70,6 +71,7 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
   let live: StreamConnection | null = null;
   let closed = false;
   let backoff = RESUME_BACKOFF_INITIAL_MS;
+  let openedAt: number | undefined;
   let retryTimer: unknown = null;
   let resyncing = false;
   /** Increments per connection, so a late frame from an old socket is ignored. */
@@ -77,6 +79,11 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
 
   function drop() {
     generation += 1;
+    // A snapshot or a short-lived HTTP 200 can succeed while the event stream is still failing.
+    if (openedAt !== undefined && performance.now() - openedAt >= STABLE_CONNECTION_MS) {
+      backoff = RESUME_BACKOFF_INITIAL_MS;
+    }
+    openedAt = undefined;
     const current = live;
     live = null;
     current?.close();
@@ -93,10 +100,10 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
     if (closed) return;
     drop();
     const mine = generation;
-    live = options.connect(cursor, {
+    const socket = options.connect(cursor, {
       onOpen() {
         if (mine !== generation) return;
-        backoff = RESUME_BACKOFF_INITIAL_MS;
+        openedAt ??= performance.now();
         options.connection?.markAlive();
       },
       onFrame(frame) {
@@ -123,7 +130,7 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
       },
       onClose() {
         if (mine !== generation || closed) return;
-        live = null;
+        drop();
         options.connection?.markLost();
         schedule(position ? open : startResync);
       },
@@ -134,6 +141,9 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
         options.onError?.(code);
       },
     });
+    // Connectors may report a close or a replay gap before returning the socket.
+    if (mine === generation && !closed) live = socket;
+    else socket.close();
   }
 
   function startResync() {
@@ -145,7 +155,6 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
       if (closed) return;
       cursor = next;
       position = next ? parseStreamCursor(next) : null;
-      backoff = RESUME_BACKOFF_INITIAL_MS;
       open();
     }, (error: unknown) => {
       resyncing = false;

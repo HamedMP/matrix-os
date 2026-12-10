@@ -78,6 +78,21 @@ describe("shared mobile helpers", () => {
     ]);
     expect(studioSessionsFromWorkspaces("a:primary", { nope: 1 })).toEqual([]);
   });
+
+  it("reads a plain shell whose process is alive as Idle, not Working (M2.1 judged off on QA)", () => {
+    const rows = studioSessionsFromWorkspaces("a:primary", {
+      workspaces: [{ id: "tws_1", tabs: [
+        { id: "tt_shell", name: "bold-fjord", status: "running", revision: 1 },
+        { id: "tt_agent", name: "fix-ci", status: "running", revision: 1, agent: { providerId: "codex" } },
+        { id: "tt_broken", name: "broken", status: "failed", revision: 1 },
+      ] }],
+    });
+    expect(rows.map((row) => [row.name, row.status])).toEqual([
+      ["bold-fjord", "idle"],
+      ["fix-ci", "working"],
+      ["broken", "failed"],
+    ]);
+  });
 });
 
 import fc2 from "fast-check";

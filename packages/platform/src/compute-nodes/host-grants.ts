@@ -85,11 +85,13 @@ export async function withdrawHostRequest(db: PlatformDB, owner: string, nodeId:
 
 export async function recordHostHeartbeat(db: PlatformDB, node: ApprovedNetworkBinding, report?: ComputeNodeHostHeartbeat) {
   if (!report) return;
-  const changed = await sql`UPDATE compute_node_host_grants SET connection_epoch=${report.connectionEpoch},
+  // A grant-only heartbeat can refresh an acknowledgement until the first gateway reports.
+  const connectionEpoch = report.state === "granted" ? null : report.connectionEpoch;
+  const changed = await sql`UPDATE compute_node_host_grants SET connection_epoch=${connectionEpoch},
     state=${report.state}, observed_at=clock_timestamp()
     WHERE node_id=${node.nodeId} AND revision=${node.revision} AND withdrawn_at IS NULL
       AND runtime_slot=${report.runtimeSlot} AND host_epoch=${report.hostEpoch}
-      AND (connection_epoch IS NULL OR connection_epoch<=${report.connectionEpoch}) RETURNING 1`.execute(db.executor);
+      AND (connection_epoch IS NULL OR connection_epoch<=${connectionEpoch}) RETURNING 1`.execute(db.executor);
   if (changed.rows.length) return "ok";
   // A delayed observation from an older gateway cannot refresh readiness or withdraw the newer gateway.
   const current = await sql`SELECT 1 FROM compute_node_host_grants WHERE node_id=${node.nodeId}

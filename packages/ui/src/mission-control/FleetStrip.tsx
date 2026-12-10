@@ -6,7 +6,8 @@ import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { computerLoadLine, harnessUsage, pct } from "./board-model.js";
 
-const HEALTH_DOT = { ok: "connected", busy: "reconnecting", saturated: "offline", offline: "signed-out" } as const;
+// Figma 85.10: a saturated computer reads orange (needs you), never grey like an offline one.
+const HEALTH_DOT = { ok: "connected", busy: "reconnecting", saturated: "saturated", offline: "signed-out" } as const;
 
 export interface FleetStripProps {
   fleet: FleetSnapshot;
@@ -30,7 +31,7 @@ export function FleetStrip({ fleet, onOpen, onMoveAgents, now = new Date() }: Fl
               <span className="mc-chip-name"><span className="st-dot" data-state={HEALTH_DOT[computer.state]} aria-hidden />{computer.name}</span>
               <span className="mc-chip-load" data-tone={alert ? "alert" : undefined}>{computerLoadLine(computer, now)}</span>
             </div>
-            {computer.queuedCount > 0 ? <Pill tone="needs-you">{computer.queuedCount} queued</Pill> : null}
+            {computer.queuedCount > 0 ? <Pill tone="needs-you">{computer.queuedCount} queued</Pill> : alert ? <Pill tone="needs-you">At capacity</Pill> : null}
           </div>
         );
       })}
@@ -48,7 +49,7 @@ export function FleetStrip({ fleet, onOpen, onMoveAgents, now = new Date() }: Fl
       })}
       <span className="sx-spacer" />
       {limit && onMoveAgents ? <Button tone="studio" variant="secondary" size="sm" onClick={() => onMoveAgents(limit.nodeIds)}>Move {limit.nodeIds.length} agents…</Button> : null}
-      <Button tone="studio" variant="ghost" size="sm" onClick={onOpen}>Open fleet</Button>
+      <Button tone="studio" variant="ghost" size="sm" data-mc-sheet-toggle="" onClick={onOpen}>Open fleet</Button>
     </div>
   );
 }

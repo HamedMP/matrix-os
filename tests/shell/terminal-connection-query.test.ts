@@ -7,7 +7,7 @@ const terminalRef = {
 };
 
 describe("Terminal connection query", () => {
-  it("requests binary input and native scroll without changing an older client's optional fields", () => {
+  it("requests binary input, native scroll and credit flow control without changing an older client's optional fields", () => {
     expect(buildTerminalConnectionQuery({ terminalRef, fromSeq: 42, mobile: false })).toEqual({
       workspaceId: terminalRef.workspaceId,
       tabId: terminalRef.tabId,
@@ -15,6 +15,7 @@ describe("Terminal connection query", () => {
       client: "browser",
       inputCapability: "binary-input-v1",
       scrollCapability: "native-scroll-v1",
+      creditCapability: "credit-v1",
     });
   });
 

@@ -18,6 +18,9 @@ vi.mock("../../shell/src/components/onboarding/use-getting-started-connections.j
     return connections;
   },
 }));
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useWebFirstRun } from "../../shell/src/stores/studio/web-first-run";
+import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
 import React from "react";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,6 +153,37 @@ describe("web getting started status", () => {
       label: "Choose desktop download",
     });
     expect(DESKTOP_APP_DOWNLOAD_URL).toBe("https://matrix-os.com/desktop");
+  });
+
+  it("keeps the Web Desktop setup pill in sync with unfinished Studio setup after guided tasks are done", async () => {
+    const previousFacts = useWebFirstRun.getState().facts;
+    const previousAvailability = useWebStudioShell.getState().available;
+    try {
+      vi.stubGlobal("PointerEvent", MouseEvent);
+      installSuccessfulFetch();
+      window.localStorage.setItem(webGettingStartedAutoOpenKey("/"), "1");
+      useWebStudioShell.getState().setAvailable(true);
+      useWebFirstRun.setState({ facts: ["signed-in", "computer-connected"] });
+      function StudioChecklistForSession() {
+        return <SetupChecklist facts={useWebFirstRun(state => state.facts)} />;
+      }
+      const openSettings = vi.fn();
+      render(<><GettingStartedPopover onOpenSettings={openSettings} onOpenFirstWork={vi.fn()} /><StudioChecklistForSession /></>);
+      expect(within(screen.getByRole("region", { name: "Set up Matrix" })).getAllByLabelText("Done")).toHaveLength(2);
+      expect((await screen.findByRole("button", { name: /Getting started|Setup/i })).textContent).toBe("Setup 2 of 5");
+      fireEvent.click(await screen.findByRole("button", { name: /Getting started —/ }));
+      const popup = await screen.findByRole("dialog", { name: "Getting started" });
+      const setup = within(popup).getByRole("region", { name: "Set up Matrix" });
+      expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
+      expect(within(popup).getByTestId("getting-started-app-gallery")).toBeTruthy();
+      const subscriptions = within(setup).getByText("Subscriptions").closest("li")!;
+      fireEvent.click(within(subscriptions).getByRole("button", { name: /Connect|Manage/ }));
+      expect(openSettings).toHaveBeenCalledWith("agents-providers");
+    } finally {
+      cleanup();
+      useWebFirstRun.setState({ facts: previousFacts });
+      useWebStudioShell.getState().setAvailable(previousAvailability);
+    }
   });
 
   it("hides the Setup pill once every step is complete", async () => {

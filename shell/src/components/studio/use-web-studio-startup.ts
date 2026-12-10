@@ -27,7 +27,8 @@ interface WebStudioStartupTargets {
  * The shared startup Desktop runs (layout restore, launch links, shared-terminal links, the automatic
  * Chat open), so arriving with Studio saved as active restores the same windows and honours deep links.
  */
-export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cacheScope, sessionId, openSettings, open }: WebStudioStartupProps & WebStudioStartupTargets): void {
+/** Returns true once the saved layout has loaded (bootstrap settled), so startup additions never miss a restored window. */
+export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cacheScope, sessionId, openSettings, open }: WebStudioStartupProps & WebStudioStartupTargets): boolean {
   // Built-ins included, so launch links to Terminal, Files or Chat resolve as they do on Web Desktop.
   const apps = useWebStudioApps();
   const openWindow = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
@@ -51,4 +52,5 @@ export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cach
     entryKey, settled, navigationChangedRef, launchAppPath, sharedTerminalScopeId,
     apps, dockXOffset: 0, focusCanvasWindow: focusWindow, openAppOrFocus,
   });
+  return settled;
 }

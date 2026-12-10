@@ -7,7 +7,7 @@ const RING_RADIUS = 5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /** Top-bar trigger for the Getting started checklist, shared by Web Desktop and Electron Desktop. */
-export function GettingStartedPill({ completed, total, className = "", ...props }: ComponentProps<"button"> & { completed: number; total: number }) {
+export function GettingStartedPill({ completed, total, studio = false, className = "", ...props }: ComponentProps<"button"> & { completed: number; total: number; studio?: boolean }) {
   const offset = RING_CIRCUMFERENCE * (1 - fraction(completed, total));
   return (
     <button
@@ -23,7 +23,7 @@ export function GettingStartedPill({ completed, total, className = "", ...props 
         <circle data-progress cx="7" cy="7" r={RING_RADIUS} fill="none" strokeWidth="2" strokeLinecap="round"
           stroke="var(--accent, var(--primary))" strokeDasharray={RING_CIRCUMFERENCE} strokeDashoffset={offset} />
       </svg>
-      <span aria-hidden="true">Setup {completed}/{total}</span>
+      <span aria-hidden="true">Setup {studio ? `${completed} of ${total}` : `${completed}/${total}`}</span>
     </button>
   );
 }

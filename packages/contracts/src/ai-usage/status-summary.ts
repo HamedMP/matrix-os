@@ -32,15 +32,17 @@ const micro = (usd: number | null) => (usd === null ? null : Math.round(usd * 1_
 /** Builds the status summary from today's and the 30-day summaries of one computer. */
 export function toUsageStatusSummary(input: {
   today: UsageSummary;
+  /** Indexed history has per-harness daily totals even when raw model events are absent. */
+  todayByHarness?: ReadonlyArray<Pick<UsageSummary["models"][number], "agent" | "estimatedUsd" | "tokens">>;
   last30: UsageSummary;
   observedAt: Date;
 }): UsageStatusSummary {
   const byHarness = new Map<UsageAgent, { usd: number | null; tokens: number }>();
-  for (const model of input.today.models) {
-    const row = byHarness.get(model.agent) ?? { usd: null, tokens: 0 };
-    if (model.estimatedUsd !== null) row.usd = (row.usd ?? 0) + model.estimatedUsd;
-    row.tokens += model.tokens;
-    byHarness.set(model.agent, row);
+  for (const source of input.todayByHarness ?? input.today.models) {
+    const row = byHarness.get(source.agent) ?? { usd: null, tokens: 0 };
+    if (source.estimatedUsd !== null) row.usd = (row.usd ?? 0) + source.estimatedUsd;
+    row.tokens += source.tokens;
+    byHarness.set(source.agent, row);
   }
   return {
     empty: input.last30.requests === 0,

@@ -28,6 +28,11 @@ describe("agents stream frames", () => {
     expect(inboxPill("store.review")).toBe("needs_you");
     expect(isNeedsYou("stalled")).toBe(true);
     expect(isNeedsYou("done")).toBe(false);
+    expect(inboxPill("agents.maybe_input")).toBe("info");
+    expect(isNeedsYou("agents.maybe_input")).toBe(false);
+    expect(isNeedsYou("agents.auth")).toBe(true);
+    expect(isNeedsYou("agents.out_of_usage")).toBe(true);
+    expect(InboxActRequestSchema.safeParse({ type: "not_blocked", baseRevision: 1 }).success).toBe(true);
     expect(InboxKindSchema.safeParse("Store.Review").success).toBe(false);
     expect(InboxActRequestSchema.safeParse({ type: "dismiss", baseRevision: 0 }).success).toBe(false);
   });

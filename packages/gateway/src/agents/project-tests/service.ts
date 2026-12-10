@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState, RunProjectTestsRequest } from "@matrix-os/contracts/agents-orchestration";
+import type { ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState, RerunFailedCiResponse, RunProjectTestsRequest } from "@matrix-os/contracts/agents-orchestration";
 import { resolveWithinHome } from "../../path-security.js";
 import { AgentsError } from "../errors.js";
 import { fenceAgentsError } from "../terminal-errors.js";
 import { runTests } from "../race/test-runner.js";
-import { readPrView, type GhResult } from "./ci.js";
+import { failedRunIds, readPrView, rerunFailure, type GhResult } from "./ci.js";
 import { detectTestCommand, failedOnlyCommand } from "./command.js";
 import { MAX_REMEMBERED_FAILURES, parseTestRun, type TestFramework } from "./report.js";
 
@@ -24,6 +24,8 @@ export interface ProjectTestsService {
   state(projectPath: string): Promise<ProjectTestsState>;
   run(input: { projectPath: string; failedOnly: boolean } | RunProjectTestsRequest): Promise<ProjectTestRun>;
   ci(projectPath: string): Promise<ProjectCi>;
+  /** 3h.3 "Rerun failed": `gh run rerun <id> --failed` for each failed Actions run of the PR's checks. */
+  rerunFailedCi(projectPath: string): Promise<RerunFailedCiResponse>;
   close(): Promise<void>;
 }
 
@@ -70,7 +72,42 @@ export function createProjectTestsService(options: {
   const ciCache = new Map<string, { at: number; value: Promise<ProjectCi> }>();
   /** Runs whose command is still being detected, by project; bounded by MAX_CONCURRENT_RUNS. */
   const starting = new Map<string, Promise<ProjectTestRun>>();
+  /** One CI rerun per project at a time: a second click joins the first. Bounded by MAX_PROJECTS. */
+  const reruns = new Map<string, Promise<RerunFailedCiResponse>>();
   let closed = false;
+
+  function readCi(dir: string): Promise<ProjectCi> {
+    return gh(["pr", "view", "--json", "number,url,statusCheckRollup"], dir).then(readPrView, (error: unknown) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return { state: "unavailable", reason: "gh_missing" } as const;
+      console.warn("[agents] gh pr view failed:", typeof code === "string" ? code : error instanceof Error ? error.name : "unknown_error");
+      return { state: "unavailable", reason: "error" } as const;
+    });
+  }
+
+  /** Fresh checks (not the 30 s cache), then each failed Actions run once, in order; stops at the first refusal. */
+  async function rerunFailed(dir: string): Promise<RerunFailedCiResponse> {
+    const ci = await readCi(dir);
+    if (ci.state !== "ok") return ci;
+    const ids = failedRunIds(ci.checks);
+    if (ids.length === 0) return { state: "unavailable", reason: "no_failed" };
+    for (const id of ids) {
+      let result: GhResult;
+      try {
+        result = await gh(["run", "rerun", id, "--failed"], dir);
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return { state: "unavailable", reason: "gh_missing" };
+        console.warn("[agents] gh run rerun failed:", typeof code === "string" ? code : error instanceof Error ? error.name : "unknown_error");
+        return { state: "unavailable", reason: "error" };
+      }
+      if (result.exitCode !== 0) {
+        console.warn("[agents] gh run rerun exited:", result.exitCode);
+        return { state: "unavailable", reason: rerunFailure(result) };
+      }
+    }
+    return { state: "ok", runs: ids.length };
+  }
 
   function dirOf(projectPath: string): string {
     const dir = resolveWithinHome(options.homePath, projectPath);
@@ -167,16 +204,26 @@ export function createProjectTestsService(options: {
       const cached = ciCache.get(dir);
       const at = now().getTime();
       if (cached && at - cached.at < CI_TTL_MS) return cached.value;
-      const value = gh(["pr", "view", "--json", "number,url,statusCheckRollup"], dir).then(readPrView, (error: unknown) => {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT") return { state: "unavailable", reason: "gh_missing" } as const;
-        console.warn("[agents] gh pr view failed:", typeof code === "string" ? code : error instanceof Error ? error.name : "unknown_error");
-        return { state: "unavailable", reason: "error" } as const;
-      });
+      const value = readCi(dir);
       ciCache.delete(dir);
       ciCache.set(dir, { at, value });
       while (ciCache.size > MAX_PROJECTS) ciCache.delete(ciCache.keys().next().value!);
       return value;
+    },
+
+    async rerunFailedCi(projectPath) {
+      const dir = dirOf(projectPath);
+      if (closed) throw new AgentsError("unavailable");
+      const running = reruns.get(dir);
+      if (running) return running;
+      if (reruns.size >= MAX_PROJECTS) throw new AgentsError("rate_limited");
+      const started = rerunFailed(dir).finally(() => {
+        reruns.delete(dir);
+        // The next CI read shows the rerun, not the cached failure.
+        ciCache.delete(dir);
+      });
+      reruns.set(dir, started);
+      return started;
     },
 
     async close() {

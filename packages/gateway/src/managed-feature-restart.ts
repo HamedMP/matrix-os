@@ -14,12 +14,18 @@ function restartGatewayNow(): Promise<void> {
 export function createManagedFeatureRestartCoordinator(options: {
   fence: ExecutionAdmissionFence;
   isIdle: () => boolean;
+  /** Worker checkpoint RPCs can outlive the canonical run that initiated them. */
+  hasBoundScopeWorker?: () => boolean;
   restart?: () => Promise<void>;
 }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let operation: Promise<void> | null = null;
   let releaseFence: (() => void) | null = null;
   let closed = false;
+
+  function isIdle(): boolean {
+    return options.isIdle() && !options.hasBoundScopeWorker?.();
+  }
 
   function schedule(): void {
     if (closed) throw new Error("Computer maintenance is unavailable");
@@ -30,7 +36,7 @@ export function createManagedFeatureRestartCoordinator(options: {
       try {
         // No await between observing idle, fencing both admission paths, and
         // submitting the immediate restart command. Later admissions fail closed.
-        if (!options.isIdle()) return;
+        if (!isIdle()) return;
         releaseFence = options.fence.tryAcquire();
         if (!releaseFence) return;
         operation = (options.restart ?? restartGatewayNow)().catch((error: unknown) => {
@@ -64,9 +70,9 @@ export function createManagedFeatureRestartCoordinator(options: {
   async function drain(): Promise<void> {
     // A persisted chat admission may still need the dispatcher after an await.
     // Close synchronously with the idle observation so that work can finish.
-    while (!options.isIdle()) await new Promise(resolve => setTimeout(resolve, 250));
+    while (!isIdle()) await new Promise(resolve => setTimeout(resolve, 250));
     options.fence.close();
   }
 
-  return { schedule, drain, close };
+  return { isIdle, schedule, drain, close };
 }

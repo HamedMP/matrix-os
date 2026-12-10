@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
+jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeMissionActivity: () => ({ home: null, needsYou: [], approvals: [] }) }));
 jest.mock("expo-router", () => ({ useLocalSearchParams: () => ({ computer: "a:primary", item: "inb_1" }), useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
 const item = {
   id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes", actor: { name: "ux-pass" },

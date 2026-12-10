@@ -43,6 +43,34 @@ describe("herdr agent facts", () => {
     expect(facts.get("terminal_2")).toMatchObject({ parentPaneId: "terminal_1", facts: { report: null, foreground: { agent: "codex" } } });
   });
 
+  it("adds Herdr's screen verdict only with MATRIX_TERMINAL_SCREEN_DETECTION=1, only for agents that never reported", async () => {
+    const prompt = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend · ctrl+e to explain";
+    const silent = [
+      { address: herdrTabIdToAddress(7), state: "live", labels: matrixTabLabels(WS, "tab-7"), reported: false, title: "",
+        foreground: { pid: 70, name: "claude", argv: ["claude"], cwd: "/home/u" } },
+      { address: herdrTabIdToAddress(8), state: "live", labels: matrixTabLabels(WS, "tab-8"), reported: true, title: "",
+        status: { state: "working", app: "claude-code" }, foreground: { pid: 80, name: "claude", argv: ["claude"], cwd: "/home/u" } },
+    ];
+    const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/nonexistent/hc.sock", homePath: "/nonexistent", mode: { managed: false } } as never);
+    adapters.push(adapter);
+    const call = vi.spyOn(adapter as unknown as { call: (method: string, params: Record<string, unknown>) => Promise<unknown> }, "call")
+      .mockImplementation(async (method) => (method === "terminal.read" ? { text: prompt } : { terminals: silent }));
+
+    const off = await adapter.agentFacts([WS]);
+    expect(off.get("terminal_7")!.facts.screen).toBeUndefined();
+    expect(call.mock.calls.some(([method]) => method === "terminal.read")).toBe(false);
+
+    vi.stubEnv("MATRIX_TERMINAL_SCREEN_DETECTION", "1");
+    try {
+      const on = await adapter.agentFacts([WS]);
+      expect(on.get("terminal_7")!.facts.screen).toMatchObject({ agent: "claude", state: "blocked", visibleBlocker: true });
+      expect(on.get("terminal_8")!.facts.screen).toBeUndefined();
+      expect(call.mock.calls.filter(([method]) => method === "terminal.read").map(([, params]) => params.terminal)).toEqual([herdrTabIdToAddress(7)]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("the status index maps panes to tab refs and the parent to its tab key", async () => {
     const workspaceId = `tws_${"1".repeat(32)}`;
     const store = {

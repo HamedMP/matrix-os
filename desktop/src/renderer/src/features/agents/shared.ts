@@ -1,6 +1,7 @@
 import type { Computer } from "@matrix-os/client";
 import { createAgentsClient, createSharedAgentsInbox, type AgentsInboxComputer } from "@matrix-os/ui/agents";
 import { createInventoryAgentsSource, listInventory } from "@matrix-os/ui/studio";
+import { readDesktopChatNavigation } from "../../lib/canonical-chat-client";
 import { buildGatewayUrl } from "../../lib/api";
 import { desktopAgentsSocketFor, matrixClientFor } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
@@ -19,11 +20,12 @@ function gatewayRequest(platformHost: string, runtimeSlot: string) {
 
 /** The selected computer only: served until the inventory arrives, and kept if it cannot be read. */
 function currentComputer(): AgentsInboxComputer[] {
-  const { platformHost, runtimeSlot } = useConnection.getState();
+  const { platformHost, runtimeSlot, api } = useConnection.getState();
   return [{
     computerId: runtimeSlot,
     name: "This computer",
     client: createAgentsClient({
+      chatNavigation: api ? signal => readDesktopChatNavigation(api.forRuntime(runtimeSlot), signal) : undefined,
       request: gatewayRequest(platformHost, runtimeSlot),
       socketUrl: (path) => socketUrl(platformHost, path, runtimeSlot),
     }),
@@ -60,7 +62,10 @@ export const desktopAgentsSource = createInventoryAgentsSource<Computer>(desktop
       computerId: row.runtimeSlot,
       name: row.label,
       client: createAgentsClient(
-        { request: gatewayRequest(platformHost, row.runtimeSlot), socketUrl: desktopAgentsSocketFor(platformHost, row, signal) },
+        {
+          request: gatewayRequest(platformHost, row.runtimeSlot), socketUrl: desktopAgentsSocketFor(platformHost, row, signal),
+          chatNavigation: api ? callSignal => readDesktopChatNavigation(api.forRuntime(row.runtimeSlot), AbortSignal.any([signal, callSignal])) : undefined,
+        },
         api ? matrixClientFor(api.forRuntime(row.runtimeSlot)) : undefined,
       ),
     };

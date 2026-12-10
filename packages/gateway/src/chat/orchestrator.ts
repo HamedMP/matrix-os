@@ -168,6 +168,13 @@ function mapSteerFinalizationError(error: unknown): never {
   );
 }
 
+/** A provider-observed step time, pinned inside the run (its start .. now) so a skewed provider clock cannot reorder Chat. */
+function boundedObservedAt(observedAt: string, runStartedAt: string, now: (() => Date) | undefined): string {
+  const nowMs = (now ?? (() => new Date()))().getTime();
+  const observed = Date.parse(observedAt);
+  return new Date(Math.min(nowMs, Math.max(Date.parse(runStartedAt), observed))).toISOString();
+}
+
 export class CanonicalChatOrchestrator {
   private readonly active = new Map<string, ActiveRun>();
   // A dispatch still owns database work while its finalizer prepares the next queued run,
@@ -829,7 +836,8 @@ export class CanonicalChatOrchestrator {
           terminal = event;
         } else {
           failureStage = "persistence";
-          await this.persistActivities(owner, run, [event]);
+          const { observedAt, ...activity } = event as typeof event & { observedAt?: string };
+          await this.persistActivities(owner, run, [activity], observedAt === undefined ? undefined : boundedObservedAt(observedAt, startedAt, this.options.now));
           await this.sharedExecution.notify(sharedScopeId);
         }
         failureStage = "provider";

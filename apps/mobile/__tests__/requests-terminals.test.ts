@@ -197,6 +197,27 @@ describe("terminal requests", () => {
     );
   });
 
+  it("creates a New tab in the session's own workspace without touching main (M3.5)", async () => {
+    const fetchMock = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ tab: tab(TAB_B, PROJECT_WORKSPACE) }, 201));
+
+    await expect(createTerminalSession("clerk-token", GATEWAY_URL, "swift-falcon", PROJECT_WORKSPACE))
+      .resolves.toBe(`${PROJECT_WORKSPACE}:${TAB_B}`);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://app.matrix-os.com/vm/solar-vale/api/terminal/workspaces/${PROJECT_WORKSPACE}/tabs?runtime=preview-1`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "swift-falcon", cwd: "projects" }) }),
+    );
+  });
+
+  it("never sends a New tab into a malformed workspace", async () => {
+    const fetchMock = jest.spyOn(global, "fetch");
+    await expect(createTerminalSession("clerk-token", GATEWAY_URL, "swift-falcon", "../tws_x"))
+      .rejects.toThrow("Could not create terminal. Try again.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not create a tab when the workspace could not be prepared", async () => {
     const fetchMock = jest.spyOn(global, "fetch")
       .mockResolvedValueOnce(jsonResponse({ workspace: { id: "tws_bad" } }));

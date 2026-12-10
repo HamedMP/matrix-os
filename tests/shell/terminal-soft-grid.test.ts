@@ -101,6 +101,7 @@ describe("terminal soft-client canonical grid", () => {
       capabilities: [],
       ownership: "writer",
       leaseEpoch: null,
+      credit: null,
     });
     expect(parseTerminalServerMessage(JSON.stringify({
       type: "canonical-size",

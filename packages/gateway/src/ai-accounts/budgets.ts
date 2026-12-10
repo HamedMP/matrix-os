@@ -97,7 +97,7 @@ const QuerySchema = z.strictObject({ timeZone: z.string().min(1).max(80).regex(/
 
 export function createBudgetRoutes(options: {
   repository: () => Promise<BudgetRepository | null>;
-  readMonthDaily(timeZone: string): Promise<{ today: string; daily: Array<{ day: string; microUsd: number }> }>;
+  readMonthDaily(timeZone: string): Promise<{ today: string; daily: Array<{ day: string; microUsd: number }>; agentSpend?: ReadonlyMap<string, number>; hasUnpriced?: boolean }>;
   runtimeOwnerId?: string;
   getOwnerId(c: Context): string | null;
   /** Called once per threshold per period (WS-2 event `budget.threshold`). */
@@ -129,13 +129,16 @@ export function createBudgetRoutes(options: {
     }
     const today = usage?.today ?? now().toISOString().slice(0, 10);
     const period = today.slice(0, 7);
-    const forecast = usage ? forecastMonthEnd({ daily: usage.daily, today }) : null;
+    const priced = usage ? forecastMonthEnd({ daily: usage.daily, today }) : null;
+    const forecast = usage?.hasUnpriced ? null : priced;
     let cumulative = 0;
     const budgets = [];
     for (const budget of stored.budgets) {
-      // Project and agent spend need usage attribution, which does not exist yet: unknown, not zero.
-      const spent = budget.scope === "owner" && forecast ? forecast.spentMicroUsd : null;
-      const reached = reachedThresholds(spent, budget.capMicroUsd);
+      let spent: number | null = null;
+      if (budget.scope === "owner") spent = forecast?.spentMicroUsd ?? null;
+      if (budget.scope === "agent") spent = usage?.agentSpend?.get(budget.scopeId) ?? null;
+      // Priced requests alone can reach an owner threshold even when the full estimate is unknown.
+      const reached = reachedThresholds(budget.scope === "owner" ? priced?.spentMicroUsd ?? null : spent, budget.capMicroUsd);
       for (const threshold of await repository.recordThresholds(budget, period, reached)) {
         options.onThreshold?.({ scope: budget.scope, scopeId: budget.scopeId, period, threshold });
       }
@@ -146,7 +149,7 @@ export function createBudgetRoutes(options: {
       budgets,
       spentMicroUsd: forecast ? forecast.spentMicroUsd : null,
       forecastMicroUsd: forecast?.forecastMicroUsd ?? null,
-      daily: (usage?.daily ?? []).map((day) => ({ day: day.day, cumulativeMicroUsd: (cumulative += day.microUsd) })),
+      daily: (usage && !usage.hasUnpriced ? usage.daily : []).map((day) => ({ day: day.day, cumulativeMicroUsd: (cumulative += day.microUsd) })),
       revision: stored.revision,
       observedAt: now().toISOString(),
     });

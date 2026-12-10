@@ -1,0 +1,67 @@
+// Interim host adapter (D14 option B): swap to client.terminal.tabs.create/rename/delete/interrupt and
+// terminal.workspaces.ensure when WS-1/WS-2 land them.
+//
+// Web Studio's terminal and project requests to this computer's gateway live here, outside the D14 view-import
+// ratchet (scripts/review/check-view-imports.mjs). The list read stays native for now: `client.terminal.tabs.list()`
+// projects tabs to ref/name/status and drops what the sidebar needs (revision for rename, incarnation, accessScope
+// to hide Chat tabs, pinned, agent, cwd, updatedAt).
+import { getGatewayUrl } from "@/lib/gateway";
+
+const API_TIMEOUT_MS = 10_000;
+
+async function readGatewayJson(path: string): Promise<unknown> {
+  const response = await fetch(`${getGatewayUrl()}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  return response.json();
+}
+
+function tabUrl(workspaceId: string, tabId: string, suffix = ""): string {
+  return `${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`;
+}
+
+/** `GET /api/terminal/workspaces`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed request. */
+export function readStudioTerminalWorkspaces(): Promise<unknown> {
+  return readGatewayJson("/api/terminal/workspaces");
+}
+
+/** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */
+export function readStudioProjects(): Promise<unknown> {
+  return readGatewayJson("/api/workspace/projects");
+}
+
+/** `PATCH …/tabs/:tab` rename at `baseRevision`; throws when the gateway refuses it. */
+export async function renameStudioTerminalTab(workspaceId: string, tabId: string, name: string, baseRevision: number): Promise<void> {
+  const response = await fetch(tabUrl(workspaceId, tabId), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, baseRevision }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Rename failed (${response.status})`);
+}
+
+/** `DELETE …/tabs/:tab`: true once the gateway confirms; a network failure throws (the caller logs it). */
+export async function deleteStudioTerminalTab(workspaceId: string, tabId: string): Promise<boolean> {
+  const response = await fetch(tabUrl(workspaceId, tabId), {
+    method: "DELETE", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  return response.ok;
+}
+
+/**
+ * A tab action (`/interrupt`, `/ui-state`, or the tab itself) on `workspaceId:tabId`; true when the gateway accepts it.
+ * Never throws: a malformed ref is false and a failed request is logged and false.
+ */
+export async function studioTerminalTabRequest(terminalRef: string, suffix: "" | "/interrupt" | "/ui-state", method: "POST" | "DELETE" | "PATCH", body?: object): Promise<boolean> {
+  const [workspaceId, tabId] = terminalRef.split(":");
+  if (!workspaceId || !tabId) return false;
+  try {
+    const response = await fetch(tabUrl(workspaceId, tabId, suffix), {
+      method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch (error: unknown) {
+    console.warn("[studio] terminal request failed:", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
+}

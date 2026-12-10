@@ -1,4 +1,5 @@
-import { MAX_PHOTO_EDGE, pickFiles, pickPhotos } from "../lib/chat-attachment-picker";
+import { CameraPermissionError } from "../lib/camera-permission-error";
+import { MAX_PHOTO_EDGE, pickFiles, pickPhotos, takePhoto } from "../lib/chat-attachment-picker";
 import { chatAttachmentUploadPath } from "../lib/chat-attachments";
 
 const mockLaunchImageLibrary = jest.fn();
@@ -7,8 +8,12 @@ const mockManipulate = jest.fn();
 // Sizes of files on the phone, by where they are.
 let mockFileSizes: Record<string, number> = {};
 
+const mockLaunchCamera = jest.fn();
+const mockCameraPermission = jest.fn();
 jest.mock("expo-image-picker", () => ({
   launchImageLibraryAsync: (...args: unknown[]) => mockLaunchImageLibrary(...args),
+  launchCameraAsync: (...args: unknown[]) => mockLaunchCamera(...args),
+  requestCameraPermissionsAsync: () => mockCameraPermission(),
 }));
 
 jest.mock("expo-image-manipulator", () => ({
@@ -72,6 +77,34 @@ describe("choosing attachments", () => {
   afterEach(() => {
     warn.mockRestore();
     jest.clearAllMocks();
+  });
+
+  describe("camera (M5.5)", () => {
+    it("asks for the camera, then attaches the one photo taken as a library photo would be", async () => {
+      mockCameraPermission.mockResolvedValue({ granted: true });
+      mockLaunchCamera.mockResolvedValue({ canceled: false, assets: [asset()] });
+
+      const picked = await takePhoto(3);
+
+      expect(mockLaunchCamera).toHaveBeenCalledWith({ mediaTypes: ["images"], exif: false, quality: 1 });
+      expect(picked?.attachments).toHaveLength(1);
+      expect(picked?.attachments[0]).toMatchObject({ kind: "image", mimeType: "image/jpeg" });
+    });
+
+    it("refuses without opening the camera when it is not allowed", async () => {
+      mockCameraPermission.mockResolvedValue({ granted: false });
+
+      await expect(takePhoto(3)).rejects.toBeInstanceOf(CameraPermissionError);
+      expect(mockLaunchCamera).not.toHaveBeenCalled();
+    });
+
+    it("returns nothing when the person backs out, and never opens with no room left", async () => {
+      mockCameraPermission.mockResolvedValue({ granted: true });
+      mockLaunchCamera.mockResolvedValue({ canceled: true, assets: null });
+      expect(await takePhoto(3)).toBeNull();
+      expect(await takePhoto(0)).toEqual({ attachments: [], rejections: ["over_limit"] });
+      expect(mockLaunchCamera).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("photos", () => {

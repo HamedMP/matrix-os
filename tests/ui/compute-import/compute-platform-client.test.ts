@@ -38,6 +38,17 @@ describe("Studio compute client on the platform", () => {
     ]);
   });
 
+  it("can still look up a code on an older platform that rejects the offer field", async () => {
+    const t = transport((_method, _path, body) => {
+      if ("includeNetworkOffer" in (body as object)) throw new ComputePlatformHttpError(400);
+      throw new ComputePlatformHttpError(404);
+    });
+    const userCode = "K7M4-P9Q2";
+    await expect(computeNodesClientFromPlatform(t).enrollments.lookup({ userCode, includeNetworkOffer: true }))
+      .rejects.toMatchObject({ code: "not_found" });
+    expect(t.calls.map(call => call.body)).toEqual([{ userCode, includeNetworkOffer: true }, { userCode }]);
+  });
+
   it("reads the node list and readiness, and removes with the typed name", async () => {
     const readiness = { nodeId: "node_1", checks: ["transport", "identity", "engine", "capacity", "power"].map((id) => ({ id, label: id, state: "pending", detail: null })) };
     const t = transport((method, path) => method === "DELETE" ? { status: "revoked" } : path.endsWith("/readiness") ? readiness : { items: [] });

@@ -79,3 +79,21 @@ it("keeps a current weekly window after the primary five-hour reset passes", () 
   source.usage = legacy as typeof source.usage;
   expect(providerPoolObservations(data, now + 60_000).max).toBeUndefined();
 });
+
+// 34.11 Matrix AI credit "$12 today" (WS-15 producer: managed_credit usage.spentTodayMicrousd, UTC date of asOf).
+// The pool's matrix-ai-credit row shows today's spend, including a real zero; yesterday's, stale or missing readings
+// show nothing. Fault: a stale or yesterday total presented as today.
+it("binds today's Matrix AI credit spend to the matrix-ai-credit row, and only today's", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const withSpend = (spentTodayMicrousd: number | undefined, asOf: string, state: "current" | "stale" = "current") => {
+    const data = snapshot();
+    data.accessSources[0]!.usage = { ...data.accessSources[0]!.usage, state, asOf,
+      ...(spentTodayMicrousd === undefined ? {} : { spentTodayMicrousd }) } as typeof data.accessSources[0]["usage"];
+    return providerPoolObservations(data, now)["matrix-ai-credit"]?.fallbackDetail;
+  };
+  expect(withSpend(12_000_000, "2026-12-09T11:59:00Z")).toBe("$12.00 today");
+  expect(withSpend(0, "2026-12-09T00:00:05Z")).toBe("$0.00 today");
+  expect(withSpend(12_000_000, "2026-12-08T23:59:00Z")).toBeUndefined();
+  expect(withSpend(12_000_000, "2026-12-09T11:59:00Z", "stale")).toBeUndefined();
+  expect(withSpend(undefined, "2026-12-09T11:59:00Z")).toBeUndefined();
+});

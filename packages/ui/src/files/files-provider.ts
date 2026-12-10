@@ -21,6 +21,7 @@ import {
   type FilesTrashEntry,
   type FilesTrashListResponse,
 } from "@matrix-os/contracts";
+import { projectAgentContextFileLocationRequest, projectAgentContextFilesPath } from "../chat/project-agent-context";
 
 // swarm-stub: `clientFor(computerId).files` from WS-3 on WS-2 `client.computer(slot)`.
 // Until those land, each computer row carries its own provider; the gateway one
@@ -81,8 +82,19 @@ export interface FilesListOptions {
   signal?: AbortSignal;
 }
 
+/** A project as the Studio panel names it; `id` is null when the computer's project list has none. */
+export interface FilesProjectRef {
+  id: string | null;
+  slug: string;
+}
+
 export interface FilesProvider {
   list(path: string, options?: FilesListOptions): Promise<FilesListPage>;
+  /**
+   * A project's folder as this provider addresses it (home-relative on a gateway), or null when the
+   * computer can't place it. Absent on providers that take the host's absolute folder as is (This Mac).
+   */
+  projectRoot?(project: FilesProjectRef, signal?: AbortSignal): Promise<string | null>;
   /** One entry as it is right now (hidden files included); null when nothing is there. */
   stat?(path: string, signal?: AbortSignal): Promise<Pick<FileEntry, "type" | "size" | "modified"> | null>;
   /** A URL an <img> can load, when the provider serves raw files without extra headers. */
@@ -263,6 +275,21 @@ export function createGatewayFilesProvider(
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return FilesListPageSchema.parse(await response.json());
     },
+    async projectRoot(project, signal) {
+      // The owner Files handoff the Chat file tree uses; only the gateway knows its home.
+      const route = projectAgentContextFileLocationRequest(project.slug, project.id);
+      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await fetchFn(`${gatewayUrl}${route}`, { cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      } catch (error: unknown) {
+        if (signal?.aborted) throw error;
+        throw new FilesProviderError("offline");
+      }
+      if (response.status === 404 || response.status === 400) return null;
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return projectAgentContextFilesPath(await response.json());
+    },
     async stat(path, signal) {
       const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
       let response: Response;
@@ -383,7 +410,11 @@ export function createGatewayFilesProvider(
         }
         if (response.status === 409) {
           // The gateway answers 409 for an occupied original place and for a Trash entry replaced since listing.
-          const body = await response.json().catch(() => null) as { error?: unknown } | null;
+          const body = await response.json().catch((error: unknown) => {
+            // An unreadable 409 is still a conflict; only the reason is unknown.
+            console.warn("[files] Restore conflict body unreadable:", error instanceof Error ? error.name : "UnknownError");
+            return null;
+          }) as { error?: unknown } | null;
           return body?.error === "Trash entry changed" ? "changed" : "conflict";
         }
         if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));

@@ -13,7 +13,7 @@ const CORE_APP_OS_SCOPE_NAMES = [
   "desktop.windows", "desktop.replace",
   "settings.write",
   "system.read",
-  "computers.read",
+  "computers.read", "computers.manage",
   "views.state", "views.state.write", "views.install", "themes.write",
   "agents.read", "apps.read", "usage.read", "tokens.manage",
 ] as const;
@@ -87,6 +87,8 @@ const CORE_APP_OS_SCOPES: Record<(typeof CORE_APP_OS_SCOPE_NAMES)[number], AppOs
   },
   "system.read": { tier: "ordinary", title: "See the Matrix version and enabled features", warning: "" },
   "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
+  "computers.manage": { tier: "risky", humanOnly: true, title: "Manage your connected computers",
+    warning: "Removing a computer revokes its connection to Matrix." },
   "views.state": { tier: "ordinary", title: "See your views and their settings", warning: "" },
   /** Codex P0: writing view settings is its own scope, so Read-only tokens can't change them. */
   "views.state.write": { tier: "ordinary", title: "Change view settings", warning: "" },
@@ -114,7 +116,7 @@ const domainRiskyScopes = (Object.keys(DOMAIN_SCOPES) as DomainScope[])
 
 /** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */
 const CORE_APP_OS_RISKY_SCOPE_NAMES = [
-  "terminal.observe", "terminal.control", "agents.run", "apps.write",
+  "terminal.observe", "terminal.control", "agents.run", "apps.write", "computers.manage",
   "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write", "views.install", "tokens.manage",
 ] as const satisfies readonly AppOsScope[];
 export type AppOsRiskyScope = (typeof CORE_APP_OS_RISKY_SCOPE_NAMES)[number] | DomainRiskyScope;

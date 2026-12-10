@@ -63,7 +63,7 @@ export async function createAgentOrchestrationServices(options: {
   homePath?: string;
   /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
-  terminate?: (ref: TabRef) => Promise<void>;
+  terminate?: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
   /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
   worktrees?: RaceWorktrees;

@@ -1,5 +1,5 @@
 import type { CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, Text, View, useWindowDimensions } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
@@ -30,6 +30,7 @@ export function ModelPicker({
   catalogLoading = false,
   permissionMode = null,
   onPermissionModeChange,
+  openRequests = 0,
 }: {
   catalog: CanonicalProviderCatalog | null;
   catalogLoading?: boolean;
@@ -39,6 +40,8 @@ export function ModelPicker({
   permissionMode?: string | null;
   /** Chooses the permission mode. Left out, none is offered. */
   onPermissionModeChange?: (mode: string) => void;
+  /** Each increase opens the sheet, as when something else on screen asks the person to choose (M5.10). */
+  openRequests?: number;
 }) {
   const { width } = useWindowDimensions();
   const { theme } = useUnistyles();
@@ -47,6 +50,12 @@ export function ModelPicker({
   // one, so every opening starts on the selection's engine. Between openings
   // it stays, drawn as it was, while the sheet slides away.
   const [sheet, setSheet] = useState({ open: false, openings: 0 });
+  const answeredOpenRequests = useRef(openRequests);
+  useEffect(() => {
+    if (answeredOpenRequests.current === openRequests) return;
+    answeredOpenRequests.current = openRequests;
+    setSheet((current) => ({ open: true, openings: current.openings + 1 }));
+  }, [openRequests]);
   const trigger = modelTrigger(catalog, selection, catalogLoading);
   const notices = modelNotices(catalog, selection, catalogLoading);
   const optionGroups = modelOptionGroups(catalog, selection);

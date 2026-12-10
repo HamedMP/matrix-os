@@ -5,6 +5,13 @@ import { createPiInputControl } from "./pi-input-control.js";
 import { createPiRoutinePrompt, preparePiRoutineSource } from "./pi-routine-launch.js";
 import type { Duplex } from "node:stream";
 import { createPiOwnedExtension } from "./pi-owned-extension.js";
+import {
+  PI_READ_ONLY_TOOLS,
+  PI_SUPERVISED_TOOLS,
+  createPiApprovalControl,
+  piPermissionProfile,
+  type PiPermissionProfile,
+} from "./pi-permissions.js";
 import { createPiRunCollector, type PiCollectedRun } from "./pi-run-collector.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -17,6 +24,7 @@ import {
   SafeSetupActionSchema,
   type AgentAttachment,
   type AgentThreadEvent,
+  type ApprovalDecisionRequest,
   type UserInputAnswerRequest,
   type SafeSetupAction,
 } from "@matrix-os/contracts";
@@ -197,24 +205,15 @@ function piPromptWithReferences(
   return prompt;
 }
 
-// Pi's built-in tools are `read`, `bash`, `edit`, and `write`. Only `read` is
-// non-mutating, and `bash` can write anywhere regardless of cwd, so read_only
-// is the sole sandbox mode this adapter can actually guarantee through the CLI.
-const PI_READ_ONLY_TOOLS = ["read", "ask_user"] as const;
-
-// The sandbox mode this adapter is able to enforce. Anything broader is refused
-// rather than silently run unconfined; see enforceablePiSandboxMode.
-const PI_ENFORCEABLE_SANDBOX_MODE = "read_only";
-
-// Returns true when the requested sandbox mode can be genuinely enforced.
-// Requests default to workspace_write, which needs OS-level confinement Pi does
-// not provide, so those are rejected instead of being run with full access.
-function isEnforceablePiSandboxMode(mode: string | undefined): boolean {
-  return (mode ?? "workspace_write") === PI_ENFORCEABLE_SANDBOX_MODE;
-}
+// Pi's built-in tools are `read`, `bash`, `edit`, and `write`, and `bash` can
+// write anywhere regardless of cwd. Pi has no sandbox, so a run is either
+// read-only (only `read` is declared) or supervised (bash/edit/write are
+// declared and the Matrix permission gate asks the owner before each call).
+// Any other mode is refused rather than run unconfined; see pi-permissions.ts.
 
 interface PiRunInput {
   threadId: string;
+  permissionProfile: PiPermissionProfile;
   scope: string;
   messageIdentity?: { next: number };
   prompt: string;
@@ -264,7 +263,11 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
   const runTimeoutMs = explicitCodingRunTimeout(options.runTimeoutMs);
   const killGraceMs = Math.max(1, Math.min(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS, 30_000));
   const maxEvents = Math.max(1, Math.min(options.maxEvents ?? MAX_EVENTS_PER_RUN, MAX_EVENTS_PER_RUN));
-  type ActiveProcess = { abort: () => void; steer: (message: string) => void; submitInput: (id: string, answer: UserInputAnswerRequest) => AgentThreadEvent[]; deferInput: (id: string) => void };
+  type ActiveProcess = {
+    abort: () => void; steer: (message: string) => void;
+    submitInput: (id: string, answer: UserInputAnswerRequest) => AgentThreadEvent[]; deferInput: (id: string) => void;
+    submitApproval: (id: string, decision: Pick<ApprovalDecisionRequest, "decision" | "correlationId">) => void;
+  };
   const activeProcesses = new Map<string, ActiveProcess>();
 
   const resolveProjectPath = options.resolveProjectPath ?? (async (projectSlug: string) => {
@@ -279,13 +282,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
     return listed.worktrees.find((candidate) => candidate.id === worktreeId)?.path ?? null;
   });
 
-  function trackProcess(
-    threadId: string,
-    abort: () => void,
-    steer: (message: string) => void,
-    submitInput: ActiveProcess["submitInput"],
-    deferInput: ActiveProcess["deferInput"],
-  ): ActiveProcess {
+  function trackProcess(threadId: string, tracked: ActiveProcess): ActiveProcess {
     if (activeProcesses.size >= MAX_ACTIVE_PROCESSES) {
       const oldest = activeProcesses.keys().next().value as string | undefined;
       if (oldest) {
@@ -298,7 +295,6 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
         }
       }
     }
-    const tracked = { abort, steer, submitInput, deferInput };
     activeProcesses.set(threadId, tracked);
     return tracked;
   }
@@ -337,6 +333,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
     // A steered process continues the same canonical Run. Its responses must
     // not reuse identities already committed by an earlier process.
     const messageIdentity = input.messageIdentity ?? { next: 0 };
+    const supervised = input.permissionProfile === "supervised";
     const collector = createPiRunCollector({
       threadId: input.threadId,
       scope: input.scope,
@@ -358,11 +355,10 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
       "--no-skills",
       "--no-prompt-templates",
       "--no-context-files",
-      // Pi exposes no `--sandbox` flag, so confinement is enforced by scoping
-      // the tool allowlist to the non-mutating `read` tool. Threads are refused
-      // at start unless they asked for read_only, so every run that reaches
-      // here is read-only by construction.
-      "--tools", PI_READ_ONLY_TOOLS.join(","),
+      // Pi exposes no `--sandbox` flag. Read-only runs declare only `read`;
+      // supervised runs also declare bash/edit/write, and the default-deny
+      // permission gate (loaded last, below) asks the owner before each call.
+      "--tools", (supervised ? PI_SUPERVISED_TOOLS : PI_READ_ONLY_TOOLS).join(","),
       // Pi's file-trust switch: ignore project-local extensions, skills, and
       // context files from cloned repositories. This is NOT a tool-approval
       // bypass -- dropping it would make Pi trust untrusted repo config.
@@ -394,9 +390,18 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
     const remainingRunTimeoutMs = remainingCodingRunTimeout(runDeadline, credentialLaunch?.maxRunMs);
 
     const routineSource = await preparePiRoutineSource({ command, cwd: input.cwd, env, runCommand });
-    const extension = await createPiOwnedExtension({ routines: routineSource !== undefined });
-    if (extension.routinePath) { args[args.indexOf("--tools") + 1] = [...PI_READ_ONLY_TOOLS, "matrix_routines"].join(","); args.push("--extension", extension.routinePath); }
+    const extension = await createPiOwnedExtension({ routines: routineSource !== undefined, permissionGate: supervised });
+    if (extension.routinePath) { args[args.indexOf("--tools") + 1] = [...(supervised ? PI_SUPERVISED_TOOLS : PI_READ_ONLY_TOOLS), "matrix_routines"].join(","); args.push("--extension", extension.routinePath); }
     args.push("--extension", extension.path);
+    if (supervised) {
+      // Last, so no later tool_call handler can change an input the owner approved.
+      if (!extension.gatePath) {
+        routineSource?.end(); await extension.dispose();
+        logCodingAgentWarning("pi permission gate unavailable", new Error("gate extension missing"));
+        return { events: [], outcome: "failed", sessionId: input.sessionId };
+      }
+      args.push("--extension", extension.gatePath);
+    }
     try {
     return await new Promise<PiRunResult>((resolve) => {
       let proc: PiChildProcess;
@@ -447,9 +452,14 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
       }
       const inputControl = createPiInputControl({ threadId: input.threadId, now: input.now,
         nextEventId: input.nextEventId, write, emit: queueEvents });
+      const approvals = createPiApprovalControl({ profile: input.permissionProfile, threadId: input.threadId, homePath,
+        now: input.now, nextEventId: input.nextEventId, write, emit: queueEvents });
       const routinePrompt = createPiRoutinePrompt({ source: routineSource, fd: proc.stdio?.[3] as Duplex | undefined, sessionId: input.sessionId, cwd: input.cwd, write, prompt: () => write({ type: "prompt", message: input.prompt }) });
       const onSteer = (message: string) => { routinePrompt.beforeSteer(); write({ type: "steer", message }); };
-      const trackedProcess = trackProcess(input.threadId, onAbort, onSteer, inputControl.submit, inputControl.defer);
+      const onApproval: ActiveProcess["submitApproval"] = (approvalId, decision) => {
+        if (settled || terminationReason || !approvals.submit(approvalId, decision)) throw new Error("Pi approval unavailable");
+      };
+      const trackedProcess = trackProcess(input.threadId, { abort: onAbort, steer: onSteer, submitInput: inputControl.submit, deferInput: inputControl.defer, submitApproval: onApproval });
       if (input.signal) {
         if (input.signal.aborted) onAbort();
         else input.signal.addEventListener("abort", onAbort, { once: true });
@@ -462,6 +472,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
         if (timeoutTimer) clearTimeout(timeoutTimer);
         if (killTimer.current) clearTimeout(killTimer.current);
         inputControl.dispose();
+        approvals.dispose();
         void (publisher?.finished() ?? Promise.resolve()).then(async () => {
           input.signal?.removeEventListener("abort", onAbort);
           untrackProcess(input.threadId, trackedProcess);
@@ -499,6 +510,8 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
           if (reason === "user_abort") { terminationReason = reason; publisher?.abort(); }
           return;
         }
+        // Pending tool calls are answered "not allowed" before Pi is told to abort.
+        approvals.close();
         try { write({ type: "abort" }); } catch (error: unknown) { logCodingAgentWarning("pi abort frame failed", error); }
         terminationReason = reason;
         publisher?.abort();
@@ -516,7 +529,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
             try { frame = JSON.parse(line); } catch (error: unknown) {
               if (!(error instanceof SyntaxError)) throw error;
             }
-            if (routinePrompt.receive(frame) || inputControl.receive(frame)) return;
+            if (routinePrompt.receive(frame) || approvals.receive(frame) || inputControl.receive(frame)) return;
             collector.feedLine(line);
             drainCollector();
             if (frame && typeof frame === "object" && "type" in frame) {
@@ -653,7 +666,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
         error: {
           code: "sandbox_unavailable",
           safeMessage:
-            "This agent can only run in read-only mode on this computer. Start the chat in read-only mode.",
+            "This agent can only run read-only, or ask before each change, on this computer. Start the chat in supervised mode.",
           retryable: false,
           recoveryActions: [],
         },
@@ -769,11 +782,12 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
     },
 
     async startThread({ thread, request, signal, now, nextEventId, publishEvents }) {
-      // Fail closed before resolving a workspace or spawning: Pi cannot enforce
-      // workspace_write or full_access, so honouring them would mean running
-      // with the gateway account's unrestricted filesystem access while the UI
-      // advertises a scoped sandbox.
-      if (!isEnforceablePiSandboxMode(request.sandboxMode)) {
+      // Fail closed before resolving a workspace or spawning: Pi has no sandbox,
+      // so only read-only and ask-before-each-change (supervised) runs can be
+      // honoured. Anything else would run with the gateway account's
+      // unrestricted filesystem access while the UI advertises a scoped mode.
+      const permissionProfile = piPermissionProfile(request.sandboxMode, request.approvalPolicy);
+      if (!permissionProfile) {
         logCodingAgentWarning(
           "pi provider refused unsupported sandbox mode",
           new Error(`unsupported sandbox mode: ${request.sandboxMode ?? "workspace_write"}`),
@@ -821,6 +835,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
       }
       const run = await runPi({
         threadId: thread.id,
+        permissionProfile,
         scope: thread.id,
         prompt,
         cwd,
@@ -844,6 +859,11 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
     },
 
     async resumeTurn({ thread, turn, resumeState, signal, now, nextEventId, publishEvents }) {
+      const permissionProfile = piPermissionProfile(turn.sandboxMode, turn.approvalPolicy, { resume: true });
+      if (!permissionProfile) {
+        logCodingAgentWarning("pi provider refused unsupported sandbox mode", new Error(`unsupported sandbox mode: ${turn.sandboxMode ?? "unset"}`));
+        return { events: [], outcome: "failed" as const, resumeState };
+      }
       const parsed = parseResumeState(resumeState.conversationId);
       if (!parsed) {
         logCodingAgentWarning("pi provider resume state invalid", new Error("resume state mismatch"));
@@ -873,6 +893,7 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
       }
       const run = await runPi({
         threadId: thread.id,
+        permissionProfile,
         scope: turn.turnId,
         prompt,
         cwd,
@@ -912,8 +933,11 @@ export function createPiCodingAgentProvider(options: PiCodingAgentProviderOption
       active.steer(message);
     },
 
-    submitApproval() {
-      // pi -p runs tools without interactive approvals; nothing to submit.
+    async submitApproval({ thread, approvalId, request }) {
+      const active = activeProcesses.get(thread.id);
+      if (!active) throw new Error("Pi approval unavailable");
+      active.submitApproval(approvalId, request);
+      // The thread store records the owner's decision once Pi has it.
       return [];
     },
 

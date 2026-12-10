@@ -1,6 +1,14 @@
 import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
-import { useMemo, useEffect } from "react";
-import { OwnedComputersPanel, type OwnedComputersTransport } from "@matrix-os/ui/owned-computers";
+import { useMemo, useEffect, useState } from "react";
+import type { OwnedComputerSummary } from "@matrix-os/contracts";
+import { ComputerDefaultsSchema, UpdateComputerDefaultsSchema } from "@matrix-os/contracts/lifecycle";
+import { createOwnedComputersTransport } from "../owned-computers-transport";
+import {
+  COMPUTER_DEFAULTS_PATH, ComputerDefaultsCard, OwnedComputersPanel, defaultComputerChoices, type ComputerDefaultsWrite,
+} from "@matrix-os/ui/owned-computers";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { studioHost } from "@matrix-os/ui/studio";
+import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
   type MatrixComputer,
@@ -55,6 +63,8 @@ function ComputerCard({
           </div>
           <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-tertiary)" }}>
             <span className="truncate">{computer.handle}</span>
+            {/* Figma 3g.8 "Matrix computer · eu-central": the primary's verified zone only (WS-15 775607f728). */}
+            {computer.runtimeSlot === "primary" && computer.hostedRegion ? <span>· {computer.hostedRegion}</span> : null}
             <span aria-hidden="true">·</span>
             <span>{matrixComputerAvailabilityLabel(computer)}</span>
           </div>
@@ -75,6 +85,10 @@ function ComputerCard({
 }
 
 export default function RuntimeSection() {
+  const isFlagOn = useDesktopFlagLookup();
+  // Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card.
+  // Figma 3g.8: a paired node's row chevron opens its detail in place of the list.
+  const nodes = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG), withDetail: true });
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);
@@ -92,16 +106,19 @@ export default function RuntimeSection() {
   const selectedSlot = serverSelectedSlot ?? runtimeSlot;
   const api = useConnection((state) => state.api);
   const userId = useConnection((state) => state.userId);
-  // Owned computers are account-scoped platform routes; never add a runtime selector.
-  const ownedTransport = useMemo<OwnedComputersTransport | null>(() => {
+  const ownedTransport = useMemo(() => api && createOwnedComputersTransport(api), [api]);
+  // Figma 3g.8 Defaults live on the owner's Main gateway (WS-15 616f386946), whichever runtime this window shows.
+  const [owned, setOwned] = useState<readonly OwnedComputerSummary[]>([]);
+  const defaultChoices = useMemo(() => defaultComputerChoices(owned, nodes.nodes), [owned, nodes.nodes]);
+  const mainDefaults = useMemo(() => {
     if (!api) return null;
-    const platform = api.forRuntime("primary");
+    const main = api.forSession({ runtimeSlot: "primary", authGeneration });
     return {
-      get: (path) => platform.get<unknown>(path, { maxBytes: 16_384 }),
-      patch: (path, body) => platform.patch<unknown>(path, body, { maxBytes: 4_096 }),
-      remove: async (path) => { await platform.delete<unknown>(path, undefined, { omitErrorBody: true }); },
+      load: async () => ComputerDefaultsSchema.parse(await main.get(COMPUTER_DEFAULTS_PATH, { cache: "no-store" })),
+      save: async (body: ComputerDefaultsWrite) =>
+        ComputerDefaultsSchema.parse(await main.put(COMPUTER_DEFAULTS_PATH, UpdateComputerDefaultsSchema.parse(body))),
     };
-  }, [api]);
+  }, [api, authGeneration]);
 
   useEffect(() => {
     void refresh();
@@ -170,12 +187,19 @@ export default function RuntimeSection() {
         ) : null}
       </Card>
       <Card>
-        {ownedTransport ? (
-          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} />
+        {nodes.selected ? (
+          <ComputeNodeDetailPanel key={nodes.selected.id} node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+            onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
+        ) : ownedTransport ? (
+          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodes.rows} onLoaded={setOwned}
+            onPairNode={isFlagOn(COMPUTE_NODES_FLAG) ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE }) : undefined} />
         ) : (
           <Empty text="Sign in to manage your own computers." />
         )}
       </Card>
+      {mainDefaults && !nodes.selected ? (
+        <ComputerDefaultsCard computers={defaultChoices} load={mainDefaults.load} save={mainDefaults.save} />
+      ) : null}
     </>
   );
 }

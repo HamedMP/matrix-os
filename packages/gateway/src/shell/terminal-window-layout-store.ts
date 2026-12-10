@@ -1,5 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { TerminalRefSchema, type TerminalRef } from "@matrix-os/contracts";
+import { CanonicalLayoutDeletions, canonicalLayoutKey, type CanonicalInventory } from "./canonical-layout-deletions.js";
 import { z } from "zod/v4";
 import { writeUtf8FileAtomic } from "./atomic-write.js";
 import { SESSION_NAME_PATTERN } from "./names.js";
@@ -110,22 +112,23 @@ function isErrnoCode(err: unknown, code: string): boolean {
   return err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === code;
 }
 
-function removeSessionFromPaneTree(node: TerminalPaneNode, sessionName: string): TerminalPaneNode | null {
+function removeSessionFromPaneTree(node: TerminalPaneNode, names: ReadonlySet<string>): TerminalPaneNode | null {
   if (node.type === "pane") {
-    return node.sessionId === sessionName ? null : node;
+    return node.sessionId && names.has(node.sessionId) ? null : node;
   }
-  const left = removeSessionFromPaneTree(node.children[0], sessionName);
-  const right = removeSessionFromPaneTree(node.children[1], sessionName);
+  const left = removeSessionFromPaneTree(node.children[0], names);
+  const right = removeSessionFromPaneTree(node.children[1], names);
   if (!left) return right;
   if (!right) return left;
   if (left === node.children[0] && right === node.children[1]) return node;
   return { ...node, children: [left, right] };
 }
 
-function removeSessionFromLayout(layout: TerminalWindowLayout, sessionName: string): TerminalWindowLayout {
+function removeSessionFromLayout(layout: TerminalWindowLayout, names: ReadonlySet<string>): TerminalWindowLayout {
+  if (!names.size) return layout;
   let changed = false;
   const tabs = layout.tabs.flatMap((tab) => {
-    const paneTree = removeSessionFromPaneTree(tab.paneTree, sessionName);
+    const paneTree = removeSessionFromPaneTree(tab.paneTree, names);
     if (paneTree === tab.paneTree) return [tab];
     changed = true;
     return paneTree ? [{ ...tab, paneTree }] : [];
@@ -151,13 +154,15 @@ export class TerminalWindowLayoutStore {
   private readonly statePath: string;
   private readonly legacyLayoutPath: string;
   private readonly now: () => Date;
+  private readonly canonical?: CanonicalLayoutDeletions;
   private mutationTail: Promise<void> = Promise.resolve();
   private readonly sessionLifecycleTails = new Map<string, Promise<void>>();
 
-  constructor(options: { homePath: string; now?: () => Date }) {
+  constructor(options: { homePath: string; now?: () => Date; listCanonicalWorkspaces?: CanonicalInventory }) {
     this.statePath = join(resolve(options.homePath), "system", "terminal-window-layouts.json");
     this.legacyLayoutPath = join(resolve(options.homePath), "system", "terminal-layout.json");
     this.now = options.now ?? (() => new Date());
+    if (options.listCanonicalWorkspaces) this.canonical = new CanonicalLayoutDeletions(options.homePath, this.now, options.listCanonicalWorkspaces);
   }
 
   async get(layoutId: string): Promise<{ layoutId: string; revision: number; layout: TerminalWindowLayout }> {
@@ -166,7 +171,9 @@ export class TerminalWindowLayoutStore {
       const state = await this.read(safeLayoutId);
       const pruned = this.pruneTombstones(state);
       const entry = pruned.state.layouts[safeLayoutId];
-      if (pruned.changed) await this.write(pruned.state);
+      const absent = entry ? await this.canonicalAbsences(entry.layout, "read") : new Set<string>();
+      const changed = entry && this.pruneEntry(entry, absent);
+      if (pruned.changed || changed) await this.write(pruned.state);
       console.info("[terminal-layout]", {
         event: "terminal.layout.read",
         layoutId: safeLayoutId,
@@ -200,11 +207,9 @@ export class TerminalWindowLayoutStore {
         });
         throw new TerminalLayoutRevisionConflictError();
       }
-      const tombstonedNames = new Set(state.tombstones.map((entry) => entry.sessionName));
-      let layout = parsedLayout;
-      for (const sessionName of tombstonedNames) {
-        layout = removeSessionFromLayout(layout, sessionName);
-      }
+      const tombstonedNames = await this.canonicalAbsences(parsedLayout, "save");
+      for (const entry of state.tombstones) tombstonedNames.add(entry.sessionName);
+      const layout = removeSessionFromLayout(parsedLayout, tombstonedNames);
       if (!state.layouts[safeLayoutId] && Object.keys(state.layouts).length >= MAX_LAYOUTS) {
         const oldest = Object.entries(state.layouts)
           .sort((left, right) => left[1].updatedAt.localeCompare(right[1].updatedAt))[0]?.[0];
@@ -234,6 +239,50 @@ export class TerminalWindowLayoutStore {
       delete state.layouts[safeLayoutId];
       await this.write(state);
     });
+  }
+
+  async deleteCanonicalTab(refInput: TerminalRef, end: () => Promise<void>): Promise<void> {
+    const ref = TerminalRefSchema.parse(refInput);
+    const canonical = this.canonical;
+    if (!canonical) throw new Error("Canonical terminal inventory unavailable");
+    const key = canonicalLayoutKey(ref);
+    const names = new Set([key]);
+    await this.withLifecycleLock(key, async () => {
+      const completed = await this.withMutationLock(() => canonical.absent(names, "save"));
+      if (!completed.has(key)) await end();
+      await this.withMutationLock(async () => {
+        await canonical.remember(ref);
+        // A caller can create a replacement with this same public ref while End is returning.
+        if (!(await canonical.absent(names, "save")).has(key)) return;
+        const state = await this.read();
+        let changed = false;
+        for (const entry of Object.values(state.layouts)) {
+          if (this.pruneEntry(entry, names)) changed = true;
+        }
+        if (changed) await this.write(state);
+      });
+    });
+  }
+
+  private async canonicalAbsences(layout: TerminalWindowLayout, operation: "read" | "save"): Promise<Set<string>> {
+    if (!this.canonical) return new Set();
+    const names = new Set<string>();
+    const visit = (node: TerminalPaneNode) => {
+      if (node.type === "split") { node.children.forEach(visit); return; }
+      if (node.sessionId?.startsWith("tws_")) names.add(node.sessionId);
+    };
+    for (const tab of layout.tabs) visit(tab.paneTree);
+    return names.size ? this.canonical.absent(names, operation) : new Set();
+  }
+
+  private pruneEntry(entry: z.infer<typeof PersistedLayoutSchema>, names: ReadonlySet<string>): boolean {
+    if (!names.size) return false;
+    const layout = removeSessionFromLayout(entry.layout, names);
+    if (layout === entry.layout) return false;
+    entry.layout = layout;
+    entry.revision += 1;
+    entry.updatedAt = this.now().toISOString();
+    return true;
   }
 
   async deleteSessionReferences(sessionName: string): Promise<void> {
@@ -306,7 +355,10 @@ export class TerminalWindowLayoutStore {
   }
 
   async withSessionLifecycleLock<T>(sessionName: string, operation: () => Promise<T>): Promise<T> {
-    const safeSessionName = SessionNameSchema.parse(sessionName);
+    return this.withLifecycleLock(SessionNameSchema.parse(sessionName), operation);
+  }
+
+  private async withLifecycleLock<T>(safeSessionName: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.sessionLifecycleTails.get(safeSessionName) ?? Promise.resolve();
     if (
       !this.sessionLifecycleTails.has(safeSessionName)
@@ -422,9 +474,10 @@ export class TerminalWindowLayoutStore {
         state.tombstones.push(nextTombstone);
       }
 
+      const deletedNames = new Set([safeSessionName]);
       let reconciledLayouts = 0;
       for (const [layoutId, entry] of Object.entries(state.layouts)) {
-        const layout = removeSessionFromLayout(entry.layout, safeSessionName);
+        const layout = removeSessionFromLayout(entry.layout, deletedNames);
         if (layout === entry.layout) continue;
         reconciledLayouts += 1;
         state.layouts[layoutId] = {

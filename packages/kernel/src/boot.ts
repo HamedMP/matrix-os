@@ -6,6 +6,9 @@ import * as fs from "node:fs";
 import { join, resolve, relative, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import {
+  ICONS_PREFIX, SHIPPED_ICONS_MANIFEST, readShippedIcons, syncTemplateIcon,
+} from "./shipped-icons.js";
 
 const DEFAULT_HOME = join(
   process.env.HOME ?? process.env.USERPROFILE ?? ".",
@@ -48,14 +51,20 @@ export function ensureHome(homePath: string = DEFAULT_HOME): SyncReport & { home
   }
 
   mkdirSync(homePath, { recursive: true });
-  cpSync(TEMPLATE_DIR, homePath, { recursive: true, force: true });
+  const shippedIconsPath = join(TEMPLATE_DIR, SHIPPED_ICONS_MANIFEST);
+  cpSync(TEMPLATE_DIR, homePath, {
+    recursive: true,
+    force: true,
+    filter: (source) => resolve(source) !== shippedIconsPath,
+  });
 
   initGit(homePath);
 
   return { homePath, added: [], updated: [], skipped: [] };
 }
 
-const EXCLUDED_NAMES = new Set([".gitkeep", ".DS_Store", ".template-manifest.json"]);
+// The shipped-icon manifest is template-only: sync reads it, homes never get it.
+const EXCLUDED_NAMES = new Set([".gitkeep", ".DS_Store", ".template-manifest.json", SHIPPED_ICONS_MANIFEST]);
 const EXCLUDED_DIRS = new Set(["node_modules", ".cache", "tmp"]);
 const USER_OWNED_TEMPLATE_FILES = new Set([
   "system/activity.log",
@@ -77,7 +86,6 @@ const USER_OWNED_TEMPLATE_FILES = new Set([
 ]);
 const USER_OWNED_TEMPLATE_PREFIXES = [
   "system/conversations/",
-  "system/icons/",
   "system/layouts/",
   "system/logs/",
   "system/memory/",
@@ -206,6 +214,7 @@ export function smartSyncTemplate(
   // Load installed manifest (what was last synced to user's home)
   const installedManifestPath = join(homePath, ".template-manifest.json");
   const installedManifest = readInstalledManifest(installedManifestPath, logLines, now);
+  const shippedIcons = readShippedIcons(templateDir, (message) => logLines.push(`[${now}] ${message}`));
 
   for (const [relPath, templateHash] of Object.entries(templateManifest)) {
     const homeFilePath = join(homePath, relPath);
@@ -214,6 +223,28 @@ export function smartSyncTemplate(
     if (isUserOwnedTemplatePath(relPath)) {
       report.skipped.push(relPath);
       logLines.push(`[${now}] Skipped: ${relPath} (protected user data)`);
+      continue;
+    }
+
+    if (relPath.startsWith(ICONS_PREFIX)) {
+      try {
+        const outcome = syncTemplateIcon(homePath, templateDir, relPath, templateHash, shippedIcons);
+        if (typeof outcome === "object") {
+          report.skipped.push(relPath);
+          logLines.push(`[${now}] Skipped: ${relPath} (${outcome.skipped})`);
+          continue;
+        }
+        installedManifest[relPath] = templateHash;
+        if (outcome === "added") {
+          report.added.push(relPath);
+          logLines.push(`[${now}] Added: ${relPath}`);
+        } else if (outcome === "updated") {
+          report.updated.push(relPath);
+          logLines.push(`[${now}] Updated: ${relPath}`);
+        }
+      } catch (e) {
+        logLines.push(`[${now}] Error syncing icon: ${relPath} (${(e as Error).message})`);
+      }
       continue;
     }
 

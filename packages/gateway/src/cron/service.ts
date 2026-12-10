@@ -1,6 +1,12 @@
 import cron from "node-cron";
-import type { CronJob } from "./types.js";
+import { isValidCronTimezone, type CronJob } from "./types.js";
 import type { CronStore } from "./store.js";
+
+export type CronPauseResult =
+  | { status: "updated"; job: CronJob }
+  | { status: "not_found" }
+  /** A paused one-shot whose time passed while it was paused cannot be resumed. */
+  | { status: "expired" };
 
 export interface CronServiceConfig {
   store: CronStore;
@@ -17,9 +23,18 @@ export interface CronService {
   stop(): void;
   addJob(job: CronJob): void;
   removeJob(jobId: string): boolean;
+  /**
+   * Pause or resume a job. Resuming records the resume time, so occurrences that came due while
+   * the job was paused are never caught up.
+   */
+  setPaused(jobId: string, paused: boolean): CronPauseResult;
+  /** Turn failure notices for a job on or off; null when no job has that id. */
+  setNotify(jobId: string, notify: boolean): CronJob | null;
   listJobs(): CronJob[];
   /** Earliest upcoming run across scheduled jobs, or null when none is scheduled or the service is stopped. */
   nextRunAt(): Date | null;
+  /** The job's next scheduled run, or null when it is paused, unknown or the service is stopped. */
+  nextRunFor(jobId: string): Date | null;
 }
 
 /** How often a running service looks for occurrences that came due without firing (e.g. after a VM resume). */
@@ -59,8 +74,16 @@ function epochMs(value: Date | string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** The time catch-up counts missed occurrences from: the last run (or creation), or a later resume. */
+function catchUpAnchor(job: CronJob): number | null {
+  const ranOrCreated = epochMs(job.lastRunAt) ?? epochMs(job.createdAt);
+  const resumed = epochMs(job.resumedAt);
+  if (ranOrCreated === null) return resumed;
+  return resumed === null ? ranOrCreated : Math.max(ranOrCreated, resumed);
+}
+
 function intervalDeadline(job: CronJob, intervalMs: number): number | null {
-  const anchor = epochMs(job.lastRunAt) ?? epochMs(job.createdAt);
+  const anchor = catchUpAnchor(job);
   return anchor === null ? null : anchor + intervalMs;
 }
 
@@ -104,13 +127,14 @@ export function createCronService(config: CronServiceConfig): CronService {
 
   /** True when a recurring occurrence came due while the scheduler was stopped. */
   function missedOccurrence(job: CronJob, now: number): boolean {
+    if (job.paused === true) return false;
     switch (job.schedule.type) {
       case "interval": {
         const deadline = intervalDeadline(job, job.schedule.intervalMs);
         return deadline !== null && deadline <= now;
       }
       case "cron": {
-        const anchor = epochMs(job.lastRunAt) ?? epochMs(job.createdAt);
+        const anchor = catchUpAnchor(job);
         if (anchor === null) return false;
         const entry = cronTasks.get(job.id);
         const matcher = entry ? cronMatcher(entry.task) : null;
@@ -130,6 +154,7 @@ export function createCronService(config: CronServiceConfig): CronService {
 
   function runStartupCatchUp(now: number): void {
     for (const job of store.list()) {
+      if (job.paused === true) continue;
       const nextAt = expectedRunAt(job.id);
       const due = nextAt !== null && nextAt <= now;
       if (job.schedule.type === "once") {
@@ -166,6 +191,7 @@ export function createCronService(config: CronServiceConfig): CronService {
     const overdueBefore = jumped ? wall : wall - CRON_CATCH_UP_GRACE_MS;
 
     for (const job of store.list()) {
+      if (job.paused === true) continue;
       const nextAt = expectedRunAt(job.id);
       const overdue = nextAt !== null && nextAt <= overdueBefore;
       if (!overdue && !jumped) continue;
@@ -189,6 +215,7 @@ export function createCronService(config: CronServiceConfig): CronService {
   /** `intervalFirstAt` overrides the first timer. Otherwise use the persisted deadline if it is still ahead. */
   function scheduleJob(job: CronJob, intervalFirstAt?: number): void {
     clearJob(job.id);
+    if (job.paused === true) return;
 
     switch (job.schedule.type) {
       case "interval": {
@@ -226,6 +253,12 @@ export function createCronService(config: CronServiceConfig): CronService {
 
       case "cron": {
         if (!cron.validate(job.schedule.cron)) break;
+        const { timezone } = job.schedule;
+        // cron.json has other writers, so a zone the route would reject can still arrive here.
+        if (timezone !== undefined && (typeof timezone !== "string" || !isValidCronTimezone(timezone))) {
+          console.warn(`[cron] Job ${job.id} has an invalid time zone; not scheduled`);
+          break;
+        }
         const entry: CronEntry = {
           task: cron.schedule(job.schedule.cron, () => {
             // node-cron runs this from a queued inner timeout that task.stop() does not cancel,
@@ -233,7 +266,7 @@ export function createCronService(config: CronServiceConfig): CronService {
             if (!catchUpGateOpen || cronTasks.get(job.id) !== entry) return;
             entry.nextAt = epochMs(entry.task.getNextRun());
             runJob(job);
-          }),
+          }, timezone === undefined ? undefined : { timezone }),
           nextAt: null,
         };
         entry.nextAt = epochMs(entry.task.getNextRun());
@@ -305,6 +338,37 @@ export function createCronService(config: CronServiceConfig): CronService {
       return store.remove(jobId);
     },
 
+    setPaused(jobId: string, paused: boolean): CronPauseResult {
+      const job = store.list().find((candidate) => candidate.id === jobId);
+      if (!job) return { status: "not_found" };
+      if ((job.paused === true) === paused) return { status: "updated", job };
+      let updated: CronJob;
+      if (paused) {
+        updated = { ...job, paused: true };
+      } else {
+        const now = Date.now();
+        if (job.schedule.type === "once") {
+          const at = epochMs(job.schedule.at);
+          if (at === null || at <= now) return { status: "expired" };
+        }
+        updated = { ...job, paused: false, resumedAt: new Date(now).toISOString() };
+      }
+      if (!store.replace(updated)) return { status: "not_found" };
+      if (started) scheduleJob(updated);
+      return { status: "updated", job: updated };
+    },
+
+    setNotify(jobId: string, notify: boolean): CronJob | null {
+      const job = store.list().find((candidate) => candidate.id === jobId);
+      if (!job) return null;
+      if (job.notify === notify) return job;
+      const updated: CronJob = { ...job, notify };
+      if (!store.replace(updated)) return null;
+      // Scheduled entries hold the job they fire with; keep the expected time and swap in the update.
+      if (started) scheduleJob(updated, expectedRunAt(jobId) ?? undefined);
+      return updated;
+    },
+
     listJobs(): CronJob[] {
       return store.list();
     },
@@ -320,6 +384,14 @@ export function createCronService(config: CronServiceConfig): CronService {
         if (next !== undefined && Number.isFinite(next) && (earliest === null || next < earliest)) earliest = next;
       }
       return earliest === null ? null : new Date(earliest);
+    },
+
+    nextRunFor(jobId: string): Date | null {
+      if (!started) return null;
+      const timer = timers.get(jobId);
+      if (timer) return new Date(timer.nextAt);
+      const next = cronTasks.get(jobId)?.task.getNextRun()?.getTime();
+      return next !== undefined && Number.isFinite(next) ? new Date(next) : null;
     },
   };
 }

@@ -1,5 +1,5 @@
 import type { ActivityInboxItem, AgentNode, InboxCounts, InboxTarget, SpawnHarness } from "@matrix-os/contracts/agents-orchestration";
-import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
+import { isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type Race, type WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentsClient, type AgentsSocket, type AgentsTransport } from "./agents-client.js";
 import { createAgentsInboxStore, type AgentsInboxStore } from "./inbox-store.js";
 
@@ -109,10 +109,76 @@ class FixtureSocket implements AgentsSocket {
   }
 }
 
-function fixtureTransport(computerId: string, now: () => number): AgentsTransport {
-  const nodes: AgentNode[] = NODES.filter((seed) => seed.computer === computerId).map((seed) => nodeFrom(seed, now()));
+export type FixtureScenario = "studio" | "watchdog";
+
+/** Figma 5.3b: four agents on one task, one still working, one with failing tests. */
+function fixtureRace(now: number): Race {
+  const entry = (n: number, harness: "claude" | "codex" | "opencode" | "agy", model: string, state: "running" | "done", timeMs: number, costUsd: number, tokens: number, passed: number, files: number, add: number, del: number, testsExit: number | null) => ({
+    id: `00000000-0000-4000-8000-0000000000f${n}`, harness, model, branch: `race/${harness === "agy" ? "antigravity" : harness}`, nodeId: null,
+    workspaceId: "matrix-os", tabId: `race-${harness}`, state, failure: null, worktreeState: null,
+    metrics: { timeMs, costUsd, tokens, testsPassed: passed, testsTotal: 18, testsRan: testsExit !== null, testsExitCode: testsExit, filesChanged: files, additions: add, deletions: del },
+  });
+  return {
+    id: "00000000-0000-4000-8000-0000000000f0", projectId: "matrix-os", task: "Fix the flaky reconnect test", baseRef: "main", baseCommit: null, testCommand: "bun run test --filter reconnect",
+    state: "running", winnerEntryId: null, mergedBranch: null, revision: 1, createdAt: new Date(now - 7 * MINUTE).toISOString(),
+    entries: [
+      entry(1, "claude", "Opus 5", "done", 372_000, 1.84, 412_000, 18, 3, 42, 11, 0),
+      entry(2, "codex", "GPT-5.5", "running", 423_000, 1.21, 388_000, 17, 4, 61, 18, null),
+      entry(3, "opencode", "GLM 5.3 Flash", "done", 280_000, 0.22, 290_000, 16, 2, 30, 4, 1),
+      entry(4, "agy", "Gemini 3 Pro", "done", 321_000, 0.96, 350_000, 18, 2, 28, 9, 0),
+    ],
+  };
+}
+
+const CYCLE_ID = "0f3c2a9d8e7b6a5c4d3e2f1a0b9c8d7e";
+const WATCHDOG_NODES: NodeSeed[] = [
+  { name: "ws4-agents", computer: "primary", harness: "claude", status: "working", message: "Waiting for schema", ageMin: 8 },
+  { name: "ws15-billing", computer: "primary", harness: "codex", status: "working", message: "Waiting for A6 layer", ageMin: 6 },
+  { name: "Release soak", computer: "primary", harness: "claude", status: "working", message: "pnpm test", ageMin: 14 },
+];
+
+/** Figma 90.1–90.4: a two-agent deadlock, a refused wait and a stalled agent, as the watchdog reports them. */
+function watchdogItems(nodes: readonly AgentNode[], now: number, next: () => number): ActivityInboxItem[] {
+  const at = (ageMin: number) => new Date(now - ageMin * MINUTE).toISOString();
+  const base = { state: "open" as const, revision: 1, harness: null, computerId: "primary", suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null };
+  const soak = nodes.find((node) => node.name === "Release soak")!;
+  return [
+    { ...base, id: uuid(), source: "watchdog", sourceRef: `deadlock:${CYCLE_ID}`, kind: "deadlock", title: "Agents are waiting on each other",
+      preview: "ws4-agents → ws15-billing → ws4-agents", target: { kind: "none" }, actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+      createdAt: at(2), updatedAt: at(2), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: PREVENTED_WAIT_SOURCE_REF, kind: "info", title: "Wait blocked · 409 wait_cycle",
+      preview: "ws6-rabbits → ws4-agents rejected before the new wait began.", target: { kind: "none" }, actions: [{ type: "dismiss", label: "Dismiss" }],
+      createdAt: at(1), updatedAt: at(1), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: `stall:${soak.id}`, kind: "stalled", title: "Release soak", harness: "claude",
+      preview: "No progress for 10 min", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: soak.tabId },
+      actions: [{ type: "nudge", label: "Nudge" }, { type: "interrupt", label: "Interrupt" }, { type: "open", label: "Open" }],
+      createdAt: at(4), updatedAt: at(4), seq: next() },
+    // Figma 85.11: a signed-out harness, a plan out of usage, and a guessed "maybe waiting" (WS-4's mission kinds).
+    { ...base, id: uuid(), source: "coding_agent", sourceRef: "fixture:auth", kind: "agents.auth", title: "Codex is signed out on build-server", harness: "codex",
+      preview: "Sign in once to resume Codex agents.", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "ws15-billing" },
+      actions: [{ type: "open", label: "Open" }], createdAt: at(3), updatedAt: at(3), seq: next() },
+    { ...base, id: uuid(), source: "coding_agent", sourceRef: "fixture:usage", kind: "agents.out_of_usage", title: "Claude Max out until 14:10", harness: "claude",
+      preview: "Paused · work saved · policy Ask.", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "ws4-agents" },
+      actions: [{ type: "open", label: "Open" }], createdAt: at(5), updatedAt: at(5), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: "fixture:maybe", kind: "agents.maybe_input", title: "Might be waiting for input", harness: "pi",
+      preview: "Last line: \"Continue? (y/n)\"", target: { kind: "node", nodeId: soak.id },
+      actions: [{ type: "open", label: "Open pane" }, { type: "not_blocked", label: "Not blocked" }], createdAt: at(1), updatedAt: at(1), seq: next() },
+  ];
+}
+
+function fixtureTransport(computerId: string, now: () => number, scenario: FixtureScenario = "studio"): AgentsTransport {
+  const watchdog = scenario === "watchdog";
+  const nodes: AgentNode[] = (watchdog ? WATCHDOG_NODES : NODES).filter((seed) => seed.computer === computerId).map((seed) => nodeFrom(seed, now()));
   let seq = 0;
-  const items: ActivityInboxItem[] = ITEMS.filter((seed) => seed.computer === computerId).map((seed) => itemFrom(seed, nodes, ++seq, now()));
+  const items: ActivityInboxItem[] = watchdog
+    ? (computerId === "primary" ? watchdogItems(nodes, now(), () => ++seq) : [])
+    : ITEMS.filter((seed) => seed.computer === computerId).map((seed) => itemFrom(seed, nodes, ++seq, now()));
+  const party = (name: string) => ({ kind: "node" as const, id: nodes.find((node) => node.name === name)?.id ?? "fixture.unknown", name });
+  let race: Race | null = !watchdog && computerId === "primary" ? fixtureRace(now()) : null;
+  let edges: WaitEdge[] = watchdog && computerId === "primary" ? [
+    { id: "00000000-0000-4000-8000-0000000000e1", waiter: party("ws4-agents"), target: party("ws15-billing"), reason: "wait", leaseExpiresAt: new Date(now() + 142_000).toISOString(), startedAt: new Date(now() - 8 * MINUTE).toISOString() },
+    { id: "00000000-0000-4000-8000-0000000000e2", waiter: party("ws15-billing"), target: party("ws4-agents"), reason: "wait_children", leaseExpiresAt: new Date(now() + 118_000).toISOString(), startedAt: new Date(now() - 6 * MINUTE).toISOString() },
+  ] : [];
   const sockets = new Set<FixtureSocket>();
   const broadcast = (type: string, subjectKind: string, subjectId: string, revision: number, payload: unknown) => {
     seq += 1;
@@ -187,6 +253,9 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
         if (!item) return json({ error: "not_found" }, 404);
         if (body.baseRevision !== item.revision) return json({ error: "stale_revision" }, 409);
         const type = String(body.type);
+        if (type === "not_blocked" && item.kind === "agents.maybe_input") {
+          return json({ item: touchItem(item, { state: "dismissed", snoozedUntil: new Date(now() + 30 * MINUTE).toISOString() }) });
+        }
         if (type === "dismiss") return json({ item: touchItem(item, { state: "dismissed" }) });
         if (type === "snooze") return json({ item: touchItem(item, { state: "snoozed", snoozedUntil: new Date(now() + 24 * 60 * MINUTE).toISOString() }) });
         if (type === "reopen") return json({ item: touchItem(item, { state: "open", snoozedUntil: null }) });
@@ -209,6 +278,19 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
         const change: Partial<AgentNode> = verb === "rename" ? { name: String(body.name) } : verb === "pin" ? { pinned: Boolean(body.pinned) }
           : verb === "archive" ? { archived: true } : verb === "restore" ? { archived: false } : {};
         return json({ node: touchNode(node, change) });
+      }
+      if (parts[2] === "wait-graph" && parts[3] === "cycles" && method === "GET") return json({ edges });
+      if (url.pathname === "/api/agents/wait-graph" && method === "GET") return json({ edges });
+      if (parts[2] === "wait-graph" && parts[3] === "edges" && method === "DELETE") {
+        edges = edges.filter((edge) => edge.id !== parts[4]);
+        // One released wait breaks the cycle: the watchdog resolves its warning.
+        const cycle = items.find((item) => item.sourceRef === `deadlock:${CYCLE_ID}` && item.state === "open");
+        if (cycle) touchItem(cycle, { state: "resolved" });
+        return json({ ok: true });
+      }
+      if (parts[2] === "inbox" && parts[4] === "stall" && method === "GET") {
+        return json({ lastProgressAt: new Date(now() - 14 * MINUTE).toISOString(), screenState: "unchanged", sampledAt: new Date(now() - MINUTE).toISOString(),
+          snapshot: "$ pnpm test\nWaiting for the local test worker…", waits: 0 });
       }
       if (url.pathname === "/api/agents/spawn" && method === "POST") {
         const name = String(body.name ?? "agent").slice(0, 64);
@@ -233,7 +315,17 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
         const delivered = recipients.filter((entry) => entry.state === "delivered").length;
         return json({ broadcast: { id: uuid(), recipients, counts: { total: recipients.length, delivered, failed: recipients.length - delivered, uncertain: 0, pending: 0 }, createdAt: new Date(now()).toISOString() } });
       }
-      if (url.pathname === "/api/agents/races") return json(method === "GET" ? { races: [] } : { error: "unavailable" }, method === "GET" ? 200 : 503);
+      if (url.pathname === "/api/agents/races" && method === "GET") return json({ races: race ? [race] : [] });
+      if (parts[2] === "races" && race && parts[3] === race.id) {
+        const current: Race = race;
+        if (method === "GET" && !parts[4]) return json({ race: current });
+        if (parts[4] === "pick") { race = { ...current, state: "picked", winnerEntryId: String(body.entryId), revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "unpick") { race = { ...current, state: "running", winnerEntryId: null, revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "cancel") { race = { ...current, state: "cancelled", revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "benchmark") return json({ benchmark: { id: uuid(), raceId: current.id, projectId: current.projectId, task: current.task, baseCommit: null, testCommand: current.testCommand,
+          entries: current.entries.map((entry) => ({ harness: entry.harness, ...(entry.model ? { model: entry.model.replace(/ /g, "-") } : {}) })), createdAt: new Date(now()).toISOString() } });
+      }
+      if (url.pathname === "/api/agents/races") return json({ error: "unavailable" }, 503);
       if (url.pathname === "/api/terminal/workspaces") return json({ workspaces: [] });
       return json({ error: "not_found" }, 404);
     }
@@ -241,9 +333,9 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
 }
 
 /** A started inbox store over the three fixture computers. Call `stop()` when the gallery unmounts. */
-export function createAgentsFixtureStore(now: () => number = Date.now): AgentsInboxStore {
+export function createAgentsFixtureStore(now: () => number = Date.now, scenario: FixtureScenario = "studio"): AgentsInboxStore {
   const store = createAgentsInboxStore({
-    computers: FIXTURE_COMPUTERS.map((computer) => ({ computerId: computer.id, name: computer.name, client: createAgentsClient(fixtureTransport(computer.id, now)) })),
+    computers: FIXTURE_COMPUTERS.map((computer) => ({ computerId: computer.id, name: computer.name, client: createAgentsClient(fixtureTransport(computer.id, now, scenario)) })),
     now,
   });
   store.start();

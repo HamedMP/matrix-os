@@ -11,7 +11,7 @@ describe("agent sessions (A5, SES-1/2)", () => {
   let services: AgentOrchestrationServices;
   let clock: number;
   let human: boolean;
-  const stopped: TabRef[] = [];
+  const stopped: Array<TabRef & { incarnation?: string }> = [];
 
   function app() {
     const hono = new Hono();
@@ -30,10 +30,10 @@ describe("agent sessions (A5, SES-1/2)", () => {
     fixture = await createAgentsTestDb();
     clock = Date.parse("2026-12-08T05:00:00Z");
     let tab = 0;
-    const runner: SpawnRunner = { async run(input) { tab += 1; const ref = { workspaceId: "w1", tabId: `s${tab}` }; input.onStarted?.({ ref, tab: { name: input.name } }); return { ref }; } };
+    const runner: SpawnRunner = { async run(input) { tab += 1; const ref = { workspaceId: "w1", tabId: `s${tab}` }; input.onStarted?.({ ref, tab: { name: input.name, incarnation: "verified-1" } }); return { ref }; } };
     services = await createAgentOrchestrationServices({
       db: fixture.db, ownerId: OWNER, computerId: "main", runner, homePath: "/home/matrix", now: () => new Date(clock), watchdogAutostart: false,
-      sendText: async () => undefined, terminate: async (ref) => { stopped.push(ref); },
+      sendText: async () => undefined, terminate: async (ref, incarnation) => { stopped.push({ ...ref, incarnation }); },
     });
   });
   afterEach(async () => {
@@ -56,7 +56,8 @@ describe("agent sessions (A5, SES-1/2)", () => {
     expect(await ask.json()).toEqual({ error: "conflict", needsConfirm: "stop" });
     expect(stopped).toHaveLength(0);
     expect((await post(path(node.id, "/archive"), { confirmStop: true })).status).toBe(200);
-    expect(stopped).toEqual([{ workspaceId: node.workspaceId, tabId: node.tabId }]);
+    expect(stopped[0]?.incarnation).toBe("verified-1");
+    expect(stopped).toEqual([{ workspaceId: node.workspaceId, tabId: node.tabId, incarnation: "verified-1" }]);
     expect((await services.nodes.list(OWNER)).map((entry) => entry.id)).not.toContain(node.id);
     const archived = await (await app().request("/api/agents/sessions/archived")).json();
     expect(archived.nodes.map((entry: { id: string }) => entry.id)).toEqual([node.id]);

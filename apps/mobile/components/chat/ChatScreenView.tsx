@@ -3,7 +3,9 @@ import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
-import { BackIcon, NewChatIcon, SidePanelIcon, TopBar, TopBarButton } from "@/components/ui";
+import { View } from "react-native";
+
+import { BackIcon, MoreIcon, NewChatIcon, SidePanelIcon, TopBar, TopBarButton } from "@/components/ui";
 import type { ReactNode } from "react";
 import type { TranscriptMessage } from "@/lib/canonical-chat-transcript";
 import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
@@ -14,6 +16,7 @@ import type { ChatLoadState } from "./chat-screen-state";
 import { Composer, type ComposerProps } from "./Composer";
 import { chatHomeExit } from "./message-motion";
 import { MessageList, type MessageListProps } from "./MessageList";
+import { MessageBranchActionsProvider, type MessageBranchActions } from "./message-branch-actions";
 import { UnsentMessageActionsProvider, type UnsentMessageActions } from "./unsent-message-actions";
 
 type RenderMessageList = (slots?: Pick<MessageListProps, "renderAfterMessage" | "earlier" | "footer">) => ReactNode;
@@ -42,6 +45,10 @@ export interface ChatScreenViewProps
   onReloadChat?: () => void;
   /** What a message that was not sent offers. Nothing is offered when left out. */
   unsentActions?: UnsentMessageActions | null;
+  /** M5.7: Fork from here / Rewind to here on a message's long press. Nothing is added when left out. */
+  branchActions?: MessageBranchActions | null;
+  /** M5.9: opens the chat's Memory sheet. No button when left out. */
+  onOpenMemory?: () => void;
   /** Optionally composes the ready message list with screen-owned timeline content. */
   renderThread?: (renderMessageList: RenderMessageList) => ReactNode;
   composer: Omit<ComposerProps, "keyboardOpen">;
@@ -66,6 +73,8 @@ export function ChatScreenView({
   chatState = "ready",
   onReloadChat,
   unsentActions = null,
+  branchActions = null,
+  onOpenMemory,
   composer,
   renderThread,
 }: ChatScreenViewProps) {
@@ -95,8 +104,15 @@ export function ChatScreenView({
             onPress={onOpenSidePanel}
           />
         )}
-        trailing={onNewChat ? (
+        trailing={onOpenMemory && onNewChat ? (
+          <View style={styles.trailing}>
+            <TopBarButton icon={MoreIcon} accessibilityLabel="Chat memory" onPress={onOpenMemory} />
+            <TopBarButton icon={NewChatIcon} accessibilityLabel="New chat" onPress={onNewChat} />
+          </View>
+        ) : onNewChat ? (
           <TopBarButton icon={NewChatIcon} accessibilityLabel="New chat" onPress={onNewChat} />
+        ) : onOpenMemory ? (
+          <TopBarButton icon={MoreIcon} accessibilityLabel="Chat memory" onPress={onOpenMemory} />
         ) : null}
       />
       {showHome ? (
@@ -109,7 +125,9 @@ export function ChatScreenView({
         <ChatUnavailable onRetry={onReloadChat} />
       ) : (
         <UnsentMessageActionsProvider value={unsentActions}>
-          {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          <MessageBranchActionsProvider value={branchActions}>
+            {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          </MessageBranchActionsProvider>
         </UnsentMessageActionsProvider>
       )}
       <Composer {...composer} keyboardOpen={keyboardOpen} />
@@ -124,5 +142,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   home: {
     flex: 1,
+  },
+  trailing: {
+    flexDirection: "row",
   },
 }));

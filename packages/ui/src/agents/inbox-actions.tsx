@@ -50,6 +50,16 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
       }
       return;
     }
+    if (type === "not_blocked") {
+      try {
+        await store.act(row.computerId, row.item, { type, baseRevision: row.item.revision });
+        setNotice("Guesses for this agent are hidden for 30 minutes.");
+      } catch (error: unknown) {
+        setNotice(error instanceof AgentsClientError && error.code === "stale_revision"
+          ? "This item changed. Review it again." : "Couldn't dismiss this guess. Try Not blocked again.");
+      }
+      return;
+    }
     if (type !== "dismiss" && type !== "snooze") {
       // Approve, reply and friends arrive with their own layers (A2+): open the source instead.
       onOpen(resolveOpenTarget(store, row.computerId, row.item.target), { computerId: row.computerId, item: row.item });

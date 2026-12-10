@@ -17,6 +17,7 @@ import { useCollaborationOrganization } from "@/lib/collaboration-organization-s
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -189,15 +190,16 @@ const requestBridgeData: BridgeDataRequest = async (action, app, key, value) => 
 const bridgeDataHandler = createCoalescedBridgeDataHandler(requestBridgeData);
 
 export function AppViewer(props: AppViewerProps) {
+  const gatewayUrl = useGatewayUrl();
   if (props.sharedAppTarget) return <SharedAppWebViewer target={props.sharedAppTarget} />;
   const surface = remoteBrowserSurfaceForPath(props.path);
-  if (surface) return <RemoteBrowserView key={`${getGatewayUrl()}:${surface}`} surface={surface} active={props.active ?? true}
+  if (surface) return <RemoteBrowserView key={`${gatewayUrl}:${surface}`} surface={surface} active={props.active ?? true}
     onOpenCloudDesktop={props.onOpenApp ? () => props.onOpenApp!("Cloud desktop", "__cloud-desktop__") : undefined}
     onOpenBrowser={props.onOpenApp ? () => props.onOpenApp!("Browser", "__browser__") : undefined} />;
 
   // This reserved diagnostic surface is compiled with Matrix. Owner HTML never
   // receives elevated iframe permissions; all other apps keep their sandbox.
-  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={getGatewayUrl()} />;
+  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={gatewayUrl} />;
   return <SandboxedAppViewer {...props} />;
 }
 

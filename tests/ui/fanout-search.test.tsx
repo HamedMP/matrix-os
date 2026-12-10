@@ -112,6 +112,7 @@ describe("QuickTerminalSearch", () => {
     fireEvent.change(screen.getByLabelText("Find terminal", { selector: "input" }), { target: { value: "FAIL" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     expect(screen.getByText("2 matches · 2 computers")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Find terminal" }).classList.contains("ph-no-capture")).toBe(true);
     expect(screen.getByRole("group", { name: "Main computer" })).toBeTruthy();
     expect(screen.getByText("main:main/3")).toBeTruthy();
     const input = screen.getByLabelText("Find terminal", { selector: "input" });
@@ -120,6 +121,46 @@ describe("QuickTerminalSearch", () => {
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "mac:main/1", split: true }));
+  });
+
+  it("keeps the first result reachable when ArrowDown arrives before the search completes", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const computers = [computer("main", "Main computer", async () => result([hit("deploy-check", 3, "deploy")]))];
+    render(<QuickTerminalSearch computers={computers} onOpen={onOpen} onClose={() => undefined} />);
+    const input = screen.getByLabelText("Find terminal", { selector: "input" });
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ address: "main:main/3", split: false }));
+    expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option").id);
+  });
+
+  it("never attaches a result from the previous query or the previously selected computer", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const main = [computer("main", "Main computer", async query => result([hit(query, 1, query)]))];
+    const mac = [computer("mac", "This Mac", async query => result([hit(query, 2, query)]))];
+    const picker = (computers: SearchComputer[]) => <QuickTerminalSearch computers={computers} onOpen={onOpen} onClose={() => undefined} />;
+    const view = render(picker(main));
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "build" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(screen.getByRole("option", { name: /build/ })).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    view.rerender(picker(mac));
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(onOpen).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ computer: "mac", address: "mac:main/2", split: true }));
   });
 
   it("no skeleton before 150ms, and an unreachable world offers Retry instead of 'No matches'", async () => {

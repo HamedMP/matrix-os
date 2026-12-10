@@ -22,11 +22,11 @@ it("uses the L11.1 copy, place labels and kind counts in Studio, and the shipped
   expect(await screen.findByText("Stopped and hidden from the sidebar. Files stay on each computer.")).toBeTruthy();
   expect(screen.getByPlaceholderText("Search archived")).toBeTruthy();
   expect(await screen.findByText(/Chat · matrix-os/)).toBeTruthy();
-  expect(screen.getByRole("group", { name: "Archived kinds" }).textContent).toBe("All 1Chats 1");
+  expect(screen.getByRole("tablist", { name: "Archived kinds" }).textContent).toBe("All 1Chats 1");
   cleanup();
   render(<ArchivedChatsPage client={client() as unknown as ChatArchiveClient} projects={projects}/>);
   expect(await screen.findByText("Restore a chat to put it back where it was.")).toBeTruthy();
-  expect(screen.queryByRole("group", { name: "Archived kinds" })).toBeNull();
+  expect(screen.queryByRole("tablist", { name: "Archived kinds" })).toBeNull();
 });
 
 // Fault: the restore toast hides where the chat went, or Open does not reach it.

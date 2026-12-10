@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { AgentNode } from "@matrix-os/contracts/mobile";
+import type { AgentNode, SteerMode } from "@matrix-os/contracts/mobile";
 
 import type { SpawnChoice } from "@/components/session/SpawnPicker";
 import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
@@ -13,7 +13,9 @@ function requestId(): string {
 export function useSessionAgents(computerId: string, sessionId: string, name: string, labelOf: (computerId: string | null) => string = () => "This computer") {
   const client = useMobileClient();
   const { nodeId, children } = useChildren(computerId, sessionId, labelOf);
-  const [sheet, setSheet] = useState<"steer" | "spawn" | null>(null);
+  const [sheet, setSheet] = useState<"steer" | "spawn" | "children" | null>(null);
+  // M3.9 "Message all" opens Steer already on Send to all.
+  const [steerMode, setSteerMode] = useState<SteerMode>("now");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; message: string } | null>(null);
@@ -33,10 +35,14 @@ export function useSessionAgents(computerId: string, sessionId: string, name: st
     }
   }, []);
 
-  const steer = useCallback((text: string) => run(async () => {
-    if (!nodeId) throw new Error("No agent in this session");
-    await client.computer(computerId).agents.nodes.send(nodeId, { text });
-  }, "Sent. The agent reads it at its next step."), [client, computerId, nodeId, run]);
+  const steer = useCallback((text: string, mode: SteerMode = "now") => (mode === "all"
+    ? run(async () => {
+      await client.computer(computerId).agents.nodes.broadcast(children ?? [], text);
+    }, "Sent to the children. Each reads it at its next step.")
+    : run(async () => {
+      if (!nodeId) throw new Error("No agent in this session");
+      await client.computer(computerId).agents.nodes.send(nodeId, { text });
+    }, "Sent. The agent reads it at its next step.")), [client, computerId, nodeId, children, run]);
 
   const spawn = useCallback((choice: SpawnChoice) => run(async () => {
     const target = choice.target === "computer" ? (choice.computerId ?? computerId) : computerId;
@@ -57,8 +63,11 @@ export function useSessionAgents(computerId: string, sessionId: string, name: st
     /** Steer needs an agent node; a plain shell has none. */
     canSteer: nodeId !== null,
     steerOpen: sheet === "steer",
+    steerMode,
     spawnOpen: sheet === "spawn",
-    openSteer: () => { setError(null); setSheet("steer"); },
+    childrenOpen: sheet === "children",
+    openSteer: (mode: SteerMode = "now") => { setError(null); setSteerMode(mode); setSheet("steer"); },
+    openChildren: () => setSheet("children"),
     openSpawn: () => { setError(null); setSheet("spawn"); },
     close: () => setSheet(null),
     busy,

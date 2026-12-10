@@ -24,7 +24,8 @@ function galleryClient(): AccountPoolClient {
   const pools = new Map<PoolHarness, AccountPool>();
   function read(harness: PoolHarness) {
     return pools.get(harness) ?? AccountPoolSchema.parse({
-      revision: 1, harness, onLimit: "switch", autoContinue: true,
+      // Figma 5.5's default: Ask me (auto-switch is opt-in, t14m/Hamed).
+      revision: 1, harness, onLimit: "ask", autoContinue: true,
       members: harness === "claude" ? sources.map(([accountRef, label, provider, kind], position) => ({
         id: crypto.randomUUID(), harness, accountRef, label, provider, kind, position,
         enabled: true, autoSwitchTarget: kind !== "personal_subscription",

@@ -38,14 +38,18 @@ function cardText(value: string, homePath: string, maxChars: number): string | u
   return safePublishedText(value, { homePath, maxChars });
 }
 
-function toolSubject(input: Record<string, unknown>, homePath: string): string | undefined {
-  const raw = input.query ?? input.url ?? input.command ?? input.file_path ?? input.path;
-  if (typeof raw !== "string") return undefined;
+/** One-line approval card subject (at most 80 characters), or undefined when the text could carry a secret. */
+export function approvalCardSubject(raw: string, homePath: string): string | undefined {
   // Secret-looking text is dropped whole, never partially redacted.
   const safe = cardText(raw, homePath, INPUT_LIMIT);
   if (!safe) return undefined;
   const subject = safe.replace(/\s+/g, " ").trim().slice(0, 80).replaceAll("\"", "'");
   return subject.length > 0 ? subject : undefined;
+}
+
+function toolSubject(input: Record<string, unknown>, homePath: string): string | undefined {
+  const raw = input.query ?? input.url ?? input.command ?? input.file_path ?? input.path;
+  return typeof raw === "string" ? approvalCardSubject(raw, homePath) : undefined;
 }
 
 /** Owner-facing name for a Claude built-in tool. Internal ids stay off the prompt. */
