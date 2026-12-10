@@ -1,10 +1,5 @@
 import type { KeyboardEvent, RefObject } from "react";
-import { isMacPlatform } from "@matrix-os/ui/studio";
-
-/** ⌘↵ on macOS, Ctrl+↵ elsewhere, with no other modifier: Figma 5.12's Steer now. */
-export function isSteerShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac = isMacPlatform()): boolean {
-  return event.key === "Enter" && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey && !event.shiftKey;
-}
+import { isSteerShortcut } from "@matrix-os/ui";
 
 /**
  * `onSteer` is set only while a run is active: ⌘↵ then belongs to Steer now and never sends a new turn. A waiting
