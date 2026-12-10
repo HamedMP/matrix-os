@@ -18,6 +18,7 @@ import { createAppHost } from "./apps/host";
 import { registerBrowser } from "./browser";
 import { installedCliVersion } from "./cli";
 import { studioCsp } from "./csp";
+import { forwardToDoor } from "./door-forward";
 import { allowFraming } from "./framing";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
@@ -149,9 +150,9 @@ function registerStudioProtocol(): void {
     if (MATRIX_PATH.test(url.pathname)) {
       const headers = new Headers(request.headers);
       headers.set("authorization", `Bearer ${await currentBearer()}`);
-      const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, signal: AbortSignal.timeout(30_000) };
+      const init: RequestInit & { duplex?: "half" } = { method: request.method, headers };
       if (request.method !== "GET" && request.method !== "HEAD") { init.body = request.body; init.duplex = "half"; }
-      return net.fetch(`${DOOR_URL}${url.pathname}${url.search}`, init);
+      return forwardToDoor((target, options) => net.fetch(target, options), `${DOOR_URL}${url.pathname}${url.search}`, init, 30_000);
     }
     const relative = normalize(decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname)).replace(/^([/\\])+/, "");
     const file = join(RENDERER_DIR, relative);
