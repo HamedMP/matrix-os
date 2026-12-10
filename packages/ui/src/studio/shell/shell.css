@@ -41,6 +41,8 @@
 .st-notice[data-inline] { margin: 0; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
 .st-notice[data-inline] > :last-child:is(button) { margin-left: auto; }
 .st-notice-icon { color: var(--studio-text-muted); flex: none; }
+.st-notice[data-tone="needs-you"] { border-color: var(--studio-status-needs-you); background: var(--studio-tint-needs-you); }
+.st-notice[data-tone="needs-you"] .st-notice-icon { color: var(--studio-status-needs-you); }
 
 .st-resize-handle { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 2; }
 .st-resize-handle:hover, .st-resize-handle[data-dragging="true"] { background: color-mix(in srgb, var(--studio-ring) 35%, transparent); }

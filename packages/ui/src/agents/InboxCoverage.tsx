@@ -31,8 +31,7 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
     : `${computer.name} is unreachable.`).join(" ");
   const retryFailed = () => failed.forEach(c => onRetry(c.computerId));
   return <section aria-label="Activity availability" className={heading ? "flex h-full w-full min-w-0 flex-col gap-3 p-3" : "p-2"}>
-    {/* Same notice tokens as every other Studio banner: a calm hairline card, not the needs-you tint. */}
-    <div role="status" className="st-notice" data-inline="">
+    <div role="status" className="st-notice" data-inline="" data-tone={failed.length ? "needs-you" : undefined}>
       {failed.length > 0 ? <WifiOff aria-hidden size={14} className="st-notice-icon" /> : <Status status="working" />}<span>{[heading, detail].filter(Boolean).join(" · ")}</span>
       <AgentsInfoTip text="Activity includes the computers that answered. Retry to check the others." />
       {failed.length > 0 && <Button tone="studio" variant="secondary" size="sm" className="ml-auto" onClick={retryFailed}>Retry</Button>}

@@ -73,7 +73,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
   if (error) return <div role="alert" className="flex items-center gap-2 text-xs">{error}
     <Button tone="studio" variant="outline" size="sm" onClick={refresh}>Retry</Button>{dismiss}
   </div>;
-  if (cycle === undefined) return <p className="text-xs" style={muted}>Reading the wait graph… {dismiss}</p>;
+  if (cycle === undefined) return <div className="text-xs" style={muted}>Reading the wait graph… {dismiss}</div>;
   if (cycle === null) return <p role="status" className="text-xs" data-testid="deadlock-cleared">This wait cycle has cleared. {dismiss}</p>;
   const primary = cycle.at(-1)!;
   const project = computer?.nodes[primary.waiter.id]?.labels.project;
@@ -134,9 +134,8 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
         <Button key={edge.id} tone="studio" variant="outline" size="sm" disabled={busy}
           onClick={() => setStopId(edge.waiter.id)}>Stop {edge.waiter.name}</Button>)}
       {onSpaceTree && <Button tone="studio" variant="ghost" size="sm" onClick={onSpaceTree}>Space tree</Button>}
-      {dismiss}
-      <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Cancelling one wait breaks the cycle.
-        <AgentsInfoTip text="The other waits remain active." /></p>
+      <div className="ml-auto flex items-center gap-1 text-xs" style={muted}>Cancelling one wait breaks the cycle.
+        <AgentsInfoTip text="The other waits remain active." /></div>
     </div>
     {confirming && <StudioDialog open title={`Stop ${confirming.name}?`} onClose={() => setStopId(null)}
       description="Stopping ends the terminal session. Its worktree and history stay."
