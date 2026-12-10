@@ -34,8 +34,8 @@ export function BtwSheet({ open, asking, error, revision, chatId, client, onClos
     // Figma 5.12 `3067:22235` draws the panel 360 px wide. It never shrinks below a one-line header and a full "Ask on
     // the side…" composer; the host's transcript column (min-width 0) gives up the room instead.
     <aside aria-label="Side chat" data-placement="docked-right" data-testid="btw-sheet" onKeyDown={onKeyDown}
-      className="ph-no-capture flex h-full min-h-0 shrink-0 flex-col border-l"
-      style={{ width: SIDE_CHAT_PANEL_WIDTH, minWidth: SIDE_CHAT_PANEL_MIN_WIDTH, borderColor: "var(--border-default)",
+      className="side-chat-dock ph-no-capture flex h-full min-h-0 shrink-0 flex-col"
+      style={{ width: SIDE_CHAT_PANEL_WIDTH, minWidth: SIDE_CHAT_PANEL_MIN_WIDTH,
         background: "var(--surface-base, var(--matrix-card, #fff))" }}>
       <SideChatPanel key={`${chatId}:${revision}`} chatId={chatId} client={client} onSendToMain={onSendToMain} onClose={onClose} notice={notice} />
     </aside>
