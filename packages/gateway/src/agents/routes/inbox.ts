@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  INBOX_REPING_ACCEPT, InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema, MAYBE_INPUT_KIND, StallDetailQuerySchema,
+  InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema, MAYBE_INPUT_KIND, StallDetailQuerySchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import { terminalAgentsError } from "../terminal-errors.js";
@@ -29,8 +29,7 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       const services = await context.authorize(c);
       const query = InboxListQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new AgentsError("invalid_request");
-      c.header("Cache-Control", "no-store");
-      return c.json(await services.inbox.list(services.ownerId, query.data, c.req.header("Accept") === INBOX_REPING_ACCEPT));
+      return c.json(await services.inbox.list(services.ownerId, query.data));
     } catch (error: unknown) {
       return agentsErrorResponse(c, terminalAgentsError(error), "inbox list");
     }

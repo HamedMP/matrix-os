@@ -83,7 +83,7 @@ export function applyReadMarks(state: ComputerInboxState, itemIds: readonly stri
   const items = { ...state.items };
   for (const id of itemIds) {
     const item = items[id];
-    if (item) items[id] = { ...item, readAt, readDevice: device, nextRepingAt: undefined };
+    if (item) items[id] = { ...item, readAt, readDevice: device };
   }
   return { ...state, items, cursor: Math.max(state.cursor, seq) };
 }

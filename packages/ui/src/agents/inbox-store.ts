@@ -165,11 +165,11 @@ export function createAgentsInboxStore(options: {
     /** The first page and, following `nextCursor`, up to MAX_PAGES more, as one snapshot. */
     async function listPages(signal: AbortSignal) {
       const started = now();
-      const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal, includeNextRepingAt: true });
+      const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal });
       const items = [...first.items];
       let cursor = first.nextCursor;
       for (let pages = 1; cursor && pages < MAX_PAGES && !stopped; pages += 1) {
-        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor, signal, includeNextRepingAt: true });
+        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor, signal });
         items.push(...next.items);
         cursor = next.nextCursor;
       }
@@ -241,7 +241,6 @@ export function createAgentsInboxStore(options: {
       const cursor = state?.cursor ?? 0;
       socket = computer.client.stream.open({
         cursor,
-        includeNextRepingAt: true,
         onOpen() {
           attempt = 0;
         },
@@ -393,7 +392,7 @@ export function createAgentsInboxStore(options: {
         const at = new Date(now()).toISOString();
         update(computer.computerId, (current) => ({
           ...current,
-          items: Object.fromEntries(Object.entries(current.items).map(([id, item]) => [id, item.readAt ? item : { ...item, readAt: at, readDevice: device, nextRepingAt: undefined }])),
+          items: Object.fromEntries(Object.entries(current.items).map(([id, item]) => [id, item.readAt ? item : { ...item, readAt: at, readDevice: device }])),
         }));
         await computer.client.inbox.markRead({ upToSeq: state.cursor, device });
       }));

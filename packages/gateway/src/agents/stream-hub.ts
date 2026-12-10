@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  AGENTS_STREAM_HEARTBEAT_MS, AgentsEventSchema, type ActivityInboxItem, type AgentsEvent, type AgentsServerFrame,
+  AGENTS_STREAM_HEARTBEAT_MS, AgentsEventSchema, type AgentsServerFrame,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 
@@ -14,7 +14,6 @@ const EVENT_RETENTION_MS = 7 * 86_400_000;
 const EVENT_RETENTION_ROWS = 100_000;
 
 export interface AgentsStreamSubscriber {
-  includeNextRepingAt?: boolean;
   send(frame: AgentsServerFrame): void;
   close(): void;
   /** Bytes queued on the transport. */
@@ -37,16 +36,6 @@ interface State {
   closed: boolean;
   /** Bumped by every resume: older positioning work stops delivering (ordered stream). */
   generation: number;
-}
-
-function eventFrame(entry: { seq: number; event: AgentsEvent; nextRepingAt: Date | null }, subscriber: AgentsStreamSubscriber): AgentsServerFrame {
-  const { seq, event, nextRepingAt } = entry;
-  if (subscriber.includeNextRepingAt && nextRepingAt && event.type === "inbox.item.upserted") {
-    // The hub validated this payload against the inbox item schema while reading the page.
-    const { item } = event.payload as { item: ActivityInboxItem };
-    return { type: "event", seq, event: { ...event, payload: { item: { ...item, nextRepingAt: new Date(nextRepingAt).toISOString() } } } };
-  }
-  return { type: "event", seq, event };
 }
 
 export interface AgentsStreamHub {
@@ -129,7 +118,6 @@ export function createAgentsStreamHub(options: {
       .orderBy("seq", "asc").limit(limit).execute();
     return rows.map((row) => ({
       seq: Number(row.seq),
-      nextRepingAt: row.inbox_next_reping_at,
       event: AgentsEventSchema.parse({
         type: row.type,
         subjectKind: row.subject_kind,
@@ -166,7 +154,7 @@ export function createAgentsStreamHub(options: {
       state.cursor = cursor;
       if (!send({ type: "ready", seq: max })) return;
       for (const entry of entries) {
-        if (!send(eventFrame(entry, state.subscriber))) return;
+        if (!send({ type: "event", seq: entry.seq, event: entry.event })) return;
         state.cursor = entry.seq;
       }
     }
@@ -192,7 +180,7 @@ export function createAgentsStreamHub(options: {
             if (!deliver(state, { type: "resync_required", seq: max })) failed.add(state);
             break;
           }
-          if (!deliver(state, eventFrame(entry, state.subscriber))) {
+          if (!deliver(state, { type: "event", seq: entry.seq, event: entry.event })) {
             failed.add(state);
             break;
           }
