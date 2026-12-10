@@ -430,6 +430,39 @@ describe("My apps (79.11)", () => {
       vi.useRealTimers();
     }
   });
+
+  // Outcome: a computer that takes long to settle an install is not asked every 5 s for good; the
+  // owner is told it is still finishing and can ask again.
+  // Fault (t22n nit on e49fdb892a): the pending recheck polled every 5 s forever.
+  it("checks less often while an install stays unsettled, then stops and offers Check again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const installed = vi.fn(async () => ({ items: [{ ...folio, pendingPublication: true as const }], nextCursor: null, computer: { name: "Maya's Matrix" } }));
+      const port = { installed, iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }) } as unknown as StorePort;
+      render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+      await screen.findByText(/Finishing the install/);
+      const asked = () => installed.mock.calls.length;
+      const first = asked();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await waitFor(() => expect(asked()).toBe(first + 1));
+      // The next check waits longer than 5 s.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(asked()).toBe(first + 1);
+      // One act per step: React schedules each next check when the previous answer renders.
+      for (let i = 0; i < 6; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      const stopped = asked();
+      expect(stopped).toBe(first + 4);
+      expect(screen.getByText("Still finishing. Check again later.")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+      expect(asked()).toBe(stopped);
+
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(asked()).toBe(stopped + 1));
+      expect(screen.queryByText("Still finishing. Check again later.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,

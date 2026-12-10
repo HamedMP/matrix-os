@@ -535,7 +535,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   }, [slug]);
 
   const publicationPending = pendingUrl !== null && pendingUrl === documentUrl;
-  useRetryWhilePublicationPending(slug, publicationPending, refreshKey, GATEWAY_URL, setRefreshKey);
+  const pendingRetry = useRetryWhilePublicationPending(slug, publicationPending ? pendingUrl : null, GATEWAY_URL, setRefreshKey);
 
   // Runtime (slug) apps MUST only ever load through the bridged srcDoc — loading
   // the raw /apps/{slug}/ document in the iframe runs the app in the sandboxed,
@@ -554,7 +554,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return <AppPageBlocked path={path} />;
   }
   if (publicationPending) {
-    return <AppPublicationPending />;
+    return <AppPublicationPending stalled={pendingRetry.stalled} onCheckAgain={pendingRetry.checkAgain} />;
   }
 
   return (

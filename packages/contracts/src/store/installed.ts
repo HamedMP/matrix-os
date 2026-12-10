@@ -115,3 +115,10 @@ export type StoreRestore = z.infer<typeof StoreRestoreSchema>;
 
 /** R-MY-4: Undo is offered for 5 s after an uninstall. */
 export const STORE_UNDO_MS = 5_000;
+
+/**
+ * How long My apps and an app window wait before each check while an install or update is not
+ * settled (`pendingPublication`, an update row's `pending`, a 409 `publication_pending`). After the
+ * last one they stop and offer Check again, so a computer that takes long is not asked forever.
+ */
+export const STORE_PENDING_RECHECK_DELAYS_MS = [5_000, 10_000, 20_000, 40_000] as const;

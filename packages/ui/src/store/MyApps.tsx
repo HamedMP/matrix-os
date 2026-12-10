@@ -5,6 +5,7 @@ import { InstalledTable } from "./InstalledTable.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
 import { UpdatesPanel } from "./UpdatesPanel.js";
+import { pendingSlugs, usePendingRecheck } from "./use-pending-recheck.js";
 import { Button } from "../Button.js";
 
 /** One offer per removal, keyed by its Trash entry, so overlapping removals each keep their own Undo. */
@@ -12,19 +13,6 @@ type Undo = { id: string; app: StoreInstalledApp; result: StoreUninstallResult; 
 
 function codeOf(error: unknown): string {
   return error instanceof StoreRequestError ? error.code : "unknown";
-}
-
-/** How often My apps asks again while an install or update is still settling (Codex r10 P1-1). */
-const PENDING_RECHECK_MS = 5_000;
-
-/** Re-reads a list on a timer while `pending` holds for what it last read; stops once all settle. */
-function useRecheckWhilePending<T>(state: Loadable<T>, isPending: (value: T) => boolean, reload: () => void): void {
-  const pending = state.status === "ready" && isPending(state.value);
-  useEffect(() => {
-    if (!pending) return;
-    const timer = setTimeout(reload, PENDING_RECHECK_MS);
-    return () => clearTimeout(timer);
-  }, [pending, state, reload]);
 }
 
 /** R-MY-1..4: installed Store apps on this computer, Open, and uninstall with a 5 s Undo. */
@@ -35,8 +23,14 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
 }) {
   const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
   const [updates, reloadUpdates] = useStoreLoad(`updates:${refresh}`, signal => client.updates(signal));
-  useRecheckWhilePending(state, page => page.items.some(app => app.pendingPublication === true), reload);
-  useRecheckWhilePending(updates, page => page.items.some(update => update.pending === true), reloadUpdates);
+  // Codex r10 P1-1 / P2-1: unsettled installs and updates are checked again, less often, then not.
+  const installedRecheck = usePendingRecheck(state, page => pendingSlugs(page.items, app => app.pendingPublication === true), reload);
+  const updatesRecheck = usePendingRecheck(updates, page => pendingSlugs(page.items, row => row.pending === true), reloadUpdates);
+  const stalled = installedRecheck.stalled || updatesRecheck.stalled;
+  const checkAgain = () => {
+    if (installedRecheck.stalled) installedRecheck.checkAgain();
+    if (updatesRecheck.stalled) updatesRecheck.checkAgain();
+  };
   const [confirmingSlug, setConfirmingSlug] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Record<string, true>>({});
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +72,7 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
   return (
     <section aria-labelledby="mxst-my-apps" className="mxst-my-apps">
       <h2 id="mxst-my-apps" className="mxst-page-title">My apps</h2>
+      {stalled ? <p className="mxst-muted" role="status"><span>Still finishing. Check again later.</span> <Button variant="ghost" size="sm" onClick={checkAgain}>Check again</Button></p> : null}
       <MyAppsBody state={state} reload={reload} updates={updates}
         onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
         removing={removing} onConfirm={setConfirmingSlug} uninstall={uninstall} onBrowse={onBrowse} onOpenListing={onOpenListing}

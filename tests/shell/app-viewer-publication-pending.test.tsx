@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppViewer } from "@/components/AppViewer";
@@ -52,14 +52,25 @@ describe("AppViewer with a Store app that is still finishing", () => {
     expect(vi.mocked(openAppSession).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("keeps checking while it is still pending", async () => {
+  // Fault (t22n nit on e49fdb892a): the window asked every 5 s forever.
+  it("checks less often while it stays pending, then stops and offers Check again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<AppViewer path="apps/folio" />);
     await screen.findByText("Finishing the install");
     const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/apps/folio/")).length;
     const before = asked();
-    for (let i = 0; i < 2; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    await waitFor(() => expect(asked()).toBe(before + 2));
-    expect(screen.getByText("Finishing the install")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await waitFor(() => expect(asked()).toBe(before + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(asked()).toBe(before + 1);
+    for (let i = 0; i < 6; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(await screen.findByText("Still finishing. Check again later.")).toBeTruthy();
+    const stopped = asked();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+    expect(asked()).toBe(stopped);
+
+    settled = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("window.ran = true"));
   });
 });
