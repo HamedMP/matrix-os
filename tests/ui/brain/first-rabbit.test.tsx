@@ -40,3 +40,18 @@ it("keeps the selected routine after a failed Hatch and never hatches again afte
   expect(onDone).toHaveBeenCalledTimes(2);
   expect(onHatch).toHaveBeenCalledTimes(2);
 });
+
+it("keeps a late Hatch receipt from advancing onboarding after the owner has closed the step", async () => {
+  let release!: () => void;
+  const onHatch = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+  const onDone = vi.fn();
+  const { unmount } = render(<FirstRabbitStep rabbit={{ name: "Pip", role: "Home & errands", computer: "Main computer" }}
+    routineTitle="Morning brief" initial={{ time: "07:30", destinations: ["desktop"], boldness: 26, initiative: 21 }} available={["desktop"]}
+    renderPreview={() => <p>Routine preview</p>} onHatch={onHatch} onDone={onDone} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Hatch Pip and start" }));
+  expect(onHatch).toHaveBeenCalledOnce();
+  unmount();
+  await act(async () => { release(); });
+  expect(onDone).not.toHaveBeenCalled();
+});

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Clock, Rabbit } from "lucide-react";
 import type { OnboardingStepProps } from "./onboarding-steps.js";
 
@@ -33,9 +33,15 @@ export function FirstRabbitStep({ rabbit, routineTitle, initial, available, rend
   const [hatched, setHatched] = useState(false);
   const [failed, setFailed] = useState(false);
   const inFlight = useRef(false);
+  const active = useRef(true);
   const timeControl = useRef<HTMLInputElement>(null);
   const confirmed = { ...choices, destinations: choices.destinations.filter(destination => available.includes(destination)) };
   const ready = TIME.test(choices.time) && confirmed.destinations.length > 0;
+
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   const toggle = (id: FirstRoutineDestination) => {
     setChoices(current => ({
@@ -53,16 +59,16 @@ export function FirstRabbitStep({ rabbit, routineTitle, initial, available, rend
     setFailed(false);
     try {
       await onHatch(confirmed);
-      setHatched(true);
+      if (active.current) setHatched(true);
     } catch (failure: unknown) {
       console.warn("[brain] first rabbit setup failed:", failure instanceof Error ? failure.name : typeof failure);
-      setFailed(true);
+      if (active.current) setFailed(true);
       return;
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
-    onDone();
+    if (active.current) onDone();
   };
 
   return (
