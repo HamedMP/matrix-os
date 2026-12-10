@@ -253,7 +253,11 @@ export function createBoardService(deps: BoardServiceDeps) {
 
     async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalDetail> {
       const row = await goalRow(ownerId, goalId);
-      const computers = await goalComputers(ownerId, readPlacements);
+      // A reported subtitle needs inventory only if the drawer has a worker to identify.
+      const needsComputer = row.create_plan && (!row.subtitle || await db.selectFrom("agent_nodes").select("id")
+        .where("owner_id", "=", ownerId).where("archived_at", "is", null).where("deleted_at", "is", null)
+        .where("state", "!=", "removed").where(sql<boolean>`labels->>'goal' = ${goalId}`).limit(1).executeTakeFirst());
+      const computers = needsComputer ? await goalComputers(ownerId, readPlacements) : [];
       const workers = row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, Boolean(readPlacements))) : null;
       const goal = toSummary({ ...row, agent_count: workers?.count ?? row.agent_count }, now(), computers);
       const stall = row.stall as GoalDetail["stall"];
