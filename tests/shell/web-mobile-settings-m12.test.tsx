@@ -105,6 +105,9 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
     expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Browser runs/ }));
+    expect(await screen.findByRole("heading", { name: "Browser runs" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Files/ }));
     expect(useMobileShellStore.getState()).toMatchObject({ classic: true, classicLaunch: "__file-browser__" });
   });

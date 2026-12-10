@@ -92,7 +92,7 @@ describe("Web Mobile More → Store mounts the WS-8 host (D32)", () => {
   it("hides the Store row unless studio_v2_store is on", async () => {
     mockStoreFlag = false;
     renderSwitch();
-    expect(await screen.findByRole("heading", { name: "More" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Browser runs/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Matrix Store/ })).toBeNull();
   });
 });

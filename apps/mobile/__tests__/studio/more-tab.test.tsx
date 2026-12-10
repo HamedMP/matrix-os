@@ -15,16 +15,22 @@ describe("More (M12.1, Figma 3233:10181)", () => {
         <MoreTab />
       </SafeAreaInsetsContext.Provider>,
     );
-    expect(screen.getAllByRole("header").map((node) => node.props.children).filter((title) => typeof title === "string")).toEqual(
-      expect.arrayContaining(["Apps", "You"]),
-    );
-    expect(screen.getByTestId("more-shared")).toBeTruthy();
-    expect(screen.queryByTestId("more-chats")).toBeNull();
-    fireEvent.press(screen.getByRole("button", { name: "Open Team" }));
-    expect(mockPush).toHaveBeenLastCalledWith("/(studio)/shared");
-    fireEvent.press(screen.getByRole("button", { name: "Open My apps" }));
-    expect(mockPush).toHaveBeenLastCalledWith("/apps");
-    fireEvent.press(screen.getByTestId("more-settings"));
-    expect(mockPush).toHaveBeenCalledWith("/(studio)/(tabs)/more/settings");
+    expect(screen.getAllByRole("header").map((node) => node.props.children)).toEqual(["More", "Apps", "You"]);
+    const destinations = [
+      ["Agents", "/agents"],
+      ["Schedules", "/agents/schedules"],
+      ["Team", "/(studio)/shared"],
+      ["Browser runs", "/browser-runs"],
+      ["Matrix Store", "/store"],
+      ["Files", "/files"],
+      ["My apps", "/apps"],
+      ["Settings", "/(studio)/(tabs)/more/settings"],
+    ];
+    const rows = screen.getAllByRole("button");
+    expect(rows.map((node) => node.props.accessibilityLabel)).toEqual(destinations.map(([label]) => `Open ${label}`));
+    for (const [label, href] of destinations) {
+      fireEvent.press(screen.getByRole("button", { name: `Open ${label}` }));
+      expect(mockPush).toHaveBeenLastCalledWith(href);
+    }
   });
 });
