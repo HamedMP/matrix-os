@@ -2,14 +2,9 @@ import { TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import { joinGatewayPath } from "@/platform/gateway-path";
 
 /**
- * A Studio pane sizes its own terminal (Herdr UX). The App OS `terminal.tab.attach`
- * operation only takes soft resizes, so a pane would show whatever grid another client
- * last set (42 columns in an 1100 px pane). The gateway's `/ws/terminal/tab` gives hard
- * sizing to a sized `cli` writer (spec 107 FR-007), which is what a pane is: it declares
- * its grid on attach and sends `resize` with `mode: "hard"` when its box changes.
- * Without an exclusive lease it stays a normal co-writer, so it never revokes another
- * window. Requested backend follow-up: a first-party `client=studio` kind with the same
- * sizing (requests/studio-next-gaps.md).
+ * Studio sends its grid at attach and on resize. The canonical tab socket applies
+ * hard sizing for an owner writer. A normal open shares the existing lease policy,
+ * and only the explicit takeover action requests an exclusive lease.
  */
 
 export interface GridSize { cols: number; rows: number }
@@ -47,7 +42,7 @@ export function hardAttachUrl(base: string, target: HardTarget, size: GridSize, 
   const params = new URLSearchParams({
     workspaceId: target.workspaceId,
     tabId: target.tabId,
-    client: "cli",
+    client: "studio",
     cols: String(grid.cols),
     rows: String(grid.rows),
     // Only "Take over" claims the lease; a normal open never revokes another window.

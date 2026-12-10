@@ -19,11 +19,11 @@ class FakeSocket {
 }
 
 describe("hard-sized terminal attach", () => {
-  it("declares the pane's grid as a sized cli writer, on the primary and on a second computer", () => {
+  it("declares the pane's grid as a Studio client, on the primary and on a second computer", () => {
     const primary = new URL(hardAttachUrl("", target, { cols: 132, rows: 40 }, "tok", "http://127.0.0.1:5300/"));
     expect(primary.protocol).toBe("ws:");
     expect(primary.pathname).toBe("/ws/terminal/tab");
-    expect(Object.fromEntries(primary.searchParams)).toMatchObject({ client: "cli", cols: "132", rows: "40", token: "tok", ...target });
+    expect(Object.fromEntries(primary.searchParams)).toMatchObject({ client: "studio", cols: "132", rows: "40", token: "tok", ...target });
     expect(primary.searchParams.has("lease")).toBe(false);
 
     const second = new URL(hardAttachUrl("/vm/studio-qa?runtime=owned-9a7e0001", target, { cols: 9999, rows: 1 }, "tok", "https://app.example/", true));
