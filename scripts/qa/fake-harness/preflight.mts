@@ -201,7 +201,8 @@ export async function runPreflight(pid: number, source: Source = "codex"): Promi
     });
     expectFake("resolve.settings.codex", "codex", () => resolveCodexNativeExecutable(runtimeHome),
       () => resolveCodexNativeExecutable(runtimeHome, codexNativeEnvironment(runtimeHome, buildAgentRuntimeEnvironment(runtimeHome))));
-    const socket = codexProviderControlPath(runtimeHome, `sess_${"0".repeat(8)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(12)}`);
+    // Async since the bounded-socket fix (d30c09fc87); awaiting the older synchronous form is harmless.
+    const socket = await codexProviderControlPath(runtimeHome, `sess_${"0".repeat(8)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(12)}`);
     const bytes = Buffer.byteLength(socket);
     checks.push({ id: "gateway.codex_control_socket", ok: bytes <= UNIX_SOCKET_PATH_MAX_BYTES, resolved: socket,
       ...(bytes > UNIX_SOCKET_PATH_MAX_BYTES ? { reason: `socket_path_${bytes}_bytes_exceeds_${UNIX_SOCKET_PATH_MAX_BYTES}` } : {}) });
