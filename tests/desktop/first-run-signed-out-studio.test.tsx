@@ -71,12 +71,15 @@ describe("signed-out Studio", () => {
     const picker = await screen.findByRole("region", { name: "Pick a terminal look" });
     expect(pane).toHaveAttribute("data-active", "true");
     expect(pane).toHaveAttribute("data-focused", "false");
+    expect(pane).not.toBeVisible();
+    expect(pane.closest("[role=tabpanel]")).toHaveAttribute("inert");
     expect(screen.queryByText("Pick your first agent")).toBeNull();
     fireEvent.click(within(picker).getByRole("option", { name: /Paper/ }));
     fireEvent.click(within(picker).getByRole("switch", { name: "Follow app theme" }));
     fireEvent.click(within(picker).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Pick a terminal look" })).toBeNull());
     expect(screen.getByText("terminal local:t9")).toBe(pane);
+    expect(pane).toBeVisible();
     expect(pane).toHaveAttribute("data-focused", "true");
     expect(pane).toHaveAttribute("data-background", "#F4EFE4");
     expect(invoke).toHaveBeenCalledWith("state:set", {

@@ -205,7 +205,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
                   <SetupChecklist facts={checklistFacts} />
                 </div>
               ) : tabs.map((tab) => (
-                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId} inert={wantsLook || undefined}>
+                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}
+                  inert={wantsLook || undefined} style={wantsLook ? { visibility: "hidden" } : undefined}>
                   <LocalPane id={tab.id} active={tab.id === activeId} focused={tab.id === activeId && !wantsLook} paneTheme={firstLook.theme} />
                 </div>
               ))}
