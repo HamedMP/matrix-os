@@ -60,6 +60,15 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl, accessSt
 }
 
 /**
+ * The open Chat named its run to the panel (`null`: it has none active) and that run isn't on this computer's
+ * list, so following "the active run here" would show another Chat's run. `undefined`: no Chat has spoken.
+ */
+function chatHasNoRunHere(requestedRunId: string | null | undefined, runs: readonly BrowserRun[]): boolean {
+  if (requestedRunId === undefined) return false;
+  return requestedRunId === null || !runs.some((run) => run.runId === requestedRunId);
+}
+
+/**
  * Right panel › Agent browser (Figma 84.1, 84.2, 84.3, 84.5, 84.17): follows the active run on this
  * computer. Control bar, URL, the live page with the agent's cursor, then the step trail. Closing the
  * panel never stops the run.
@@ -93,8 +102,9 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
       ? <SectionError title="Agent browser unavailable" onRetry={reloadAll} />
       : <SectionLoading slow={runs.slow} label="Loading agent browser" />;
   }
-  // The open Chat said it has no active run: show nothing of another Chat's (Figma 84.6-84.8).
-  if (!pinned && requested && requested.runId === null) {
+  // The open Chat said it has no active run, or its run is on another computer: show nothing of another Chat's
+  // (Figma 84.6-84.8).
+  if (!pinned && chatHasNoRunHere(requested?.runId, list)) {
     // Masked like the rest of the panel (session replay never records browser-runs surfaces).
     return <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
   }
