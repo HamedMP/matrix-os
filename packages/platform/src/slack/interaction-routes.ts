@@ -88,15 +88,21 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     return Boolean(settled);
   }
 
-  async function sendApprovalHandoff(prompt: Prompt) {
+  async function sendApprovalHandoff(prompt: Prompt, durable = false) {
     const key = { appId: prompt.app_id, teamId: prompt.team_id, eventId: prompt.event_id };
     const live = await authorizeSlackDestination(options, key, prompt.owner_id);
-    if (!live || live.destination.slackUserId !== prompt.requester_slack_user || live.destination.channelId !== prompt.channel_id || !options.api.postEphemeral) return false;
+    if (!live || live.destination.slackUserId !== prompt.requester_slack_user || live.destination.channelId !== prompt.channel_id) return false;
     if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, live.installed.organizationId)) return false;
     const token = decryptSlackToken(live.installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
     const url = matrixChatHandoffUrl(options.config.publicBaseUrl, prompt.chat_id);
     try {
-      await options.api.postEphemeral({ token, channelId: prompt.channel_id, userId: prompt.requester_slack_user, text: `Review this approval in Matrix. ${url}` });
+      const text = `Review this approval in Matrix. ${url}`;
+      if (durable) {
+        await options.api.postMessage({ token, channelId: prompt.requester_slack_user, text, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
+      } else {
+        if (!options.api.postEphemeral) return false;
+        await options.api.postEphemeral({ token, channelId: prompt.channel_id, userId: prompt.requester_slack_user, text });
+      }
       return true;
     } catch (error: unknown) {
       console.warn("[slack] approval handoff unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -166,7 +172,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       if (outcome === "failed") console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
     }
     if (outcome === "applied" || outcome === "already_decided" || outcome === "open_chat") {
-      if (outcome === "open_chat" && !await sendApprovalHandoff(prompt)) {
+      if (outcome === "open_chat" && !await sendApprovalHandoff(prompt, true)) {
         await settle(prompt, claimToken, decision, "retry");
         return;
       }
@@ -244,7 +250,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       return c.body(null, 200);
     }
     if ((prompt.kind === "approval") !== (decision === "approve" || decision === "decline")) return c.body(null, 200);
-    if ((decision==="approve" || decision==="decline") && !prompt.allowed_decisions?.includes(decision)) {
+    if (prompt.state === "pending" && (decision==="approve" || decision==="decline") && !prompt.allowed_decisions?.includes(decision)) {
       later(async () => { await sendApprovalHandoff(prompt); });
       return c.body(null,200);
     }
@@ -259,7 +265,8 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       ]))
       .returning("token_hash").executeTakeFirst();
     if (!claimed) {
-      later(() => ephemeral(token, prompt.channel_id, payload.data.user.id, SLACK_PROMPT_COPY.alreadyDecided));
+      const message = prompt.state === "deciding" && prompt.allowed_decisions === null ? SLACK_PROMPT_COPY.working : SLACK_PROMPT_COPY.alreadyDecided;
+      later(() => ephemeral(token, prompt.channel_id, payload.data.user.id, message));
       return c.body(null, 200);
     }
     if (relays.size >= relayCapacity) {

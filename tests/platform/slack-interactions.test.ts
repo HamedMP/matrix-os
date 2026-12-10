@@ -351,7 +351,7 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await sql`UPDATE slack_interaction_prompts SET state='deciding', decision='approve',
       lease_until=${clock}, allowed_decisions=NULL`.execute(db);
     relay.mockResolvedValue(outcome);
-    if (outcome === "open_chat") api.postEphemeral.mockRejectedValueOnce(new Error("Slack unavailable"));
+    if (outcome === "open_chat") api.postMessage.mockRejectedValueOnce(new Error("Slack unavailable"));
     const restarted = worker();
     try {
       await restarted.recoverInteractions();
@@ -361,10 +361,22 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
         expect(api.updateMessage).not.toHaveBeenCalledWith(expect.objectContaining({ text: "Review this approval in Matrix." }));
         clock = new Date(clock.getTime() + 31_000);
         await restarted.recoverInteractions();
-        expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: expect.stringContaining("/open?chat=") }));
+        expect(api.postMessage).toHaveBeenCalledWith(expect.objectContaining({ channelId: "U123", text: expect.stringContaining("/open?chat=") }));
       }
       expect((await prompts())[0]?.state).toBe("decided");
     } finally { await restarted.shutdown(); }
+  });
+
+  it("reconciles a repeat requester click on a prior approval claim without sending a stale link", async () => {
+    const actionId = await postPrompt();
+    await sql`UPDATE slack_interaction_prompts SET state='deciding', decision='approve',
+      lease_until=${clock}, allowed_decisions=NULL`.execute(db);
+    relay.mockResolvedValue("applied");
+    expect((await click("U123", actionId)).status).toBe(200);
+    await app.shutdownSlack();
+    expect(relay).toHaveBeenCalledWith(expect.objectContaining({ decision:"approve", lookupOnly:true }));
+    expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text:SLACK_PROMPT_COPY.approved }));
+    expect(api.postEphemeral).not.toHaveBeenCalledWith(expect.objectContaining({ text:expect.stringContaining("/open?chat=") }));
   });
 
   it("relays a claimed decision after a restart, exactly once", async () => {
