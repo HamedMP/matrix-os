@@ -115,6 +115,9 @@
 .matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }
 
 /* Figma 93.6 3511:248548: the computer this page reads. */
+.matrix-agents-providers[data-studio-routes] .matrix-ap-workspace { gap: 28px; }
+.matrix-agents-providers[data-studio-routes] .mx-this-computer { margin-top: 0; }
+.matrix-agents-providers[data-studio-routes] .mx-this-computer > .mx-settings-card { margin-bottom: 0; }
 .matrix-ap-computer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
 .matrix-ap-computer h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
 .matrix-ap-computer p { margin: 2px 0 0; font-size: 12px; color: var(--matrix-ap-muted, var(--muted-foreground)); }
