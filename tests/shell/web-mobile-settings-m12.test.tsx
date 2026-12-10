@@ -162,6 +162,7 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("lists each computer with its kind, status word and the count, like Native", async () => {
@@ -183,14 +184,20 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     expect(useMobileShellStore.getState()).toMatchObject({ tab: "studio", selection: "alice:primary" });
   });
 
-  it("chooses System, Light or Dark and follows the system for motion", async () => {
+  it("chooses System, Light or Dark and remembers reduced motion when Appearance is reopened", async () => {
     await openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Appearance/ }));
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
     expect(within(theme).getAllByRole("radio").map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["System", "false"], ["Light", "false"], ["Dark", "true"]]);
     fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
     expect(mockChange).toHaveBeenCalledWith({ mode: "light" });
-    expect(screen.getByText("Reduce motion")).toBeInTheDocument();
+    const motion = screen.getByRole("switch", { name: "Reduce motion" });
+    expect(motion).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(motion);
+    expect(motion).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Appearance/ }));
+    expect(screen.getByRole("switch", { name: "Reduce motion" })).toHaveAttribute("aria-checked", "true");
   });
 });
 

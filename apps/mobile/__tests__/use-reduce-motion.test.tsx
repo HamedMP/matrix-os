@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import { useReduceMotion } from "../lib/use-reduce-motion";
+import { setReduceMotionPreference, useReduceMotion } from "../lib/use-reduce-motion";
 
 import { resetReduceMotion } from "./ui-test-utils";
 
@@ -88,5 +89,21 @@ describe("useReduceMotion shared setting", () => {
     render(<Probe testID="b" />);
     await act(async () => {});
     expect(screen.getByTestId("b").props.children).toBe("moving");
+  });
+
+  it("applies the app preference immediately and keeps system Reduce Motion on", async () => {
+    jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
+    const listen = jest.spyOn(AccessibilityInfo, "addEventListener").mockReturnValue({ remove: jest.fn() } as never);
+    render(<Probe testID="reader" />);
+
+    await act(async () => setReduceMotionPreference(true));
+    expect(await AsyncStorage.getItem("matrix.mobile.reduce-motion")).toBe("1");
+    expect(screen.getByTestId("reader").props.children).toBe("still");
+
+    act(() => listenCalls(listen)[0]![1](true));
+    await act(async () => setReduceMotionPreference(false));
+    expect(screen.getByTestId("reader").props.children).toBe("still");
+    act(() => listenCalls(listen)[0]![1](false));
+    expect(screen.getByTestId("reader").props.children).toBe("moving");
   });
 });

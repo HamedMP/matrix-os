@@ -35,6 +35,7 @@ import {
   readInbox,
   revokeOnWeb,
 } from "./web-mobile-data";
+import { webMobileReducesMotion } from "./web-mobile-reduce-motion";
 
 export interface WebMobileData {
   computers: StudioComputer[];
@@ -198,7 +199,7 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
       requestId = newClientRequestId();
       requestIds.set(requestKey, requestId);
     }
-    const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = webMobileReducesMotion();
     try {
       const [result] = await Promise.all([
         decideOnWeb(computer, item.approval.approvalId, decisionRequest(item, option, requestId, "phone browser")),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
 import {
   ACCOUNT_SCREEN,
@@ -19,6 +19,7 @@ import {
 } from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
 import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
@@ -36,6 +37,7 @@ import { useNow } from "./use-now";
 import { WebSegmented } from "./WebSegmented";
 import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
 import { readFleet } from "./web-mobile-reach";
+import { setWebMobileReduceMotion, useWebMobileReduceMotion } from "./web-mobile-reduce-motion";
 
 export function ScreenHeader({ title, back, subtitle, onBack, action }: {
   title: string;
@@ -124,25 +126,23 @@ const THEME_OPTIONS = [
   { id: "dark", label: "Dark" },
 ] as const;
 
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
-
 /**
  * M12.7 Appearance `3233:10999` on Web Mobile: Theme and Motion. Terminal theme,
  * Text size and App icon are Native rows (Dynamic Type, alternate app icons).
  */
 export function AppearanceScreen({ onBack }: { onBack: () => void }) {
   const appearance = useAppearanceMode();
-  const reducedMotion = usePrefersReducedMotion();
+  const motion = useWebMobileReduceMotion();
+  const [motionError, setMotionError] = useState(false);
+  const changeMotion = (enabled: boolean) => {
+    try {
+      setWebMobileReduceMotion(enabled);
+      setMotionError(false);
+    } catch (error: unknown) {
+      console.warn("[web-mobile] Reduce motion preference could not be saved", error instanceof Error ? error.name : "unknown_error");
+      setMotionError(true);
+    }
+  };
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
       <ScreenHeader title="Appearance" back="Settings" onBack={onBack} />
@@ -153,12 +153,13 @@ export function AppearanceScreen({ onBack }: { onBack: () => void }) {
       </div>
       <SectionTitle>Motion and text</SectionTitle>
       <div className="mx-4 flex min-h-[60px] items-center justify-between rounded-[12px] border border-border px-4">
-        <span className="flex flex-col">
+        <span className="flex flex-col py-2">
           <span className="text-base">Reduce motion</span>
-          <span className="text-xs text-muted-foreground">Follows your device. Skips hatch, approve and winner animations</span>
+          <span className="text-xs text-muted-foreground">{motion.systemEnabled ? "On in your device settings" : "Skips the animation after approving"}</span>
         </span>
-        <span className="text-sm text-muted-foreground">{reducedMotion ? "On" : "Off"}</span>
+        <Switch aria-label="Reduce motion" checked={motion.enabled} disabled={motion.systemEnabled} onCheckedChange={changeMotion} />
       </div>
+      {motionError ? <p role="alert" className="px-4 pt-2 text-sm text-destructive">Couldn&apos;t save Reduce motion. Try again.</p> : null}
     </div>
   );
 }
