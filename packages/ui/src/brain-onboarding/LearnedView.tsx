@@ -37,7 +37,13 @@ export function LearnedView({ client, session, busy, onNoted, onConfirm, onBack 
     <div className="her-stage her-stage--learned">
       <h1 className="her-title">Here's what I learned</h1>
       <p className="her-subtitle">Fix anything I got wrong. Nothing is saved until you say it looks right.</p>
-      {sources.loading && <p className="her-subtitle" aria-busy="true">Checking what I learned…</p>}
+      {sources.loading && <p className="her-subtitle" role="status">Checking what I learned…</p>}
+      {sources.error === "load" && (
+        <p className="her-subtitle" role="status">
+          Couldn't load the items from your connected sources.{" "}
+          <button type="button" className="her-button" disabled={reviewing} onClick={sources.retry}>Retry</button>
+        </p>
+      )}
       {nothing && !sources.loading && !sources.error ? (
         <p className="her-subtitle">I didn't note anything yet. Go back and tell me a little more.</p>
       ) : (
@@ -48,7 +54,7 @@ export function LearnedView({ client, session, busy, onNoted, onConfirm, onBack 
               <NotedChips noted={group.chips} disabled={reviewing} review onChange={(chips) => replaceGroup(group.kind, chips)} />
             </section>
           ))}
-          <LearnedSources entities={sources.entities} error={sources.error} busy={reviewing} onDismiss={(entity) => { void sources.dismiss(entity); }} />
+          <LearnedSources entities={sources.entities} dismissFailed={sources.error === "dismiss"} busy={reviewing} onDismiss={(entity) => { void sources.dismiss(entity); }} />
         </div>
       )}
       <div className="her-footer">

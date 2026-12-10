@@ -151,6 +151,35 @@ describe("Her onboarding (typed path)", () => {
     expect(vi.mocked(client.confirmLearned).mock.calls[0]![2]).toEqual([{ id: "44444444-4444-4444-8444-444444444444", revision: 1 }]);
   });
 
+  it("retries a failed source-only review in place before confirming candidates", async () => {
+    const client = fakeClient();
+    const session = await client.advance("s", 1, "learned");
+    const load = vi.mocked(client.learnedEntities);
+    const candidates = await load();
+    let recover!: (entities: BrainEntity[]) => void;
+    load.mockClear()
+      .mockRejectedValueOnce(new OnboardingRequestError(503, "unavailable"))
+      .mockImplementationOnce(() => new Promise(resolve => { recover = resolve; }));
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    const confirm = await screen.findByRole("button", { name: "Looks right" });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the items from your connected sources.");
+    expect(confirm).toBeDisabled();
+    fireEvent.click(retry);
+    expect(screen.getByRole("heading", { name: "Here's what I learned" })).toBeVisible();
+    expect(confirm).toBeDisabled();
+    expect(client.confirmLearned).not.toHaveBeenCalled();
+
+    await act(async () => { recover(candidates); });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Subscriptions" })).toHaveTextContent("Netflix");
+    expect(confirm).toBeEnabled();
+    await act(async () => { fireEvent.click(confirm); });
+    expect(client.confirmLearned).toHaveBeenCalledWith(session.id, session.revision, candidates.map(({ id, revision }) => ({ id, revision })));
+  });
+
   it("keeps suggestions open and lets the owner retry Continue if the latest counts could not load", async () => {
     const client = fakeClient();
     await client.advance("s", 1, "suggestions");

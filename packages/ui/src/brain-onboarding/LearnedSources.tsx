@@ -46,12 +46,13 @@ export function learnedDetail(entity: BrainEntity): string | null {
   return entity.data.cadence === "weekly" ? "Every week" : null;
 }
 
-/** Loads the candidates once; Remove dismisses on the server before it leaves the list. */
+/** Loads the candidates on entry or retry; Remove waits for server confirmation. */
 export function useLearnedEntities(client: OnboardingClient) {
   const [entities, setEntities] = useState<BrainEntity[]>([]);
   const [error, setError] = useState<"load" | "dismiss" | null>(null);
   const [loading, setLoading] = useState(true);
   const [dismissing, setDismissing] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setEntities([]);
@@ -64,7 +65,11 @@ export function useLearnedEntities(client: OnboardingClient) {
         if (!cancelled) setError("load");
       }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [client]);
+  }, [client, loadAttempt]);
+  const retry = () => {
+    setLoading(true);
+    setLoadAttempt(attempt => attempt + 1);
+  };
   const dismiss = async (entity: BrainEntity) => {
     if (dismissing) return;
     setDismissing(true);
@@ -79,21 +84,21 @@ export function useLearnedEntities(client: OnboardingClient) {
       setDismissing(false);
     }
   };
-  return { entities, error, loading, dismissing, dismiss };
+  return { entities, error, loading, dismissing, dismiss, retry };
 }
 
 /** C5's source groups: what Brain found in connected sources, each removable before "Looks right". */
-export function LearnedSources({ entities, error, busy, onDismiss }: {
+export function LearnedSources({ entities, dismissFailed, busy, onDismiss }: {
   entities: readonly BrainEntity[];
-  error: "load" | "dismiss" | null;
+  dismissFailed: boolean;
   busy: boolean;
   onDismiss(entity: BrainEntity): void;
 }) {
   const groups = GROUPS.map((group) => ({ ...group, items: entities.filter((entity) => entity.kind === group.kind) })).filter((group) => group.items.length > 0);
-  if (groups.length === 0 && !error) return null;
+  if (groups.length === 0 && !dismissFailed) return null;
   return (
     <>
-      {error ? <p className="her-subtitle" role="status">{error === "load" ? "Some of what I found could not be loaded. You can still continue." : "Couldn't remove that item. Try again before confirming."}</p> : null}
+      {dismissFailed && <p className="her-subtitle" role="status">Couldn't remove that item. Try again before confirming.</p>}
       {groups.map((group) => (
         <section key={group.kind} className="her-card her-review-card" aria-label={group.title}>
           <header><span className="her-review-icon"><group.Icon size={15} aria-hidden="true" /></span><h2>{group.title}</h2><span className="her-review-count">{group.items.length}</span></header>
