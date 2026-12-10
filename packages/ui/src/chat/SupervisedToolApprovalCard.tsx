@@ -215,6 +215,20 @@ function DockableApproval({ store, ...props }: SupervisedToolApprovalCardProps &
   );
 }
 
+/**
+ * Studio's waiting card (Figma 4.2): "<agent> wants to <verb>" over the bare subject in a mono box. The subject is the one
+ * the gateway already bounded for the title; without one the box keeps the explanation. Classic keeps the title.
+ */
+function approvalHead(approval: Exclude<SupervisedToolApproval, { kind: "allowed" | "declined" | "cancelled" }>, studio: boolean, agent: string | undefined) {
+  if (!studio || approval.kind !== "waiting") return { title: approval.title, command: undefined };
+  return { title: `${agent ?? "Matrix"} wants to ${approval.ask}`, command: approval.subject };
+}
+
+function ApprovalRetry({ title, onTryAgain }: { title: string; onTryAgain?: (prompt: string) => void }) {
+  if (!onTryAgain) return null;
+  return <button type="button" className="st-approval-retry" onClick={() => onTryAgain(supervisedToolRetryPrompt(title))}>Try again</button>;
+}
+
 function ApprovalCardBody({
   approval,
   anchorId,
@@ -251,11 +265,7 @@ function ApprovalCardBody({
     event.preventDefault();
     event.stopPropagation();
   };
-  // Studio's waiting card (Figma 4.2): "<agent> wants to <verb>" over the bare subject in a mono box. The subject is the
-  // one the gateway already bounded for the title; without one the box keeps the explanation.
-  const figma = studio && approval.kind === "waiting";
-  const title = figma ? `${agent ?? "Matrix"} wants to ${approval.ask}` : approval.title;
-  const command = figma ? approval.subject : undefined;
+  const { title, command } = approvalHead(approval, studio, agent);
   // One DOM, two layouts (chat-transcript.css): classic "Needs your approval" kicker over the title, or
   // Studio's Figma 4.2 head (dot · title · pill) with the kicker hidden.
   return (
@@ -277,9 +287,7 @@ function ApprovalCardBody({
       </div>
       {approval.kind === "waiting" ? (
         <ApprovalActions approval={approval} submitting={submitting} permissionMode={permissionMode} onDecision={onDecision} onPermissionMode={onPermissionMode} context={context} studio={studio} />
-      ) : onTryAgain ? (
-        <button type="button" className="st-approval-retry" onClick={() => onTryAgain(supervisedToolRetryPrompt(approval.title))}>Try again</button>
-      ) : null}
+      ) : <ApprovalRetry title={approval.title} onTryAgain={onTryAgain} />}
     </div>
   );
 }
