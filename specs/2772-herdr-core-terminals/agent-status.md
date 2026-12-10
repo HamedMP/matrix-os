@@ -84,6 +84,25 @@ Output `TerminalAgentStatus`:
 - **P9.** The WebGL addon loads after first paint. A pool allows at most 8 live WebGL contexts per window, for visible panes only. Hidden panes, and any pane after a context loss, fall back to the DOM renderer.
 - **P10.** The libghostty-vt WASM spike against xterm.js reports latency, throughput and memory with numbers before any switch.
 
+### P10 benchmark (2026-12-09)
+
+Keep xterm for interactive rendering. The Ghostty parser ran 2.3–9.0× faster on these inputs and used less renderer memory. The xterm DOM renderer had lower echo latency in the SwiftShader run. The tested Ghostty build still needs search, scrollback serialization, image rendering and screen-reader support for Matrix's terminal surfaces.
+
+The spike used Node 24.22 and headless Chromium 149 on AMD Raphael. It compared xterm/headless 6.0.0, xterm WebGL 0.19.0 and t3code `bb3d32f7`'s libghostty-vt `1.0.2+573c4a21` WASM build with its Canvas 2D renderer. Browser results below are from the SwiftShader run with one WebGL context per terminal. Matrix's deferred WebGL pool still needs a GPU-backed Electron measurement.
+
+| Workload | Ghostty + Canvas 2D | xterm DOM | xterm WebGL (software) |
+| --- | ---: | ---: | ---: |
+| ASCII parse, median MB/s (50 MB) | 341.8 | 38.2 (headless parser) | Same parser |
+| SGR-heavy parse, median MB/s (20 MB) | 85.8 | 36.7 (headless parser) | Same parser |
+| TUI redraw parse, median MB/s (20 MB) | 187.3 | 61.3 (headless parser) | Same parser |
+| Local echo to rendered frame, median / p95 ms (500 samples) | 9.4 / 24.1 | 8.6 / 20.7 | 18.4 / 35.8 |
+| Sustained 5 MB/s output for 10 s, median FPS | 49.0 | 49.7 | 9.1 |
+| Renderer process PSS, median MiB (1 / 8 / 16 terminals) | 53 / 206 / 319 | 60 / 209 / 371 | 64 / 276 / 454 |
+| GPU process PSS, median MiB (1 / 8 / 16 terminals) | 43 / 51 / 51 | 45 / 48 / 48 | 62 / 145 / 182 |
+| Navigation to first paint, median ms | 272 | 204 | 544 |
+
+Xterm 6 schedules one paint per animation frame and merges dirty rows into a contiguous range. Its WebGL renderer updates that range in the model except when a full refresh is required. Measure P8's separate transport write batching on GPU-backed Electron before changing how writes are scheduled. Include echo latency and credit acknowledgment timing.
+
 ## Acceptance
 
 - One unit suite runs the resolver over recorded hc 0.1.23 records: Claude 7501 done/unseen, then seen; Codex through the helper; a Pi blocked report; a screen-only blocked agent; a plain shell; an exited terminal with code 1. Each case asserts its `explain`.
