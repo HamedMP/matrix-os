@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { STUDIO_PR_FACTS_MAX_FOLDERS, StudioPrFactsResponseSchema, type StudioPrFact } from "@matrix-os/contracts/studio";
+import { isStudioPrFactsFolder, STUDIO_PR_FACTS_MAX_FOLDERS, StudioPrFactsResponseSchema, type StudioPrFact } from "@matrix-os/contracts/studio";
 
 /** An item's PR on its computer, with the folder's branch. */
 export interface StudioPrFactView extends StudioPrFact { branch: string }
@@ -93,16 +93,18 @@ function subscribe(listener: () => void): () => void {
 }
 
 /**
- * The sidebar / Inbox Review shelf's `pr` fact (t14m): each folder's PR on the computer (absolute folders; a
- * subfolder of a repo is fine), from one batched gateway call, shared by every caller and refreshed each minute
+ * The sidebar / Inbox Review shelf's `pr` fact (t14m): each folder's PR on the computer (home-relative as items
+ * carry them, or absolute; a subfolder of a repo is fine; keyed by the folder as passed), from one batched gateway call, shared by every caller and refreshed each minute
  * while mounted so a merge auto-settles. A folder reads null while loading, with no PR, or when gh is not signed in.
  */
 export function useStudioPrFacts(computerId: string | null, folders: readonly string[]): ReadonlyMap<string, StudioPrFactView | null> {
-  const wanted = [...new Set(folders.filter((folder) => folder.startsWith("/")))].sort().slice(0, MAX_FOLDERS_PER_HOOK).join("\n");
+  // Home-relative (as items carry them) or absolute; a folder with ".." is never asked about.
+  const valid = [...new Set(folders.filter(isStudioPrFactsFolder))].sort().slice(0, MAX_FOLDERS_PER_HOOK);
+  const wanted = valid.length > 0 ? JSON.stringify(valid) : "";
   const facts = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
   useEffect(() => {
     if (!computerId || !wanted) return;
-    const list = wanted.split("\n");
+    const list = JSON.parse(wanted) as string[];
     void refresh(computerId, list);
     const timer = setInterval(() => { void refresh(computerId, list); }, TTL_MS);
     return () => clearInterval(timer);
@@ -110,7 +112,7 @@ export function useStudioPrFacts(computerId: string | null, folders: readonly st
   return useMemo(() => {
     const result = new Map<string, StudioPrFactView | null>();
     if (!computerId || !wanted) return result;
-    for (const folder of wanted.split("\n")) result.set(folder, facts.get(keyOf(computerId, folder))?.fact ?? null);
+    for (const folder of JSON.parse(wanted) as string[]) result.set(folder, facts.get(keyOf(computerId, folder))?.fact ?? null);
     return result;
   }, [computerId, wanted, facts]);
 }

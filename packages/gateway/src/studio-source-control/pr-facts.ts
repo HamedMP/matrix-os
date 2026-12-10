@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { relative, resolve, sep, isAbsolute } from "node:path";
 import { StudioPrFactSchema, type StudioPrFact } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
+import { resolveWithinHome } from "../path-security.js";
 import { runBounded } from "./run-bounded.js";
 
 export interface StudioPrFactsEntry { folder: string; branch: string | null; pr: StudioPrFact | null }
@@ -143,7 +144,9 @@ export function createStudioPrFacts(options: {
     async lookup(folders) {
       const realHome = await realpath(homePath);
       return Promise.all(folders.map(async (folder) => {
-        const found = await branchOf(folder, realHome);
+        // Items carry home-relative folders; absolute project folders still pass the inside-the-home check below.
+        const target = folder.startsWith("/") ? folder : resolveWithinHome(homePath, folder);
+        const found = target ? await branchOf(target, realHome) : null;
         if (!found) return NONE(folder);
         return { folder, branch: found.branch, pr: await pullRequestFor(found.top, found.branch) };
       }));
