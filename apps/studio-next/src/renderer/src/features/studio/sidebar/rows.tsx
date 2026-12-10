@@ -1,10 +1,10 @@
-import { ChevronDown, ChevronRight, Clock, Cloud, Columns2, Ellipsis, ExternalLink, Folder, History, Laptop, ListTree, MessageSquare, Monitor, Plus, Search as SearchGlyph, Server, Terminal, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, Cloud, Columns2, Ellipsis, ExternalLink, Folder, History, Inbox, Laptop, ListTree, MessageSquare, Monitor, Plus, Search as SearchGlyph, Server, Terminal, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { ComputerKind } from "@/platform/computers";
 import { formatKeys, IS_MAC } from "@/platform/keys";
 import { AgentMark, cx, Dot, Icon, LetterTile, StatusGlyph, type AgentStatus } from "@matrix-os/studio-ui";
-import type { SbItem, SidebarRow } from "./model";
+import type { SbItem, SidebarRow, StatusBucket } from "./model";
 import type { SpaceColor } from "./spaces";
 
 /**
@@ -48,7 +48,8 @@ export function Head({ row, onAdd, onGroupBy, onHistory, onClear, groupByRef }: 
 }) {
   return (
     <div className="flex h-7 shrink-0 items-center gap-1.5 pr-[3px] pl-2">
-      <span className="type-small-medium shrink-0 whitespace-nowrap text-text-muted">{row.label}</span>
+      {/* 97.2 zone labels ("Live") are quiet captions; section heads are small-medium. */}
+      <span className={cx("shrink-0 whitespace-nowrap", row.label === "Live" ? "type-caption text-text-faint" : "type-small-medium text-text-muted")}>{row.label}</span>
       {row.count !== undefined ? <span className="type-caption shrink-0 text-text-faint">{row.count}</span> : null}
       {row.note ? <span className="type-caption min-w-0 truncate text-text-faint">· {row.note}</span> : null}
       <span className="min-w-px flex-1" />
@@ -207,24 +208,42 @@ export function Divider() {
   return <div aria-hidden className="flex h-[9px] shrink-0 items-center"><div className="h-px w-full bg-border-default" /></div>;
 }
 
-const GROUP_ICON: Record<string, LucideIcon> = { computer: Monitor, folder: Folder, chats: MessageSquare };
+const GROUP_ICON: Record<string, LucideIcon> = { computer: Monitor, folder: Folder, chats: MessageSquare, none: Inbox };
+const BUCKET_GLYPH: Record<StatusBucket, AgentStatus> = { "needs-you": "needs-you", working: "working", idle: "idle", done: "done" };
 
-export function GroupRow({ row, onToggle, onOpenTab }: { row: Extract<SidebarRow, { type: "group" }>; onToggle(): void; onOpenTab?(): void }) {
+/** 97.2 status subheader inside a group: "● Needs you 1". */
+export function StatusSubRow({ row }: { row: Extract<SidebarRow, { type: "status" }> }) {
+  return (
+    <div className="flex h-6 shrink-0 items-center gap-1.5" style={{ paddingLeft: 8 + 16 * row.offset }}>
+      <StatusGlyph status={BUCKET_GLYPH[row.status]} size={12} />
+      <span className="type-caption text-text-muted">{row.label}</span>
+      <span className="type-caption text-text-faint">{row.count}</span>
+    </div>
+  );
+}
+
+export function GroupRow({ row, onToggle, onOpenTab, onMenu }: { row: Extract<SidebarRow, { type: "group" }>; onToggle(): void; onOpenTab?(): void; onMenu?(event: MouseEvent): void }) {
   return (
     <div
       role="treeitem"
       aria-level={1}
       aria-expanded={row.open}
+      aria-label={`${row.label}, ${row.count}`}
       tabIndex={0}
       onClick={onToggle}
       onKeyDown={(event) => keys(event, { enter: onToggle })}
+      onContextMenu={(event) => { if (!onMenu) return; event.preventDefault(); onMenu(event); }}
       className={cx(ROW, "h-7 cursor-default gap-1.5 px-2 hover:bg-sidebar-hover")}
     >
       <Icon icon={row.open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
-      {row.icon === "space" && row.color ? <SpaceSquare color={row.color} /> : row.icon === "project" ? <LetterTile letter={row.letter ?? row.label.charAt(0)} /> : <Icon icon={GROUP_ICON[row.icon] ?? Folder} size={14} className="shrink-0 text-text-primary" />}
+      {row.icon === "space" && row.color ? <SpaceSquare color={row.color} />
+        : row.icon === "project" ? <LetterTile letter={row.letter ?? row.label.charAt(0)} />
+        : row.icon === "status" && row.bucket ? <StatusGlyph status={BUCKET_GLYPH[row.bucket]} size={12} />
+        : <Icon icon={GROUP_ICON[row.icon] ?? Folder} size={14} className="shrink-0 text-text-primary" />}
       <span className="type-body-medium min-w-px flex-1 truncate text-text-primary">{row.label}</span>
       <span className="type-caption shrink-0 whitespace-nowrap text-text-faint group-focus-within:hidden group-hover:hidden">{row.meta ?? row.count}</span>
       {onOpenTab ? <RowIcon icon={ExternalLink} label={`Open ${row.label} in a tab`} onClick={onOpenTab} /> : null}
+      {onMenu ? <RowIcon icon={Ellipsis} label={`${row.label} actions`} onClick={onMenu} /> : null}
     </div>
   );
 }
@@ -307,6 +326,7 @@ export function ItemRow({ row, renaming, onOpen, onToggle, onMenu, onRename, onR
         </span>
       ) : null}
       {meta ? <span className={cx("type-caption shrink-0 whitespace-nowrap", META_TONE[item.metaTone ?? "faint"])}>{meta}</span> : null}
+      {row.type === "item" && row.chip ? <span className="type-caption shrink-0 text-text-faint">{row.chip}</span> : null}
       {select ? (
         <button
           type="button"

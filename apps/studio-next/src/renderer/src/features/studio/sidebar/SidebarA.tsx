@@ -10,10 +10,11 @@ import { closeItem, openItem, openScope, openSplit, renameItem, canRename } from
 import { useSidebarConfig } from "./config";
 import { useSidebarData } from "./data";
 import { GroupByMenu, ItemMenu, openChatMenu, ScopeMenu, type At } from "./menus";
-import { buildSidebarModel, rowHeight, type SbItem, type SbSpace, type SidebarData, type SidebarRow, type StatusChip } from "./model";
+import { buildSidebarModel, rowHeight, type SbItem, type SbSpace, type Scope, type SidebarData, type SidebarRow, type StatusChip } from "./model";
 import {
-  ComputerRow, Divider, EmptyRow, GroupRow, Head, IdleRow, ItemRow, MoreRow, NewSpaceRow, ProjectRow, SidebarSearch, SpaceRow, SplitRow, SubRow,
+  ComputerRow, Divider, EmptyRow, GroupRow, Head, IdleRow, ItemRow, MoreRow, NewSpaceRow, ProjectRow, SidebarSearch, SpaceRow, SplitRow, StatusSubRow, SubRow,
 } from "./rows";
+import { LensBar, PinnedZone } from "./zones";
 import { renameSpace, spaceColorFor, useLocalSpaces } from "./spaces";
 import { useSidebarUi } from "./ui-state";
 
@@ -29,6 +30,7 @@ type MenuState =
   | { kind: "space"; space: SbSpace; at: At }
   | { kind: "computer"; slot: string; at: At }
   | { kind: "project"; id: string; at: At }
+  | { kind: "folder"; id: string; label: string; computer: string; at: At }
   | { kind: "groupby"; at: At }
   | null;
 
@@ -137,7 +139,7 @@ export function OptionASidebar() {
           <Head
             row={row}
             onAdd={() => useSidebarUi.getState().setCreatingSpace(selectedComputer(data, selection) ?? data.computers.find((computer) => computer.health !== "offline")?.slot ?? null)}
-            {...(row.key === "head:scopes" || (config.groupBy !== "space" && row.key === "head:list") ? { onGroupBy: (event: MouseEvent) => setMenu({ kind: "groupby", at: at(event) }) } : {})}
+            {...(config.layout === "scopes" && (row.key === "head:scopes" || (config.groupBy !== "space" && row.key === "head:list")) ? { onGroupBy: (event: MouseEvent) => setMenu({ kind: "groupby", at: at(event) }) } : {})}
             onHistory={() => toggle("idle:list", false)}
             {...(row.label === "Results" ? { onClear: () => useSidebarUi.getState().clearSearch() } : {})}
           />
@@ -184,7 +186,17 @@ export function OptionASidebar() {
           <GroupRow
             row={row}
             onToggle={() => toggle(row.key)}
-            {...(row.scope ? { onOpenTab: () => openScope(ctx(), row.scope!, row.label, row.scope!.kind === "computer" ? row.scope!.id : null) } : {})}
+            {...(row.scope ? {
+              onOpenTab: () => openScope(ctx(), row.scope!, row.label, scopeComputer(data, row.scope!), false, row.color),
+              onMenu: (event: MouseEvent) => {
+                const scope = row.scope!;
+                const where = at(event);
+                if (scope.kind === "space") { const space = data.spaces.find((entry) => entry.id === scope.id); if (space) setMenu({ kind: "space", space, at: where }); }
+                else if (scope.kind === "computer") setMenu({ kind: "computer", slot: scope.id, at: where });
+                else if (scope.kind === "project") setMenu({ kind: "project", id: scope.id, at: where });
+                else setMenu({ kind: "folder", id: scope.id, label: row.label, computer: scopeComputer(data, scope) ?? "", at: where });
+              },
+            } : {})}
           />
         );
       case "item":
@@ -220,6 +232,8 @@ export function OptionASidebar() {
         return <IdleRow row={row} selecting={idleSelect !== null} onToggle={() => toggle(row.key, false)} onSelectMode={() => useSidebarUi.getState().setIdleSelect([...row.keys])} />;
       case "empty":
         return <EmptyRow label={row.label} />;
+      case "status":
+        return <StatusSubRow row={row} />;
     }
   };
 
@@ -254,6 +268,8 @@ export function OptionASidebar() {
           ))}
         </div>
       ) : null}
+      {config.layout === "lenses" ? <LensBar onMenu={(event) => setMenu({ kind: "groupby", at: at(event) })} /> : null}
+      {config.layout === "lenses" && !searching ? <PinnedZone /> : null}
       {status === "loading" && data.computers.length === 0 ? <EmptyRow label="Loading computers…" /> : null}
       {status === "error" && data.computers.length === 0 ? <EmptyRow label="Couldn't load computers" /> : null}
       <div ref={scroller} role="tree" aria-label="Spaces, projects and sessions" className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
@@ -279,10 +295,19 @@ export function OptionASidebar() {
         const project = data.projects.find((candidate) => candidate.id === menu.id)!;
         return <ScopeMenu target={{ kind: "project", project, computer: data.computers.find((computer) => computer.slot === project.computer), ref: projectRef(project.id) }} at={menu.at} onClose={() => setMenu(null)} />;
       })() : null}
+      {menu?.kind === "folder" && menu.computer ? <ScopeMenu target={{ kind: "folder", id: menu.id, label: menu.label, computer: menu.computer }} at={menu.at} onClose={() => setMenu(null)} /> : null}
       {menu?.kind === "groupby" ? <GroupByMenu at={menu.at} onClose={() => setMenu(null)} /> : null}
       {picker ? <NewTabPicker anchor={pickerAnchor} open onClose={() => setPicker(null)} computer={picker} /> : null}
     </div>
   );
+}
+
+/** The computer a scope lives on (a scoped tab names it). */
+function scopeComputer(data: SidebarData, scope: Scope): string | null {
+  if (scope.kind === "computer") return scope.id;
+  if (scope.kind === "space") return data.spaces.find((space) => space.id === scope.id)?.computer ?? null;
+  if (scope.kind === "project") return data.projects.find((project) => project.id === scope.id)?.computer ?? null;
+  return scope.id.slice(0, scope.id.indexOf(":")) || null;
 }
 
 /** The computer of the selected space or project, for "+ New space". */

@@ -1,4 +1,4 @@
-import { AppWindow, Bookmark, Columns2, Copy, ExternalLink, FolderOpen, FolderPlus, Layers, GitBranch, Monitor, MessageSquare, Pencil, Plus, SquareTerminal, Trash2, X } from "lucide-react";
+import { AppWindow, Bookmark, CircleDot, Columns2, Copy, ExternalLink, FolderOpen, FolderPlus, Layers, GitBranch, Monitor, MessageSquare, Pencil, Plus, SquareTerminal, Trash2, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useClient } from "@/platform/client";
@@ -150,17 +150,27 @@ export function ScopeMenu({ target, at, onClose }: { target: ScopeTarget; at: At
   );
 }
 
-const GROUP_ICON = { space: Layers, computer: Monitor, project: GitBranch, folder: FolderOpen } as const;
-const GROUP_LABEL: Record<GroupBy, string> = { space: "Space", computer: "Computer", project: "Project", folder: "Folder" };
+const GROUP_ICON = { space: Layers, computer: Monitor, project: GitBranch, folder: FolderOpen, status: CircleDot } as const;
+export const GROUP_LABEL: Record<GroupBy, string> = { space: "Space", computer: "Computer", project: "Project", folder: "Folder", status: "Status" };
 
-/** Figma 95.1b switcher: Space (default), Computer, Project, Folder. */
+/** Figma 97.2 Group by menu: the lens, then "Then by" (status or nothing), then the layout (97.2 live list or 95.16 spaces pane). */
 export function GroupByMenu({ at, onClose }: { at: At; onClose(): void }) {
-  const groupBy = useSidebarConfig((state) => state.config.groupBy);
+  const config = useSidebarConfig((state) => state.config);
+  const patch = (value: Parameters<ReturnType<typeof useSidebarConfig.getState>["patch"]>[0]) => () => { onClose(); useSidebarConfig.getState().patch(value); };
   return (
-    <Anchored at={at} label="Group by" title="Group by" onClose={onClose} width={208}>
+    <Anchored at={at} label="Group by" onClose={onClose} width={232}>
+      <MenuLabel>Group by</MenuLabel>
       {GROUP_BY.map((id) => (
-        <MenuItem key={id} icon={GROUP_ICON[id]} checked={groupBy === id} onSelect={() => { onClose(); useSidebarConfig.getState().patch({ groupBy: id }); }}>{GROUP_LABEL[id]}</MenuItem>
+        <MenuItem key={id} icon={GROUP_ICON[id]} checked={config.groupBy === id} onSelect={patch({ groupBy: id })}>{GROUP_LABEL[id]}</MenuItem>
       ))}
+      <MenuSeparator />
+      <MenuLabel>Then by</MenuLabel>
+      <MenuItem checked={config.thenBy === "status" && config.groupBy !== "status"} disabled={config.groupBy === "status"} onSelect={patch({ thenBy: "status" })}>Status: Needs you · Running · Idle · Done</MenuItem>
+      <MenuItem checked={config.thenBy === "none" || config.groupBy === "status"} onSelect={patch({ thenBy: "none" })}>Nothing</MenuItem>
+      <MenuSeparator />
+      <MenuLabel>Layout</MenuLabel>
+      <MenuItem checked={config.layout === "lenses"} onSelect={patch({ layout: "lenses" })}>One live list</MenuItem>
+      <MenuItem checked={config.layout === "scopes"} onSelect={patch({ layout: "scopes", groupBy: "space" })}>Spaces pane and its list</MenuItem>
     </Anchored>
   );
 }

@@ -12,13 +12,20 @@ import { readPersisted, writePersisted } from "@/platform/persist";
  * applies: parsing keeps every valid key and defaults the rest; a patch with any bad key is refused.
  */
 
-export const GROUP_BY = ["space", "computer", "project", "folder"] as const;
+export const GROUP_BY = ["space", "project", "computer", "status", "folder"] as const;
 export type GroupBy = (typeof GROUP_BY)[number];
 
 const SectionSchema = z.object({ id: z.enum(["scopes", "list"]), visible: z.boolean() }).strict();
 
 const FieldSchemas = {
+  /**
+   * `lenses` (Hamed 14:3x, Figma 97.2): one live list grouped by the lens, then by status.
+   * `scopes` (Figma 95.16 option A): computers › spaces & projects, then the selected one's list.
+   */
+  layout: z.enum(["lenses", "scopes"]),
   groupBy: z.enum(GROUP_BY),
+  /** Inside each group: Needs you · Running · Idle · Done subheaders (97.2 "Then by"). */
+  thenBy: z.enum(["status", "none"]),
   sections: z.array(SectionSchema).min(1).max(2),
   showProjects: z.boolean(),
   spaceIcon: z.enum(["square", "dot"]),
@@ -32,7 +39,9 @@ export type SidebarConfig = z.infer<typeof SidebarConfigSchema>;
 
 export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = {
   version: 1,
+  layout: "lenses",
   groupBy: "space",
+  thenBy: "status",
   sections: [{ id: "scopes", visible: true }, { id: "list", visible: true }],
   showProjects: true,
   spaceIcon: "square",

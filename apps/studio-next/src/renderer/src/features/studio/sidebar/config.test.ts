@@ -4,6 +4,9 @@ import { DEFAULT_SIDEBAR_CONFIG, parseSidebarConfig, patchSidebarConfig } from "
 describe("SidebarConfig (declarative, agent-patchable)", () => {
   it("defaults reproduce Figma 95.1b: group by Space, projects shown, Idle 3d+ shelf", () => {
     expect(DEFAULT_SIDEBAR_CONFIG.groupBy).toBe("space");
+    // Hamed 14:3x (Figma 97.2): one live list of lenses, then by status, is the default; 95.16's spaces pane stays a choice.
+    expect(DEFAULT_SIDEBAR_CONFIG.layout).toBe("lenses");
+    expect(DEFAULT_SIDEBAR_CONFIG.thenBy).toBe("status");
     expect(DEFAULT_SIDEBAR_CONFIG.showProjects).toBe(true);
     expect(DEFAULT_SIDEBAR_CONFIG.idle).toEqual({ enabled: true, days: 3 });
     expect(DEFAULT_SIDEBAR_CONFIG.sections.map((section) => section.id)).toEqual(["scopes", "list"]);

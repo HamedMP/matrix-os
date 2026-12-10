@@ -79,7 +79,21 @@ export interface SidebarUi {
 }
 
 export interface Rollup { needsYou: number; failed: number; working: number }
-export type GroupIcon = "computer" | "project" | "folder" | "chats" | "space" | "none";
+export type GroupIcon = "computer" | "project" | "folder" | "chats" | "space" | "status" | "none";
+export type StatusBucket = "needs-you" | "working" | "idle" | "done";
+export const BUCKETS: readonly { id: StatusBucket; label: string }[] = [
+  { id: "needs-you", label: "Needs you" },
+  { id: "working", label: "Running" },
+  { id: "idle", label: "Idle" },
+  { id: "done", label: "Done" },
+];
+/** Failed counts as Needs you (97.6); offline reads as Idle. */
+export function bucketOf(status: AgentStatus): StatusBucket {
+  if (status === "needs-you" || status === "failed") return "needs-you";
+  if (status === "working") return "working";
+  if (status === "done") return "done";
+  return "idle";
+}
 
 interface TreeBits { depth: number; offset: number; guides: boolean[]; last: boolean }
 
@@ -90,8 +104,9 @@ export type SidebarRow =
   | { type: "sub"; key: string; label: string; computer: string }
   | { type: "project"; key: string; project: SbProject; selected: boolean; count: number }
   | { type: "divider"; key: string }
-  | { type: "group"; key: string; label: string; icon: GroupIcon; meta?: string; color?: SpaceColor; letter?: string; open: boolean; count: number; scope?: Scope }
-  | ({ type: "item"; key: string; item: SbItem; expandable: boolean; open: boolean; tag?: SbSpace } & TreeBits)
+  | { type: "group"; key: string; label: string; icon: GroupIcon; meta?: string; color?: SpaceColor; letter?: string; bucket?: StatusBucket; open: boolean; count: number; scope?: Scope }
+  | { type: "status"; key: string; status: StatusBucket; label: string; count: number; offset: number }
+  | ({ type: "item"; key: string; item: SbItem; expandable: boolean; open: boolean; tag?: SbSpace; chip?: string } & TreeBits)
   | ({ type: "split"; key: string; split: SbSplit; status: AgentStatus; count: number; open: boolean } & TreeBits)
   | ({ type: "pane"; key: string; item: SbItem } & TreeBits)
   | { type: "more"; key: string; label: string; open: boolean }
@@ -104,6 +119,7 @@ export function rowHeight(row: Pick<SidebarRow, "type">): number {
     case "computer": return 31;
     case "sub": return 23;
     case "divider": return 10;
+    case "status": return 25;
     default: return 29;
   }
 }
@@ -199,7 +215,10 @@ function forest(items: readonly SbItem[], splits: readonly SbSplit[], order: Rea
   return roots.sort((a, b) => rank(a) - rank(b) || a.index - b.index);
 }
 
-function flatten(nodes: readonly Node[], bits: { depth: number; offset: number; guides: boolean[] }, ui: SidebarUi, tag: ((item: SbItem) => SbSpace | undefined) | null, out: SidebarRow[]): void {
+type Decorate = { tag: ((item: SbItem) => SbSpace | undefined) | null; chip?: ((item: SbItem) => string | undefined) | null };
+
+function flatten(nodes: readonly Node[], bits: { depth: number; offset: number; guides: boolean[] }, ui: SidebarUi, decorate: Decorate | Decorate["tag"], out: SidebarRow[]): void {
+  const { tag, chip } = typeof decorate === "function" || decorate === null ? { tag: decorate, chip: null } : decorate;
   nodes.forEach((node, index) => {
     const last = index === nodes.length - 1;
     const childGuides = bits.depth >= 1 ? [...bits.guides, !last] : [];
@@ -219,8 +238,9 @@ function flatten(nodes: readonly Node[], bits: { depth: number; offset: number; 
     const expandable = node.children.length > 0;
     const open = expandable && ui.isOpen(key, true);
     const space = tag?.(node.item);
-    out.push({ type: "item", key, item: node.item, expandable, open, ...(space ? { tag: space } : {}), ...tree });
-    if (open) flatten(node.children, { depth: bits.depth + 1, offset: bits.offset, guides: childGuides }, ui, tag, out);
+    const label = chip?.(node.item);
+    out.push({ type: "item", key, item: node.item, expandable, open, ...(space ? { tag: space } : {}), ...(label ? { chip: label } : {}), ...tree });
+    if (open) flatten(node.children, { depth: bits.depth + 1, offset: bits.offset, guides: childGuides }, ui, { tag, chip }, out);
   });
 }
 
@@ -240,6 +260,10 @@ interface ListOptions {
   tag: ((item: SbItem) => SbSpace | undefined) | null;
   /** Searching: no idle shelf, no cap (every hit shows). */
   searching: boolean;
+  /** 97.2 "Then by: Status": Needs you · Running · Idle · Done subheaders. */
+  thenBy?: boolean;
+  /** The computer chip a row shows when the list spans computers ("Main", "build"). */
+  chip?: ((item: SbItem) => string | undefined) | null;
 }
 
 /** One list (a space, a project, a group, a scoped tab): forest, cap, shelf. Exported for the scoped tab. */
@@ -260,15 +284,26 @@ export function listRows(config: SidebarConfig, data: Pick<SidebarData, "splits"
     shown = roots.filter((node, index) => index < config.rowLimit || attention(nodeStatus(node)) || nodeSelected(node));
     hidden = roots.length - shown.length;
   }
-  flatten(shown, { depth: 0, offset: options.offset, guides: [] }, ui, options.tag, out);
+  const decorate: Decorate = { tag: options.tag, chip: options.chip ?? null };
+  if (options.thenBy) {
+    // Each root sits under its own state; its subagents and panes stay with it.
+    for (const bucket of BUCKETS) {
+      const members = shown.filter((node) => bucketOf(nodeStatus(node)) === bucket.id);
+      if (!members.length) continue;
+      out.push({ type: "status", key: `status:${options.scope}:${bucket.id}`, status: bucket.id, label: bucket.label, count: members.length, offset: options.offset });
+      flatten(members, { depth: 0, offset: options.offset, guides: [] }, ui, decorate, out);
+    }
+  } else {
+    flatten(shown, { depth: 0, offset: options.offset, guides: [] }, ui, decorate, out);
+  }
   if (hidden > 0) out.push({ type: "more", key: moreKey, label: `${hidden} more in ${options.name}`, open: false });
   else if (expanded && roots.length > config.rowLimit + 1) out.push({ type: "more", key: moreKey, label: "Show less", open: true });
   if (idleOut) idleOut.push(...idle);
-  else if (idle.length) pushIdle(out, idle, `idle:${options.scope}`, options.offset, ui, options.tag);
+  else if (idle.length) pushIdle(out, idle, `idle:${options.scope}`, options.offset, ui, decorate);
   return out;
 }
 
-function pushIdle(out: SidebarRow[], idle: readonly Node[], key: string, offset: number, ui: SidebarUi, tag: ListOptions["tag"]): void {
+function pushIdle(out: SidebarRow[], idle: readonly Node[], key: string, offset: number, ui: SidebarUi, tag: Decorate | ListOptions["tag"]): void {
   if (!idle.length) return;
   const open = ui.isOpen(key, false);
   out.push({ type: "idle", key, count: idle.length, open, offset, keys: idle.map((node) => (node.type === "item" ? node.item.key : node.split.key)) });
@@ -343,7 +378,7 @@ export function buildSidebarModel(config: SidebarConfig, data: SidebarData, ui: 
   const match = matcher(ui);
   const visible = match ? withAncestors(items, new Set(items.filter(match).map((entry) => entry.key))) : items;
   const hitCount = match ? items.filter(match).length : items.length;
-  if (config.groupBy !== "space") return groupedRows(config, data, items, visible, ui, Boolean(match));
+  if (config.layout === "lenses" || config.groupBy !== "space") return groupedRows(config, data, items, visible, ui, Boolean(match));
 
   const out: SidebarRow[] = [];
   const bySpace = countBy(items, (entry) => entry.space);
@@ -421,7 +456,7 @@ export function buildSidebarModel(config: SidebarConfig, data: SidebarData, ui: 
 
 /** Group by Computer / Project / Folder (95.1b): groups at the top, each holding its tree. */
 function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbItem[], visible: readonly SbItem[], ui: SidebarUi, searching: boolean): SidebarRow[] {
-  type Group = { key: string; label: string; icon: GroupIcon; meta?: string; letter?: string; scope?: Scope; members: SbItem[] };
+  type Group = { key: string; label: string; icon: GroupIcon; meta?: string; letter?: string; color?: SpaceColor; bucket?: StatusBucket; scope?: Scope; members: SbItem[] };
   const groups: Group[] = [];
   const labelOf = (slot: string | null) => data.computers.find((computer) => computer.slot === slot)?.label;
   // A split goes with its first pane, so its panes never scatter over groups.
@@ -430,7 +465,18 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
   const byKey = new Map(all.map((entry) => [entry.key, entry]));
   const anchor = (entry: SbItem): SbItem => byKey.get(firstPane.get(entry.key) ?? entry.key) ?? entry;
 
-  if (config.groupBy === "computer") {
+  if (config.groupBy === "space") {
+    // 97.2 Space lens: each space (any computer), then Unsorted.
+    for (const space of data.spaces) {
+      groups.push({ key: `group:space:${space.id}`, label: space.name, icon: "space", color: space.color, scope: { kind: "space", id: space.id }, members: visible.filter((entry) => anchor(entry).space === space.id) });
+    }
+    groups.push({ key: "group:space:none", label: "Unsorted", icon: "none", members: visible.filter((entry) => !anchor(entry).space || !data.spaces.some((space) => space.id === anchor(entry).space)) });
+  } else if (config.groupBy === "status") {
+    // 97.6 Status lens: the lens is the state, so there is no "then by".
+    for (const bucket of BUCKETS) {
+      groups.push({ key: `group:status:${bucket.id}`, label: bucket.label, icon: "status", bucket: bucket.id, members: visible.filter((entry) => bucketOf(entry.status) === bucket.id) });
+    }
+  } else if (config.groupBy === "computer") {
     for (const computer of data.computers) {
       groups.push({ key: `group:computer:${computer.slot}`, label: computer.label, icon: "computer", scope: { kind: "computer", id: computer.slot }, members: visible.filter((entry) => anchor(entry).computer === computer.slot) });
     }
@@ -438,7 +484,7 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
     for (const project of data.projects) {
       groups.push({ key: `group:project:${project.id}`, label: project.name, icon: "project", letter: project.letter, ...(labelOf(project.computer) ? { meta: labelOf(project.computer)! } : {}), scope: { kind: "project", id: project.id }, members: visible.filter((entry) => anchor(entry).project === project.id) });
     }
-    groups.push({ key: "group:project:none", label: "No project", icon: "folder", members: visible.filter((entry) => !anchor(entry).project || !data.projects.some((project) => project.id === anchor(entry).project)) });
+    groups.push({ key: "group:project:none", label: "Unsorted", icon: "none", members: visible.filter((entry) => !anchor(entry).project || !data.projects.some((project) => project.id === anchor(entry).project)) });
   } else {
     const folders = new Map<string, Group>();
     const chats: Group = { key: "group:folder:chats", label: "Chats", icon: "chats", members: [] };
@@ -465,20 +511,32 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
     groups.push(...folders.values(), chats);
   }
 
-  // The switcher's home in these groupings (95.1b "Group by"), so Space is one click away.
-  const out: SidebarRow[] = [{ type: "head", key: "head:list", label: `Grouped by ${config.groupBy}`, ...(searching ? { count: visible.length, note: `of ${all.length}` } : {}), action: "none" }];
+  // 97.2 "Live" (lenses), or the switcher's home in 95.1b groupings, so Space is one click away.
+  const lenses = config.layout === "lenses";
+  const out: SidebarRow[] = [{ type: "head", key: "head:list", label: searching ? "Results" : lenses ? "Live" : `Grouped by ${config.groupBy}`, ...(searching ? { count: visible.length, note: `of ${all.length}` } : {}), action: "none" }];
   const idle: Node[] = [];
+  const thenBy = config.thenBy === "status" && config.groupBy !== "status" && !searching;
+  // A row names its computer when the list spans computers, except where the group already says it.
+  const short = (slot: string | null) => {
+    const label = data.computers.find((computer) => computer.slot === slot)?.label;
+    if (!label) return undefined;
+    return /^this mac$/i.test(label) ? "Mac" : label.replace(/\s+computer$/i, "").split(/[\s-]+/)[0]!.slice(0, 10);
+  };
+  const chip = data.computers.length > 1 && config.groupBy !== "computer" ? (item: SbItem) => short(item.computer) : null;
   for (const group of groups) {
     if (!group.members.length) continue;
     const open = ui.isOpen(group.key, true);
     out.push({
       type: "group", key: group.key, label: group.label, icon: group.icon, open, count: group.members.length,
       ...(group.meta ? { meta: group.meta } : {}), ...(group.letter ? { letter: group.letter } : {}), ...(group.scope ? { scope: group.scope } : {}),
+      ...(group.color ? { color: group.color } : {}), ...(group.bucket ? { bucket: group.bucket } : {}),
     });
-    const rows = listRows(config, data, group.members, ui, { scope: group.key, name: group.label, offset: 1, tag: null, searching }, idle);
+    // 97.2: rows name their computer only when the group spans more than one.
+    const spans = new Set(group.members.map((entry) => entry.computer)).size > 1;
+    const rows = listRows(config, data, group.members, ui, { scope: group.key, name: group.label, offset: 1, tag: null, searching, thenBy, chip: spans ? chip : null }, idle);
     if (open) out.push(...rows);
   }
-  pushIdle(out, idle, "idle:list", 0, ui, null);
+  pushIdle(out, idle, "idle:list", 0, ui, { tag: null, chip });
   if (searching && !visible.length) out.push({ type: "empty", key: "empty:results", label: "Nothing matches" });
   if (!searching && !all.length) out.push({ type: "empty", key: "empty:list", label: "No terminals, agents or chats yet." });
   return out;

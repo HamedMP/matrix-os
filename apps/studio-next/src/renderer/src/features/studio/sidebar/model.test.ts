@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig } from "./config";
 import { buildSidebarModel, rowHeight, scopeItems, type SbItem, type SidebarData, type SidebarRow, type SidebarUi } from "./model";
 
+/** Figma 95.16 option A: the spaces pane, then the selected space's list; no status subheaders. */
+const SCOPES: SidebarConfig = Object.assign({}, DEFAULT_SIDEBAR_CONFIG, { layout: "scopes", thenBy: "none" } as const);
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 
@@ -56,7 +58,7 @@ const keys = (rows: readonly SidebarRow[]) => rows.map((row) => row.key);
 const listRows = (rows: readonly SidebarRow[]) => rows.slice(rows.findIndex((row) => row.type === "divider") + 1);
 
 describe("buildSidebarModel · Group by Space (95.16)", () => {
-  const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui());
+  const rows = buildSidebarModel(SCOPES, data(), ui());
 
   it("lists each computer's spaces, then its projects, then the selected space's items", () => {
     expect(keys(rows).slice(0, 9)).toEqual([
@@ -100,22 +102,22 @@ describe("buildSidebarModel · Group by Space (95.16)", () => {
   });
 
   it("a collapsed computer hides its spaces and projects and keeps its roll-ups (95.13)", () => {
-    const collapsed = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ isOpen: (key, fallback) => (key === "computer:build" ? false : fallback) }));
+    const collapsed = buildSidebarModel(SCOPES, data(), ui({ isOpen: (key, fallback) => (key === "computer:build" ? false : fallback) }));
     expect(keys(collapsed)).not.toContain("space:build:deploy");
     expect(collapsed.find((row) => row.key === "computer:build")).toMatchObject({ open: false, rollup: { needsYou: 1, failed: 1, working: 0 }, spaces: 1 });
   });
 
   it("an idle terminal untouched for 3 days moves to the Idle 3d+ shelf (95.9)", () => {
-    const support = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ selection: { kind: "space", id: "primary:support" } }));
+    const support = buildSidebarModel(SCOPES, data(), ui({ selection: { kind: "space", id: "primary:support" } }));
     const list = listRows(support);
     expect(keys(list)).toEqual(["head:list", "item:t:mail", "idle:list"]);
     expect(list.at(-1)).toMatchObject({ type: "idle", count: 1, open: false, keys: ["t:old"] });
-    const open = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ selection: { kind: "space", id: "primary:support" }, isOpen: (key, fallback) => (key === "idle:list" ? true : fallback) }));
+    const open = buildSidebarModel(SCOPES, data(), ui({ selection: { kind: "space", id: "primary:support" }, isOpen: (key, fallback) => (key === "idle:list" ? true : fallback) }));
     expect(keys(listRows(open))).toEqual(["head:list", "item:t:mail", "idle:list", "item:t:old"]);
   });
 
   it("selecting a project lists its rows across spaces, each tagged with its space (95.15)", () => {
-    const project = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ selection: { kind: "project", id: "primary:mos" } }));
+    const project = buildSidebarModel(SCOPES, data(), ui({ selection: { kind: "project", id: "primary:mos" } }));
     const head = project.find((row) => row.key === "head:list");
     expect(head).toMatchObject({ label: "In matrix-os", note: "all spaces" });
     const factory = project.find((row) => row.key === "item:a:primary:factory");
@@ -125,19 +127,19 @@ describe("buildSidebarModel · Group by Space (95.16)", () => {
   });
 
   it("falls back to the first space with something in it when the saved selection is gone", () => {
-    const rows2 = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ selection: { kind: "space", id: "primary:gone" } }));
+    const rows2 = buildSidebarModel(SCOPES, data(), ui({ selection: { kind: "space", id: "primary:gone" } }));
     expect(rows2.find((row) => row.key === "head:list")).toMatchObject({ label: "In factory" });
   });
 
   it("hides projects when the config says so", () => {
-    const config: SidebarConfig = { ...DEFAULT_SIDEBAR_CONFIG, showProjects: false };
+    const config: SidebarConfig = { ...SCOPES, showProjects: false };
     expect(keys(buildSidebarModel(config, data(), ui())).some((key) => key.startsWith("project:"))).toBe(false);
   });
 });
 
 describe("buildSidebarModel · other groupings (95.1b)", () => {
   it("Computer: every computer with everything on it; agents keep subagents, splits keep panes", () => {
-    const rows = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "computer" }, data(), ui());
+    const rows = buildSidebarModel({ ...SCOPES, groupBy: "computer" }, data(), ui());
     expect(rows[0]).toMatchObject({ type: "head", key: "head:list", label: "Grouped by computer" });
     expect(rows[1]).toMatchObject({ type: "group", key: "group:computer:primary", label: "Main computer" });
     expect(keys(rows)).toContain("pane:t:logs");
@@ -146,28 +148,65 @@ describe("buildSidebarModel · other groupings (95.1b)", () => {
   });
 
   it("Project: one group per project across computers, then No project", () => {
-    const rows = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "project" }, data(), ui());
+    const rows = buildSidebarModel({ ...SCOPES, groupBy: "project" }, data(), ui());
     const groups = rows.filter((row) => row.type === "group").map((row) => row.key);
     expect(groups).toEqual(["group:project:primary:mos", "group:project:build:site", "group:project:none"]);
   });
 
   it("Folder: one group per folder; chats get their own group", () => {
-    const rows = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "folder" }, data(), ui());
+    const rows = buildSidebarModel({ ...SCOPES, groupBy: "folder" }, data(), ui());
     const groups = rows.filter((row) => row.type === "group").map((row) => (row as { label: string }).label);
     expect(groups).toEqual(["~/projects", "Chats"]);
   });
 });
 
+describe("lenses, then by status (Hamed 14:3x, Figma 97.2) — the default", () => {
+  const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui());
+
+  it("one live list grouped by space; no spaces pane, no second list", () => {
+    expect(rows[0]).toMatchObject({ type: "head", label: "Live" });
+    expect(rows.filter((row) => row.type === "group").map((row) => row.key)).toEqual(["group:space:primary:factory", "group:space:primary:support", "group:space:build:deploy"]);
+    expect(rows.some((row) => row.type === "computer" || row.type === "space" || row.type === "divider")).toBe(false);
+  });
+
+  it("inside each group: Needs you · Running · Idle · Done subheaders; empty ones hidden; trees stay whole", () => {
+    const factory = rows.slice(1, rows.findIndex((row) => row.key === "group:space:primary:support"));
+    expect(factory.filter((row) => row.type === "status").map((row) => [row.key.split(":").at(-1), (row as { count: number }).count])).toEqual([["working", 4]]);
+    expect(factory.find((row) => row.key === "item:a:primary:ws9")).toMatchObject({ depth: 1 });
+  });
+
+  it("failed counts as Needs you; a row names its computer when the list spans computers", () => {
+    const deploy = rows.slice(rows.findIndex((row) => row.key === "group:space:build:deploy"));
+    expect(deploy[1]).toMatchObject({ type: "status", status: "needs-you", count: 1 });
+    // One computer in the group: no chip. The Status lens mixes computers, so rows name theirs.
+    expect(deploy.find((row) => row.key === "item:a:build:deploy-check")).not.toHaveProperty("chip");
+    const status = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "status" }, data(), ui());
+    expect(status.find((row) => row.key === "item:a:build:deploy-check")).toMatchObject({ chip: "build" });
+  });
+
+  it("the Status lens is the state itself: Needs you, Running, Idle, Done groups and no subheaders", () => {
+    const status = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "status" }, data(), ui());
+    expect(status.filter((row) => row.type === "group").map((row) => row.key)).toEqual(["group:status:needs-you", "group:status:working", "group:status:idle", "group:status:done"].filter((key) => status.some((row) => row.key === key)));
+    expect(status.some((row) => row.type === "status")).toBe(false);
+    expect(status.find((row) => row.key === "group:status:needs-you")).toMatchObject({ count: 3 });
+  });
+
+  it("Then by: Nothing drops the subheaders", () => {
+    const flat = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, data(), ui());
+    expect(flat.some((row) => row.type === "status")).toBe(false);
+  });
+});
+
 describe("search and status chips (95.4)", () => {
   it("searches every space and keeps each result's place (space › agent)", () => {
-    const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ query: "deploy" }));
+    const rows = buildSidebarModel(SCOPES, data(), ui({ query: "deploy" }));
     const list = listRows(rows);
     expect(list[0]).toMatchObject({ type: "head", label: "Results", count: 2, note: "of 13" });
     expect(keys(list)).toEqual(["head:list", "group:space:build:deploy", "item:a:build:deploy-check", "item:t:build:deploy"]);
   });
 
   it("a status chip narrows to that status; ancestors stay so the tree reads", () => {
-    const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, data(), ui({ chips: ["needs-you"] }));
+    const rows = buildSidebarModel(SCOPES, data(), ui({ chips: ["needs-you"] }));
     expect(keys(listRows(rows))).toEqual(["head:list", "group:space:primary:factory", "item:a:primary:factory", "item:a:primary:ws9", "group:space:build:deploy", "item:a:build:deploy-check"]);
   });
 });
@@ -177,7 +216,7 @@ describe("row limit", () => {
     const many = data();
     many.items = Array.from({ length: 40 }, (_, index) => item(`t:${index}`, { space: "primary:factory", status: index === 33 ? "needs-you" : "idle" }));
     many.splits = [];
-    const rows = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, rowLimit: 10 }, many, ui());
+    const rows = buildSidebarModel({ ...SCOPES, rowLimit: 10 }, many, ui());
     const list = listRows(rows);
     expect(list.filter((row) => row.type === "item")).toHaveLength(11);
     expect(list.at(-1)).toMatchObject({ type: "more", label: "29 more in factory" });
