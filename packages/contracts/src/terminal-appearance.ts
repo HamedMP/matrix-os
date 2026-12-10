@@ -1,6 +1,6 @@
 // The account's terminal appearance (spec 2772 T1–T5, "Data model"). WS-1 owns this file.
 import { z } from "zod/v4";
-import { TerminalThemeIdSchema } from "./terminal-themes.js";
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 
 const FontFamilySchema = z.string().min(1).max(64).regex(/^[\x20-\x7e]+$/).refine((value) => !/[;{}<>]/.test(value), {
   message: "Font family contains a reserved character",

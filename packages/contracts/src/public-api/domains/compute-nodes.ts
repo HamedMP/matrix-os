@@ -5,7 +5,7 @@ import type { PublicApiBinding } from "#public-api/bindings";
 import {
   ComputeNodeRemoveRequestSchema, ComputeNodeSchema, ComputeNodeUpdateRequestSchema, EnrollmentDecisionRequestSchema, EnrollmentDecisionSchema,
   EnrollmentLookupRequestSchema, InstallCommandRequestSchema, InstallCommandSchema, PendingEnrollmentSchema, ReadinessSchema,
-} from "../../compute-nodes/index.js";
+} from "@matrix-os/contracts/compute-nodes";
 
 /**
  * Bring your computers (spec 2798 §6, Figma 87.1-87.4) as App OS operations, served by the owner's gateway

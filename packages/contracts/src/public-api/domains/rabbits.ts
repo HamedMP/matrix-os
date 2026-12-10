@@ -19,7 +19,7 @@ import {
   WarrenCardCreateRequestSchema, WarrenCardDeleteRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCardSchema,
   WarrenCreateRequestSchema, WarrenDeleteRequestSchema, WarrenIdSchema, WarrenListResponseSchema,
   WarrenMemberRequestSchema, WarrenMemoryCreateRequestSchema, WarrenMemoryIdSchema, WarrenResponseSchema,
-} from "../../rabbits/index.js";
+} from "@matrix-os/contracts/rabbits";
 
 export const SCOPES = {
   "rabbits.read": { tier: "ordinary", title: "See your rabbits, their work and their warrens", warning: "" },

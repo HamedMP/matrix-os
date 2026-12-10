@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useMemo, useState } from "react";
 import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
-import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, parseStudioSharedPath, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
@@ -98,6 +98,7 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel }
         fallback={<AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />} />
     );
   }
-  if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} />;
+  // A shared item's window (`__shared__:<ref>`, ENG-767) renders through the registered `{ kind: "shared" }` surface.
+  if (isStudioBuiltinPath(win.path) || parseStudioSharedPath(win.path)) return <RegisteredSurface win={win} active={active} />;
   return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
 }

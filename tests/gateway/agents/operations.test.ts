@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NodeChildrenResponseSchema, SpawnRequestSchema } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { registerAgentOperations } from "../../../packages/gateway/src/agents/operations.js";
 import { clearOperationHandlers, createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
@@ -18,7 +19,16 @@ describe("agents.* App OS operations", () => {
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     enabled = true;
-    services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", watchdogAutostart: false });
+    let launched = 0;
+    services = await createAgentOrchestrationServices({
+      db: fixture.db, ownerId: OWNER, computerId: "main", watchdogAutostart: false,
+      runner: { async run(input) {
+        launched += 1;
+        const ref = { workspaceId: "w1", tabId: `t${launched}` };
+        input.onStarted?.({ ref, tab: { incarnation: `ti_${String(launched).padStart(32, "0")}`, name: input.name } });
+        return { ref, firstMessage: { sent: true } };
+      } },
+    });
     clearOperationHandlers();
     registerAgentOperations({ services: async () => services, ownerIds: [OWNER], env: { NODE_ENV: "production" } });
   });
@@ -34,6 +44,19 @@ describe("agents.* App OS operations", () => {
     expect(await call("agents.inbox.counts", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     enabled = false;
     expect(await call("agents.inbox.counts", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+
+  it("returns the selected parent and its direct children in the SDK response schema", async () => {
+    const launch = async (name: string, parentNodeId?: string) => (await services.spawn.spawn(OWNER,
+      SpawnRequestSchema.parse({ name, harness: "claude", clientRequestId: `operations-${name}`, parentNodeId }), { kind: "user" })).node;
+    const parent = await launch("parent");
+    const child = await launch("child", parent.id);
+    await launch("descendant", child.id);
+    const response = await call("agents.nodes.children", { nodeId: parent.id });
+    if (!response.ok) throw new Error(`Children lookup failed: ${response.error.code}`);
+    expect(NodeChildrenResponseSchema.parse(response.result)).toMatchObject({ node: { id: parent.id }, children: [{ id: child.id }] });
+    expect(await call("agents.nodes.children", { nodeId: parent.id }, { userId: "someone_else", source: "jwt" }))
+      .toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
   it("decisions: an API token may ask but never choose; a person chooses; errors are App OS codes", async () => {

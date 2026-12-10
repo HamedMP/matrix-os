@@ -1,4 +1,5 @@
 import { isKeylessNativeHarnessRoute } from "@matrix-os/contracts";
+import { isUndiscoveredFreeOpenCode } from "./studio-route-presentation.js";
 import { isCodexDeviceOption, isCodexExistingAccountOption, isCodexTerminalOption } from "./managed-connection-capability.js";
 import { WorkflowConnectionChooser } from "./WorkflowConnectionChooser.js";
 import { ConnectionMethodCard } from "./ConnectionMethodCard.js";
@@ -44,8 +45,10 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
     : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey)));
   // A free OpenCode route has no account to change; it only turns off.
   // The panel's harness may omit its route; without one it is not a free route.
-  const keyless = harness.route !== undefined && harness.accessSourceId !== undefined
-    && isKeylessNativeHarnessRoute({ harness: harness.harness, route: harness.route, accessSourceId: harness.accessSourceId }, source);
+  const keyless = (harness.route !== undefined && harness.accessSourceId !== undefined
+    && isKeylessNativeHarnessRoute({ harness: harness.harness, route: harness.route, accessSourceId: harness.accessSourceId }, source))
+    // Off on OpenCode's free route, its source unlisted while off (ENG-787): still a free route to switch on.
+    || isUndiscoveredFreeOpenCode(harness, source);
   const changeAccountAction =
     harness.harness !== "codex" && connected && !keyless &&
     canChangeAccount ? (

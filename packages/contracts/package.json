@@ -111,6 +111,7 @@
     "#bots": "./src/bots/index.ts",
     "#bots/*": "./src/bots/*.ts",
     "#rabbits/*": "./src/rabbits/*.ts",
+    "#academy/*": "./src/academy/*.ts",
     "#chat-event-wire": "./src/chat-event-wire.ts",
     "#sync": "./src/sync.ts",
     "#app-ai": "./src/app-ai.ts",
@@ -165,6 +166,7 @@
     "#collaboration-direct": "./src/collaboration-direct.ts",
     "#collaboration-execution": "./src/collaboration-execution.ts",
     "#collaboration-peer": "./src/collaboration-peer.ts",
+    "#collaboration-team-terminal": "./src/collaboration-team-terminal.ts",
     "#collaboration-resources": "./src/collaboration-resources.ts",
     "#organization-billing": "./src/organization-billing.ts",
     "#organization-drive": "./src/organization-drive.ts",
@@ -264,6 +266,7 @@
     "#runtime-substrate": "./src/runtime-substrate.ts",
     "#hostd-api": "./src/hostd-api.ts",
     "#owned-machine": "./src/owned-machine.ts",
+    "#compute-nodes/node-wire": "./src/compute-nodes/node-wire.ts",
     "#studio/*": "./src/studio/*.ts"
   },
   "main": "src/index.ts",

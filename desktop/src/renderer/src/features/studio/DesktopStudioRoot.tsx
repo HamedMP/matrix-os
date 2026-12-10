@@ -12,6 +12,7 @@ import {
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
@@ -379,6 +380,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id), [sidebarTreeComputers]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert signed out).
   const attention = useStudioAttention(useConnection((s) => s.userId), desktopAttentionClient, sidebarSources, { defaultComputerId: computerId, notify: attentionNotify });
   const placedSources = attention.sources;
@@ -505,13 +507,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const selectedSidebarKey = sidebarKeyForTab(activeTab, computerId) ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
   const openScope = useCallback((scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); }, [scopeOpener]);
+  // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
+  const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
+  const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
     ready: sessionsLoaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
-    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     openFolder: openFolderTab, openScope,
+    ...(shareFolder ? { shareFolder } : {}),
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
@@ -520,7 +526,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
       else void openNewStudioTerminal(id);
     },
-  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, openScope, computerId, folderHost, inboxHost]);
+  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
@@ -637,6 +643,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
+        computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
@@ -702,7 +709,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
             onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
           />
         )}

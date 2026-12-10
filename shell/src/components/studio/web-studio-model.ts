@@ -1,4 +1,4 @@
-import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
@@ -14,8 +14,13 @@ export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   if (builtinRefs.size > MAX_REMEMBERED_REFS) builtinRefs.delete(builtinRefs.keys().next().value!);
 }
 
-/** The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. */
+/**
+ * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
+ * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
+ */
 export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+  const shared = parseStudioSharedPath(path);
+  if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;
   return builtinRefs.get(path) ?? { kind: "builtin", computerId, path };
 }
@@ -23,6 +28,7 @@ export function webWindowRef(path: string, computerId: string): StudioTabRef | n
 export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
   if (path === "__chat__") return "chat";
+  if (parseStudioSharedPath(path)) return "shared";
   if (path.startsWith("__")) return "builtin";
   return "app";
 }

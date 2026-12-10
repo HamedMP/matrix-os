@@ -4,7 +4,7 @@ import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
   CreateScheduleSchema, ScheduleListSchema, ScheduleRunSchema, ScheduleSchema, SCHEDULE_LIMITS,
-} from "../../schedules.js";
+} from "@matrix-os/contracts/schedules";
 
 /**
  * Studio Schedules (Figma 3e.1–3e.4, spec 2796): the computer's gateway cron jobs and WS-4 bot routines as one

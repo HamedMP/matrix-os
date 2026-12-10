@@ -34,6 +34,15 @@ import { computerSpaceGroup } from "./spaces-filter";
 import { terminalRefKey } from "../../lib/terminal-workspaces";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { ShareTerminalDialog, type ShareTarget } from "./share/ShareTerminalDialog";
+import { TeamPaneControl } from "./share/TeamPaneControl";
+import { setTeamInputMode } from "./share/team-share";
+import { useTeamCollaboration, type TeamCollaboration } from "./share/use-team-collaboration";
+import { TeamSpaces } from "./team/TeamSpaces";
+import { TeamPaneBar } from "./team/TeamPaneBar";
+import { useTeamTerminals } from "./team/use-team-terminals";
+import { teamComputerName, teamScopeFromKey, teamSessionName } from "./team/team-terminals";
+import { teamSession } from "./team/team-session-store";
 
 const AVAILABILITY_LABEL: Record<MatrixComputer["availability"], string> = {
   available: "Available",
@@ -262,6 +271,8 @@ function EndedNotice({ title, onClose }: { title: string; onClose(): void }) {
 
 /** The terminal a pane shows, by its sidebar row key. */
 function paneSessionName(key: string): string | null {
+  const shared = teamScopeFromKey(key);
+  if (shared) return teamSessionName(shared);
   const target = terminalRowTarget(key);
   if (!target) return null;
   return target.kind === "local" ? localSessionName(target.id) : terminalRefKey(target.ref);
@@ -283,7 +294,24 @@ export function paneInfoFor(row: TerminalSidebarRow | undefined, fallback: strin
   };
 }
 
-function Panes({ view, tab }: { view: TerminalWindowView; tab: PaneTab }) {
+/** Spec 2710: share controls on a Matrix computer's pane; this device and ssh machines are not shared. */
+function teamControl(view: TerminalWindowView, key: string, title: string, team: TeamCollaboration, onShare: (target: ShareTarget) => void) {
+  const target = terminalRowTarget(key);
+  if (target?.kind !== "computer") return undefined;
+  const refKey = terminalRefKey(target.ref);
+  const computer = view.ready?.computers.find((candidate) => candidate.runtimeSlot === target.slot);
+  return (
+    <TeamPaneControl entry={view.status.states[target.slot]?.team?.[refKey]} title={title}
+      onShare={() => onShare({ slot: target.slot, terminalId: refKey, title, computerLabel: computer?.handle ?? computer?.label ?? "Computer" })}
+      onInputMode={async (scopeId, mode) => {
+        const api = team.api();
+        if (!api) throw new Error("Collaboration unavailable");
+        await setTeamInputMode(api, scopeId, mode);
+      }} />
+  );
+}
+
+function Panes({ view, tab, team, onShare }: { view: TerminalWindowView; tab: PaneTab; team: TeamCollaboration; onShare(target: ShareTarget): void }) {
   const rows = new Map(view.status.rows.map((row) => [row.key, row]));
   // One callback for every pane's terminal that always runs the latest handler, so status updates leave panes alone.
   const latestPaneAction = useRef(view.panes.paneAction);
@@ -292,7 +320,21 @@ function Panes({ view, tab }: { view: TerminalWindowView; tab: PaneTab }) {
   const ended = view.endedLocal;
   return (
     <TerminalPaneTree tab={tab}
-      paneInfo={(leaf) => paneInfoFor(rows.get(leaf.terminal), leaf.terminal === view.selectedKey && view.localTerminal ? view.localTerminal.title : "Terminal")}
+      paneInfo={(leaf) => {
+        const shared = teamScopeFromKey(leaf.terminal);
+        if (shared) {
+          const projection = teamSession(shared)?.projection;
+          return {
+            title: projection?.terminalName ?? "Shared terminal",
+            ...(projection ? { detail: teamComputerName(projection) } : {}),
+            icon: <SquareTerminal size={13} aria-hidden="true" style={secondaryText} />,
+            extra: <TeamPaneBar scopeId={shared} now={view.now} />,
+          };
+        }
+        const info = paneInfoFor(rows.get(leaf.terminal), leaf.terminal === view.selectedKey && view.localTerminal ? view.localTerminal.title : "Terminal");
+        const extra = teamControl(view, leaf.terminal, info.title, team, onShare);
+        return extra ? { ...info, extra } : info;
+      }}
       onPaneButton={view.paneButton}
       onFocus={view.panes.focusLeaf} onResize={view.panes.resize} onMove={view.panes.move}
       renderPane={(leaf, focused) => {
@@ -313,9 +355,9 @@ function Panes({ view, tab }: { view: TerminalWindowView; tab: PaneTab }) {
   );
 }
 
-function ActivePane({ view }: { view: TerminalWindowView }) {
+function ActivePane({ view, team, onShare }: { view: TerminalWindowView; team: TeamCollaboration; onShare(target: ShareTarget): void }) {
   // A terminal on its own is a one-pane tab, so every terminal has a header and buttons.
-  if (view.panes.tab) return <Panes view={view} tab={view.panes.tab} />;
+  if (view.panes.tab) return <Panes view={view} tab={view.panes.tab} team={team} onShare={onShare} />;
   return <EmptyPane signedIn={view.ready !== null} />;
 }
 
@@ -348,6 +390,9 @@ export default function TerminalWindowApp() {
   const view = useTerminalWindow();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<ShareTarget | null>(null);
+  const team = useTeamCollaboration(view.ready?.platformHost ?? null, view.ready?.sessionKey ?? "");
+  const teamTerminals = useTeamTerminals(team, view.ready !== null);
   const machines = useMemo(() => sidebarMachines(view, setRemoving), [view]);
   const rowsByKey = useMemo(() => new Map(view.status.rows.map((row) => [row.key, row])), [view.status.rows]);
   const { prefs } = view.sidebar;
@@ -391,6 +436,8 @@ export default function TerminalWindowApp() {
         <TerminalWindowSidebar
           machines={machines}
           machinesStatus={<MatrixStatus state={view.machines.state} onRetry={view.machines.retry} />}
+          team={<TeamSpaces state={teamTerminals.state} selectedKey={view.selectedKey} onOpen={view.select}
+            onAccept={teamTerminals.accept} onOpenTab={teamTerminals.openTab} onRetry={teamTerminals.retry} />}
           expandedSpaces={prefs.expandedSpaces}
           onToggleSpaceExpanded={view.sidebar.toggleSpaceExpanded}
           onOpenInTab={view.openInTab}
@@ -433,7 +480,7 @@ export default function TerminalWindowApp() {
               keep their output (a finished terminal cannot be attached again), but take no input. */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={view.overview.open} data-covered={view.overview.open ? "" : undefined}>
-              <ActivePane view={view} />
+              <ActivePane view={view} team={team} onShare={setSharing} />
             </div>
             {view.overview.open ? (
               <div className="absolute inset-0 flex min-h-0 min-w-0">
@@ -452,6 +499,7 @@ export default function TerminalWindowApp() {
       <AddMachineDialog open={adding} onAdd={view.ssh.add} onOpenSsh={view.openSshLogin} loadPeers={view.ssh.tailscalePeers}
         onInstall={view.ssh.install} onClose={() => setAdding(false)} />
       <RemoveMachineDialog name={removing} onConfirm={view.ssh.remove} onClose={() => setRemoving(null)} />
+      <ShareTerminalDialog key={sharing?.terminalId ?? "closed"} target={sharing} platformHost={view.ready?.platformHost ?? null} team={team} onClose={() => setSharing(null)} />
     </div>
   );
 }

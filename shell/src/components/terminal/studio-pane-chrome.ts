@@ -27,6 +27,7 @@ export interface StudioPaneChrome {
     onSelect(id: string | null): void;
     onEdit?: () => void;
   } | undefined;
+  shareControl?(sessionId: string): ReactNode;
   /** Bumped by F2; the focused pane's header starts renaming. */
   renameRequest?: number;
   /** Bumped by Cmd+F; the focused pane opens its find bar. */

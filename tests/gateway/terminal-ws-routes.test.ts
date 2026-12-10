@@ -34,6 +34,7 @@ function authorizedRoutes(input: {
   ownerIds?: string[];
   repository?: (order: string[]) => RepositoryDouble;
   ownership?: ReturnType<typeof createTerminalLiveOwnership>;
+  noteOwnerInput?: ReturnType<typeof vi.fn>;
 }) {
   const app = new Hono();
   const order: string[] = [];
@@ -85,6 +86,7 @@ function authorizedRoutes(input: {
     chatRepository: chatRepository as never,
     terminalWorkspaceProjectAdmission: { withWorkspace } as never,
     captureTerminalEvent,
+    ...(input.noteOwnerInput ? { teamTerminals: () => ({ noteOwnerInput: input.noteOwnerInput! }) } : {}),
     getPrincipal: vi.fn(() => ({ userId: OWNER_ID, source: "jwt" as const })),
     logBestEffortFailure: vi.fn(),
     logUnexpectedJsonParseFailure: vi.fn(),
@@ -351,6 +353,17 @@ describe("terminal WebSocket route registration", () => {
 
     await vi.waitFor(() => expect(routes.send).toHaveBeenCalledOnce());
     expect(routes.order).toEqual(["admission:run", "runtime-send:ping"]);
+  });
+
+  it("attributes owner input without copying its content into the Team feed", async () => {
+    const noteOwnerInput = vi.fn();
+    const routes = authorizedRoutes({ accessScope: "owner", noteOwnerInput });
+    const peer = await openTab(routes, "");
+    await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
+    routes.events?.onMessage?.({ data: JSON.stringify({ type: "input", terminalRef: TERMINAL_REF, data: "é\r" }) } as never, peer.context);
+    await vi.waitFor(() => expect(noteOwnerInput).toHaveBeenCalledExactlyOnceWith(TERMINAL_REF, { bytes: 3, enter: true }, OWNER_ID));
+    expect(routes.send).toHaveBeenCalledOnce();
+    routes.events?.onClose?.({} as never, peer.context);
   });
   it("attaches the URL the CLI builds for a sized TTY as a hard writer", async () => {
     const routes = authorizedRoutes({ accessScope: "owner", repository: repositoryDouble(false) });

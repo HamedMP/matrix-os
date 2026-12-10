@@ -17,7 +17,7 @@ import { attentionStatusOf, lifecycleAttention, sidebarStatusShelf, type Sidebar
  * - Snoozed: items effectiveAttention reads as snoozed (the owner's stored attention state, `withAttention`).
  * - Settled today: done items whose stored `settledAt` is today. Archived items never wait anywhere.
  * - Settled today and Archive history (studio.attention.list) map back to rows with `inboxHistoryItems`.
- * Computer chips show only when the listed items span 2+ computers. Each section is capped (`limit`) and keeps its total.
+ * Computer chips show when the listed items span 2+ computers or the account has 2+ (and no single computer is chosen). Each section is capped (`limit`) and keeps its total.
  */
 
 export const INBOX_LIMIT = 200;
@@ -294,7 +294,9 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
   const badge = all.filter((item) => item.section === "needs-you").length;
   const visible = computerId ? all.filter((item) => item.computerId === computerId) : all;
   const spanned = new Set(visible.flatMap((item) => (item.computerId ? [item.computerId] : [])));
-  const chips = spanned.size >= 2;
+  // Chips name each row's computer whenever there's more than one to tell apart: the items span 2+, or the account has
+  // 2+ (the filter shows; Figma 97.9). Filtered to one computer, they say nothing new and drop.
+  const chips = !computerId && (spanned.size >= 2 || computers.length >= 2);
   const sectionFor = (id: InboxSectionId): InboxSection => {
     const sorted = sortSection(id, visible.filter((item) => item.section === id));
     const items = sorted.slice(0, limit).map(({ section: _section, projectKey: _projectKey, ...item }): InboxItem => {

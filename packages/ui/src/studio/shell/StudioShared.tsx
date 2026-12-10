@@ -1,13 +1,13 @@
-import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Share2, CloudOff, Lock, Inbox as InboxIcon, Clock } from "lucide-react";
 import { Button } from "../../Button.js";
 import { SectionLoading } from "../../studio-section/SectionStates.js";
 import type { TabSurfaceProps } from "../registry/registries.js";
 import { EmptyState } from "./EmptyState.js";
-import { STUDIO_SHARED_MAX_RETRIES, StudioSharedContext, type StudioSharedAccess, type StudioSharedHost } from "./shared-access.js";
-import { studioSharedLocator, studioSharedLocatorKey, type StudioSharedLocator } from "./shared-open.js";
+import { STUDIO_SHARED_MAX_RETRIES, StudioSharedContext, type StudioSharedAccess, type StudioSharedHost, type StudioSharedViewCallbacks } from "./shared-access.js";
+import { studioSharedLocator, studioSharedLocatorKey, studioSharedRef, type StudioSharedLocator } from "./shared-open.js";
 
-/** Spec 2789 §19 (ENG-767): the `__shared__` tab surface, fed by the host's StudioSharedContext. */
+/** Spec 2789 §19 (ENG-767): the `{ kind: "shared" }` tab surface, fed by the host's StudioSharedContext. */
 
 const KIND_NOUN: Record<StudioSharedLocator["kind"], string> = { chat: "chat", terminal: "terminal", project: "project", folder: "folder", file: "file" };
 const UNAVAILABLE_TITLE = "This shared item isn't available";
@@ -42,6 +42,8 @@ interface SharedAuthorization {
   lastSeen: string | null;
   canRetry: boolean;
   retry: () => void;
+  /** A fresh check (the view reported its access ended); never counts against Retry. */
+  recheck: () => void;
 }
 
 /** Re-authorizes on mount, on organization change, on invalidation and on Retry; never again once revoked. */
@@ -58,6 +60,8 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
   const [revoked, setRevoked] = useState(false);
   const [answer, setAnswer] = useState<{ request: string; access: StudioSharedAccess } | null>(null);
   const request = `${organizationId ?? ""}|${invalidations}|${attempt}`;
+  // Stable, so the view callbacks built from it don't change on every render.
+  const recheck = useCallback(() => setAttempt((value) => value + 1), []);
 
   useEffect(() => {
     if (revoked || !organizationId) return;
@@ -84,6 +88,7 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
     access: answer?.request === request ? answer.access : null,
     canRetry: retries < STUDIO_SHARED_MAX_RETRIES,
     retry: () => { setRetries((value) => value + 1); setAttempt((value) => value + 1); },
+    recheck,
   };
 }
 
@@ -106,18 +111,40 @@ function Offline({ lastSeen, canRetry, retry, close }: { lastSeen: string | null
   );
 }
 
-/** One item's authorization and view; keyed by locator, so nothing survives a change of item. */
-function SharedItem({ host, locator: initial, close }: { host: StudioSharedHost; locator: StudioSharedLocator; close: ReactNode }) {
-  // Fixed for this mount (the parent keys it by locator); Web hands a fresh ref object on every render.
-  const [locator] = useState(initial);
-  const auth = useSharedAuthorization(host, locator);
+/**
+ * The per-kind view's callbacks. ENG-570: reports a terminal view's bound incarnation to the host once it is valid for
+ * the tab and new. WS-5: onUnavailable re-checks access (the view hides while it does).
+ */
+function useViewCallbacks(host: StudioSharedHost, tabId: string | undefined, locator: StudioSharedLocator, recheck: () => void): StudioSharedViewCallbacks {
+  const { bindTerminalIncarnation } = host;
+  return useMemo(() => ({
+    onUnavailable: recheck,
+    onTerminalBound: (incarnation: string) => {
+      if (!tabId || !bindTerminalIncarnation || incarnation === locator.terminalIncarnation) return;
+      if (!studioSharedRef({ ...locator, terminalIncarnation: incarnation })) return;
+      bindTerminalIncarnation(tabId, incarnation);
+    },
+  }), [bindTerminalIncarnation, tabId, locator, recheck]);
+}
+
+/** One item's authorization and view; keyed by locator (incarnation aside), so nothing survives a change of item. */
+function SharedItem({ host, tabId, locator: current, close }: { host: StudioSharedHost; tabId?: string; locator: StudioSharedLocator; close: ReactNode }) {
+  // Fixed for this mount (the parent keys it by locator); Web hands a fresh ref object on every render. The terminal
+  // incarnation is read live: binding one updates the tab's ref without re-authorizing.
+  const [initial] = useState(current);
+  const locator = useMemo<StudioSharedLocator>(() => {
+    const { terminalIncarnation: _bound, ...rest } = initial;
+    return current.terminalIncarnation === undefined ? rest : { ...rest, terminalIncarnation: current.terminalIncarnation };
+  }, [initial, current.terminalIncarnation]);
+  const auth = useSharedAuthorization(host, initial);
+  const view = useViewCallbacks(host, tabId, locator, auth.recheck);
   if (auth.revoked) return <Unavailable title="You no longer have access" description="The owner stopped sharing this with you, or changed who can see it." close={close} />;
   if (!auth.ready) return <Checking locator={locator} />;
   if (!auth.organizationId) return <Unavailable close={close} />;
   const { access } = auth;
   if (!access) return <Checking locator={locator} />;
   if (access.status === "ok") {
-    return <div className="st-shared ph-no-capture" data-availability="available">{host.renderShared ? host.renderShared(access, { ...locator, authorityGeneration: access.generation }) : <StudioSharedComingSoon locator={locator} />}</div>;
+    return <div className="st-shared ph-no-capture" data-availability="available">{host.renderShared ? host.renderShared(access, { ...locator, authorityGeneration: access.generation }, view) : <StudioSharedComingSoon locator={locator} />}</div>;
   }
   if (access.status === "pending") {
     return (
@@ -140,5 +167,5 @@ export function StudioSharedSurface({ tabId, tabRef }: Partial<TabSurfaceProps>)
   const close = host.close && tabId ? <Button tone="studio" variant="secondary" size="sm" onClick={() => host.close?.(tabId)}>Close</Button> : null;
   if (!locator) return <Unavailable close={close} />;
   // Keyed by the locator: a different item (Web reuses its one `__shared__` window) starts over with nothing carried.
-  return <SharedItem key={studioSharedLocatorKey(locator)} host={host} locator={locator} close={close} />;
+  return <SharedItem key={studioSharedLocatorKey(locator)} host={host} tabId={tabId} locator={locator} close={close} />;
 }

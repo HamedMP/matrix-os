@@ -38,6 +38,33 @@ beforeEach(async () => { db = await setupProxyRoutingTest(); });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
 describe("platform computers.list / computers.get", () => {
+  it.each(["api.matrix-os.com", "app.matrix-os.com"])("distinguishes an unknown operation from a missing session on %s", async (host) => {
+    const target = app();
+    const init = { method: "POST", headers: { host, "content-type": "application/json" }, body: "{}" };
+    const unsupported = await target.request("/api/v1/computers.futureList", init);
+    expect(unsupported.status).toBe(404);
+    expect(unsupported.headers.get("cache-control")).toBe("no-store");
+    expect(await unsupported.json()).toEqual({
+      ok: false, error: { code: "operation_unknown", message: "This operation is not supported by this platform" },
+    });
+    expect((await target.request("/api/v1/computers.list", init)).status).toBe(401);
+  });
+
+  it("keeps registered gateway calls and explicit runtime paths on session routing", async () => {
+    await machine("primary", "user_alice", "alice");
+    const target = app();
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ok: true }));
+    expect((await call(target, "system.describe")).status).toBe(200);
+    const path = "/vm/alice/~runtime/primary/api/v1/computers.futureList";
+    const forwarded = await target.request(path, {
+      method: "POST", headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session" }, body: "{}",
+    });
+    expect(forwarded.status).toBe(200);
+    expect(upstream.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/api/v1/system.describe", "/api/v1/computers.futureList",
+    ]);
+  });
+
   it("renames an owner's slot and checks the current name before revoking access", async () => {
     const slot = "owned-1234abcd";
     await machine(slot);

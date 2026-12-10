@@ -11,6 +11,7 @@ import { WebMobileSettings } from "./WebMobileSettings";
 import { WebMobileStoreMount } from "./web-mobile-store-mount";
 import { WebBrowserRuns } from "./WebBrowserRuns";
 import { WebAcademyHome } from "./WebAcademyHome";
+import { WebSharedWithMeScreen } from "./web-team-sharing-mounts";
 
 /** Built-in paths the classic shell opens for More rows that have no Web Mobile screen. */
 const CLASSIC_PATH: Partial<Record<MoreLinkId, string>> = {
@@ -41,9 +42,13 @@ export function WebMobileMoreTab({ computers, gateway, onClassic, onOpenChat }: 
   const [screen, setScreen] = useState<"list" | "store" | "settings" | "browser" | "academy">("list");
   const storeEnabled = useWebMobileStoreFlag();
   const openInClassic = useMobileShellStore((state) => state.openInClassic);
+  const sharedWithMe = useMobileShellStore((state) => state.sharedWithMe);
+  const openSharedWithMe = useMobileShellStore((state) => state.openSharedWithMe);
+  const closeSharedWithMe = useMobileShellStore((state) => state.closeSharedWithMe);
   // The Store installs on and opens apps from this page's own computer (its launcher is here).
   const storeHome = computers.find((computer) => isThisComputer(computer, gateway)) ?? homeComputer([...computers]);
 
+  if (sharedWithMe) return <WebSharedWithMeScreen added={sharedWithMe.added} onBack={closeSharedWithMe} />;
   if (screen === "settings") return <WebMobileSettings computers={computers} onBack={() => setScreen("list")} />;
   if (screen === "browser" && storeHome) return <WebBrowserRuns home={storeHome} onBack={() => setScreen("list")} />;
   if (screen === "academy" && storeHome) return <WebAcademyHome home={storeHome} onBack={() => setScreen("list")} />;
@@ -59,7 +64,7 @@ export function WebMobileMoreTab({ computers, gateway, onClassic, onOpenChat }: 
     );
   }
 
-  const available = new Set<MoreLinkId>(["chats", "apps", "files", "terminal", "settings", ...(storeEnabled && storeHome ? ["store" as const] : []), ...(storeHome ? ["browser" as const, "academy" as const] : [])]);
+  const available = new Set<MoreLinkId>(["shared", "chats", "apps", "files", "terminal", "settings", ...(storeEnabled && storeHome ? ["store" as const] : []), ...(storeHome ? ["browser" as const, "academy" as const] : [])]);
   const open = (id: MoreLinkId) => {
     const path = CLASSIC_PATH[id];
     if (path) openInClassic(path);
@@ -67,6 +72,7 @@ export function WebMobileMoreTab({ computers, gateway, onClassic, onOpenChat }: 
     else if (id === "apps") onClassic();
     else if (id === "store") setScreen("store");
     else if (id === "settings") setScreen("settings");
+    else if (id === "shared") openSharedWithMe(null);
     else if (id === "browser") setScreen("browser");
     else if (id === "academy") setScreen("academy");
   };

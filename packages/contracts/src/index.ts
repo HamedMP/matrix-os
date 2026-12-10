@@ -1,4 +1,4 @@
-import { TerminalThemeIdSchema } from "./terminal-themes.js";
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
@@ -91,6 +91,7 @@ export * from "#shared-app-link";
 export * from "#collaboration-direct";
 export * from "#collaboration-execution";
 export * from "#collaboration-peer";
+export * from "#collaboration-team-terminal";
 export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
