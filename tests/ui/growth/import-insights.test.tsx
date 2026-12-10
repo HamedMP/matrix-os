@@ -35,7 +35,7 @@ describe("reviewing an imported chat history", () => {
     fireEvent.click(screen.getByRole("switch", { name: /Trip planner/ }));
     expect(source.accept).not.toHaveBeenCalled();
     expect(screen.queryByText("You run a newsletter every Friday")).toBeNull();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add 1 and continue" })));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add 1 and continue" })); });
     expect(source.accept).toHaveBeenCalledExactlyOnceWith("job-a", { factIds: ["language"], suggestionIds: ["quill"] });
     expect(onContinue).toHaveBeenCalledOnce();
   });
@@ -71,7 +71,7 @@ describe("reviewing an imported chat history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add 1 and continue" }));
     expect(await screen.findByRole("alert")).not.toHaveTextContent("synthetic private detail");
     expect(onContinue).not.toHaveBeenCalled();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add 1 and continue" })));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add 1 and continue" })); });
     expect(vi.mocked(source.accept).mock.calls[1]).toEqual(vi.mocked(source.accept).mock.calls[0]);
     expect(onContinue).toHaveBeenCalledOnce();
   });
