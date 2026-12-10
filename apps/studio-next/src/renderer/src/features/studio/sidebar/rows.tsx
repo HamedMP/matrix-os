@@ -64,7 +64,7 @@ export function Head({ row, onAdd, onGroupBy, onHistory, onClear, groupByRef }: 
 function Rollup({ status, count }: { status: AgentStatus; count: number }) {
   if (!count) return null;
   return (
-    <span className="flex shrink-0 items-center gap-[3px]">
+    <span className="flex shrink-0 items-center gap-0.5">
       <StatusGlyph status={status} size={12} />
       <span className="type-caption text-text-muted">{count}</span>
     </span>
@@ -88,18 +88,18 @@ export function ComputerRow({ row, onToggle, onAdd, onMenu, onOpenTab }: {
       onClick={(event) => onToggle(event.altKey)}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(event.altKey); } }}
       onContextMenu={(event) => { event.preventDefault(); onMenu(event); }}
-      className={cx(ROW, "h-[30px] cursor-default gap-[7px] px-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}
+      className={cx(ROW, "h-[30px] cursor-default gap-1.5 px-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}
     >
       <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
       <Icon icon={computerGlyph(computer.kind)} size={14} className="shrink-0 text-text-primary" />
       <span className="type-small-medium min-w-px flex-1 truncate text-text-primary">{computer.label}</span>
       {/* 95.13: a collapsed computer keeps what needs you and what works, plus how many spaces it holds. */}
       {!open ? (
-        <>
+        <span className="flex shrink-0 items-center gap-1">
           <Rollup status="needs-you" count={attention} />
           <Rollup status="working" count={rollup.working} />
           {spaces ? <span className="type-caption shrink-0 text-text-faint group-focus-visible:hidden group-has-[:focus-visible]:hidden group-hover:hidden" title={`${spaces} space${spaces === 1 ? "" : "s"}`}>{spaces}</span> : null}
-        </>
+        </span>
       ) : null}
       {onOpenTab ? <RowIcon icon={ExternalLink} label={`Open ${computer.label} in a tab`} onClick={onOpenTab} /> : null}
       {!offline ? <RowIcon always icon={Plus} label={`New on ${computer.label}`} onClick={onAdd} /> : null}
