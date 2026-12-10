@@ -201,6 +201,7 @@ export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.j
 export { StudioTeamTerminal, type StudioTeamTerminalViewport } from "./collaboration/StudioTeamTerminal.js";
 export { connectStudioTeamTerminal, type StudioTeamTerminalTarget, type StudioTeamTerminalState } from "./collaboration/studio-team-terminal.js";
 export { prepareStudioTeamTerminalShare, prepareTeamTerminal, TeamShareError } from "./collaboration/team-terminal-share.js";
+export { StudioTerminalShareButton } from "./collaboration/StudioTerminalShareButton.js";
 export { LegacyLiveAccessButton } from "./collaboration/LegacyLiveAccessButton.js";
 export { LegacyResourceAccessButton } from "./collaboration/LegacyResourceAccessButton.js";
 export { LegacyTerminalAccessButton } from "./collaboration/LegacyTerminalAccessButton.js";

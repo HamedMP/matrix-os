@@ -202,6 +202,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, paneL
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
         action={presencePaneAction(presence)}
       />
+      {controlsHost && sessionId && chrome.shareControl ? createPortal(chrome.shareControl(sessionId), controlsHost) : null}
       {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">

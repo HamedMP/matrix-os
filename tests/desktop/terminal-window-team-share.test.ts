@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { prepareStudioTeamTerminalShare } from "../../packages/ui/src/collaboration/team-terminal-share.js";
+import { prepareStudioTeamTerminalShare, publishStudioTeamTerminalShare } from "../../packages/ui/src/collaboration/team-terminal-share.js";
 import {
   prepareTeamTerminal,
   setTeamInputMode,
@@ -81,6 +81,29 @@ describe("team terminal owner flow (spec 2710 J1, J5, J6)", () => {
     await expect(prepareStudioTeamTerminalShare(api, { resource: { ...resource, version }, organizationId: "org_team" }, "Main"))
       .resolves.toMatchObject({ id: scopeId });
     expect(api.post.mock.calls[0]?.[1]).toMatchObject({ expectedTerminalIncarnation: version });
+  });
+
+  it("publishes only the chosen terminal editor and withholds success until typing is enabled", async () => {
+    const collaborator = "user_collaborator";
+    let active = false;
+    const editor = { ...grant("20000000-0000-4000-8000-000000000001", "contributor"), audience: { kind: "member", actorId: collaborator } };
+    const api = fakeApi({
+      get: (path) => path.endsWith("/grants") ? (active ? [editor] : []) : scope(),
+      post: (path) => {
+        if (path.endsWith("/preflight")) return { eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64), existingScopeId: scopeId };
+        active = true;
+        return editor;
+      },
+      patch: () => { throw new Error("save lost"); },
+    });
+    const selection = { resource: { kind: "terminal", id: terminalId, runtimeId, version: `ti_${"a".repeat(32)}` },
+      organizationId: "org_team", role: "editor" as const, audience: { kind: "people" as const, actorIds: [collaborator] } };
+    await expect(publishStudioTeamTerminalShare(api, selection, "Main")).rejects.toThrow();
+    expect(api.post).toHaveBeenNthCalledWith(2, `/api/collaboration/scopes/${scopeId}/grants`, expect.objectContaining({
+      audience: { kind: "member", actorId: collaborator }, preset: "contributor", expectedRevision: "3",
+    }));
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/collaboration/scopes/${scopeId}/terminal`, { contributorControl: true });
   });
 
   it("reports a tab that cannot be shared", async () => {

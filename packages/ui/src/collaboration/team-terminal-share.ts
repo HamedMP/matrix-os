@@ -1,9 +1,13 @@
 import {
   CollaborationCanonicalTerminalIncarnationSchema,
+  CollaborationGrantSchema,
   CollaborationScopePreflightResponseSchema,
   CollaborationScopeSchema,
   TerminalRefSchema,
 } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { randomUUID } from "../random-uuid.js";
+import type { TeamShareSelection } from "../team/TeamSharePicker.js";
 
 type TeamTerminalPreparationApi = {
   get(path: string): Promise<unknown>;
@@ -43,7 +47,7 @@ export async function prepareTeamTerminal(api: TeamTerminalPreparationApi, input
       kind: "terminal",
       resourceId: input.terminalId,
       organizationId: input.organizationId,
-      clientRequestId: crypto.randomUUID(),
+      clientRequestId: randomUUID(),
       expectedRevision: preflight.resourceRevision,
       confirmationToken: preflight.confirmationToken,
     }));
@@ -74,4 +78,43 @@ export async function prepareStudioTeamTerminalShare(api: TeamTerminalPreparatio
     computerLabel: computerName,
     expectedTerminalIncarnation: resource.version,
   });
+}
+
+const ActiveGrants = z.array(CollaborationGrantSchema).max(100)
+  .transform((grants) => grants.filter(({ state }) => state === "pending" || state === "active"));
+
+/** Commits the picker's explicit audience on the owner scope prepared from its captured tab version. */
+export async function publishStudioTeamTerminalShare(api: TeamTerminalPreparationApi & {
+  patch?(path: string, body?: unknown): Promise<unknown>;
+}, selection: TeamShareSelection, computerName: string): Promise<void> {
+  if (!api.patch) throw new TeamShareError("unavailable");
+  const audience = selection.audience.kind === "organization" ? [{ kind: "organization" as const }]
+    : [...new Set(selection.audience.actorIds)].map((actorId) => ({ kind: "member" as const, actorId }));
+  if (audience.length < 1 || audience.length > 32) throw new TeamShareError("not_shareable");
+  const scope = await prepareStudioTeamTerminalShare(api, selection, computerName);
+  const base = `/api/collaboration/scopes/${encodeURIComponent(scope.id)}`;
+  const preset = selection.role === "editor" ? "contributor" : "viewer";
+  const grants = ActiveGrants.parse(await api.get(`${base}/grants`));
+
+  for (const recipient of audience) {
+    const previous = grants.find(({ audience: bound }) => bound.kind === "organization"
+      ? recipient.kind === "organization" : recipient.kind === "member" && bound.actorId === recipient.actorId);
+    if (previous?.preset === preset) continue;
+    // Each grant changes the scope revision. Read it again before the next write.
+    const current = CollaborationScopeSchema.parse(await api.get(base));
+    if (current.id !== scope.id || current.kind !== "terminal" || current.role !== "owner" || current.lifecycle !== "shared"
+      || current.resourceId !== scope.resourceId || current.organizationId !== scope.organizationId) throw new TeamShareError("not_shareable");
+    const revision = { clientRequestId: randomUUID(), expectedRevision: current.revision };
+    const written = CollaborationGrantSchema.parse(previous
+      ? await api.patch(`${base}/grants/${encodeURIComponent(previous.id)}`, { ...revision, expectedGrantRevision: previous.revision, preset })
+      : await api.post(`${base}/grants`, { ...revision, audience: recipient, preset }));
+    if (written.scopeId !== scope.id || written.organizationId !== scope.organizationId || written.preset !== preset
+      || (written.state !== "pending" && written.state !== "active")
+      || written.audience.kind !== recipient.kind
+      || (written.audience.kind === "member" && recipient.kind === "member" && written.audience.actorId !== recipient.actorId)) {
+      throw new TeamShareError("not_shareable");
+    }
+  }
+  // Viewing is a grant change only. An explicit editor confirmation opts the scope into input.
+  if (preset === "contributor") await api.patch(`${base}/terminal`, { contributorControl: true });
 }

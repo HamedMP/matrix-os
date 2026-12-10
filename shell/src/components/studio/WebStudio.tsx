@@ -32,6 +32,8 @@ import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { closeStudioFocusedPane } from "@/components/terminal/studio-client-panes";
+import { StudioWebTerminalSharing } from "@/components/terminal/TerminalSharing";
+import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { WebEndTerminalConfirm } from "./web-end-terminal";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
@@ -234,6 +236,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const refreshTerminals = terminals.refresh;
   const { savePaneTheme } = terminals;
   const paneThemesEnabled = shellFlagLookup("studio_v2_terminals");
+  const shareRuntimeId = useWebCollaborationRuntimeId(shellFlagLookup("studio_v2_team_org") && shellFlagLookup("studio_v2_team_sharing"));
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
     const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
@@ -256,6 +259,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       findRequest,
       // L10.2 Delete on a running terminal asks "End X?" in its own pane.
       paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
+      shareControl: shareRuntimeId ? (sessionId) => {
+        const session = byName.get(sessionId);
+        return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
+          version={session.incarnation} runtimeId={shareRuntimeId} name={session.title ?? "Terminal"} computerName={COMPUTER_LABEL} /> : null;
+      } : undefined,
       themeOf: paneThemesEnabled ? (sessionId) => {
         const session = sessionId ? byName.get(sessionId) : undefined;
         const ref = sessionId;
@@ -281,7 +289,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, savePaneTheme, openSettings]);
+  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
