@@ -21,8 +21,8 @@ import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
-import { Settings, isSettingsSectionId } from "@/components/Settings";
-import { settingsSectionForPage } from "@/components/settings/settings-page-ids";
+import { Settings } from "@/components/Settings";
+import { isSettingsSectionId, settingsSectionForPage } from "@/components/settings/settings-page-ids";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
@@ -285,7 +285,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openSettings(pageId) {
       // A named page opens that page (Studio ids, as on Electron; e.g. 'runtime' is Web's Computers). Unknown or
       // absent ids open Settings generically.
-      const section = pageId ? settingsSectionForPage(pageId, isSettingsSectionId) : null;
+      const section = pageId ? settingsSectionForPage(pageId) : null;
       if (section && isSettingsSectionId(section)) openSettings(section);
       else openSettings();
     },

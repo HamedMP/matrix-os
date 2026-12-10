@@ -101,10 +101,8 @@ type LegacySettingsSectionId = "agent" | "providers";
 type SettingsSectionInputId = SectionId | LegacySettingsSectionId;
 type SettingsSection = { id: SectionId; label: string; icon: typeof PaletteIcon };
 
-/** A Web Settings section id (for studioHost.openSettings links, after settingsSectionForPage). */
-export function isSettingsSectionId(id: string): id is SettingsSectionId {
-  return sections.some((section) => section.id === id);
-}
+/** For the drift check against settings-page-ids.ts' WEB_SETTINGS_SECTION_IDS (hosts resolve ids there). */
+export const SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = sections.map((section) => section.id);
 
 function normalizeSettingsSectionId(section: SettingsSectionInputId): SectionId {
   return section === "agent" || section === "providers" ? "agents-providers" : section;
