@@ -29,6 +29,8 @@ export async function startHerdrParityStudio(ctx: StudioV2ModuleContext): Promis
   ctx.app.route("/api/terminal/herdr-import", createHerdrImportRoutes({
     enabled: importEnabled,
     list: () => runtime.listHerdrImport(),
+    adopt: (input) => runtime.adoptHerdrTerminals(input),
+    unadopt: (input) => runtime.unadoptHerdrTerminals(input),
     getPrincipal: (c) => ctx.requirePrincipal(c),
     terminalOwnerIds: ctx.ownerIds,
   }));
