@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
-import { findStudioSession, interruptStudioTerminal, mkdirStudioFolder, patchStudioSessionUiState } from "@desktop/renderer/src/lib/studio-terminal-host";
+import { createStudioTerminalInFolder, findStudioSession, interruptStudioTerminal, mkdirStudioFolder, patchStudioSessionUiState } from "@desktop/renderer/src/lib/studio-terminal-host";
 import { AppError } from "@desktop/renderer/src/lib/errors";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 
@@ -55,5 +55,29 @@ describe("studio terminal host adapter (Electron)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await expect(mkdirStudioFolder({ computerId: id, name: "x", parent: "code", requestId: "req_folder_4" }, signal)).resolves.toEqual({ ok: false, code: "folder_conflict" });
     await expect(mkdirStudioFolder({ computerId: "ssh:box", name: "x", parent: "", requestId: "req_folder_5" }, signal)).resolves.toEqual({ ok: false, code: "other_computer" });
+  });
+
+  // fid-team's folder page "Open terminal here" and the inline row's Terminal mode on Electron: a terminal that starts
+  // in a home-relative folder on the window's Matrix computer (the same create the split path uses). Faults: This
+  // computer/SSH sent to a gateway; an unsafe folder sent; the new terminal missing from the sidebar list; a failure
+  // rejecting instead of resolving null.
+  it("starts a terminal in a folder on the window's Matrix computer only", async () => {
+    await expect(createStudioTerminalInFolder("local", "code/kiki")).resolves.toBeNull();
+    const api = { post: vi.fn()
+      .mockResolvedValueOnce({ workspace: { id: "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } })
+      .mockResolvedValueOnce({ tab: { id: "tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "kiki" } }) };
+    useConnection.setState({ api: api as never, runtimeSlot: "primary" } as never);
+    useShellSessions.setState({ sessions: [] });
+    const id = studioComputerIdForSlot("primary");
+    await expect(createStudioTerminalInFolder(id, "/etc")).resolves.toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+    await expect(createStudioTerminalInFolder(id, "code/kiki")).resolves.toBe("tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    expect(api.post).toHaveBeenNthCalledWith(1, "/api/terminal/workspaces/ensure", {});
+    expect(api.post).toHaveBeenNthCalledWith(2, "/api/terminal/workspaces/tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/tabs", { name: "kiki", cwd: "code/kiki" });
+    expect(useShellSessions.getState().sessions.some((session) => session.name === "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")).toBe(true);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    api.post.mockRejectedValueOnce(new AppError("offline"));
+    await expect(createStudioTerminalInFolder(id, "code/kiki")).resolves.toBeNull();
+    await expect(createStudioTerminalInFolder("ssh:box", "code")).resolves.toBeNull();
   });
 });
