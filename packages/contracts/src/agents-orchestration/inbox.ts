@@ -68,6 +68,9 @@ export type InboxTarget = z.infer<typeof InboxTargetSchema>;
 
 /** A selected owner's watchdog inspector. Terminal text is bounded and returned only on this read. */
 export const WATCHDOG_STALL_MINUTES = 10;
+/** Opt-in keeps the inbox readable by gateways and renderers with the previous strict schemas. */
+export const INBOX_REPING_HEADER = "X-Matrix-Inbox-Reping";
+export const INBOX_REPING_STREAM_QUERY = "includeNextRepingAt";
 /** One informational Activity entry per owner and computer for the last rejected wait. */
 export const PREVENTED_WAIT_SOURCE_REF = "wait:prevented";
 /** New desktop clients can request the cwd without changing the strict legacy response shape. */
@@ -104,6 +107,8 @@ export const ActivityInboxItemSchema = z.object({
   readAt: z.string().nullable(),
   readDevice: z.string().max(64).nullable(),
   snoozedUntil: z.string().nullable(),
+  /** Server deadline for an open, unacknowledged watchdog stall. */
+  nextRepingAt: z.string().datetime().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** The stream seq of this row's latest change; "mark all read" sends it back. */

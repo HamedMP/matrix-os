@@ -11,14 +11,19 @@ let app: Hono;
 let human: boolean;
 let detailPath: string;
 let output: string;
+let time: number;
+let progressAt: number;
+let caller: string;
+const ref = { workspaceId: "workspace", tabId: "pane" };
+const repingHeaders = { "X-Matrix-Inbox-Reping": "1" };
 const probe = vi.fn(async () => ({ screen: output, cwd: "projects/ws11" }));
 
 beforeEach(async () => {
   db = await createAgentsTestDb();
-  let time = Date.now();
+  time = progressAt = Date.now();
+  caller = OWNER;
   human = true;
   output = "line of output\n".repeat(200) + "frozen last line";
-  const ref = { workspaceId: "workspace", tabId: "pane" };
   service = await createAgentOrchestrationServices({ db: db.db, ownerId: OWNER, computerId: "primary",
     now: () => new Date(time), watchdogAutostart: false, progressProbe: probe,
     runner: { async run(input) { input.onStarted?.({ ref, tab: { name: input.name, incarnation: "original" } }); return {ref}; } },
@@ -27,11 +32,11 @@ beforeEach(async () => {
     target: "tab", background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
   await service.nodes.track(OWNER, { ref, state: "live", agentStatus: "working" });
   await service.watchdog.tick();
-  time += 11 * 60_000;
+  time += 14 * 60_000;
   await service.watchdog.tick();
   app = new Hono();
   app.route("/api/agents", createAgentsInboxRoutes(createAgentsRouteContext({enabled:true, services: async () => service,
-    getPrincipal: () => ({userId: OWNER, source:"jwt"}), ownerIds:[OWNER], isHuman: () => human})));
+    getPrincipal: () => ({userId: caller, source:"jwt"}), ownerIds:[OWNER], isHuman: () => human})));
   const list = await (await app.request("/api/agents/inbox")).json();
   expect(JSON.stringify(list)).not.toContain("frozen last line");
   detailPath = `/api/agents/inbox/${list.items.find((item: {kind: string}) => item.kind === "stalled").id}/stall`;
@@ -71,4 +76,47 @@ it("returns the verified relative directory only to an owner who requests it", a
   expect(await current.json()).toMatchObject({ cwd: "projects/ws11" });
   expect(probe).toHaveBeenLastCalledWith({workspaceId: "workspace", tabId: "pane"}, "original");
   expect((await app.request(`${detailPath}?includeCwd=2`)).status).toBe(400);
+});
+
+
+it("keeps the stall's first deadline across watchdog updates and clears it on owner acknowledgement", async () => {
+  const list = (headers?: Record<string, string>) => app.request("/api/agents/inbox", { headers });
+  const expected = new Date(progressAt + 30 * 60_000).toISOString();
+  const response = await list(repingHeaders);
+  expect(response.status).toBe(200);
+  const { items: [stall] } = await response.json();
+  expect(stall).toMatchObject({ kind: "stalled", readAt: null, nextRepingAt: expected });
+  const legacy = await (await list()).json();
+  expect(legacy.items[0]).not.toHaveProperty("nextRepingAt");
+
+  caller = "another-owner";
+  expect((await list(repingHeaders)).status).toBe(404);
+  caller = OWNER;
+  time += 6 * 60_000;
+  await service.watchdog.tick();
+  expect((await (await list(repingHeaders)).json()).items[0]).toMatchObject({
+    nextRepingAt: expected, preview: "No progress for 20 min",
+  });
+  const read = await app.request("/api/agents/inbox/read", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ itemIds: [stall.id], device: "test" }),
+  });
+  expect(await read.json()).toEqual({ itemIds: [stall.id] });
+  time += 10 * 60_000;
+  await service.watchdog.tick();
+  const acknowledged = (await (await list(repingHeaders)).json()).items[0];
+  expect(acknowledged.readAt).toBeTruthy();
+  expect(acknowledged).not.toHaveProperty("nextRepingAt");
+
+  output = "New progress";
+  time += 60_000;
+  await service.watchdog.tick();
+  expect((await (await list(repingHeaders)).json()).items).toEqual([]);
+  const nextProgress = time;
+  time += 14 * 60_000;
+  await service.watchdog.tick();
+  expect((await (await list(repingHeaders)).json()).items[0]).toMatchObject({
+    id: stall.id, readAt: null, nextRepingAt: new Date(nextProgress + 30 * 60_000).toISOString(),
+  });
 });
