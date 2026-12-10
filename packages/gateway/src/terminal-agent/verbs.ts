@@ -30,7 +30,9 @@ const PASTE_CLOSE = "\x1b[201~";
 // sequence can be smuggled through a paste.
 const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
-export type TerminalAgentVerbErrorCode = "not_found" | "finished" | "blocked" | "invalid_request" | "cancelled";
+export type TerminalAgentVerbErrorCode = "not_found" | "finished" | "blocked" | "invalid_request" | "cancelled" | "folder_project_limit";
+
+export const FOLDER_PROJECT_LIMIT_MESSAGE = "This computer has reached the folder project limit. Remove a folder project and retry.";
 
 export class TerminalAgentVerbError extends Error {
   constructor(readonly code: TerminalAgentVerbErrorCode) {
@@ -40,7 +42,7 @@ export class TerminalAgentVerbError extends Error {
 }
 
 export interface TerminalAgentVerbRuntime {
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   getSnapshot(ref: TerminalRef): Promise<unknown>;
   /** The screen read from zellij now; null or absent when only the snapshot is available. */
   captureScreen?(ref: TerminalRef, lines: number): Promise<unknown>;
@@ -161,7 +163,8 @@ export function createTerminalAgentVerbs(options: {
 
   async function requireTab(refInput: TerminalRef): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
-    const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
+    // Adopted Herdr tabs are ordinary TerminalRefs for send/wait (spec 2772 herdr-import).
+    const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true })).find((candidate) => candidate.id === ref.workspaceId);
     const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
     if (!tab || tab.accessScope !== "owner") throw new TerminalAgentVerbError("not_found");
     return tab;

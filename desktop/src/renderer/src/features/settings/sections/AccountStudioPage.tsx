@@ -24,7 +24,7 @@ export default function AccountStudioPage() {
   return (
     <AccountPage
       identity={{ name: displayName ?? (handle ? `@${handle}` : "Your account"), avatarUrl: imageUrl ?? null }}
-      deviceLabel="This Mac"
+      deviceLabel="This computer"
       onManageAccount={() => open(manageUrl)}
       loadReadiness={loadReadiness}
       onSignOut={() => signOut()}

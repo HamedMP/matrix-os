@@ -30,6 +30,19 @@ describe("engine routing adapter", () => {
     expect(zellij.createTab).toHaveBeenCalledTimes(1);
   });
 
+  it("sends an adopted workspace's calls to the adapter on its own Herdr core (import phase 3b)", async () => {
+    const herdr = fakeEngine();
+    const owners = fakeEngine();
+    const ADOPTED = `matrix-h-${"a".repeat(32)}`;
+    const router = createEngineRoutingAdapter({ herdr, herdrFor: (session) => (session === ADOPTED ? owners : undefined) });
+    await router.createTab(ADOPTED, { internalName: "a", cwd: "" });
+    await router.createTab(HERDR_SESSION, { internalName: "m", cwd: "" });
+    expect(owners.createTab).toHaveBeenCalledWith(ADOPTED, { internalName: "a", cwd: "" }, undefined);
+    expect(herdr.createTab).toHaveBeenCalledWith(HERDR_SESSION, { internalName: "m", cwd: "" }, undefined);
+    expect(owners.createTab).toHaveBeenCalledTimes(1);
+    expect(herdr.createTab).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a herdr workspace when no herdr engine is installed, and reports defaults for engines without the optional call", async () => {
     const router = createEngineRoutingAdapter({ zellij: fakeEngine() });
     await expect(router.createTab(HERDR_SESSION, { internalName: "y", cwd: "" })).rejects.toMatchObject({ code: "unavailable" });

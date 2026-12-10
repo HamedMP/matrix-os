@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   resolveTabSurface, RightPanelHost, rightPanelTabs, studioCommands, tabSurfaces, visibleEntries,
@@ -58,7 +58,8 @@ it("offers line comments in the Source control tab only when the Agents inbox ha
   expect((await screen.findAllByRole("button", { name: /^Comment on line \d+$/ })).length).toBeGreaterThan(0);
   unmount();
   render(<Tab tabRef={{ ...ref, computerId: "elsewhere" }} />);
-  await screen.findByText("No PR yet for fix-ci");
+  // The page is the diff (its sidebar is the right panel's, 3h.1).
+  await screen.findByRole("toolbar", { name: "Diff" });
   expect(screen.queryByRole("button", { name: /^Comment on line \d+$/ })).toBeNull();
 });
 
@@ -151,14 +152,111 @@ describe("Source control with a real port", () => {
     const Tab = resolveTabSurface({ ...ref, computerId: "computer:primary" })!.component;
     const first = render(<Tab tabRef={{ ...ref, computerId: "computer:primary" }} />);
     fireEvent.click(await screen.findByRole("button", { name: "kiki" }));
-    expect(await screen.findByText("No PR yet for fix-ci")).toBeTruthy();
+    expect(await screen.findByRole("toolbar", { name: "Diff" })).toBeTruthy();
     expect(created).toContain("/home/u/projects/kiki/repo");
     first.unmount();
     render(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "computer:primary", projectPath: "/home/u/projects/demo/repo" }} />);
     await screen.findByText("fix-ci · 2 ahead of main");
     cleanup();
     render(<Tab tabRef={{ ...ref, computerId: "computer:primary" }} />);
-    expect(await screen.findByText("No PR yet for fix-ci")).toBeTruthy();
+    expect(await screen.findByRole("toolbar", { name: "Diff" })).toBeTruthy();
     expect(created.at(-1)).toBe("/home/u/projects/demo/repo");
+  });
+});
+
+// Figma 3h.1 `3052:14429` (t1jb ruling): a file's diff opens as its own "<file> (diff)" tab, and while that tab is
+// the active page the right panel's Source control tab is the 3h.1 sidebar (message box, Commit, Changes, Pull
+// request); otherwise it is 83.7. Faults: the diff tab keeps its own right column, the panel never switches, the
+// panel and the page disagree after a commit, or ⌘K opens a tab whose commit box is hidden.
+describe("3h.1 diff tab and the right panel", () => {
+  async function setup() {
+    const { registerSourceControlStudio, forgetSourceControlProjectsForTests } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+    const { createFixtureSourceControlPort, SOURCE_CONTROL_PANEL_FIXTURE_STATUS } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+    const { resetChangesCountsForTests } = await import("../../../packages/ui/src/source-control/changes-count.js");
+    resetChangesCountsForTests();
+    forgetSourceControlProjectsForTests();
+    const ports = new Map<string, ReturnType<typeof createFixtureSourceControlPort>>();
+    const createPort = ({ projectPath }: { computerId: string; projectPath: string | null }) => {
+      if (!projectPath) return null;
+      if (!ports.has(projectPath)) ports.set(projectPath, createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS }));
+      return ports.get(projectPath)!;
+    };
+    const host = { openTab: vi.fn(), openSettings: vi.fn(), openRightPanel: vi.fn() };
+    registerSourceControlStudio(host, createPort);
+    return { host };
+  }
+  const panelContext = { ...context, computerId: "computer:primary", projectPath: "/home/u/projects/demo/repo" };
+  const panel = () => <RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={panelContext} />;
+
+  it("opens '<file> (diff)' from Changes, and the panel is the 3h.1 sidebar only while that tab is active", async () => {
+    const { host } = await setup();
+    const first = render(panel());
+    await screen.findByText("fix-ci · 2 ahead of main");
+    fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
+    expect(host.openTab).toHaveBeenCalledTimes(1);
+    const [diffRef, options] = host.openTab.mock.calls[0]!;
+    expect(diffRef).toMatchObject({ kind: "builtin", computerId: "computer:primary", path: "__source-control__" });
+    expect(diffRef.instance).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+    expect(options).toEqual({ title: "reconnect.ts (diff)" });
+    first.unmount();
+
+    const Tab = resolveTabSurface(diffRef)!.component;
+    const page = (active: boolean) => (
+      <><div data-testid="page"><Tab tabId="t-diff" tabRef={diffRef} active={active} /></div><div data-testid="panel">{panel()}</div></>
+    );
+    const { rerender, getByTestId } = render(page(true));
+    const sidebar = await within(getByTestId("panel")).findByRole("complementary", { name: "Source control" });
+    expect(within(sidebar).getByText("No PR yet for fix-ci")).toBeTruthy();
+    expect(within(sidebar).getByRole("textbox", { name: "Commit message" })).toBeTruthy();
+    expect(within(getByTestId("page")).queryByRole("complementary", { name: "Source control" })).toBeNull();
+    // The diff tab opens on its file.
+    expect(await within(getByTestId("page")).findByText("const timer = deps.timer ?? setTimeout;", { exact: false })).toBeTruthy();
+
+    rerender(page(false));
+    expect(await within(getByTestId("panel")).findByText("fix-ci · 2 ahead of main")).toBeTruthy();
+    expect(within(getByTestId("panel")).queryByRole("complementary", { name: "Source control" })).toBeNull();
+  });
+
+  // Web keeps one window per built-in path, so a second "(diff)" open re-renders the same tab with a new ref.
+  it("moves to the newly opened file when the same tab is reused for another diff", async () => {
+    const { host } = await setup();
+    const first = render(panel());
+    await screen.findByText("fix-ci · 2 ahead of main");
+    fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
+    fireEvent.click(screen.getByRole("button", { name: "CHANGELOG.md" }));
+    first.unmount();
+    const [refA] = host.openTab.mock.calls[0]!;
+    const [refB, optionsB] = host.openTab.mock.calls[1]!;
+    expect(optionsB).toEqual({ title: "CHANGELOG.md (diff)" });
+    expect(refB.instance).not.toBe(refA.instance);
+    const Tab = resolveTabSurface(refA)!.component;
+    const page = (tabRef: typeof refA) => <><Tab tabId="web-window" tabRef={tabRef} active /><div data-testid="panel">{panel()}</div></>;
+    const { rerender, getByTestId } = render(page(refA));
+    const sidebar = await within(getByTestId("panel")).findByRole("complementary", { name: "Source control" });
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: "reconnect.ts" }).getAttribute("aria-current")).toBe("true"));
+    rerender(page(refB));
+    await waitFor(() => expect(within(getByTestId("panel")).getByRole("button", { name: "CHANGELOG.md" }).getAttribute("aria-current")).toBe("true"));
+  });
+
+  it("commits from the panel sidebar and the diff page shows the same result", async () => {
+    await setup();
+    const Tab = resolveTabSurface({ ...ref, computerId: "computer:primary" })!.component;
+    const { forgetSourceControlProjectsForTests } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+    forgetSourceControlProjectsForTests();
+    render(<>{panel()}</>);
+    await screen.findByText("fix-ci · 2 ahead of main");
+    cleanup();
+    const { getByTestId } = render(<><div data-testid="page"><Tab tabId="t-sc" tabRef={{ ...ref, computerId: "computer:primary" }} active /></div><div data-testid="panel">{panel()}</div></>);
+    const sidebar = await within(getByTestId("panel")).findByRole("complementary", { name: "Source control" });
+    fireEvent.change(within(sidebar).getByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close" } });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Commit 3 files" }));
+    expect(await within(getByTestId("page")).findByText("No changes")).toBeTruthy();
+  });
+
+  it("opens the right panel on Source control when ⌘K opens the tab", async () => {
+    const { host } = await setup();
+    studioCommands.list().find((entry) => entry.id === "source-control.open")!.run();
+    expect(host.openTab).toHaveBeenCalledTimes(1);
+    expect(host.openRightPanel).toHaveBeenCalledWith("changes");
   });
 });

@@ -110,6 +110,21 @@ describe("Chat · risky step asks first (84.2)", () => {
   });
 });
 
+// Figma 84.1: an agent browses in a Chat; the right panel follows that Chat's run (no Review needed while it browses).
+describe("Agent browser panel follows the open Chat's run (84.1)", () => {
+  it("points the panel at the Chat's active run when the Chat shows it", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    render(<ChatBrowserRuns client={client} chatId="chat-booking" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel.findByText("united.com/en/us/book/traveler-info")).toBeTruthy();
+    cleanup();
+    const panel2 = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    render(<ChatBrowserRuns client={client} chatId="chat-flights" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel2.findByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
+  });
+});
+
 // UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
 describe("Agent browser review requests", () => {
   it("publishes a new request each time, even for the same run", () => {

@@ -11,11 +11,13 @@ import { createRoutineCliDestinationRoutes } from "../bots/routine-cli-destinati
 import { createBrowserGrantRoutes } from "../chat/browser-grant-routes.js";
 import { createAgentThreadChatRoutes } from "../chat/agent-thread-chat-routes.js";
 import { registerWs5ChatRoutes } from "../chat/ws5-chat-routes.js";
-import { registerChatExpectedTargetGuard, type RuntimeIdentitySource } from "../chat/expected-target.js";
+import { processRuntimeIdentity, registerChatExpectedTargetGuard, type RuntimeIdentitySource } from "../chat/expected-target.js";
 import type { BrowserApprovalControl } from "../chat/browser-approval-control.js";
 /** Mount canonical Chat, provider and collaboration routes after startup. */
 import { createChatNavigationRepository } from "../chat/navigation-repository.js";
 import type { Context, Hono } from "hono";
+import { homedir } from "node:os";
+import type { Kysely } from "kysely";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { AiProviderService } from "../ai-providers/service.js";
 import { createAiProviderRoutes } from "../ai-providers/routes.js";
@@ -23,6 +25,7 @@ import type { ProviderSettingsStoreWriter } from "../ai-providers/provider-setti
 import type { GmailAccountRow } from "../chat/jev-recipe-authority.js";
 import { createManagedCreditOwnerAuthorization } from "../ai-providers/provider-managed-credit-authorization.js";
 import { createProviderSettingsRoutes } from "../ai-providers/provider-settings-routes.js";
+import { createHarnessDiscoveryRuntime } from "../ai-providers/harness-discovery-runtime.js";
 import { createChatAgentRoutes } from "../chat/agent-routes.js";
 import { registerLocalChatImports } from "../chat/local-import/runtime.js";
 import type { R2Client } from "../sync/r2-client.js";
@@ -49,7 +52,7 @@ import type { OwnerToolOutputProjection } from "../chat/owner-tool-output.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { createDiscussionOnlyChatExecutionGuard } from "../collaboration/chat-scope.js";
 import type { GatewayCollaborationConfigurationFailure, GatewayCollaborationRuntime } from "../collaboration/wiring.js";
-import { requireRequestPrincipal } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, requireRequestPrincipal } from "../request-principal.js";
 import { createSideChatRoutes } from "../chat/side-chat-routes.js";
 import { SideChatRepository } from "../chat/side-chat-repository.js";
 import { generateSideChatText } from "../chat/side-chat-generation.js";
@@ -58,6 +61,7 @@ import { registerOwnerCollaborationRoutes } from "../startup/collaboration.js";
 import type { AppOsTerminal } from "../app-os/dispatch.js";
 import { registerResumeFactsOperation, type TerminalNativeSessionFactsReader } from "../chat/resume-facts.js";
 import { ChatResumeFactsRepository } from "../chat/resume-facts-repository.js";
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 
 export interface CollaborationChatRouteOptions {
   app: Hono;
@@ -78,8 +82,11 @@ export interface CollaborationChatRouteOptions {
   canonicalChatProviderCatalog: ReturnType<typeof createGatewayChatProviderCatalog>["catalog"];
   aiProviderService: AiProviderService;
   providerSettingsStore: ProviderSettingsStoreWriter;
+  ownerDb?: Kysely<any> | null;
+  harnessDiscoveryEnabled?: () => Promise<boolean>;
   syncR2?: R2Client | null;
   runtimeOwnerId?: string;
+  resolveFolderProject?: ResolveFolderProject;
   runtimeSlot?: string;
   /** This computer, checked against a Chat write's expected target; `MATRIX_MACHINE_ID`/`MATRIX_RUNTIME_SLOT` by default. */
   runtimeIdentity?: RuntimeIdentitySource;
@@ -163,6 +170,8 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
       : createUnavailableCanonicalChatService();
   app.route("/", createCanonicalChatRoutes({
     service: options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService,
+    folderProject: options.runtimeOwnerId && options.resolveFolderProject
+      ? { ownerId: options.runtimeOwnerId, resolve: options.resolveFolderProject } : undefined,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
   registerRoutineOriginHttp({ app, bots: botServices, repository: chatRepository, orchestrator: canonicalChatOrchestrator });
@@ -214,8 +223,23 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
+  const runtimeIdentity = options.runtimeIdentity ?? processRuntimeIdentity;
+  const harnessDiscovery = createHarnessDiscoveryRuntime({
+    db: options.ownerDb ?? null, ownerId: options.runtimeOwnerId ?? null,
+    home: homedir(), configHome: options.homePath, path: process.env.PATH, nodePrefix: process.env.MATRIX_NODE_PREFIX,
+    scope() {
+      const { machineId, runtimeSlot } = runtimeIdentity();
+      return options.runtimeOwnerId && machineId ? { ownerId: options.runtimeOwnerId, machineId, runtimeSlot } : null;
+    },
+  });
   app.route("/api/ai", createProviderSettingsRoutes({
     store: providerSettingsStore,
+    runtimeIdentity, harnessDiscovery,
+    harnessDiscoveryEnabled: async () => process.getuid?.() !== 0 && await options.harnessDiscoveryEnabled?.() === true,
+    canEditHarnessPaths: (c) => {
+      const principal = requireRequestPrincipal(c);
+      return principal.userId === options.runtimeOwnerId && isInteractiveOwnerPrincipal(c, principal, { allowLocalOwner: true });
+    },
     canReadManagedCredit: createManagedCreditOwnerAuthorization(options.runtimeOwnerId, requireRequestPrincipal),
     canReadNativeAccountMetadata: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,

@@ -1,6 +1,7 @@
 /* Studio primitives (spec 2781 R4). Figma 03 Components `3030:3`. Only --studio-* tokens; no raw colors. */
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
+@import "./shell/inbox.css";
 @import "../terminal/secret-finding/secret-finding.css";
 @import "./primitives/work-steps.css";
 @import "./primitives/chat-transcript.css";
@@ -41,6 +42,45 @@
   --studio-focus-outline: 1px solid var(--studio-focus-color);
   --studio-focus-offset: 1px;
   --studio-selected-bg: var(--studio-surface-hover); /* selected rows on cards; sidebars keep --studio-sidebar-selected */
+}
+/* Settings › Appearance › Density (3g.13). Compact is Figma's sizing and leaves the root unmarked;
+   rows, tabs and controls that read the size tokens grow with a roomier density. */
+[data-studio-v2][data-studio-density="comfortable"] {
+  --studio-size-row: 32px;
+  --studio-size-control: 32px;
+  --studio-size-tab: 32px;
+  --studio-size-titlebar: 40px;
+  --studio-size-status-bar: 26px;
+}
+/* Settings › Appearance › Text size (3g.13, Figma "13 px"). 13 px leaves the root unmarked and tokens.css
+   applies as generated; another size moves every text style's size and line height by --studio-text-delta. */
+[data-studio-v2][data-studio-text-size] {
+  --studio-text-caption: 400 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-caption-medium: 500 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-overline: 500 calc(11px + var(--studio-text-delta)) / calc(14px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-small: 400 calc(12px + var(--studio-text-delta)) / calc(16px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-small-medium: 500 calc(12px + var(--studio-text-delta)) / calc(16px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body: 400 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body-medium: 500 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-body-strong: 600 calc(13px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-chat: 400 calc(14px + var(--studio-text-delta)) / calc(22px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-heading: 600 calc(15px + var(--studio-text-delta)) / calc(20px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-title: 600 calc(18px + var(--studio-text-delta)) / calc(24px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-display: 500 calc(28px + var(--studio-text-delta)) / calc(34px + var(--studio-text-delta)) var(--studio-font-sans);
+  --studio-text-mono: 400 calc(12px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-mono);
+  --studio-text-mono-13: 400 calc(13px + var(--studio-text-delta)) / calc(20px + var(--studio-text-delta)) var(--studio-font-mono);
+  --studio-text-mono-medium: 500 calc(12px + var(--studio-text-delta)) / calc(18px + var(--studio-text-delta)) var(--studio-font-mono);
+}
+[data-studio-v2][data-studio-text-size="12"] { --studio-text-delta: -1px; }
+[data-studio-v2][data-studio-text-size="14"] { --studio-text-delta: 1px; }
+[data-studio-v2][data-studio-text-size="15"] { --studio-text-delta: 2px; }
+[data-studio-v2][data-studio-text-size="16"] { --studio-text-delta: 3px; }
+[data-studio-v2][data-studio-density="spacious"] {
+  --studio-size-row: 36px;
+  --studio-size-control: 36px;
+  --studio-size-tab: 36px;
+  --studio-size-titlebar: 44px;
+  --studio-size-status-bar: 28px;
 }
 /* Theme scripts set --ring inline on <html>; body re-scopes the shadcn and legacy ring names to the Studio ring. */
 [data-studio-v2] body {
@@ -301,11 +341,42 @@
 [data-color="fuchsia"], [data-accent="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
 [data-color="slate"], [data-accent="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
 .st-computer-mark {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; border-radius: 4px;
-  background: var(--st-computer-tint); border: 1px solid color-mix(in srgb, var(--st-computer-accent) 45%, transparent);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; overflow: hidden;
+  line-height: normal; border-radius: 4px; color: var(--st-computer-accent);
+  background: var(--st-computer-tint); border: 1px solid var(--st-computer-accent);
 }
-.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
-.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 11px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
+/* Figma Studio/Computer row: an offline computer's mark is dimmed */
+[data-dim="true"] > .st-computer-mark { opacity: 0.5; }
+/* A mark that opens its computer's Icon and color picker (Settings › Computers rows, the computer page) */
+.st-computer-mark-button { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer; }
+/* Icon and color picker `3433:237374`: 296 px panel, 22 px swatches, 29 px cells */
+.st-identity-dialog { padding: 0; width: auto; }
+.st-identity-picker { display: flex; flex-direction: column; gap: 12px; width: 296px; box-sizing: border-box; padding: 14px; }
+.st-identity-picker-head, .st-identity-picker-preview, .st-identity-picker-foot { display: flex; align-items: center; gap: 8px; }
+.st-identity-picker-preview { gap: 10px; }
+.st-identity-picker-title { font-size: 12px; color: var(--studio-text-primary); }
+.st-identity-picker-label { font-size: 12px; color: var(--studio-text-muted); }
+.st-identity-picker-name {
+  display: inline-flex; align-items: center; height: 28px; width: 200px; box-sizing: border-box; padding: 0 8px; overflow: hidden;
+  border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-base);
+  font-size: 12px; color: var(--studio-text-primary); white-space: nowrap; text-overflow: ellipsis;
+}
+.st-identity-swatches { display: flex; gap: 8px; }
+.st-identity-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--st-computer-accent); cursor: pointer; }
+.st-identity-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--studio-surface-raised), 0 0 0 4px var(--st-computer-accent); }
+.st-identity-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--studio-surface-sunken); }
+.st-identity-tab { flex: 1; padding: 3px 0; border: 0; border-radius: 5px; background: transparent; font-size: 12px; color: var(--studio-text-muted); cursor: pointer; }
+.st-identity-tab[aria-selected="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.st-identity-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.st-identity-cell {
+  display: inline-flex; align-items: center; justify-content: center; width: 29px; height: 29px; padding: 0; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: 17px; line-height: normal; color: var(--studio-text-primary); cursor: pointer;
+}
+.st-identity-cell:hover { background: var(--studio-surface-hover); }
+.st-identity-cell[aria-checked="true"] { background: var(--st-computer-tint); border-color: var(--st-computer-accent); color: var(--st-computer-accent); }
+.st-identity-picker-error { margin: 0; font-size: 12px; color: var(--studio-status-failed, var(--studio-text-muted)); }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
 /* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
 .st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }

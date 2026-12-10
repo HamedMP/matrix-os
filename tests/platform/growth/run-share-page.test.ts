@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
 import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import type { RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
 import { createRunShareRoutes, storeRunShare } from '../../../packages/platform/src/growth/run-shares.js';
@@ -58,6 +59,22 @@ describe('run share pages', () => {
     expect(html).toContain('3 paths, 1 repository, 2 names');
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
+    const dom = new JSDOM(html);
+    try {
+      const { document } = dom.window;
+      const summary = document.querySelector('main article');
+      expect(summary?.querySelector('h1')?.textContent).toBe('OpenCode finished a task');
+      expect(summary?.querySelector('[aria-label="Run summary"]')?.textContent).toContain('4 min');
+      expect(summary?.querySelector('[aria-label="Run summary"]')?.textContent).toContain('48 tests passing');
+      expect([...summary!.querySelectorAll('ol li')].map(step => step.textContent)).toEqual(SNAPSHOT.steps);
+      const signup = document.querySelector('main aside');
+      expect(signup?.querySelector('h2')?.textContent).toBe('Get your own agent computer');
+      expect(signup?.querySelector('a')?.textContent).toBe('Start free');
+      expect(signup?.querySelector('a')?.href).toBe('https://matrix-os.com/');
+      expect(signup?.textContent).not.toContain('extra credit');
+    } finally {
+      dom.window.close();
+    }
   });
 
   it('bylines "Someone" when the name is off', async () => {

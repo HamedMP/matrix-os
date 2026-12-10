@@ -92,7 +92,7 @@ export interface TerminalRuntimeSocketServerOptions {
   agentStatus?: {
     list(): Promise<unknown[]>;
     /** Herdr-style agent facts per live tab (spec 2772 agent-status S1). */
-    agentFacts?(): Promise<unknown[]>;
+    agentFacts?(options?: { includeCwd?: boolean }): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
@@ -102,6 +102,11 @@ export interface TerminalRuntimeSocketServerOptions {
   directory?: { list(): Promise<unknown[]> };
   /** The owner's own Herdr sessions, read only (spec 2772 herdr-import phase 1); absent answers null. */
   herdrImport?: { list(): Promise<unknown[]> };
+  /** Herdr import phase 3c; absent answers null. */
+  herdrAdoption?: {
+    adopt(input: { session: string; spaceId: string; exclude: readonly string[] }): Promise<unknown>;
+    unadopt(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<unknown>;
+  };
   /** Literal search over terminal text (spec 2772 C2); absent answers null. */
   search?: { search(input: import("./terminal-search.js").TerminalSearchRequest): Promise<unknown> };
   maxConnections?: number;
@@ -427,10 +432,15 @@ export class TerminalRuntimeSocketServer {
         if (!this.options.runtime.completeNativeTab) throw new TerminalRuntimeError("unavailable");
         return this.options.runtime.completeNativeTab(request.input, request.input);
       }
-      case "ListWorkspaces": return this.options.runtime.listWorkspaces();
+      case "ListWorkspaces": {
+        const workspaces = await this.options.runtime.listWorkspaces();
+        return request.input.includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
+      }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
-      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.()) ?? [];
+      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.(request.input)) ?? [];
       case "ListHerdrImport": return this.options.herdrImport ? await this.options.herdrImport.list() : null;
+      case "AdoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.adopt(request.input) : null;
+      case "UnadoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.unadopt(request.input) : null;
       case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
       case "Directory": return (await this.options.directory?.list()) ?? [];

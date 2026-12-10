@@ -52,3 +52,52 @@ describe("GET /api/terminal/herdr-import", () => {
     error.mockRestore();
   });
 });
+
+describe("POST /api/terminal/herdr-import/adopt and /unadopt", () => {
+  const SPACE = "spe474ff3ac540877c875fedcb7c2b6d4a";
+  function adoptApp(options: { user?: string; enabled?: boolean; adopt?: () => Promise<unknown>; unadopt?: () => Promise<unknown> } = {}) {
+    const adopt = vi.fn(options.adopt ?? (async () => ({ workspace: { id: "tws_x" }, tabs: [], skipped: [] })));
+    const unadopt = vi.fn(options.unadopt ?? (async () => ({ released: [], failed: [] })));
+    const routes = createHerdrImportRoutes({
+      enabled: options.enabled ?? true, list: async () => sessions, adopt, unadopt,
+      getPrincipal: () => ({ userId: options.user ?? "owner" }) as never, terminalOwnerIds: ["owner"],
+    });
+    const hono = new Hono().route("/api/terminal/herdr-import", routes);
+    const post = (path: string, body: unknown) => hono.request(`/api/terminal/herdr-import${path}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    return { post, adopt, unadopt };
+  }
+
+  it("adopts a space minus a checklist for the owner, with a strict body", async () => {
+    const h = adoptApp();
+    const ok = await h.post("/adopt", { session: "default", spaceId: SPACE, exclude: ["t3"] });
+    expect(ok.status).toBe(200);
+    expect(h.adopt).toHaveBeenCalledWith({ session: "default", spaceId: SPACE, exclude: ["t3"] });
+    expect((await h.post("/adopt", { session: "default", spaceId: SPACE, exclude: [], extra: 1 })).status).toBe(400);
+    expect((await h.post("/adopt", { session: "../x", spaceId: SPACE, exclude: [] })).status).toBe(400);
+    expect((await h.post("/unadopt", { workspaceId: "tws_0123456789abcdef0123456789abcdef" })).status).toBe(200);
+  });
+
+  it("is not found for anyone but the owner or with the import off, and maps runtime errors generically", async () => {
+    expect((await adoptApp({ user: "someone" }).post("/adopt", { session: "default", spaceId: SPACE, exclude: [] })).status).toBe(404);
+    expect((await adoptApp({ enabled: false }).post("/adopt", { session: "default", spaceId: SPACE, exclude: [] })).status).toBe(404);
+    expect((await adoptApp({ adopt: async () => null }).post("/adopt", { session: "default", spaceId: SPACE, exclude: [] })).status).toBe(404);
+    const { TerminalRuntimeError } = await import("../../packages/terminal-runtime/src/errors.js");
+    const missing = adoptApp({ adopt: async () => { throw new TerminalRuntimeError("not_found"); } });
+    expect((await missing.post("/adopt", { session: "default", spaceId: SPACE, exclude: [] })).status).toBe(404);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = adoptApp({ adopt: async () => { throw new Error("connect ENOENT /run/user/1001/herdr-core/default.sock"); } });
+    const response = await broken.post("/adopt", { session: "default", spaceId: SPACE, exclude: [] });
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(await response.json())).not.toContain("ENOENT");
+    error.mockRestore();
+  });
+
+  it("refuses an oversized body", async () => {
+    const h = adoptApp();
+    const response = await h.post("/adopt", { session: "default", spaceId: SPACE, exclude: Array.from({ length: 5_000 }, (_, i) => `t${i.toString(36)}`) });
+    expect(response.status).toBe(413);
+    expect(h.adopt).not.toHaveBeenCalled();
+  });
+});

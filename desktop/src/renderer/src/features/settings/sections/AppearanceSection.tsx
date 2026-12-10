@@ -7,7 +7,6 @@ import { Card, SettingsSectionHeader } from "./section-kit";
 import StudioThemesBlock from "./StudioThemesBlock";
 export default function AppearanceSection() {
   const appearance = useAppearance();
-  const { zoom, setZoom } = appearance;
   return <>
     <SettingsSectionHeader title="Appearance" description="Make Matrix feel like home." />
     <StudioThemesBlock>{(galleryReady) => (
@@ -15,6 +14,15 @@ export default function AppearanceSection() {
         ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p>
         : <AppearanceControls showThemePickers={!galleryReady} value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending} error={appearance.error} onChange={appearance.update} />}</Card>
     )}</StudioThemesBlock>
+    <ZoomCard />
+  </>;
+}
+
+/** Zoom: the classic section and Studio Appearance's collapsed More (t14m 3g.13). */
+export function ZoomCard() {
+  const appearance = useAppearance();
+  const { zoom, setZoom } = appearance;
+  return (
       <Card>
         <span className="text-sm" style={{ color: "var(--text-secondary)" }}>Zoom</span>
         <div className="flex items-center gap-2">
@@ -46,5 +54,5 @@ export default function AppearanceSection() {
           Zooms the entire interface. {desktopShortcutLabel("=")}, {desktopShortcutLabel("-")}, and {desktopShortcutLabel("0")} work anywhere in the app.
         </p>
       </Card>
-  </>;
+  );
 }

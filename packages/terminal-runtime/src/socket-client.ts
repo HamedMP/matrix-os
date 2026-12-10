@@ -17,7 +17,7 @@ import { HerdrImportListSchema, type HerdrImportSession } from "@matrix-os/contr
 import { TerminalDirectoryEntrySchema, TerminalSearchResultSchema, type TerminalDirectoryEntry, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
 import type { TerminalSearchRequest } from "./terminal-search.js";
 import { TERMINAL_DIRECTORY_MAX_ENTRIES } from "./terminal-directory.js";
-import { terminalRuntimeErrorFromDetails } from "./errors.js";
+import { TerminalRuntimeError, terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 import { TerminalEndedTabArchiveRequestSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
@@ -59,8 +59,28 @@ export class TerminalRuntimeSocketClient {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_RUNTIME_CLIENT_REQUEST_TIMEOUT_MS;
   }
 
-  async listWorkspaces({ timeoutMs }: { timeoutMs?: number } = {}): Promise<TerminalWorkspace[]> {
-    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
+  /**
+   * Main and project workspaces. Adopted Herdr spaces (scope `herdr`, spec 2772 herdr-import)
+   * only with `includeHerdr`: a caller that projects workspaces to a client includes them only
+   * when that client asked (`scopes=herdr`); ref checks include them so adopted tabs stay
+   * ordinary TerminalRefs.
+   */
+  async listWorkspaces({ timeoutMs, includeHerdr = false }: { timeoutMs?: number; includeHerdr?: boolean } = {}): Promise<TerminalWorkspace[]> {
+    let raw: unknown;
+    if (includeHerdr) {
+      try {
+        raw = await this.call("ListWorkspaces", { includeHerdr: true }, timeoutMs);
+      } catch (error: unknown) {
+        // A runtime from before Herdr import (mixed versions during a rolling update) refuses the
+        // input as invalid. It has no adopted spaces, so the plain list is the whole answer.
+        if (!(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+        raw = await this.call("ListWorkspaces", {}, timeoutMs);
+      }
+    } else {
+      raw = await this.call("ListWorkspaces", {}, timeoutMs);
+    }
+    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(raw);
+    return includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
   }
 
   /** Null from a runtime that predates herdr-core (spec 2772 A1). */
@@ -93,14 +113,39 @@ export class TerminalRuntimeSocketClient {
     }));
   }
 
+  /** Adopts a Herdr space minus `exclude` (spec 2772 herdr-import 3c); null when the import is off. */
+  async adoptHerdrTerminals(input: { session: string; spaceId: string; exclude: string[] }): Promise<{
+    workspace: TerminalWorkspace; tabs: TerminalTab[]; skipped: Array<{ address: string; reason: "excluded" | "adopted" }>;
+  } | null> {
+    return z.object({
+      workspace: TerminalWorkspaceSchema,
+      tabs: z.array(TerminalTabSchema).max(256),
+      skipped: z.array(z.object({ address: z.string().max(16), reason: z.enum(["excluded", "adopted"]) }).strict()).max(512),
+    }).strict().nullable().parse(await this.call("AdoptHerdrTerminals", input));
+  }
+
+  /** Removes Matrix's labels and tab records; the programs keep running in Herdr. Null when the import is off. */
+  async unadoptHerdrTerminals(input: { workspaceId: string; tabIds?: string[] }): Promise<{ released: string[]; failed: string[] } | null> {
+    return z.object({ released: z.array(z.string()).max(256), failed: z.array(z.string()).max(256) }).strict()
+      .nullable().parse(await this.call("UnadoptHerdrTerminals", input));
+  }
+
   /** The owner's own Herdr sessions, read only (spec 2772 herdr-import); null when the runtime has the import off. */
   async listHerdrImport(): Promise<HerdrImportSession[] | null> {
     return HerdrImportListSchema.nullable().parse(await this.call("ListHerdrImport", {}));
   }
 
   /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */
-  async listAgentFacts(): Promise<TerminalAgentFactsEntry[]> {
-    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(await this.call("ListAgentFacts", {}));
+  async listAgentFacts({ includeCwd = false }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+    let raw: unknown;
+    try {
+      raw = await this.call("ListAgentFacts", includeCwd ? { includeCwd: true } : {});
+    } catch (error: unknown) {
+      // The previous runtime validates an empty input. Its observations have no folder sample.
+      if (!includeCwd || !(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+      raw = await this.call("ListAgentFacts", {});
+    }
+    const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(raw);
     return parsed.map((entry) => ({ ...entry, ref: TerminalRefSchema.parse(entry.ref) }));
   }
 

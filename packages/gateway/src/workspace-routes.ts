@@ -1,6 +1,5 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
-import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
-import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
+import { registerWorkspaceProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { Hono, type Context } from "hono";
@@ -242,6 +241,7 @@ export function createWorkspaceRoutes(options: {
   deleteProjectChats?: ProjectChatCleanup;
   codingAgentThreadStore?: Pick<CodingAgentThreadStore, "getProjectLifecycleState" | "deleteProjectThreads">;
   getOwnerScope?: (c: Context) => OwnerScope;
+  folderRuntimeOwnerId?: string;
   listChatBoundSessionIds?: (
     ownerScope: OwnerScope,
     terminalSessionIds: readonly string[],
@@ -382,10 +382,9 @@ export function createWorkspaceRoutes(options: {
     }
   }
 
-  registerProjectMetadataRoutes(app, {
-    filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager }),
-    update: createProjectMetadataService({ homePath: options.homePath, projectManager }),
-    getOwnerScope, principalError, admit: withLegacyProjectOperation,
+  registerWorkspaceProjectMetadataRoutes(app, {
+    homePath: options.homePath, manager: projectManager, folders: projectFolders, getOwnerScope, principalError,
+    runtimeOwnerId: options.folderRuntimeOwnerId, admit: withLegacyProjectOperation,
   });
 
   app.get("/api/github/status", async (c) => c.json(await projectManager.getGithubStatus()));

@@ -193,7 +193,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
     } : undefined,
     inbox: {
       stall(itemId, signal) {
-        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
+        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall?includeCwd=1`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
       },
       list(input = {}) {
         const query = new URLSearchParams();

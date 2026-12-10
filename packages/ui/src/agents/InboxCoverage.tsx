@@ -3,7 +3,7 @@ import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { WifiOff } from "lucide-react";
 import { Button } from "../Button.js";
 import { Status } from "../studio/primitives/Status.js";
-import { formatAge, inboxComputerUnavailable, inboxLastSeen, type ComputerInboxState } from "./inbox-model.js";
+import { agoText, formatAge, inboxComputerUnavailable, type ComputerInboxState } from "./inbox-model.js";
 import { border, muted } from "./agent-styles.js";
 import { DOT, PILL_STYLE } from "./inbox-presentation.js";
 import { useNow } from "./use-agents-inbox.js";
@@ -30,9 +30,10 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
     ? `${computer.name} didn’t answer (${REQUEST_TIMEOUT_MS / 1000}s timeout).`
     : `${computer.name} is unreachable.`).join(" ");
   const retryFailed = () => failed.forEach(c => onRetry(c.computerId));
-  return <section aria-label="Activity availability" className={heading ? "flex h-full w-full min-w-0 flex-col gap-3 p-3" : "p-2"}>
+  const ordered = [...computers.filter(c => !inboxComputerUnavailable(c)), ...failed];
+  return <section aria-label="Activity availability" className={heading ? "flex h-full w-full min-w-0 flex-col gap-3 px-7 pb-3 pt-1" : "p-2"}>
     <div role="status" className="st-notice" data-inline="" data-tone={failed.length ? "needs-you" : undefined}>
-      {failed.length > 0 ? <WifiOff aria-hidden size={14} className="st-notice-icon" /> : <Status status="working" />}<span>{[heading, detail].filter(Boolean).join(" · ")}</span>
+      {failed.length > 0 ? <WifiOff aria-hidden size={14} className="st-notice-icon" /> : <Status status="working" />}<span style={failed.length ? { color: PILL_STYLE.needs_you.color } : undefined}>{[heading, detail].filter(Boolean).join(" · ")}</span>
       <AgentsInfoTip text="Activity includes the computers that answered. Retry to check the others." />
       {failed.length > 0 && <Button tone="studio" variant="secondary" size="sm" className="ml-auto" onClick={retryFailed}>Retry</Button>}
     </div>
@@ -49,20 +50,18 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
         {onOpenComputers && <Button tone="studio" variant="outline" size="sm" onClick={onOpenComputers}>Open computers</Button>}
       </div>
       <ul aria-label="Computers" className="flex flex-wrap justify-center gap-3">
-        {computers.map(computer => {
+        {ordered.map(computer => {
           const down = inboxComputerUnavailable(computer);
           const ready = computer.status === "ready" && !down;
           const state = down ? "Unreachable" : ready ? `${computer.counts?.open ?? 0} open` : "Waiting";
-          const lastSeen = down && computer.answeredAt !== null ? inboxLastSeen(computer.answeredAt, now) : null;
-          const outageAge = down && !lastSeen && computer.unavailableSince !== undefined
-            ? formatAge(new Date(computer.unavailableSince).toISOString(), now) : null;
+          const lastContact = computer.answeredAt ?? computer.unavailableSince;
+          const age = down && lastContact !== undefined ? formatAge(new Date(lastContact).toISOString(), now) : null;
           return <li key={computer.computerId} className="flex items-center gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-left" style={down ? { ...PILL_STYLE.needs_you, borderColor: DOT.needs_you } : { ...border, background: "var(--studio-surface-raised, var(--card))" }}>
             {ready ? <span role="img" aria-label="Available" className="size-2 rounded-full" style={{ background: DOT.done }} /> : <Status status={down ? "offline" : "working"} />}
             <div><p className="text-xs font-semibold" style={{ color: "var(--studio-text-primary, var(--foreground))" }}>{computer.name}</p>
               <p className="text-[11px]" style={down ? undefined : muted}>{state}
                 {ready && computer.latencyMs != null && ` · ${computer.latencyMs} ms`}
-                {lastSeen && ` · ${lastSeen}`}
-                {outageAge && outageAge !== "now" && ` for ${outageAge}`}
+                {age && ` · ${agoText(age)}`}
               </p></div>
             {down && <Button tone="studio" variant="ghost" size="sm" aria-label={`Retry ${computer.name} connection`}
               onClick={() => onRetry(computer.computerId)}>Retry</Button>}

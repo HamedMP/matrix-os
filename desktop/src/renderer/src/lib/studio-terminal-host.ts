@@ -3,8 +3,14 @@
 //
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
+import { useEffect, useState } from "react";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
+import { AppError } from "./errors";
+import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
+import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
@@ -13,6 +19,26 @@ import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
+
+/**
+ * This device's host name (main reads it once; Hamed 16:2x: the local computer's default name), null until main
+ * answers, "" when it has none.
+ */
+export function useStudioDeviceName(): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke("app:get-device-name", {}).then(
+      (result) => { if (live) setName(typeof result?.deviceName === "string" ? result.deviceName : ""); },
+      (err: unknown) => {
+        console.warn("[studio] device name unavailable", err instanceof Error ? err.name : "unknown");
+        if (live) setName("");
+      },
+    );
+    return () => { live = false; };
+  }, []);
+  return name;
+}
 
 /** The signed-in computer's API client, or null while signed out or switching computers. */
 export function studioApi(): ApiClient | null {
@@ -60,6 +86,68 @@ export async function interruptStudioTerminal(sessionName: string): Promise<void
   if (!api || !workspaceId || !tabId) return;
   await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}/interrupt`, {})
     .catch((error: unknown) => console.warn("[studio] stop agent failed:", error instanceof Error ? error.name : "UnknownError"));
+}
+
+/** A GET that is null when the route is absent (404: Herdr import off until MATRIX_HERDR_IMPORT=1), or failed (logged). */
+async function readOptional(api: ApiClient, path: string): Promise<unknown> {
+  try {
+    return await api.get<unknown>(path);
+  } catch (error: unknown) {
+    const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
+    if (status !== 404) console.warn("[studio] Herdr inventory read failed:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+/**
+ * The current computer's Herdr inventory for the sidebar's read-only Herdr group (parse with `parseSidebarHerdr`):
+ * discovered sessions and adopted (`scopes=herdr`) workspaces; both null while signed out or Herdr import is off.
+ */
+export async function readStudioHerdrInventory(): Promise<{ discovered: unknown; adopted: unknown }> {
+  const api = studioApi();
+  if (!api) return { discovered: null, adopted: null };
+  const discovered = await readOptional(api, "/api/terminal/herdr-import");
+  if (discovered === null) return { discovered: null, adopted: null };
+  return { discovered, adopted: await readOptional(api, "/api/terminal/workspaces?scopes=herdr") };
+}
+
+const FOLDER_TIMEOUT_MS = 30_000;
+
+/** The client for a Matrix computer's row: this computer's api, or another computer's through its runtime slot. */
+function computerClient(computerId: string): ApiClient | null {
+  const { api, runtimeSlot } = useConnection.getState();
+  if (!api) return null;
+  if (computerId === studioComputerIdForSlot(runtimeSlot ?? "primary")) return api;
+  const slot = useRuntimeComputers.getState().computers.find((computer) => studioComputerIdForSlot(computer.runtimeSlot) === computerId)?.runtimeSlot;
+  return slot ? api.forRuntime(slot) : null;
+}
+
+/**
+ * The sidebar's inline New folder (slice 1d) on a Matrix computer: the exclusive `POST /api/projects/mkdir` New project
+ * uses, under `parent` ("" = the route's default ~/projects). Resolves to the canonical home-relative folder, or the
+ * route's error code ("offline", "other_computer" for This computer and SSH machines, null when unknown).
+ */
+export async function mkdirStudioFolder(
+  input: { computerId: string; name: string; parent: string; requestId: string },
+  signal: AbortSignal,
+): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
+  const client = computerClient(input.computerId);
+  if (!client) return { ok: false, code: "other_computer" };
+  try {
+    const body = await client.post<{ path?: unknown }>(
+      "/api/projects/mkdir",
+      { name: input.name, ...(input.parent ? { parent: input.parent } : {}), clientRequestId: input.requestId },
+      { timeoutMs: FOLDER_TIMEOUT_MS, signal },
+    );
+    const folder = typeof body.path === "string" ? safeHomeRelativeFolder(body.path) : null;
+    if (folder) return { ok: true, folder };
+    console.warn("[studio] new folder answer missing a canonical folder");
+    return { ok: false, code: null };
+  } catch (error: unknown) {
+    console.warn("[studio] new folder failed:", error instanceof AppError ? error.category : error instanceof Error ? error.name : "UnknownError");
+    if (error instanceof AppError && (error.category === "offline" || error.category === "timeout")) return { ok: false, code: "offline" };
+    return { ok: false, code: error instanceof AppError ? error.detail ?? null : null };
+  }
 }
 
 /** The active Studio tab (a terminal tab carries its `sessionName`), if any. */

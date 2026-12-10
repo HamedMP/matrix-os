@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema, MAYBE_INPUT_KIND,
+  InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema, MAYBE_INPUT_KIND, StallDetailQuerySchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import { terminalAgentsError } from "../terminal-errors.js";
@@ -49,10 +49,11 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       const services = await context.authorize(c);
       if (!context.isHuman(c)) throw new AgentsError("forbidden");
       const itemId = ItemIdSchema.safeParse(c.req.param("itemId"));
-      if (!itemId.success) throw new AgentsError("invalid_request");
+      const query = StallDetailQuerySchema.safeParse(c.req.query());
+      if (!itemId.success || !query.success) throw new AgentsError("invalid_request");
       const item = await services.inbox.get(services.ownerId, itemId.data);
       c.header("Cache-Control", "no-store");
-      return c.json(await services.watchdog.detail(item));
+      return c.json(await services.watchdog.detail(item, { includeCwd: query.data.includeCwd === "1" }));
     } catch (error: unknown) {
       return agentsErrorResponse(c, terminalAgentsError(error), "watchdog detail");
     }

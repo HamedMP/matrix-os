@@ -42,12 +42,31 @@ function midTaskPatch(pool: AccountPool, choice: LimitPolicy): PoolPatch {
   return { onLimit: "ask", ...(typeof pool.midTaskAutoSwitch === "boolean" ? { midTaskAutoSwitch: false } : {}) };
 }
 
+/** t14m 5.5: Claude's accounts share one instance, so a same-model switch waits for per-account Claude instances. */
+const SHARED_INSTANCE_HARNESSES: ReadonlySet<PoolHarness> = new Set(["claude"]);
+/** t14m 5.5: Matrix can't detect these harnesses' limits yet, so a switching choice can't trigger from them. */
+const UNDETECTED_LIMIT_HARNESSES: ReadonlySet<PoolHarness> = new Set(["opencode", "pi"]);
+
+/** The (i) tip for a switching choice on this harness (WS-5 executor rules: team seats can't be verified). */
+function switchingTip(choice: LimitPolicy, harness: PoolHarness): string {
+  const name = HARNESS_LABELS[harness];
+  if (choice === "switch" && SHARED_INSTANCE_HARNESSES.has(harness)) {
+    return `${name} accounts share one instance today, so the same model can't continue on another account yet. Team seats aren't eligible.`;
+  }
+  const undetected = UNDETECTED_LIMIT_HARNESSES.has(harness) ? ` Matrix can't detect ${name} limits yet, so this applies once it can.` : "";
+  return choice === "switch"
+    ? `Continues in a fresh run on the next eligible account in the order below. Team seats aren't eligible.${undetected}`
+    : `Another harness with an eligible account continues in a fresh run from a summary and the diff. Team seats aren't eligible.${undetected}`;
+}
+
 /**
  * Figma 5.5 'When a limit is hit mid-task' (t14m: on the Accounts card, wired to the pool's onLimit; Ask me is the
  * default, so auto-switch stays opt-in). The pool list below is the fallback order. The switching choices stay Coming
- * soon until the host has a production continuation path (`available`, WS-5 hosted execution receipt).
+ * soon until the host has a production continuation path (`available`); then they are per harness.
  */
-function LimitChoice({ value, available, onChange }: { value: LimitPolicy; available: boolean; onChange(value: LimitPolicy): void }) {
+function LimitChoice({ value, harness, available, onChange }: {
+  value: LimitPolicy; harness: PoolHarness; available: boolean; onChange(value: LimitPolicy): void;
+}) {
   const titleId = useId();
   return (
     <div className="mx-limit-choice">
@@ -64,16 +83,20 @@ function LimitChoice({ value, available, onChange }: { value: LimitPolicy; avail
         {LIMIT_CHOICES.map((choice) => {
           const id = `${titleId}-${choice.value}`;
           const comingSoon = choice.switching === true && !available;
+          const notYet = available && choice.value === "switch" && SHARED_INSTANCE_HARNESSES.has(harness);
           return (
-            <div key={choice.value} className="mx-limit-choice__option" data-disabled={comingSoon ? "" : undefined}>
-              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={comingSoon}
+            <div key={choice.value} className="mx-limit-choice__option" data-disabled={comingSoon || notYet ? "" : undefined}>
+              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={comingSoon || notYet}
                 aria-labelledby={`${id}-label`} aria-describedby={`${id}-description`} />
               <label htmlFor={id}>
                 <strong id={`${id}-label`}>{choice.label}</strong>
                 <small id={`${id}-description`}>{choice.description}</small>
               </label>
+              {notYet ? <span className="mx-limit-choice__tag">Not available yet</span> : null}
               {comingSoon ? (
                 <InfoTip label={`About ${choice.label} (coming soon)`}>Coming soon. Today a limit pauses the run and offers to resume on another account.</InfoTip>
+              ) : choice.switching ? (
+                <InfoTip label={`About ${choice.label}`}>{switchingTip(choice.value, harness)}</InfoTip>
               ) : null}
             </div>
           );
@@ -244,7 +267,7 @@ function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = fal
   };
 
   const limitChoice = pool ? (
-    <LimitChoice value={midTaskChoice(pool)} available={midTaskSwitchAvailable && typeof pool.midTaskAutoSwitch === "boolean"}
+    <LimitChoice value={midTaskChoice(pool)} harness={harness} available={midTaskSwitchAvailable && typeof pool.midTaskAutoSwitch === "boolean"}
       onChange={(choice) => void save(members, midTaskPatch(pool, choice))} />
   ) : null;
   return (

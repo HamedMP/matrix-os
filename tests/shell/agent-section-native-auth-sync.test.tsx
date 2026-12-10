@@ -55,6 +55,18 @@ it("invalidates an open Web Chat catalog when Settings first discovers an earlie
   } finally { window.removeEventListener(PROVIDER_SETTINGS_CHANGED_EVENT, changed); }
 });
 
+it("keeps Studio native authorization current when managed credit refresh is off", async () => {
+  state.getSnapshot.mockResolvedValue(snapshot("terminal@example.test"));
+  render(<AgentSection studioRoutes />);
+  await settle();
+  state.getSnapshot.mockClear();
+
+  await settle(20_000);
+
+  expect(state.getSnapshot).toHaveBeenCalledOnce();
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
 it("notifies Web Chat after external auth changes, ignores timestamp renewal and rejects a late other-Computer result", async () => {
   state.getSnapshot.mockResolvedValue(snapshot(null));
   const changed = vi.fn(); window.addEventListener(PROVIDER_SETTINGS_CHANGED_EVENT, changed);

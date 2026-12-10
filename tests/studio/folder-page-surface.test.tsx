@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+// Outcome (fid-shell: the opener and surface belong to fid-team): openFolderPage({ computerId, path }) opens one
+// `__folder__` builtin tab per folder through the bound Studio host, and the surface renders the folder page from the
+// host's StudioFolderPageContext: WS-4's metadata, WS-9's Files tab and item count, and what is live in the folder.
+// Faults detected: an unsafe or absolute path opened, the tab ref or title wrong, the page rendered without a host or
+// for a ref without a path, the empty start shown while the item count is unknown, git state or live rows missing.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
+import {
+  FOLDER_PAGE_PATH, FolderPageSurface, isFolderPageRef, openFolderPage, StudioFolderPageContext, type StudioFolderPageHost,
+} from "../../packages/ui/src/studio/folder-page/folder-page-surface";
+
+afterEach(cleanup);
+
+function bindHost() {
+  const openTab = vi.fn();
+  const unbind = studioHost.bind({ openTab } as never);
+  return { openTab, unbind };
+}
+
+describe("openFolderPage", () => {
+  it("opens the folder's builtin tab titled with its name, home included", () => {
+    const { openTab, unbind } = bindHost();
+    try {
+      openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools" });
+      expect(openTab).toHaveBeenLastCalledWith(
+        { kind: "builtin", computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } },
+        { title: "kiki-tools" },
+      );
+      openFolderPage({ computerId: "computer:primary", path: "" });
+      expect(openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "" } }, { title: "~" });
+    } finally { unbind(); }
+  });
+
+  it("refuses an absolute or escaping path", () => {
+    const { openTab, unbind } = bindHost();
+    try {
+      for (const path of ["/etc", "../x", "code/../..", "code//x"]) openFolderPage({ computerId: "computer:primary", path });
+      expect(openTab).not.toHaveBeenCalled();
+    } finally { unbind(); }
+  });
+
+  it("recognizes its tab refs", () => {
+    expect(isFolderPageRef({ kind: "builtin", computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code" } })).toBe(true);
+    expect(isFolderPageRef({ kind: "builtin", computerId: "local", path: "__inbox__" })).toBe(false);
+  });
+});
+
+function host(overrides: Partial<StudioFolderPageHost> = {}): StudioFolderPageHost {
+  return {
+    computerName: () => "Main computer",
+    readFolder: vi.fn(async () => ({ hasMetadata: false, git: true })),
+    FilesTab: ({ path }) => <p>files of {path}</p>,
+    useFolderItemCount: () => 7,
+    useFolderLive: () => [{ id: "c1", kind: "chat", title: "CSV cleanup ideas", detail: "chat · yesterday", status: "done" }],
+    openLive: vi.fn(),
+    openTerminal: vi.fn(),
+    ...overrides,
+  };
+}
+
+const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
+
+describe("FolderPageSurface", () => {
+  it("renders the folder page from the host: metadata, Files tab, count and live rows", async () => {
+    const h = host();
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(h.readFolder).toHaveBeenCalledWith("computer:primary", "code/kiki-tools", expect.any(AbortSignal));
+    expect(screen.getByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
+    expect(screen.getByText("~/code/kiki-tools · Main computer · 7 items · git repo")).toBeInTheDocument();
+    expect(screen.getByText("files of code/kiki-tools")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Live in this folder" })).toHaveTextContent("CSV cleanup ideas");
+  });
+
+  it("does not show the empty start while the item count is unknown", async () => {
+    render(<StudioFolderPageContext.Provider value={host({ useFolderItemCount: () => null })}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.queryByRole("region", { name: /is empty/ })).toBeNull();
+    expect(screen.getByText("files of code/kiki-tools")).toBeInTheDocument();
+  });
+
+  it("without a host (outside Studio) says where the folder page lives", () => {
+    render(<FolderPageSurface tabId="t" tabRef={ref} active />);
+    expect(screen.getByRole("heading", { name: "Open this folder in Studio" })).toBeInTheDocument();
+  });
+});

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { shellCommand } from "../../packages/sync-client/src/cli/commands/shell.js";
+import { saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { saveProfiles } from "../../packages/sync-client/src/lib/profiles.js";
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
@@ -82,6 +84,43 @@ describe("shell CLI command", () => {
       "  t3  claude  blocked  Allow edit?",
       "  t4  build",
     ]);
+  });
+
+  it("shows the identity name of the gateway's explicitly selected slot", async () => {
+    const platform = "https://app.example.test";
+    const gateway = platform + "/vm/alice/~runtime/owned-laptop";
+    await saveProfiles({ active: "cloud", profiles: { cloud: { platformUrl: platform, gatewayUrl: gateway } } });
+    await saveProfileAuth("cloud", { handle: "alice", userId: "user_alice", accessToken: "owner-session", expiresAt: Date.now() + 60_000 });
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer owner-session");
+      if (url === gateway + "/api/coding-agents/summary") return json({ projects: { items: [] } });
+      if (url === gateway + "/api/terminal/workspaces") return json({ workspaces: [{
+        id: WORKSPACE_ID, scope: "main", tabs: [{ id: TAB_ID, name: "Shell", status: "running" }],
+      }] });
+      if (url === gateway + "/api/terminal/herdr") return json({ available: false, status: "not-installed", sessions: [] });
+      if (url === platform + "/api/v1/computers.list") return json({ ok: true, result: { nextCursor: null, items: [
+        { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
+        { handle: "alice", runtimeSlot: "owned-laptop", label: "Factory Default", availability: "available", kind: "owned", gatewayPath: "/vm/alice?runtime=owned-laptop", capabilities: [] },
+      ] } });
+      if (url === platform + "/api/v1/computers.identity.named.list") return json({ ok: true, result: { items: [
+        { computerId: "computer:primary", name: "Build Room", identity: null, revision: 1 },
+        { computerId: "computer:owned-laptop", name: "Travel Laptop", identity: null, revision: 1 },
+      ] } });
+      if (url === platform + "/api/v1/computers.identity.theme.get") return json({ ok: true, result: { theme: "plants", revision: 0 } });
+      throw new Error(`unexpected request ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    await shellCommand.subCommands!.list.run!({ args: {} } as never);
+    expect(log).toHaveBeenNthCalledWith(1, "Computer: Travel Laptop");
+    expect(log).toHaveBeenNthCalledWith(2, "main:");
+
+    await shellCommand.subCommands!.ls.run!({ args: { json: true } } as never);
+    expect(JSON.parse(String(log.mock.lastCall?.[0])).data).toMatchObject({
+      computer: { runtimeSlot: "owned-laptop", name: "Travel Laptop" },
+      workspaces: [{ id: WORKSPACE_ID }],
+    });
   });
 
   it("shows no herdr section when the gateway has no Herdr sessions", async () => {

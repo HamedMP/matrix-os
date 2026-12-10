@@ -39,6 +39,20 @@ describe("MatrixMcpEndpointCard", () => {
     expect(screen.getByRole("tabpanel").textContent).toContain("codex mcp add matrix --url https://app.matrix-os.com/mcp");
   });
 
+  it("uses the Studio selection fill without a ring on the active client", () => {
+    render(<MatrixMcpEndpointCard endpointUrl="https://app.matrix-os.com/mcp" connectedServices={[]} />);
+    const claude = screen.getByRole("tab", { name: "Claude Code" }) as HTMLButtonElement;
+    const codex = screen.getByRole("tab", { name: "Codex" }) as HTMLButtonElement;
+    expect(claude.getAttribute("aria-selected")).toBe("true");
+    expect(claude.style.background).toContain("--studio-selected-bg");
+    expect(claude.style.boxShadow).toBe("");
+    fireEvent.click(codex);
+    expect(claude.style.background).toBe("transparent");
+    expect(codex.getAttribute("aria-selected")).toBe("true");
+    expect(codex.style.background).toContain("--studio-selected-bg");
+    expect(codex.style.boxShadow).toBe("");
+  });
+
   // Fault: a denied clipboard (sandboxed or unfocused window) throws out of the click handler.
   it("reports a failed copy instead of throwing", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new DOMException("denied", "NotAllowedError"); }) } });

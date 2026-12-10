@@ -3,6 +3,9 @@ import { registerGrowthWorkers } from './growth/register.js';
 import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from './public-api/mcp-servers.js';
 import { startStudioRail } from './studio-rail/startup.js';
+import { startStudioUi } from './studio-ui/startup.js';
+import { startStudioAttention, startStudioAttentionSweep } from './studio-attention/startup.js';
+import { startComputerIdentities } from './computer-identities/startup.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -354,6 +357,7 @@ type CreatePlatformApp = (deps: {
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  ownedSlotActions?: OwnedMachinesRuntime['slotActions'];
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
@@ -462,6 +466,9 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(closePrimaryDb);
   await db.ready;
   startStudioRail(db);
+  startStudioUi(db);
+  const studioAttention = startStudioAttention(db);
+  startComputerIdentities(db);
   const fundedAiConfig = loadAiFundedControlPlaneConfig({
     ...process.env,
     PLATFORM_SECRET: platformSecret,
@@ -845,6 +852,7 @@ async function startPlatformServerWithCleanup(
     });
   }, 5 * 60_000);
   previewDriveSweepInterval.unref();
+  const studioAttentionSweepInterval = startStudioAttentionSweep(studioAttention);
   const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
@@ -1534,6 +1542,7 @@ async function startPlatformServerWithCleanup(
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
+    clearInterval(studioAttentionSweepInterval);
     if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');

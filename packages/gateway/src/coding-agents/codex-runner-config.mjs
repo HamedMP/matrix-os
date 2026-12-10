@@ -18,6 +18,8 @@ export const RunnerConfigSchema = z.object({
     configurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   }).strict().optional(),
   prompt: z.string().trim().min(1).max(64 * 1024),
+  // Resolved by the gateway; the runner validates it before listening.
+  controlPath: z.string().min(1).max(4096).refine(isAbsolute),
   providerThreadId: NativeReferenceSchema.optional(),
   browserAttemptId: z.uuid().optional(),
   approvalPolicy: z.enum(["untrusted", "on-request", "never"]),

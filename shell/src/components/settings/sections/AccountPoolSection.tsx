@@ -19,5 +19,6 @@ export function AccountPoolSection() {
         signal: init.signal ?? AbortSignal.timeout(10_000) });
     });
   }, [computer, base, isCurrent]);
-  return <div className="pb-6"><AccountPoolCard key={JSON.stringify([base, chat?.authorityKey])} client={client} /></div>;
+  // 5.5 switching choices are live (WS-5 4a589325ac + WS-15 9eafd9b992), still opt-in and per harness.
+  return <div className="pb-6"><AccountPoolCard key={JSON.stringify([base, chat?.authorityKey])} client={client} midTaskSwitchAvailable /></div>;
 }

@@ -3,6 +3,7 @@ import { useAuth } from "@clerk/nextjs";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import {
   ComputerDefaultsCard,
+  ComputerNamesCard,
   HostedComputerRow,
   OwnedComputersPanel,
   createComputerDefaultsClient,
@@ -120,6 +121,7 @@ function ManagedComputers() {
       {primary.status === "loading" ? null : defaults
         ? <ComputerDefaultsCard key={mainGateway} computers={choices} load={defaults.load} save={defaults.save} />
         : <ComputerDefaultsCard computers={choices} load={rejectDefaults} save={rejectDefaults} unavailable />}
+      <ComputerNamesCard />
     </SectionFrame>
   );
 }
@@ -132,6 +134,6 @@ function MainComputerRow({ region }: { region: HostedRegion | null }) {
   const state = useConnectionHealth((s) => s.state);
   const connection = state === "connected" ? "connected" : state === "disconnected" ? "offline" : "reconnecting";
   // Figma 3g.8 "Matrix computer · eu-central": the verified zone only, never inferred.
-  return <HostedComputerRow name="Main computer" detail={region ? `Matrix computer · ${region}` : "Matrix computer"} connection={connection}
+  return <HostedComputerRow computerId="computer:primary" name="Main computer" detail={region ? `Matrix computer · ${region}` : "Matrix computer"} connection={connection}
     onOpen={studio ? () => openComputer(WEB_COMPUTER_ID, "Main computer") : undefined} />;
 }

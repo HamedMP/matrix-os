@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { StudioHost } from "@matrix-os/ui/studio";
-import { recentAppsPaneList, type AppsPaneApp, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
+import { appsPaneOrigin, recentAppsPaneList, type AppsPaneApp, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
 import { appsQueryOptions } from "@/api/apps";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
@@ -13,13 +13,13 @@ import { MATRIX_STORE_PATH } from "./use-web-store-launcher";
 
 const LEGACY_GALLERY = /(^|\/)apps\/app-gallery(\/|$)/;
 
-/** The Apps pane's list on Web: the computer's installed apps (no built-ins), without App Gallery. */
+/** The Apps pane's list on Web: the computer's installed apps (no `__` built-ins) with their origin, without App Gallery. */
 function useWebApps(): AppsPaneList {
   const { data, isError, refetch: reload } = useQuery(appsQueryOptions());
   const items = useMemo<AppsPaneApp[] | null>(() => data ? data.flatMap(app => {
     const path = normalizeBuiltInAppPath(app.path.replace(/^\/files\//, ""));
     if (path.startsWith("__") || LEGACY_GALLERY.test(path) || app.slug === "app-gallery") return [];
-    return [{ id: app.slug ?? path, name: app.name, path, iconUrl: webShellIconUrlForApp({ ...app, path }) ?? "" }];
+    return [{ id: app.slug ?? path, name: app.name, path, iconUrl: webShellIconUrlForApp({ ...app, path }) ?? "", ...appsPaneOrigin(app.origin, app.author === "system") }];
   }) : null, [data]);
   if (isError) return { status: "error", retry: () => { void reload(); } };
   return items ? { status: "ready", items } : { status: "loading" };

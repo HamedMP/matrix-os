@@ -347,3 +347,31 @@ describe("platform view kill list (B6)", () => {
     expect(await ok.json()).toEqual({ version: 1, views: [] });
   });
 });
+
+// WS-15 P1 (section 89): a cookie-authenticated identity write follows the app-origin gate computers.update and
+// computers.remove use, so another site can't change an owner's computer icons with their cookie.
+describe("computers.identity.set on the mounted platform route", () => {
+  it("refuses a cross-origin cookie write, accepts the app origin and the owner's Desktop bearer", async () => {
+    const { startComputerIdentities } = await import("../../packages/platform/src/computer-identities/startup.js");
+    const { clearPlatformOperationHandlers } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    const { appOrigin } = await import("../../packages/platform/src/origins.js");
+    const repository = startComputerIdentities(db);
+    try {
+      const target = app();
+      const origin = appOrigin({ ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api" });
+      const write = (headers: Record<string, string>, baseRevision: number) => target.request("/api/v1/computers.identity.set", {
+        method: "POST", headers: { host: "app.matrix-os.com", "content-type": "application/json", ...headers },
+        body: JSON.stringify({ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, baseRevision }),
+      });
+      expect((await write({ cookie: "__session=test", origin: "https://other.example", "sec-fetch-site": "cross-site" }, 0)).status).toBe(403);
+      expect(await repository.list("user_alice")).toEqual([]);
+      const sameOrigin = await write({ cookie: "__session=test", origin, "sec-fetch-site": "same-origin" }, 0);
+      expect(sameOrigin.status).toBe(200);
+      expect(await sameOrigin.json()).toMatchObject({ result: { revision: 1 } });
+      expect((await write({ authorization: "Bearer clerk-session" }, 1)).status).toBe(200);
+      expect(await repository.list("user_alice")).toMatchObject([{ revision: 2 }]);
+    } finally {
+      clearPlatformOperationHandlers();
+    }
+  });
+});

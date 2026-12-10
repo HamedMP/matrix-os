@@ -40,13 +40,17 @@ export async function resolveCliAuthStatus(profile: ResolvedCliProfile): Promise
   return { status: "authenticated", token: auth.accessToken, auth };
 }
 
-export async function requireCliAuthToken(profile: ResolvedCliProfile): Promise<string> {
+export async function requireCliAuth(profile: ResolvedCliProfile): Promise<Extract<CliAuthStatus, { status: "authenticated" }>> {
   const authStatus = await resolveCliAuthStatus(profile);
   if (authStatus.status === "authenticated") {
-    return authStatus.token;
+    return authStatus;
   }
   if (authStatus.status === "expired") {
     throw createAuthExpiredError(profile.name, authStatus.auth.expiresAt);
   }
   throw createNotAuthenticatedError(profile.name);
+}
+
+export async function requireCliAuthToken(profile: ResolvedCliProfile): Promise<string> {
+  return (await requireCliAuth(profile)).token;
 }

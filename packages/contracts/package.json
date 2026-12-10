@@ -182,6 +182,7 @@
     "#legacy-contract-primitives": "./src/legacy-contract-primitives.ts",
     "#kernel-conversations": "./src/kernel-conversations.ts",
     "#provider-settings": "./src/provider-settings.ts",
+    "#provider-harness-discovery": "./src/provider-harness-discovery.ts",
     "#provider-managed-credit": "./src/provider-managed-credit.ts",
     "#provider-usage-lines": "./src/provider-usage-lines.ts",
     "#funded-ai": "./src/funded-ai.ts",

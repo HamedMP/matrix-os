@@ -303,6 +303,10 @@ function normalizeEvent(
         recoveryActions: ["retry"],
         },
       ),
+      // Codex's typed `usageLimitExceeded` is the only verified account limit here; it names no window or reset.
+      // OpenCode and Pi runners report every failure as `provider_run_failed`: they attest no account limit.
+      ...(providerId === "codex" && event.error.code === "agent_usage_limit"
+        ? { accountLimit: { window: "unknown", resetsAt: null } } : {}),
     })];
   }
   if (event.type === "thread.completed") {

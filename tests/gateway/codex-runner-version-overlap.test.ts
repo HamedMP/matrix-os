@@ -31,7 +31,7 @@ for await(const line of createInterface({input:process.stdin})){
   const shim = join(home, "codex");
   await writeFile(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fake)} "$@"\n`, { mode: 0o700 });
   const event = codexProviderEventPath(home, "sess_version");
-  const config = Buffer.from(JSON.stringify({ prompt: "Synthetic", approvalPolicy: "never", sandbox: "danger-full-access", writableRoots: [] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Synthetic", controlPath: event.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "danger-full-access", writableRoots: [] })).toString("base64");
   const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), event, expectedVersion, shim, config],
     { cwd: home, env: { ...process.env, SYNTHETIC_TRACE: trace, MATRIX_BACKGROUND_AGENT: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = ""; child.stderr?.on("data", chunk => { stderr += chunk; }); child.stdout?.resume();

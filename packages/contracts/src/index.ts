@@ -4,7 +4,10 @@ export * from "#preview-pair";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { OwnedMachineDisplayNameSchema } from "#owned-machine";
 export * from "#browser-chat-approval";
-export { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+export {
+  LocalComputerBootstrapIdentitySchema, LocalComputerOwnerIdSchema, LocalComputerRuntimeSlotSchema,
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema,
+} from "#contract-primitives";
 export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
 export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";
@@ -101,6 +104,7 @@ export * from "#jev-hermes-route";
 export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
+export * from "#provider-harness-discovery";
 export * from "#provider-managed-credit";
 export * from "#provider-usage-lines";
 export * from "#funded-ai";
@@ -262,6 +266,8 @@ export const TerminalTabSchema = z.object({
     }).strict()).max(1_000).optional(),
   }).strict().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /** An adopted Herdr terminal's native tab (spec 2772 herdr-import), for grouping inside its space. */
+  herdrTab: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
   /** Stable across restart and different for every new incarnation, even if a tab ID is reused. */
@@ -285,6 +291,13 @@ export const TerminalWorkspaceSchema = z.discriminatedUnion("scope", [
   TerminalWorkspaceBaseSchema.extend({
     scope: z.literal("project"),
     projectId: ProjectIdSchema,
+  }).strict(),
+  // Herdr import (spec 2772): terminals adopted in place from one of the owner's own Herdr
+  // sessions, one workspace per Herdr space. Only clients that ask (`scopes=herdr`) get these.
+  TerminalWorkspaceBaseSchema.extend({
+    scope: z.literal("herdr"),
+    herdrSession: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    herdrSpace: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict(),
   }).strict(),
 ]).superRefine((workspace, context) => {
   workspace.tabs.forEach((tab, index) => {

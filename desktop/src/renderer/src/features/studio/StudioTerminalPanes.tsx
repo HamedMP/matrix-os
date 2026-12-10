@@ -38,7 +38,7 @@ const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
 };
 
 /**
- * Starts a terminal beside `sessionName` on the same computer: This Mac or the SSH machine for a local
+ * Starts a terminal beside `sessionName` on the same computer: This computer or the SSH machine for a local
  * terminal, otherwise this window's Matrix computer (in the same workspace and folder when known).
  * Returns its session name, or null when it could not start.
  */

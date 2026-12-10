@@ -355,6 +355,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
   const events = (options.createEvents ?? createLocalTerminalEvents)({
     open: () => options.openSocket(socketPath),
     expectedVersion: options.expectedVersion,
+    homePath: options.home,
     onChange: (terminals) => sink.facts?.(terminals),
     now,
   });
@@ -499,7 +500,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       return forMachine(input.name ?? `target:${input.target}`, () => addMachineNow(input));
     },
 
-    /** This Mac's tailnet peers, for one-click Add machine. */
+    /** This computer's tailnet peers, for one-click Add machine. */
     tailscalePeers(): Promise<TailscalePeersResult> {
       return tailscalePeers();
     },

@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { AppWindow } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppsSidebarPane, recentAppsPaneList, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
+import { recentAppsPaneList } from "../../../packages/ui/src/store/apps-pane-recent.js";
+import { appsPaneOrigin } from "../../../packages/ui/src/store/apps-pane-origin.js";
+import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
 import { registerStoreAppsPane } from "../../../packages/ui/src/store/apps-pane-registration.js";
-import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
+import { createActions, sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 import { STORE_STUDIO_FLAG } from "../../../packages/ui/src/store/studio-registrations.js";
 
 afterEach(cleanup);
@@ -112,6 +115,29 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(screen.getAllByRole("treeitem").map(r => r.getAttribute("aria-label"))).toEqual(["New app", "Matrix Store", "Expense approvals", "Expense approvals"]);
   });
 
+  // Integration lead on 717782a38d (3b.8 pair): MINE listed the default apps Matrix ships, which the
+  // grid itself calls Built in. Figma's MINE holds only apps the owner made. Codex r10 P2-5: Store
+  // installs (a starter, a community app) are not the owner's either.
+  it("keeps apps Matrix ships and Store installs out of Mine, still lists them in Recently used, and says when Mine is empty", () => {
+    const chess = { id: "chess", name: "Chess", iconUrl: "", path: "apps/games/chess", origin: "system" as const };
+    const folio = { id: "folio", name: "Folio", iconUrl: "", path: "apps/folio", origin: "store" as const };
+    const withChess = { status: "ready" as const, items: [...apps, chess, folio] };
+    const { unmount } = render(<AppsSidebarPane source={source({ useApps: () => withChess, useRecent: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
+    expect(within(screen.getByRole("group", { name: "Mine" })).queryByRole("treeitem", { name: "Chess" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Mine" })).queryByRole("treeitem", { name: "Folio" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Recently used" })).getByRole("treeitem", { name: "Chess" })).toBeTruthy();
+    unmount();
+    render(<AppsSidebarPane source={source({ useApps: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
+    expect(within(screen.getByRole("group", { name: "Mine" })).getByText("Apps you make show up here.")).toBeTruthy();
+  });
+
+  it("takes a row's origin from the computer, and from the manifest author only when the computer sends none", () => {
+    expect(appsPaneOrigin("store", true)).toEqual({ origin: "store" });
+    expect(appsPaneOrigin("owner", false)).toEqual({ origin: "owner" });
+    expect(appsPaneOrigin(undefined, true)).toEqual({ origin: "system" });
+    expect(appsPaneOrigin(undefined, false)).toEqual({});
+  });
+
   it("shows no extra section the host does not supply, and the Store row carries the Store glyph", () => {
     render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
     expect(Array.from(document.querySelectorAll(".st-section-header")).map(h => h.textContent)).toEqual(["Mine"]);
@@ -145,5 +171,21 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(sidebarPanes.get("apps")).toBeTruthy();
     dispose();
     expect(sidebarPanes.get("apps")).toBeUndefined();
+  });
+
+  it("adds New app to the New… menu (L7.1) behind the Store flag, opening the agent like the pane's New app row", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    const newApp = vi.fn();
+    const dispose = registerStoreAppsPane(host, source({ newApp }));
+    const action = createActions.get("store.new-app");
+    expect(action).toMatchObject({ label: "New app", flag: STORE_STUDIO_FLAG, icon: AppWindow });
+    action!.run();
+    expect(newApp).toHaveBeenCalledTimes(1);
+    dispose();
+    expect(createActions.get("store.new-app")).toBeUndefined();
+    // A host with no way to start an app gets no row.
+    const without = registerStoreAppsPane(host, source({ newApp: undefined }));
+    expect(createActions.get("store.new-app")).toBeUndefined();
+    without();
   });
 });

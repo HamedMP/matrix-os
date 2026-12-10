@@ -7,7 +7,7 @@ import { createNetworkLog, watchNetwork, type NetworkLog, type NetworkLogEntry, 
  * Routed browser partitions on Electron (spec 2787 B-2, B-3, C2): one
  * `persist:computer-<slot>` partition per Matrix computer whose every request
  * and DNS lookup goes through that computer's route, via a local proxy that
- * only this partition can authenticate to. This Mac keeps `persist:browser`.
+ * only this partition can authenticate to. This computer keeps `persist:browser`.
  */
 
 const SAFE_SLOT = /^[a-z0-9][a-z0-9-]{0,62}$/;

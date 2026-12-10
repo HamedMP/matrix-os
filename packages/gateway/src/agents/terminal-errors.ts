@@ -1,5 +1,5 @@
 import { ProjectFenceError } from "../collaboration/project-fence.js";
-import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
+import { FOLDER_PROJECT_LIMIT_MESSAGE, TerminalAgentVerbError } from "../terminal-agent/verbs.js";
 import { AgentsError } from "./errors.js";
 
 /**
@@ -10,6 +10,7 @@ import { AgentsError } from "./errors.js";
 export function terminalAgentsError(error: unknown): unknown {
   if (error instanceof AgentsError) return error;
   if (error instanceof TerminalAgentVerbError) {
+    if (error.code === "folder_project_limit") return new AgentsError("conflict", { reason: error.code, message: FOLDER_PROJECT_LIMIT_MESSAGE });
     if (error.code === "blocked" || error.code === "finished") return new AgentsError("conflict", { reason: error.code });
     if (error.code === "invalid_request" || error.code === "not_found") return new AgentsError(error.code);
     return error;

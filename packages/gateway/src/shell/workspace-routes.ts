@@ -1,3 +1,4 @@
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
 import type { TerminalWindowLayoutStore } from "./terminal-window-layout-store.js";
@@ -7,6 +8,7 @@ import { Hono } from "hono";
 import {
   CanonicalChatIdSchema,
   ProjectIdSchema,
+  ProjectFolderTargetPathSchema,
   ProviderIdSchema,
   SafeDisplayStringSchema,
   TerminalPaneActionSchema,
@@ -28,6 +30,7 @@ import {
   type LegacyProjectOperationAdmission,
 } from "../collaboration/project-fence.js";
 import { z } from "zod/v4";
+import { currentTerminalFolder, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { toShellError } from "./errors.js";
 import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
 import { SHELL_SESSION_CREATE_RATE_LIMIT } from "./routes.js";
@@ -39,7 +42,10 @@ import {
 const TERMINAL_PASTE_ASSET_BASE64_LIMIT = Math.ceil(TERMINAL_PASTE_ASSET_BODY_LIMIT / 3) * 4;
 const TERMINAL_PASTE_ASSET_JSON_LIMIT = TERMINAL_PASTE_ASSET_BASE64_LIMIT + 1024;
 
-const EnsureWorkspaceSchema = z.object({ projectId: ProjectIdSchema.optional() }).strict();
+const EnsureWorkspaceSchema = z.strictObject({
+  projectId: ProjectIdSchema.optional(),
+  folderPath: ProjectFolderTargetPathSchema.optional(),
+}).refine(input => input.projectId === undefined || input.folderPath === undefined);
 const CreateTabSchema = z.object({
   tabId: TerminalTabIdSchema.optional(),
   name: SafeDisplayStringSchema,
@@ -80,7 +86,7 @@ const PasteAssetsSchema = z.object({
 export interface TerminalWorkspaceRouteRuntime {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
     tabId?: string;
@@ -122,6 +128,8 @@ export interface TerminalWorkspaceProjectAdmission {
 export function createTerminalWorkspaceProjectAdmission(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
+  /** The terminal owner: an adopted Herdr space (scope `herdr`) admits only them. */
+  terminalOwnerIds?: readonly string[];
 }): TerminalWorkspaceProjectAdmission {
   async function withProject<T>(
     ownerId: string,
@@ -146,12 +154,20 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       kind: "write" | "run",
       operation: () => Promise<T>,
     ): Promise<T> {
+      // Without project admission the route's own owner gate and the ref check (which keeps
+      // adopted Herdr spaces owner-only) are the whole admission.
       if (!options.projectOperationAdmission) return operation();
       // Herdr terminals (spec 2701) belong to no Matrix project; the owner gate still applies.
       if (isHerdrTerminalRef({ workspaceId })) return operation();
-      const workspace = (await options.runtime.listWorkspaces())
+      // Adopted Herdr spaces (spec 2772 herdr-import) are ordinary refs here, so look them up too.
+      const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true }))
         .find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
+      // They belong to no project: admission is the owner, explicitly.
+      if (workspace.scope === "herdr") {
+        if (options.terminalOwnerIds && !options.terminalOwnerIds.includes(ownerId)) throw new TerminalRuntimeError("not_found");
+        return operation();
+      }
       const projectId = workspace.scope === "project" ? workspace.projectId : undefined;
       return withProject(ownerId, projectId, kind, operation);
     },
@@ -186,8 +202,10 @@ export async function terminalRuntimeRefAccess(
   const ownerAccess = terminalRuntimeOwnerAccess(principal, terminalOwnerIds, previewOwnerId);
   if (ownerAccess !== "allowed") return ownerAccess;
   const ref = TerminalRefSchema.parse(refInput);
-  const workspace = (await runtime.listWorkspaces())
+  const workspace = (await runtime.listWorkspaces({ includeHerdr: true }))
     .find((candidate) => candidate.id === ref.workspaceId);
+  // An adopted Herdr space is the owner's own (spec 2772 herdr-import): never through preview delegation.
+  if (workspace?.scope === "herdr" && terminalRuntimeOwnerAccess(principal, terminalOwnerIds) !== "allowed") return "not_found";
   const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
   if (!tab) return "not_found";
   if (tab.accessScope === "owner") return "allowed";
@@ -202,7 +220,9 @@ export function createTerminalWorkspaceRoutes(options: {
   managedLaunch?: Pick<CanonicalTerminalLaunch, "launch" | "fence" | "fenceWorkspace" | "available">;
   getPrincipal: (context: Context) => RequestPrincipal;
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
+  resolveFolderProject?: ResolveFolderProject;
   terminalOwnerIds: readonly string[];
+  status?: Pick<TerminalAgentStatusSource, "agentFacts">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
@@ -253,7 +273,25 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
+    // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
+    const owner = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    const includeHerdr = owner && (c.req.query("scopes") ?? "").split(",").includes("herdr");
+    try {
+      const [workspaces, facts] = await Promise.all([
+        options.runtime.listWorkspaces({ includeHerdr }),
+        owner && c.req.query("cwd") === "live" ? options.status?.agentFacts?.() : undefined,
+      ]);
+      if (!facts) return c.json({ workspaces });
+      return c.json({
+        workspaces: workspaces.map((workspace) => ({
+          ...workspace,
+          tabs: workspace.tabs.map((tab) => tab.accessScope === "owner" ? {
+            ...tab,
+            currentFolder: currentTerminalFolder(facts, { workspaceId: workspace.id, tabId: tab.id }, tab) ?? null,
+          } : tab),
+        })),
+      });
+    }
     catch (error) { return runtimeFailure(c, error); }
   });
 
@@ -261,8 +299,18 @@ export function createTerminalWorkspaceRoutes(options: {
     try {
       const body = EnsureWorkspaceSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
-      return await projectAdmission.withProject(getResourceOwnerId(c, principal), body.projectId, "run", async () => (
-        c.json({ workspace: await options.runtime.ensureWorkspace(body) })
+      let projectId = body.projectId;
+      if (body.folderPath !== undefined) {
+        if (terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+          return c.json({ error: "Terminal operation failed" }, 404);
+        }
+        if (!options.resolveFolderProject) return c.json({ error: "Terminal operation unavailable" }, 503);
+        const folder = await options.resolveFolderProject({ path: body.folderPath, ownerScope: { type: "user", id: principal.userId } });
+        if (!folder.ok) return c.json({ error: folder.error }, folder.status);
+        projectId = ProjectIdSchema.parse(folder.project.id);
+      }
+      return await projectAdmission.withProject(getResourceOwnerId(c, principal), projectId, "run", async () => (
+        c.json({ workspace: await options.runtime.ensureWorkspace(projectId === undefined ? {} : { projectId }) })
       ));
     } catch (error) { return requestFailure(c, error); }
   });

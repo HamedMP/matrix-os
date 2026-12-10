@@ -62,7 +62,7 @@
 .her-chip__input { width: 120px; border: 0; background: transparent; color: inherit; font: inherit; }
 .her-footer { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
 .her-counter { color: var(--her-muted); }
-.her-button { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--her-border); background: var(--her-surface); color: var(--her-text); font: inherit; cursor: pointer; }
+.her-button { height: var(--studio-size-control, 28px); padding: 0 12px; border-radius: 6px; border: 1px solid var(--her-border); background: var(--her-surface); color: var(--her-text); font: inherit; cursor: pointer; }
 .her-button:disabled { opacity: 0.5; cursor: default; }
 .her-button--primary { background: var(--her-primary); color: var(--her-on-primary); border-color: transparent; }
 .her-button--ghost { background: transparent; border-color: transparent; }
