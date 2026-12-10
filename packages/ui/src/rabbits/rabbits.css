@@ -118,7 +118,7 @@
 .matrix-rabbit-card-open:disabled { cursor: default; }
 .matrix-rabbit-card-head { display: flex; align-items: center; gap: 12px; pointer-events: none; }
 .matrix-rabbit-card-title { display: flex; flex: 1; min-width: 0; flex-direction: column; }
-.matrix-rabbit-card-name { font-size: 15px; font-weight: 500; line-height: 20px; }
+.matrix-rabbit-card-name { overflow: hidden; font-size: 15px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .matrix-rabbit-card-role, .matrix-rabbit-row-role {
   overflow: hidden; color: var(--muted-foreground, var(--text-secondary)); font-size: 12px; text-overflow: ellipsis; white-space: nowrap;
 }
