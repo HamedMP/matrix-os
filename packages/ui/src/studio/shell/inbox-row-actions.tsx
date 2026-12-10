@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from "react";
-import { GitPullRequest } from "lucide-react";
+import { GitPullRequest, Reply } from "lucide-react";
 import type { InboxItem, InboxModel } from "../model/inbox-model.js";
 import { useInboxApprovals } from "./inbox-approvals.js";
 import { useInboxTerminalActions } from "./inbox-terminal-actions.js";
@@ -10,6 +10,7 @@ import type { InboxAction, StudioInboxHost } from "./StudioInbox.js";
  * offers from what the host can reach. Hosts hand adapters through StudioInboxHost; network stays in the host.
  * - Approve (WS-4): a pending approval on the row's terminal or agent; its summary replaces the subline.
  * - Open logs + Restart (WS-1): a failed gateway terminal with an incarnation, on its own computer.
+ * - Reply (WS-5): a chat that needs you.
  * - Open PR (fid-files-office PR facts): a Review row with an open PR, through the host's external-link opener.
  * A row with any of these also offers Open; a host's own `actionsFor` still wins when it returns actions.
  */
@@ -51,6 +52,9 @@ export function useInboxRowActions(host: StudioInboxHost | null, model: InboxMod
     const approve = approvals.actionFor(item);
     if (approve) actions.push(approve);
     actions.push(...terminalActionsFor(item));
+    // TODO(WS-5 f2f949895b, not yet in fidelity): open with `openTab(chat, { composerFocus: true })` so Reply lands in the
+    // composer. Until that lands, Reply opens the chat like Open.
+    if (item.kind === "chat" && item.status === "needs-you" && !item.inert && onOpen) actions.push({ id: "reply", label: "Reply", icon: Reply, primary: true, run: () => onOpen(item) });
     const prUrl = openExternal ? inboxReviewPrUrl(item) : null;
     if (prUrl && openExternal) actions.push({ id: "open-pr", label: "Open PR", icon: GitPullRequest, run: () => openExternal(prUrl) });
     if (actions.length > 0 && !item.inert && onOpen) actions.push({ id: "open", label: "Open", run: () => onOpen(item) });
