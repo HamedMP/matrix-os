@@ -234,10 +234,22 @@ describe("AI usage chart and breakdown (3g.2)", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it("shows token costs and cache savings for the priced subset", async () => {
+    render(<AiUsagePage computers={[computers[0]!]} timeZone="UTC" load={async () => snapshot([
+      { ...event("priced", "claude-opus-5", 400), cachedInput: 200_000, input: 0 },
+      event("unpriced", "claude-unknown", 400),
+    ])} />);
+    const breakdown = await screen.findByRole("region", { name: "Cost by type" });
+    expect(breakdown.textContent).toContain("Cache read$0.10");
+    expect(breakdown.textContent).toContain("Includes 1 of 2 requests");
+    expect(screen.getByText("Cache savings").parentElement?.textContent).toContain("$0.90");
+  });
+
   it("opens the mounted budget details from Limits without reloading usage", async () => {
     const load = vi.fn(async () => snapshot(usage));
     render(<AiUsagePage computers={[computers[0]!]} load={load} timeZone="UTC" limits={<h3>Budgets &amp; forecast</h3>} />);
     await screen.findByRole("figure", { name: "Daily cost" });
+    expect(screen.queryByRole("heading", { name: "Budgets & forecast" })).toBeNull();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Limits" }), { button: 0 });
     expect(screen.getByRole("heading", { name: "Budgets & forecast" })).toBeTruthy();
     expect(screen.queryByRole("figure", { name: "Daily cost" })).toBeNull();

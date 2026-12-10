@@ -84,35 +84,73 @@ function UsageHead({ usage, view, sessionsUnknown, dayZoneNote, harnessReports }
 
 function Totals({ usage }: { usage: FleetUsage }) {
   const { summary } = usage;
-  const items: Array<[string, number]> = [
-    ["Processed tokens", summary.tokens], ["Cached input", summary.cachedInput],
-    ["Uncached input", summary.input], ["Output", summary.output],
+  const items = [
+    { label: "Processed tokens", value: number(summary.tokens) },
+    { label: "Cached input", value: number(summary.cachedInput) },
+    { label: "Uncached input", value: number(summary.input) },
+    { label: "Output", value: number(summary.output) },
   ];
+  if (summary.costByType) {
+    const savings = summary.costByType.cacheSavingsUsd;
+    items.push({ label: savings < 0 ? "Cache overhead" : "Cache savings", value: money(Math.abs(savings)) });
+  }
   return (
-    <dl className="mx-usage-totals">
-      {items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{number(value)}</dd></div>)}
+    <dl className="mx-usage-totals" data-cache={Boolean(summary.costByType)}>
+      {items.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
   );
 }
 
-function SpeedCosts({ summary }: { summary: UsageSummary }) {
-  const rows = summary.bySpeed;
-  if (!rows?.length) return null;
+function CostBreakdown({ title, rows, requests, totalRequests }: {
+  title: string;
+  rows: readonly { label: string; usd: number | null }[];
+  requests: number;
+  totalRequests: number;
+}) {
+  const total = rows.reduce((amount, row) => amount + (row.usd ?? 0), 0);
   return (
-    <section className="mx-usage-speed" aria-label="Cost by speed">
-      <h3 className="mx-settings-card__title">Cost by speed</h3>
+    <section className="mx-usage-cost" aria-label={title}>
+      <h3 className="mx-settings-card__title">{title}</h3>
+      {total > 0 && (
+        <div className="mx-usage-cost__bar" aria-hidden="true">
+          {rows.map(({ label, usd }, index) => usd ? (
+            <span key={label} data-shade={index} style={{ flexGrow: usd / total }} />
+          ) : null)}
+        </div>
+      )}
       <dl>
-        {rows.map(row => (
-          <div key={row.speed} data-speed={row.speed}>
-            <dt>{row.speed === "fast" ? "Fast" : "Standard"}</dt>
-            <dd>{row.estimatedUsd === null ? "Estimate unavailable" : money(row.estimatedUsd)}</dd>
+        {rows.map(({ label, usd }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{usd === null ? "Estimate unavailable" : money(usd)}</dd>
           </div>
         ))}
       </dl>
-      {rows.reduce((requests, row) => requests + row.requests, 0) < summary.requests ? (
-        <p className="mx-usage-sub">Includes requests with recorded speed.</p>
-      ) : null}
+      {requests < totalRequests && (
+        <p className="mx-usage-sub">Includes {number(requests)} of {number(totalRequests)} requests.</p>
+      )}
     </section>
+  );
+}
+
+function UsageCosts({ summary }: { summary: UsageSummary }) {
+  const byType = summary.costByType;
+  const bySpeed = summary.bySpeed;
+  if (!byType && !bySpeed?.length) return null;
+  return (
+    <div className="mx-usage-costs">
+      {byType && <CostBreakdown title="Cost by type" requests={byType.requests} totalRequests={summary.requests} rows={[
+        { label: "Input", usd: byType.inputUsd },
+        { label: "Cache read", usd: byType.cacheReadUsd },
+        { label: "Cache write", usd: byType.cacheWriteUsd },
+        { label: "Output", usd: byType.outputUsd },
+      ]} />}
+      {bySpeed?.length ? (
+        <CostBreakdown title="Cost by speed" totalRequests={summary.requests}
+          requests={bySpeed.reduce((requests, row) => requests + row.requests, 0)}
+          rows={bySpeed.map(row => ({ label: row.speed === "fast" ? "Fast" : "Standard", usd: row.estimatedUsd }))} />
+      ) : null}
+    </div>
   );
 }
 
@@ -240,7 +278,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
             {rangeNote ? <p className="mx-usage-stale" role="status">{rangeNote}</p> : null}
             <h3 className="mx-settings-card__title">Totals</h3>
             <Totals usage={usage} />
-            {view === "cost" ? <SpeedCosts summary={usage.summary} /> : null}
+            {view === "cost" ? <UsageCosts summary={usage.summary} /> : null}
             {computers.length > 1 ? (
               <>
                 <h3 className="mx-settings-card__title">By computer</h3>
@@ -255,7 +293,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
           </>
         )}
       </div>
-      {limits}
+      {limits != null && <div hidden={!showLimits}>{limits}</div>}
       {showLimits ? null : children}
     </div>
   );
