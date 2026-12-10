@@ -1,18 +1,38 @@
 "use client";
 
-import { ChatCollaboration, StudioTeamTerminal, type StudioTeamTerminalTarget } from "@matrix-os/ui";
+import { ChatCollaboration, StudioTeamTerminal, type CollaborationDirectApi, type StudioTeamTerminalTarget } from "@matrix-os/ui";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { useTheme } from "@/hooks/useTheme";
 import { useShellAuthIdentity } from "@/lib/shell-auth-identity";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+import { useTerminalSettings } from "@/stores/terminal-settings";
+import { buildTerminalFontStack } from "./terminal-fonts";
+import { buildXtermTheme, getTerminalMinimumContrastRatio } from "./terminal-themes";
 
 const e2eBypass = process.env.NEXT_PUBLIC_E2E_TEST_BYPASS === "1";
 const COLLABORATION_LAYERS = { dialog: SHELL_Z_INDEX.appDialog, popover: SHELL_Z_INDEX.popover };
 
 async function createViewport() {
   const { Terminal } = await import("@xterm/xterm");
-  return new Terminal({ disableStdin: true, fontFamily: "monospace" });
+  return new Terminal({ disableStdin: true });
+}
+
+function ShellTeamTerminal({ api, team, actorId, onIncarnation }: {
+  api: CollaborationDirectApi;
+  team: StudioTeamTerminalTarget;
+  actorId: string;
+  onIncarnation?(incarnation: string): void;
+}) {
+  const shellTheme = useTheme();
+  const terminalThemeId = useTerminalSettings((state) => state.themeId);
+  const fontFamily = useTerminalSettings((state) => state.fontFamily);
+  const fontSize = useTerminalSettings((state) => state.fontSize);
+  const theme = buildXtermTheme(shellTheme, terminalThemeId);
+  return <StudioTeamTerminal client={api.direct} target={team} actorId={actorId}
+    createViewport={createViewport} onIncarnation={onIncarnation} appearance={{ theme, fontSize,
+      fontFamily: buildTerminalFontStack(fontFamily, shellTheme.fonts?.mono), minimumContrastRatio: getTerminalMinimumContrastRatio(theme) }} />;
 }
 
 export function ShellSharedTerminal({ scopeId, team, onIncarnation }: {
@@ -48,8 +68,7 @@ export function ShellSharedTerminal({ scopeId, team, onIncarnation }: {
   if (!api) return <p role="status" className="p-8">Loading shared terminal…</p>;
   return <div data-slot="native-shared-terminal" className="flex min-h-0 flex-1 overflow-hidden">
     {team
-      ? <StudioTeamTerminal client={api.direct} target={team} actorId={actorId}
-        createViewport={createViewport} onIncarnation={onIncarnation} />
+      ? <ShellTeamTerminal api={api} team={team} actorId={actorId} onIncarnation={onIncarnation} />
       : <ChatCollaboration view={{ kind: "terminal", scopeId }} api={api} actorId={actorId} layers={COLLABORATION_LAYERS} />}
   </div>;
 }

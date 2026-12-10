@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import type { TerminalThemeColors } from "@matrix-os/brand/themes";
+import { Button } from "../Button.js";
 import type { CollaborationDirectClient } from "./direct-client.js";
 import { connectStudioTeamTerminal, type StudioTeamTerminalState, type StudioTeamTerminalTarget } from "./studio-team-terminal.js";
 
+export type StudioTeamTerminalAppearance = {
+  theme: Partial<TerminalThemeColors>;
+  fontFamily: string;
+  fontSize: number;
+  minimumContrastRatio?: number;
+};
+
 export type StudioTeamTerminalViewport = {
-  options: { disableStdin?: boolean };
+  options: Partial<StudioTeamTerminalAppearance> & { disableStdin?: boolean };
   open(element: HTMLElement): void;
   write(data: string): void;
   reset(): void;
@@ -17,6 +26,7 @@ type Props = {
   target: StudioTeamTerminalTarget;
   actorId: string;
   createViewport(): Promise<StudioTeamTerminalViewport>;
+  appearance: StudioTeamTerminalAppearance;
   onIncarnation?(incarnation: string): void;
 };
 
@@ -25,14 +35,20 @@ export function StudioTeamTerminal(props: Props) {
   return <TeamPane key={JSON.stringify([actorId, target.scopeId, target.ownerId, target.runtimeId, target.organizationId, target.incarnation])} {...props} />;
 }
 
-function TeamPane({ client, target, actorId, createViewport, onIncarnation }: Props) {
+function TeamPane({ client, target, actorId, createViewport, appearance, onIncarnation }: Props) {
   const viewportHost = useRef<HTMLDivElement>(null);
+  const liveViewport = useRef<StudioTeamTerminalViewport | null>(null);
+  const latestAppearance = useRef(appearance);
   const controller = useRef<ReturnType<typeof connectStudioTeamTerminal> | null>(null);
   const incarnationListener = useRef(onIncarnation);
   const [attempt, retry] = useState(0);
   const [state, setState] = useState<StudioTeamTerminalState>({ status: "connecting", canType: false });
   const { scopeId, runtimeId, ownerId, organizationId, incarnation } = target;
   useEffect(() => { incarnationListener.current = onIncarnation; }, [onIncarnation]);
+  useEffect(() => {
+    latestAppearance.current = appearance;
+    if (liveViewport.current) Object.assign(liveViewport.current.options, appearance);
+  }, [appearance]);
 
   useEffect(() => {
     const host = viewportHost.current;
@@ -42,10 +58,12 @@ function TeamPane({ client, target, actorId, createViewport, onIncarnation }: Pr
     setState({ status: "connecting", canType: false });
     void createViewport().then((viewport) => {
       if (!active) { viewport.dispose(); return; }
+      liveViewport.current = viewport;
+      Object.assign(viewport.options, latestAppearance.current);
       viewport.options.disableStdin = true;
       viewport.open(host);
       const input = viewport.onData((data) => controller.current?.sendInput(data));
-      cleanUpViewport = () => { input.dispose(); viewport.dispose(); host.replaceChildren(); };
+      cleanUpViewport = () => { liveViewport.current = null; input.dispose(); viewport.dispose(); host.replaceChildren(); };
       let size: { rows: number; cols: number } | undefined;
       let recordedIncarnation: string | undefined;
       controller.current = connectStudioTeamTerminal(client, { scopeId, runtimeId, ownerId, organizationId, incarnation }, actorId, {
@@ -101,16 +119,23 @@ function TeamPane({ client, target, actorId, createViewport, onIncarnation }: Pr
       {projection && <span>{watching ? "Watching only" : mode === "owner" ? "Owner has control" : "Shared input"}</span>}
       {participants.length > 0 && <span aria-label="Participants">{participants.map((entry) => entry.displayName).join(", ")}</span>}
       {lastActor && <span>{lastActor} pressed Enter</span>}
-      {isOwner && state.status === "connected" && <button type="button" className="ml-auto rounded-md border px-3 py-1"
+      {isOwner && state.status === "connected" && <Button variant="secondary" size="sm" className="ml-auto"
         disabled={state.controlPending} onClick={() => void controller.current?.setInputMode(mode === "owner" ? "shared" : "owner")}>
         {mode === "owner" ? "Hand back" : "Take control"}
-      </button>}
+      </Button>}
     </header>
-    {state.status === "unavailable" && <p role="alert" className="px-4 py-3">{state.unavailableCode === "revoked" ? "Access to this terminal was removed." : "Shared terminal unavailable."}</p>}
+    {state.status === "unavailable" && <div role="alert" className="px-4 py-3">
+      <p>{state.unavailableCode === "revoked" ? "Access to this terminal was removed." : "Shared terminal unavailable."}</p>
+      {state.unavailableCode === "exited" && <p>This terminal ended.</p>}
+    </div>}
     {state.status === "connecting" && <p role="status" className="px-4 py-3">Connecting to shared terminal…</p>}
     {state.status === "reconnecting" && <p role="status" className="px-4 py-3">Reconnecting…</p>}
-    {state.status === "offline" && <p role="status" className="px-4 py-3">The owner’s computer is offline. <button type="button" onClick={() => retry((value) => value + 1)}>Retry</button></p>}
-    {state.error && <p role="status" className="px-4 py-2">{state.error === "control" ? "Could not change control." : "Input was not sent."}</p>}
-    <div ref={viewportHost} onPasteCapture={paste} className="min-h-0 flex-1 overflow-auto p-2" aria-label="Shared terminal output" />
+    {state.status === "offline" && <div className="flex items-center gap-2 px-4 py-3">
+      <p role="status">The owner’s computer is offline.</p>
+      <Button variant="secondary" size="sm" onClick={() => retry((value) => value + 1)}>Retry</Button>
+    </div>}
+    {state.error && <p role="status" className="px-4 py-2">{state.error === "control" ? "Couldn’t change control." : "Input wasn’t sent."}</p>}
+    <div ref={viewportHost} onPasteCapture={paste} className="min-h-0 flex-1 overflow-auto p-2" aria-label="Shared terminal output"
+      style={{ backgroundColor: appearance.theme.background }} />
   </section>;
 }
