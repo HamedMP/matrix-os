@@ -9,6 +9,7 @@ import { useRabbitWorkFields } from "./use-rabbit-work-fields.js";
 export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
 const SAFE_ERROR = "That didn't save. Your change is still here; try again.";
+const ACTION_CONFLICT = "That changed somewhere else first. Check it and try again.";
 
 function autonomyTargetUnchanged(change: RabbitAutonomyChange, before: RabbitProfile, after: RabbitProfile): boolean {
   if (change.kind === "level") return before.autonomy === after.autonomy;
@@ -143,21 +144,25 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const edit = useCallback((fields: RabbitProfileFields) => dispatch({ type: "edit", fields }), []);
   const profile = visibleProfile(state);
   const work = useRabbitWorkFields(profile ?? {}, edit);
-  /** Queue each action behind profile saves. Retry autonomy only if its target rule stayed the same. */
-  const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>, canRetry?: (before: RabbitProfile, after: RabbitProfile) => boolean) => {
+  /** Queue each action behind profile saves. Autonomy still needs the target rule the owner saw. */
+  const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>, targetUnchanged?: (current: RabbitProfile) => boolean) => {
     const step = (queue.current ?? Promise.resolve()).then(async () => {
       if (revision.current === null) return;
       try {
         const base = saved.current;
+        if (targetUnchanged && (!base || !targetUnchanged(base))) {
+          dispatch({ type: "notice", message: ACTION_CONFLICT });
+          return;
+        }
         let result = await run(revision.current);
-        if (!result.ok && (!canRetry || (base && canRetry(base, result.conflict)))) {
+        if (!result.ok && (!targetUnchanged || targetUnchanged(result.conflict))) {
           remember(result.conflict);
           result = await run(result.conflict.revision);
         }
         const profile = result.ok ? result.profile : result.conflict;
         remember(profile);
         dispatch({ type: "loaded", profile });
-        if (!result.ok) dispatch({ type: "notice", message: "That changed somewhere else first. Check it and try again." });
+        if (!result.ok) dispatch({ type: "notice", message: ACTION_CONFLICT });
       } catch (error: unknown) {
         console.warn("[rabbits] profile action failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
         dispatch({ type: "notice", message: "That didn't work. Try again." });
@@ -209,7 +214,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
         else overrides[change.action] = { rule: change.rule, ...(change.thresholdMicroUsd !== undefined ? { thresholdMicroUsd: change.thresholdMicroUsd } : {}) };
       }
       return client.setAutonomy(rabbitId, { baseRevision: revision, autonomy: change.kind === "level" ? change.autonomy : base.autonomy, overrides });
-    }, (before, after) => autonomyTargetUnchanged(change, before, after)),
+    }, (current) => profile !== null && autonomyTargetUnchanged(change, profile, current)),
     retry: () => dispatch({ type: "retry" }),
     pinMemory: (item: RabbitMemoryItem) => updateMemory(() => client.memory.pin(rabbitId, item.itemId, item.revision, !item.pinned)),
     editMemory: (item: RabbitMemoryItem, content: string) => updateMemory(() => client.memory.edit(rabbitId, item.itemId, item.revision, content)),

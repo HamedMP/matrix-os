@@ -372,6 +372,27 @@ describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
     expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
   });
 
+  it("keeps a queued edit from overwriting the path rule loaded by an earlier conflict", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "ask" } } });
+    const changed = profile(4, { actionOverrides: { "edit_path:site/**": { rule: "deny" } } });
+    const first = Promise.withResolvers<RabbitMutation>();
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: changed }) as RabbitMutation)
+      .mockImplementationOnce(() => first.promise);
+    Object.assign(view, { setAutonomy });
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+    await chooseOption("Edit files in site/", "Act and report");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    await act(async () => { first.resolve({ ok: false, conflict: changed }); });
+
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
   it("shows saved path overrides and removes one without changing other rules", async () => {
     const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "deny" }, merge_pr: { rule: "ask" } } });
     const updated = profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } });
