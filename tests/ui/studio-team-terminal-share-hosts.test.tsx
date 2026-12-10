@@ -88,10 +88,12 @@ describe("Studio owner terminal Share on both hosts", () => {
     ["Electron", (props: typeof tab) => <StudioDesktopTerminalSharing {...props} />],
   ] as const)("%s sends only the selected Viewer and the clicked pane's exact incarnation", async (_host, mount) => {
     render(mount(tab));
-    fireEvent.click(await openPicker());
+    const recipient = await openPicker();
+    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(recipient);
     expect(screen.getByRole("radio", { name: "Viewer" }).getAttribute("aria-checked")).toBe("true");
     expect(fixture.api.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 1 person" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenNthCalledWith(1, preflightRoute, {
       kind: "terminal", resourceId: tab.terminalId, expectedTerminalIncarnation: tab.version, organizationId: "org_acme",
@@ -120,11 +122,11 @@ describe("Studio owner terminal Share on both hosts", () => {
     render(<StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />);
     fireEvent.click(await openPicker());
     fireEvent.click(screen.getByRole("checkbox", { name: "Morgan Bell" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 2 people" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
     expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 2 people" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenCalledTimes(5);
     expect(fixture.api.post).toHaveBeenLastCalledWith(`${scopeRoute}/grants`, expect.objectContaining({
@@ -137,7 +139,7 @@ describe("Studio owner terminal Share on both hosts", () => {
     render(<StudioDesktopTerminalSharing {...tab} />);
     fireEvent.click(await openPicker());
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 1 person" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
     expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
   });
@@ -148,18 +150,18 @@ describe("Studio owner terminal Share on both hosts", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
     const acknowledgement = /allow everyone in Acme to run commands/i;
-    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Share with everyone in Acme" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: acknowledgement }));
     const replacement = { ...tab, version: `ti_${"e".repeat(32)}` };
     mounted.rerender(<StudioDesktopTerminalSharing {...replacement} />);
-    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Share terminal" })).toBeNull();
     expect(fixture.api.post).not.toHaveBeenCalled();
     await openPicker();
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
-    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Share with everyone in Acme" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: acknowledgement }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with everyone in Acme" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenNthCalledWith(1, preflightRoute, expect.objectContaining({ expectedTerminalIncarnation: replacement.version }));
     expect(fixture.api.post).toHaveBeenNthCalledWith(2, `${scopeRoute}/grants`, expect.objectContaining({

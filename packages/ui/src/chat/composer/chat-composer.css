@@ -82,6 +82,8 @@
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-placeholder"] { inset: 12px 14px auto; }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-toolbar"] { min-height: 38px; padding: 0 10px 8px; }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-send"] { width: 28px; height: 28px; border: 0; border-radius: 50%; }
+/* Figma 5.12: Stop takes Send's 28 px round slot while a run is active. */
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-stop"] { width: 28px; height: 28px; }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-send"]:disabled {
   background: var(--studio-border-strong, var(--border-default)) !important;
   color: var(--chat-prompt-surface) !important;

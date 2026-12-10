@@ -39,15 +39,16 @@ const resourceSummary = {
   folder: "They can see this folder and its shared contents. Access to parent and sibling folders stays as it is.",
   project: "They can see this project's shared files, chats and other contents.",
   chat: "They can see this chat's shared history and team discussion. Drafts stay private.",
-  terminal: "They can watch this terminal's output, including any secrets printed here.",
+  terminal: "They can watch this terminal’s current screen and new output.",
 };
 const editorSummary = {
   folder: "Editors can change files within this folder.",
   project: "Editors can work within this project.",
   chat: "Editors can post to the team and ask the agent when available.",
-  terminal: "Editors can run commands with the same permissions as the shell user on this computer.",
+  terminal: "Editors can type and paste when shared input is enabled.",
 };
 const resourceIcons = { folder: Folder, project: Folder, chat: MessageSquare, terminal: Terminal };
+type ShareStatus = "idle" | "pending" | "shared" | "error";
 
 /** Shared content for the Studio Share popover, anchored by the resource's host. */
 export function TeamSharePicker(props: TeamSharePickerProps) {
@@ -57,7 +58,7 @@ export function TeamSharePicker(props: TeamSharePickerProps) {
 }
 
 function useShareConfirmation(onConfirm: TeamSharePickerProps["onConfirm"], confirmationError: TeamSharePickerProps["confirmationError"]) {
-  const [status, setStatus] = useState<"idle" | "pending" | "shared" | "error">("idle");
+  const [status, setStatus] = useState<ShareStatus>("idle");
   const [failureMessage, setFailureMessage] = useState<string>();
   const inFlight = useRef(false);
 
@@ -96,6 +97,7 @@ function ShareChoice({ organization, resource, members, ready, onConfirm, onDism
   const canShare = !locked && (audience === "organization" || actorIds.length > 0)
     && (!needsTerminalConsent || terminalConsent);
   const ResourceIcon = resourceIcons[resource.kind];
+  const actionLabel = shareActionLabel(audience, organization.name, actorIds.length);
 
   const confirm = () => {
     if (!canShare) return;
@@ -129,22 +131,38 @@ function ShareChoice({ organization, resource, members, ready, onConfirm, onDism
           <label><RadioGroupItem tone="studio" value="editor" />Editor</label>
         </RadioGroup>
         <ShareSummary kind={resource.kind} role={role} />
-        {needsTerminalConsent ? <label className="team-share-picker-consent">
-          <Checkbox tone="studio" checked={terminalConsent} disabled={locked}
-            onCheckedChange={(checked) => setTerminalConsent(checked === true)} />
-          <span>Allow everyone in {organization.name} to run commands in this terminal.</span>
-        </label> : null}
+        {resource.kind === "terminal" ? <TerminalShareWarning computerName={resource.computerName}
+          organizationName={organization.name} requiresConsent={needsTerminalConsent} consent={terminalConsent}
+          disabled={locked} onConsent={setTerminalConsent} /> : null}
       </div>
-      <footer>
-        {!ready ? <p role="status">Sharing is unavailable for this resource.</p> : null}
-        {status === "error" ? <p role="alert">{failureMessage ?? "Couldn’t share this resource. Review the audience and try again."}</p> : null}
-        {onDismiss ? <Button tone="studio" variant="outline" size="md" disabled={status === "pending"} onClick={onDismiss}>Cancel</Button> : null}
-        <Button tone="studio" size="md" disabled={!canShare} onClick={confirm}>
-          {status === "pending" ? "Sharing…" : status === "shared" ? "Shared" : "Share"}
-        </Button>
-      </footer>
+      <ShareFooter ready={ready} status={status} disabled={!canShare} actionLabel={actionLabel} failureMessage={failureMessage} onShare={confirm} onDismiss={onDismiss} />
     </section>
   );
+}
+
+function ShareFooter({ ready, status, disabled, actionLabel, failureMessage, onShare, onDismiss }: {
+  ready: boolean;
+  status: ShareStatus;
+  disabled: boolean;
+  actionLabel: string;
+  failureMessage?: string;
+  onShare(): void;
+  onDismiss: TeamSharePickerProps["onDismiss"];
+}) {
+  return <footer>
+    {!ready ? <p role="status">Sharing is unavailable for this resource.</p> : null}
+    {status === "error" ? <p role="alert">{failureMessage ?? "Couldn’t share this resource. Review the audience and try again."}</p> : null}
+    {onDismiss ? <Button tone="studio" variant="outline" size="md" disabled={status === "pending"} onClick={onDismiss}>Cancel</Button> : null}
+    <Button tone="studio" size="md" disabled={disabled} onClick={onShare}>
+      {status === "pending" ? "Sharing…" : status === "shared" ? "Shared" : actionLabel}
+    </Button>
+  </footer>;
+}
+
+function shareActionLabel(audience: TeamShareSelection["audience"]["kind"], organizationName: string, count: number): string {
+  if (audience === "organization") return `Share with everyone in ${organizationName}`;
+  if (count === 0) return "Share";
+  return `Share with ${count} ${count === 1 ? "person" : "people"}`;
 }
 
 function ShareFolderPath({ path }: { path: string }) {
@@ -196,5 +214,23 @@ function ShareSummary({ kind, role }: { kind: TeamShareResource["kind"]; role: T
     <p>{resourceSummary[kind]}</p>
     <p>{role === "editor" ? editorSummary[kind] : "Viewers can look without making changes."}</p>
     <p>{kind === "terminal" ? "Link sharing is off for terminals." : "Link sharing is off."}</p>
+  </div>;
+}
+
+function TerminalShareWarning({ computerName, organizationName, requiresConsent, consent, disabled, onConsent }: {
+  computerName: string;
+  organizationName: string;
+  requiresConsent: boolean;
+  consent: boolean;
+  disabled: boolean;
+  onConsent(checked: boolean): void;
+}) {
+  return <div className="team-share-picker-warning">
+    <h3>Full shell access on {computerName}</h3>
+    <p>Editors can run commands with the same permissions as the shell user. Viewers see all output, including any secrets printed.</p>
+    {requiresConsent ? <label className="team-share-picker-consent">
+      <Checkbox tone="studio" checked={consent} disabled={disabled} onCheckedChange={(checked) => onConsent(checked === true)} />
+      <span>Allow everyone in {organizationName} to run commands in this terminal.</span>
+    </label> : null}
   </div>;
 }
