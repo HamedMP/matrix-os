@@ -33,7 +33,7 @@ export function BoardTab({ activity, computer }: { activity: AgentsActivity; com
           <div className="mt-4 flex h-8 shrink-0 items-center gap-2">
             <Icon icon={SwarmIcon} size={16} className="text-text-muted" />
             <h2 className="type-heading m-0 text-text-primary">{program?.name ?? "Goals"}</h2>
-            {program ? <span className="type-body truncate text-text-faint">{programLine(program)}</span> : null}
+            {program ? <span className="type-body truncate text-text-faint">{programLine(program, board.goals)}</span> : null}
             <span className="min-w-0 flex-1" />
             {programPills(program).map((pill) => <Pill key={pill.label} tone={pill.tone}>{pill.label}</Pill>)}
             {board.programs.length > 0 && program ? (

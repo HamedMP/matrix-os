@@ -17,10 +17,15 @@ export function programPills(program: ProgramSummary | null): Array<{ label: str
   return pills;
 }
 
-/** "space · 17 goals · 41 agents on 3 computers". */
-export function programLine(program: ProgramSummary): string {
+/**
+ * "space · 17 goals · 41 agents on 3 computers". The header never says fewer agents or goals than the
+ * rows under it show (a program summary that lags its goals read "0 agents" over rows of 3 + 1).
+ */
+export function programLine(program: ProgramSummary, goals: ReadonlyArray<Pick<GoalSummary, "agentCount">> = []): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  return `space · ${plural(program.goalCount, "goal")} · ${plural(program.agentCount, "agent")} on ${plural(program.computerCount, "computer")}`;
+  const agents = Math.max(program.agentCount, goals.reduce((sum, goal) => sum + goal.agentCount, 0));
+  const goalCount = Math.max(program.goalCount, goals.length);
+  return `space · ${plural(goalCount, "goal")} · ${plural(agents, "agent")} on ${plural(program.computerCount, "computer")}`;
 }
 
 /** Layers bar: fraction done and the bar tone (failed red, stalled orange, else blue). */

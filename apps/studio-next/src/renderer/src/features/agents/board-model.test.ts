@@ -22,6 +22,9 @@ describe("goal plan computer ids", () => {
 describe("Agents › Board model (85.1)", () => {
   it("reads the program header the way Figma writes it", () => {
     expect(programLine(program)).toBe("space · 17 goals · 41 agents on 3 computers");
+    // A summary that lags its goals: the header counts what the rows show.
+    const lagging = { ...program, goalCount: 0, agentCount: 0, computerCount: 1 };
+    expect(programLine(lagging, [{ agentCount: 3 }, { agentCount: 1 }])).toBe("space · 2 goals · 4 agents on 1 computer");
     expect(programPills(program).map((pill) => pill.label)).toEqual(["11 on track", "2 stalled", "3 need you", "1 failed"]);
     expect(programPills({ ...program, counts: { on_track: 1, stalled: 0, needs_you: 0, failed: 0, done: 0 } })).toHaveLength(1);
   });
