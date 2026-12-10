@@ -54,6 +54,8 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
   const ports = current.ports ?? [];
   const [selectedPort, setSelectedPort] = useState<number | null>(null);
   const [simulator, setSimulator] = useState(false);
+  // Without a local simulator the same Figma 3b.15 device toggle sizes the page to a phone and back.
+  const [phone, setPhone] = useState(false);
   const port = ports.find((entry) => entry.port === selectedPort) ?? ports[0] ?? null;
   const showSimulator = simulator && Boolean(source.renderLocalSimulator);
   const counts = port && !showSimulator ? source.console?.(context, port.url) ?? null : null;
@@ -63,7 +65,12 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
       style={simulator ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
       {simulator ? <Smartphone size={14} /> : <Monitor size={14} />}
     </button>
-  ) : null;
+  ) : (
+    <button type="button" aria-label="Phone size" aria-pressed={phone} className={ICON} disabled={!port} onClick={() => setPhone((on) => !on)}
+      style={phone ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
+      {phone ? <Smartphone size={14} /> : <Monitor size={14} />}
+    </button>
+  );
 
   // 17.5: the simulator's own header (device, OS, "Simulator · This Mac", capture refresh) is the only
   // header. B-14 keeps just the target toggle, pinned in that header's top-right corner (36 px row);
@@ -108,7 +115,12 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
       </div>
       <div data-preview-page="" className="relative min-h-0 flex-1">
         {showSimulator && source.renderLocalSimulator ? source.renderLocalSimulator({ active: true })
-          : port ? source.renderPage(context, port.url)
+          : port ? (
+            <div data-preview-viewport={phone ? "phone" : "desktop"} className={phone ? "mx-auto h-full w-[390px] max-w-full border-x" : "h-full"}
+              style={phone ? { borderColor: "var(--border-subtle, rgba(0,0,0,.08))" } : undefined}>
+              {source.renderPage(context, port.url)}
+            </div>
+          )
           : current.ports === null ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Looking for dev servers…</p>
           : current.failed ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Couldn't check for dev servers.</p>
           : <p role="status" className="p-4 text-[12px]" style={MUTED}>No dev server is running on this computer.</p>}

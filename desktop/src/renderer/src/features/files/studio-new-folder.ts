@@ -1,4 +1,5 @@
 import { registerFilesNewFolderAction } from "@matrix-os/ui/files-explorer";
+import { toast } from "sonner";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 
 /**
@@ -6,5 +7,5 @@ import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
  * `__file-browser__` isn't a Files tab here). Ws9NativeFiles claims the request when it shows.
  */
 export function registerDesktopFilesNewFolder(): () => void {
-  return registerFilesNewFolderAction({ openFiles: () => useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC) });
+  return registerFilesNewFolderAction({ openFiles: () => useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC), notify: (message) => toast.error(message) });
 }
