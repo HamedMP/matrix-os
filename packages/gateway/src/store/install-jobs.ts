@@ -11,7 +11,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -495,6 +495,16 @@ export function createStoreInstallJobs(options: {
       const authorize = options.authorizeStarter ? () => options.authorizeStarter!(listing) : undefined;
       await authorize?.();
       signal.throwIfAborted();
+      // A journal for this app that waits for its commit result, or that this build cannot read
+      // (a later build's, after a rollback), is the only record of an install nobody has decided.
+      // Nothing of this install may replace it or change what it describes: `busy`, before the
+      // unfinished copy is cleared, a table is created or a checkpoint is written. Asked with the
+      // owner-file lock held, like every writer of a checkpoint.
+      const refuseUndecidedJournal = async () => {
+        if (isUndecidedCheckpoint(await readInstallCheckpoint(homePath, slug))) throw new StoreError("busy");
+      };
+      await withOwnerFileMutation(homePath, refuseUndecidedJournal);
+      signal.throwIfAborted();
       const alreadyInstalled = async (claimNamespace = false) => {
         signal.throwIfAborted();
         const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
@@ -530,6 +540,8 @@ export function createStoreInstallJobs(options: {
       // The same owner-file lock as community installs and the File API: no lost policy writes.
       const undo = await withOwnerFileMutation(homePath, async () => {
         if (await alreadyInstalled()) return null;
+        // Again under the lock that writes this install's checkpoint: one may have appeared since.
+        await refuseUndecidedJournal();
         const before = await readCapabilityGrant(homePath, slug);
         const previousRecord = await readRecordFile(installRecordPath(homePath, slug));
         signal.throwIfAborted();
