@@ -36,6 +36,18 @@ beforeEach(async () => { db = await setupProxyRoutingTest(); });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
 describe("platform computers.list / computers.get", () => {
+  it("returns a public Chat share base for the requested slot only when negotiated", async () => {
+    await machine("build");
+    const target = app({ MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_APP_ORIGIN: "https://app.example.test" });
+    const read = async (input: unknown) => (await call(target, "computers.get", input)).json();
+    expect(await read({ computer: "build", includeShareBaseUrl: true })).toMatchObject({
+      result: { shareBaseUrl: "https://app.example.test/shared/chat/alice-build/build/" },
+    });
+    expect((await read({ computer: "build" })).result).not.toHaveProperty("shareBaseUrl");
+    expect((await call(app(undefined, "another_owner"), "computers.get", {
+      computer: "build", includeShareBaseUrl: true,
+    })).status).toBe(404);
+  });
   it("delegates Mission placement inventory to the owner's gateway and separates same-handle slots", async () => {
     await machine("primary", "user_alice", "alice");
     await machine("preview", "user_alice", "preview-alice");

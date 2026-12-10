@@ -179,6 +179,11 @@ export const ComputersListOutputSchema = z.object({
 });
 export const ComputersGetInputSchema = z.strictObject({
   computer: z.string().min(1).max(32).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/),
+  includeShareBaseUrl: z.literal(true).optional(),
+});
+const ShareableComputerSchema = MatrixComputerSchema.safeExtend({
+  /** Public Chat snapshot directory. Resolve the token relative to this URL. */
+  shareBaseUrl: z.url({ protocol: /^https$/ }).optional(),
 });
 
 const PermissionRequestSchema = z.strictObject({ scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) });
@@ -225,7 +230,7 @@ const coreOperations = {
   "computers.get": {
     since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
     input: ComputersGetInputSchema,
-    output: MatrixComputerSchema,
+    output: ShareableComputerSchema,
   },
   /** The view registry (spec 2773 V1-V4). */
   "views.list": {
