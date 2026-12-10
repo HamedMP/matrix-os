@@ -40,7 +40,8 @@ function LimitChoice({ value, onChange }: { value: LimitPolicy; onChange(value: 
         <span id={titleId}>When a limit is hit mid-task</span>
         {/* Scrolls within Settings instead of a hash link, which would change the shell's URL. */}
         <button type="button" className="mx-limit-choice__link"
-          onClick={() => document.getElementById(POOL_ORDER_ID)?.scrollIntoView({ block: "start", behavior: "smooth" })}>
+          onClick={() => document.getElementById(POOL_ORDER_ID)?.scrollIntoView({ block: "start",
+            behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}>
           Fallback order
         </button>
       </div>
