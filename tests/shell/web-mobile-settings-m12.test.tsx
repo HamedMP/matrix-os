@@ -164,6 +164,14 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     expect(row).toHaveTextContent("Matrix cloud");
     expect(row).toHaveTextContent("Online");
     expect(screen.getByRole("button", { name: "Add a computer" })).toBeInTheDocument();
+    // M12.4 (QA c12cf3d727: 'blank grey circles, no chevrons, no header +'): a kind icon and a chevron on the row,
+    // + in the header opens Add a computer, and a row opens Studio on that computer.
+    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Add computer" }));
+    expect(await screen.findByRole("textbox")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(within(await screen.findByRole("listitem")).getByRole("button", { name: /^Main computer/ }));
+    expect(useMobileShellStore.getState()).toMatchObject({ tab: "studio", selection: "alice:primary" });
   });
 
   it("chooses System, Light or Dark and follows the system for motion", async () => {

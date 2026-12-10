@@ -25,7 +25,11 @@ import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options"
 import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
 import type { ShellAccount } from "@/lib/shell-account";
 import { useShellSignOut } from "@/lib/use-shell-sign-out";
-import { AddGlyph, BackGlyph, ChevronGlyph, DeleteGlyph, DownloadGlyph, SignOutGlyph } from "../m/icons";
+import { useMobileShellStore } from "@/stores/mobile-shell-store";
+import { AddGlyph, BackGlyph, ChevronGlyph, CloudGlyph, DeleteGlyph, DownloadGlyph, LaptopGlyph, ServerGlyph, SignOutGlyph, type MobileIcon } from "../m/icons";
+
+/** M12.4 kind icons, as Native's computerIcon and the Studio computer cards. */
+const COMPUTER_KIND_GLYPH: Partial<Record<StudioComputer["kind"], MobileIcon>> = { owned: LaptopGlyph, self_hosted: ServerGlyph };
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
 import { useNow } from "./use-now";
@@ -33,13 +37,27 @@ import { WebSegmented } from "./WebSegmented";
 import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
 import { readFleet } from "./web-mobile-reach";
 
-export function ScreenHeader({ title, back, subtitle, onBack }: { title: string; back: string; subtitle?: string; onBack: () => void }) {
+export function ScreenHeader({ title, back, subtitle, onBack, action }: {
+  title: string;
+  back: string;
+  subtitle?: string;
+  onBack: () => void;
+  /** A trailing nav-bar action, as Native's (e.g. M12.4's + Add computer). */
+  action?: { label: string; icon: MobileIcon; onPress: () => void };
+}) {
   return (
     <header className="px-4 pt-[max(env(safe-area-inset-top),12px)]">
-      <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex min-h-11 items-center gap-1 text-sm">
-        <BackGlyph className="size-5" aria-hidden />
-        {back}
-      </button>
+      <div className="flex items-center justify-between">
+        <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex min-h-11 items-center gap-1 text-sm">
+          <BackGlyph className="size-5" aria-hidden />
+          {back}
+        </button>
+        {action ? (
+          <button type="button" aria-label={action.label} onClick={action.onPress} className="-mr-2 flex size-11 items-center justify-center">
+            <action.icon className="size-6" aria-hidden />
+          </button>
+        ) : null}
+      </div>
       <h1 className="text-[30px] font-semibold leading-[41px]">{title}</h1>
       {subtitle ? <p className="text-sm text-muted-foreground">{subtitle}</p> : null}
     </header>
@@ -58,25 +76,36 @@ const WORD: Record<SettingsComputerTone, string> = { online: "text-muted-foregro
 export function ComputersScreen({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
   const [pairing, setPairing] = useState(false);
   const now = useNow(30_000);
+  const select = useMobileShellStore((state) => state.select);
+  const setTab = useMobileShellStore((state) => state.setTab);
   if (pairing) return <PairComputer onBack={() => setPairing(false)} />;
   const rows = computers.map(settingsComputerOf);
+  // A row opens Studio on that computer (there is no per-computer settings page yet).
+  const openInStudio = (id: string) => {
+    select(id);
+    setTab("studio");
+  };
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
-      <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} />
+      <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} action={{ label: "Add computer", icon: AddGlyph, onPress: () => setPairing(true) }} />
       <ul className="mt-2 flex flex-col">
         {rows.map((computer) => {
           const status = settingsComputerStatus(computer);
+          const Kind = COMPUTER_KIND_GLYPH[computer.kind] ?? CloudGlyph;
           return (
-            <li key={computer.id} className={`flex min-h-[64px] items-center gap-3 px-4 ${computer.state === "offline" ? "opacity-60" : ""}`}>
-              <span aria-hidden="true" className="size-9 shrink-0 rounded-full bg-secondary" />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-base">{computer.label}</span>
-                <span className="line-clamp-2 text-xs text-muted-foreground">{settingsComputerDetail(computer, (at) => ageLabel(at, now))}</span>
-              </span>
-              <span className={`flex items-center gap-1.5 text-sm ${WORD[status.tone]}`}>
-                <span aria-hidden="true" className={`size-2 rounded-full ${DOT[status.tone]}`} />
-                {status.word}
-              </span>
+            <li key={computer.id} className={computer.state === "offline" ? "opacity-60" : undefined}>
+              <button type="button" onClick={() => openInStudio(computer.id)} className="flex min-h-[64px] w-full items-center gap-3 px-4 text-left">
+                <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary"><Kind className="size-5" aria-hidden /></span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-base">{computer.label}</span>
+                  <span className="line-clamp-2 text-xs text-muted-foreground">{settingsComputerDetail(computer, (at) => ageLabel(at, now))}</span>
+                </span>
+                <span className={`flex items-center gap-1.5 text-sm ${WORD[status.tone]}`}>
+                  <span aria-hidden="true" className={`size-2 rounded-full ${DOT[status.tone]}`} />
+                  {status.word}
+                </span>
+                <ChevronGlyph className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              </button>
             </li>
           );
         })}
