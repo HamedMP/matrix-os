@@ -1,17 +1,62 @@
-import { registerPortsStatusSegment } from "@matrix-os/ui";
+import { z } from "zod/v4";
+import { createStudioSourceControlGateway, type StudioRequest } from "@matrix-os/client";
+import { createGatewaySourceControlPort, registerPortsStatusSegment, registerSourceControlStudio } from "@matrix-os/ui";
 import type { StudioHost } from "@matrix-os/ui/studio";
+import { AppError } from "../../../../shared/app-error";
+import { desktopAgentsInbox } from "../agents/shared";
 import { useConnection } from "../../stores/connection";
 import { useBrowserNavigation } from "../../stores/browser-navigation";
 import { useTabs } from "../../stores/tabs";
 
+const READ_TIMEOUT_MS = 15_000;
+/** The client's own signal bounds each call (up to 130 s for a commit with hooks); this is only a ceiling. */
+const CEILING_MS = 140_000;
+
+const ProjectsSchema = z.object({
+  projects: z.array(z.object({ name: z.string().min(1).max(200), localPath: z.string().min(1).max(1024).optional(), archivedAt: z.string().max(64).nullish() }).passthrough()).max(1_000),
+}).passthrough();
+
+/** The selected computer's gateway (its session-bound client), as a fetch-style answer for the shared client. */
+const request: StudioRequest = async (path, init) => {
+  const api = useConnection.getState().api;
+  if (!api) return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
+  try {
+    const body = init?.method === "POST"
+      ? await api.post(path, JSON.parse(String(init.body ?? "{}")), { timeoutMs: CEILING_MS, signal: init.signal ?? undefined })
+      : await api.get(path, { timeoutMs: CEILING_MS, signal: init?.signal ?? undefined, cache: "no-store" });
+    return new Response(JSON.stringify(body), { status: 200 });
+  } catch (error: unknown) {
+    // The client keeps the gateway's safe error code in `detail`; the port maps it to fixed copy.
+    if (error instanceof AppError) return new Response(JSON.stringify({ error: error.detail ?? "unavailable" }), { status: error.httpStatus ?? 503 });
+    throw error;
+  }
+};
+
+const gateway = createStudioSourceControlGateway(request);
+
+/** The selected computer's id as Studio names it. */
+const selectedComputer = () => `computer:${useConnection.getState().runtimeSlot}`;
+
 /**
- * WS-5 Studio Source control on Electron Desktop (program D22): the right-panel Changes tab (Figma 83.7) and
- * the Source control tab (3h.1), behind studio_v2_chat. Idempotent.
+ * Studio Source control on Electron Desktop (program D22): the right-panel Changes tab (Figma 83.7), the Source
+ * control tab (3h.1) and ⌘K, behind studio_v2_chat, over the selected computer's real git routes (P1: never the
+ * fixture). This Mac (`local`) has no gateway git yet, so it and any other computer get no port. Idempotent.
  */
-export function registerDesktopSourceControlStudio(_host: StudioHost): void {
-  // Honesty (P1, QA 3835b447f6): no Changes tab, Source control tab or ⌘K entry until a real gateway-backed git
-  // port exists (fid-files-office is building it). The fixture port showed made-up files with live Commit / Push.
-  // When the real port lands, register it here with registerSourceControlStudio(host, createPort, { store }).
+export function registerDesktopSourceControlStudio(host: StudioHost): void {
+  registerSourceControlStudio(
+    host,
+    ({ computerId, projectPath }) => (projectPath && computerId === selectedComputer() ? createGatewaySourceControlPort({ gateway, project: projectPath }) : null),
+    // 3h.4: diff-line comments are batched to this computer's live agents through the Agents inbox.
+    { store: () => desktopAgentsInbox.store() },
+    {
+      listProjects: async (computerId) => {
+        const api = useConnection.getState().api;
+        if (!api || computerId !== selectedComputer()) return [];
+        const parsed = ProjectsSchema.parse(await api.get("/api/workspace/projects", { timeoutMs: READ_TIMEOUT_MS }));
+        return parsed.projects.flatMap((project) => (project.localPath && !project.archivedAt ? [{ name: project.name, path: project.localPath }] : []));
+      },
+    },
+  );
   // Figma 17.3 Ports on the selected computer. The globe opens the Browser at the port, routed through that
   // computer (the same hand-off as the Browser preview's ⌘↵).
   registerPortsStatusSegment({
@@ -20,7 +65,7 @@ export function registerDesktopSourceControlStudio(_host: StudioHost): void {
       if (!api) return Promise.reject(new Error("Ports unavailable"));
       return api.get("/api/studio/ports", { signal, timeoutMs: 10_000, cache: "no-store" });
     },
-    computer: () => ({ id: `computer:${useConnection.getState().runtimeSlot}`, name: "Main computer" }),
+    computer: () => ({ id: selectedComputer(), name: "Main computer" }),
     onOpenInBrowser: (url) => {
       if (useBrowserNavigation.getState().request(url) !== null) useTabs.getState().openTab({ kind: "browser", title: "Browser" });
     },
