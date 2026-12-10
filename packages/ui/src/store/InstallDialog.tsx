@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo, type ReactNode } from "react";
 import {
   STORE_CONNECT_FAILURE_COPY,
   storeErrorCopy,
@@ -225,15 +225,13 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
   );
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen, onUpdateSystem }: {
-  client: StoreClient;
-  /** The host's system update (StorePort.updateSystem), for a release this computer is too old for. */
-  onUpdateSystem?(): void;
-  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
-  inventory: InstallDialogProps["inventory"]; skipped: StoreWorksWith[]; gate: InventoryGate; connect: ConnectState; starting: boolean;
-  onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
-  onRetryInstall(): void; onCheckAgain(): void; onOpen(path: string, name: string): void;
-}) {
+/**
+ * What the dialog shows instead of the install steps: a plan that failed, an org policy that couldn't
+ * be read, an org approval to ask for, or a release this computer is too old for. `null` otherwise.
+ */
+function planBlocker({ client, planError, plan, onRetryPlan, onUpdateSystem }: {
+  client: StoreClient; planError: string | null; plan: StoreInstallPlan | null; onRetryPlan(): void; onUpdateSystem?(): void;
+}): ReactNode {
   if (planError) {
     return (
       <div className="mxst-error" role="alert">
@@ -242,7 +240,7 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
       </div>
     );
   }
-  if (!plan || !step) return <p className="mxst-muted" aria-busy="true">Preparing the install…</p>;
+  if (!plan) return null;
   if (plan.orgPolicy === "unavailable") {
     // Not "no org": whether this app needs approval is unknown, so there is no Install to press.
     return (
@@ -262,6 +260,20 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
       </div>
     );
   }
+  return null;
+}
+
+function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen, onUpdateSystem }: {
+  client: StoreClient;
+  /** The host's system update (StorePort.updateSystem), for a release this computer is too old for. */
+  onUpdateSystem?(): void;
+  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
+  inventory: InstallDialogProps["inventory"]; skipped: StoreWorksWith[]; gate: InventoryGate; connect: ConnectState; starting: boolean;
+  onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
+  onRetryInstall(): void; onCheckAgain(): void; onOpen(path: string, name: string): void;
+}) {
+  const blocked = planBlocker({ client, planError, plan, onRetryPlan, onUpdateSystem });
+  if (blocked || !plan || !step) return blocked ?? <p className="mxst-muted" aria-busy="true">Preparing the install…</p>;
   return (
     <>
       <Stepper steps={steps} current={step} />
