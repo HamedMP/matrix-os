@@ -318,8 +318,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
-  const openBehind = useCallback((name: string, path: string) => { useWindowManager.getState().openWindow(name, path, 0); }, []);
-  const open = useCallback((name: string, path: string) => { setSettingsOpen(false); openBehind(name, path); }, [openBehind, setSettingsOpen]);
+  const openBehind = useCallback((name: string, path: string, retitle = false) => { useWindowManager.getState().openWindow(name, path, 0, { retitle }); }, []);
+  const open = useCallback((name: string, path: string, retitle = false) => { setSettingsOpen(false); openBehind(name, path, retitle); }, [openBehind, setSettingsOpen]);
   const activate = (id: string) => { setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
   const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
   // Figma 3b.8: the Apps tab opens a picked app as its own tab and keeps itself; Build an app opens Chat.
@@ -351,7 +351,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openTab(ref, options) {
       if (ref.kind === "builtin") {
         rememberWebBuiltinRef(ref);
-        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path);
+        // One window per built-in path on Web: an explicit title (the next file's diff, the next folder) retitles it.
+        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
