@@ -30,12 +30,12 @@ export function useWebStudioTerminals() {
     retry: 1,
   });
   // A split's new terminal: refresh now so its pane header and sidebar row get the name (not the 5 s poll).
-  const refetchSessions = sessions.refetch;
+  const reloadSessions = sessions.refetch;
   useEffect(() => {
-    const onCreated = () => { void refetchSessions(); };
+    const onCreated = () => { void reloadSessions(); };
     window.addEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
     return () => window.removeEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
-  }, [refetchSessions]);
+  }, [reloadSessions]);
   const projects = useQuery({
     queryKey: ["web-studio-projects", getGatewayUrl()],
     queryFn: async () => webProjects(await readGatewayJson("/api/workspace/projects")),
@@ -43,8 +43,7 @@ export function useWebStudioTerminals() {
     refetchIntervalInBackground: false,
     retry: 1,
   });
-  const refetch = sessions.refetch;
-  const refresh = useCallback(() => { void refetch(); }, [refetch]);
+  const refresh = useCallback(() => { void reloadSessions(); }, [reloadSessions]);
   return {
     sessions: sessions.data ?? [],
     projects: projects.data ?? [],
