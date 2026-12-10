@@ -567,7 +567,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
   // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
-  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings });
+  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const newMenu = useNewMenuSections({

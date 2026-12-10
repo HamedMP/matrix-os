@@ -1,16 +1,16 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useComputerBinding } from "@matrix-os/ui/computers";
+import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computers";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import {
-  computerIdentityStore, hostedTerminalChooserSource, SourcedTerminalChooser,
+  computerIdentityStore, hostedTerminalChooserSource, SourcedTerminalChooser, TerminalAgentChooser,
   type ComputerTerminalChooser, type TerminalChooserComputer, type TerminalChooserSource,
 } from "@matrix-os/ui/studio";
 import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
-import type { NewTerminalTarget } from "./studio-actions";
+import { openNewStudioTerminal, type NewTerminalTarget } from "./studio-actions";
 
 /** The agents This computer's terminal can start (local-terminal:create's agent list). */
 const LOCAL_AGENTS: readonly LocalTerminalAgent[] = ["claude", "codex", "opencode", "pi"];
@@ -93,21 +93,32 @@ export function useDesktopTerminalChooser({ target, computerId, onManage, shellS
     return () => <SourcedTerminalChooser shellShortcut={shellShortcut} onManage={onManage} onError={onError}
       source={localTerminalChooserSource({ id: "local", name: computerIdentityStore.nameOf("local", "This computer"), kind: "local", connection: "connected" })} />;
   }
-  if (target.kind !== "matrix" || state.status !== "bound") return undefined;
-  const binding = state.binding;
-  if (binding.computerId !== computerId) return undefined;
-  return () => {
-    const slot = binding.target.runtimeSlot;
-    const source = hostedTerminalChooserSource({
-      id: binding.computerId,
-      name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot),
-      kind: slot.startsWith("owned-") ? "owned" : "matrix",
-      connection: "connected",
-    }, binding, (ref) => openAgentTerminal({ kind: "terminal", workspaceId: ref.workspaceId, tabId: ref.tabId }, ref.runtimeSlot));
-    if (!source) {
-      toast.error("Couldn't reach this computer. Try again.");
-      return null;
-    }
-    return <SourcedTerminalChooser source={source} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
-  };
+  if (target.kind !== "matrix" || (state.status === "unbound" && state.reason === "signed_out")) return undefined;
+  // t1jb: never skip the chooser silently. The panel follows the binding while open: connecting or unreachable says so
+  // and Shell opens the plain Studio terminal; once bound to this window's computer the agents appear.
+  return () => <DesktopMatrixChooserPanel computerId={computerId} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
+}
+
+function DesktopMatrixChooserPanel({ computerId, shellShortcut, onManage, onError }: { computerId: string; shellShortcut?: string; onManage(): void; onError(): void }) {
+  const state = useComputerBinding();
+  if (state.status === "bound" && state.binding.computerId === computerId) {
+    return <BoundDesktopChooser key={state.binding.generation} binding={state.binding} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
+  }
+  const connecting = state.status === "connecting";
+  return <TerminalAgentChooser computer={{ id: computerId, name: computerIdentityStore.nameOf(computerId, "This computer"), kind: "matrix", connection: "connected" }} agents={[]}
+    note={connecting ? "Connecting to this computer… agents appear when it's ready." : "Couldn't reach this computer. Shell still opens a terminal."}
+    shellShortcut={shellShortcut} onShell={() => { void openNewStudioTerminal(); }} onStart={() => undefined} onManage={onManage} />;
+}
+
+function BoundDesktopChooser({ binding, shellShortcut, onManage, onError }: { binding: ComputerBinding; shellShortcut?: string; onManage(): void; onError(): void }) {
+  const slot = binding.target.runtimeSlot;
+  const [source] = useState(() => hostedTerminalChooserSource({
+    id: binding.computerId,
+    name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot),
+    kind: slot.startsWith("owned-") ? "owned" : "matrix",
+    connection: "connected",
+  }, binding, (ref) => openAgentTerminal({ kind: "terminal", workspaceId: ref.workspaceId, tabId: ref.tabId }, ref.runtimeSlot)));
+  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: "This computer", kind: "matrix", connection: "offline" }} agents={[]}
+    onShell={() => undefined} onStart={() => undefined} onManage={onManage} />;
+  return <SourcedTerminalChooser source={source} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
 }

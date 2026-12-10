@@ -38,8 +38,8 @@ function boundStore(fail = false) {
   return createComputerBindingStore({ status: "bound", binding });
 }
 
-function Harness({ onManage }: { onManage: () => void }) {
-  const chooser = useWebTerminalChooser({ onManage });
+function Harness({ onManage, onPlainShell = vi.fn() }: { onManage: () => void; onPlainShell?: () => void }) {
+  const chooser = useWebTerminalChooser({ onManage, onPlainShell });
   const sections = [{ id: "start", items: [{ id: "new-terminal", label: "New terminal", onSelect: vi.fn(), ...(chooser ? { panel: chooser } : {}) }] }];
   return <Menu sections={sections} label="New" trigger={<button type="button">New…</button>} />;
 }
@@ -50,12 +50,36 @@ async function pickNewTerminal() {
 }
 
 describe("Web 25.1 chooser", () => {
-  it("offers no chooser without a bound computer", () => {
-    const store = createComputerBindingStore({ status: "connecting", computerId: "gw" });
-    const { result } = renderHook(() => useWebTerminalChooser({ onManage: vi.fn() }), {
+  // t1jb: a binding still connecting (or unreachable) must not silently skip the chooser; signed out keeps the plain path.
+  it("opens a plain terminal only when signed out", () => {
+    const store = createComputerBindingStore({ status: "unbound", computerId: "gw", reason: "signed_out" });
+    const { result } = renderHook(() => useWebTerminalChooser({ onManage: vi.fn(), onPlainShell: vi.fn() }), {
       wrapper: ({ children }) => <ComputerBindingContext.Provider value={store}>{children}</ComputerBindingContext.Provider>,
     });
     expect(result.current).toBeUndefined();
+  });
+
+  it("while connecting, opens the chooser with a note and a working Shell, then fills in the agents once bound", async () => {
+    const store = createComputerBindingStore({ status: "connecting", computerId: "gw" });
+    const onPlainShell = vi.fn();
+    render(<ComputerBindingContext.Provider value={store}><Harness onManage={vi.fn()} onPlainShell={onPlainShell} /></ComputerBindingContext.Provider>);
+    await pickNewTerminal();
+    expect(screen.getByText("New terminal on")).toBeInTheDocument();
+    expect(screen.getByText(/Connecting to this computer/)).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Claude/ })).toBeNull();
+    const bound = boundStore();
+    await act(async () => { store.set(bound.current()); });
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Installed"));
+  });
+
+  it("says when the computer can't be reached, and Shell still opens a terminal", async () => {
+    const store = createComputerBindingStore({ status: "unbound", computerId: "gw", reason: "offline" });
+    const onPlainShell = vi.fn();
+    render(<ComputerBindingContext.Provider value={store}><Harness onManage={vi.fn()} onPlainShell={onPlainShell} /></ComputerBindingContext.Provider>);
+    await pickNewTerminal();
+    expect(screen.getByText(/Couldn't reach this computer/)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
+    expect(onPlainShell).toHaveBeenCalledTimes(1);
   });
 
   it("lists the bound computer's agents and opens the created pane on that computer", async () => {
