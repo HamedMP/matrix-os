@@ -202,7 +202,9 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   const host = useContext(StudioInboxContext);
   const [computerId, setComputerId] = useState<string | null>(null);
   const [limit, setLimit] = useState(INBOX_LIMIT);
-  const model = useMemo(() => (host ? buildInboxModel(host.sources, { computerId, limit }) : null), [host, computerId, limit]);
+  // Keyed on the sources, not the host object: hosts may pass a fresh value each render.
+  const sources = host?.sources;
+  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit }) : null), [sources, computerId, limit]);
   if (!host || !model) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
