@@ -1,11 +1,11 @@
-import { Laptop, Monitor, Server } from "lucide-react";
+import { Laptop, Monitor, RefreshCw, Server, WifiOff } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useClient } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
-import { AgentMark, Button, ErrorBanner, MachineChip, PaneHeader, type MachineState } from "@matrix-os/studio-ui";
+import { AgentMark, Button, ErrorBanner, Icon, MachineChip, PaneHeader, Spinner, type MachineState } from "@matrix-os/studio-ui";
 import { closePane, layoutOf, paneActions, preferredComputer, renamePane, splitPane, startTerminal, syncTab, update } from "./actions";
 import { releaseAttachment, requestAttachment } from "./attach-budget";
 import { useFollowComputers } from "./follow";
@@ -18,6 +18,7 @@ import { agentOf, displayPath, factsKey, statusOf, type TerminalFacts } from "./
 import { PaneMenu } from "./PaneMenu";
 import { useTerminals } from "./store";
 import { XtermView } from "./XtermView";
+import { clockTime, retryPanes, useLinks, type PaneLinkState } from "./links";
 
 /**
  * A terminal tab (Figma 3b.1 `3035:1000` / 4.1 Dark `3064:22782`): panes on the sunken
@@ -75,13 +76,69 @@ export function TerminalSurface({ tab, active }: SurfaceProps) {
   const visible = layout.zoomed ? all.find((leaf) => leaf.id === layout.zoomed) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface-sunken px-2 pt-2">
-      <div className="relative flex min-h-0 flex-1">
-        {/* Every leaf stays mounted (its xterm keeps its screen); zoom only hides the others. */}
-        <PaneCanvas layout={layout} tabId={tab.id} active={active} priority={priority} fixture={fixture} renaming={renaming} />
-        {findOpen && active ? <FindBar tabId={tab.id} paneId={focused.id} /> : null}
+    <div className="flex min-h-0 flex-1 flex-col bg-surface-sunken">
+      <ConnectionBanner paneIds={all.map((leaf) => leaf.id)} fixture={fixture} />
+      <div className="flex min-h-0 flex-1 flex-col px-2 pt-2">
+        <div className="relative flex min-h-0 flex-1">
+          {/* Every leaf stays mounted (its xterm keeps its screen); zoom only hides the others. */}
+          <PaneCanvas layout={layout} tabId={tab.id} active={active} priority={priority} fixture={fixture} renaming={renaming} />
+          {findOpen && active ? <FindBar tabId={tab.id} paneId={focused.id} /> : null}
+        </div>
+        <Hints panes={all.length} name={focusedName ?? ""} zoomed={Boolean(visible)} />
       </div>
-      <Hints panes={all.length} name={focusedName ?? ""} zoomed={Boolean(visible)} />
+    </div>
+  );
+}
+
+/** DESIGN FIXTURE: `?fixture=figma&link=reconnecting|offline` puts the first pane in 3f.3 / 3f.4. */
+function fixtureLink(paneId: string, first: boolean): PaneLinkState | undefined {
+  if (!first) return undefined;
+  const link = new URLSearchParams(location.search).get("link");
+  if (link !== "reconnecting" && link !== "offline") return undefined;
+  const at = new Date();
+  at.setHours(14, 2, 0, 0);
+  return { link, computer: "primary", lastAt: at.getTime() };
+}
+
+/** The link of one pane: live state, or the capture fixture. */
+function usePaneLink(paneId: string, fixture: boolean, first: boolean): PaneLinkState | undefined {
+  const live = useLinks((state) => state.panes[paneId]);
+  return fixture ? fixtureLink(paneId, first) : live;
+}
+
+/**
+ * Figma 3f.3 `3046:9957`: under the tab bar while a pane of this tab is getting its computer back.
+ * Sessions keep running there; the pane keeps its screen and retries by itself.
+ */
+function ConnectionBanner({ paneIds, fixture }: { paneIds: readonly string[]; fixture: boolean }) {
+  const { computers } = useComputers();
+  const links = useLinks((state) => state.panes);
+  const waiting = paneIds
+    .map((id, index) => ({ id, state: fixture ? fixtureLink(id, index === 0) : links[id] }))
+    .filter((entry): entry is { id: string; state: PaneLinkState } => entry.state?.link === "reconnecting");
+  const first = waiting[0];
+  if (!first) return null;
+  const computer = computers.find((candidate) => candidate.slot === first.state.computer);
+  const label = computer?.label ?? (first.state.computer === "primary" ? "Main computer" : first.state.computer);
+  const last = waiting.reduce<number | null>((latest, entry) => (entry.state.lastAt !== null && (latest === null || entry.state.lastAt > latest) ? entry.state.lastAt : latest), null);
+  return (
+    <div role="status" className="flex h-9 shrink-0 items-center gap-2.5 bg-tint-working pr-2 pl-3.5">
+      <Spinner size={14} />
+      <span className="type-small min-w-0 flex-1 truncate text-tint-text-working">Reconnecting to {label} · sessions running.</span>
+      {last !== null ? <span className="type-caption shrink-0 whitespace-nowrap text-text-faint">Last update {clockTime(last)}</span> : null}
+      <Button size="sm" variant="outline" onClick={() => retryPanes(waiting.map((entry) => entry.id))}>Retry now</Button>
+    </div>
+  );
+}
+
+/** Figma 3f.4 `3046:10403`: over a pane whose computer is offline. Its last screen stays underneath. */
+function OfflineCard({ label, lastAt, onReconnect }: { label: string; lastAt: number | null; onReconnect(): void }) {
+  return (
+    <div className="absolute top-[200px] left-1/2 z-10 flex w-[380px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center gap-2.5 rounded-xl border border-border-default bg-surface-raised p-[18px] shadow-[var(--shadow-float)]">
+      <span className="flex size-9 items-center justify-center rounded-full bg-tint-failed text-tint-text-failed"><Icon icon={WifiOff} size={16} /></span>
+      <span className="type-body-strong text-text-primary">{label} is offline</span>
+      <span className="type-small text-center text-text-muted">{lastAt !== null ? `Output kept to ${clockTime(lastAt)} · ` : ""}resumes when back.</span>
+      <Button size="sm" variant="primary" icon={RefreshCw} onClick={onReconnect}>Reconnect</Button>
     </div>
   );
 }
@@ -123,7 +180,7 @@ function PaneCanvas({ layout, tabId, active, priority, fixture, renaming }: {
         const hidden = zoomed !== null && zoomed !== leaf.id;
         const style = zoomed === leaf.id ? { left: 0, top: 0, width: size.width, height: size.height } : place(rects.get(leaf.id)!);
         return (
-          <Pane key={leaf.id} leaf={leaf} tabId={tabId} focused={layout.focused === leaf.id} single={all.length === 1 || zoomed === leaf.id}
+          <Pane key={leaf.id} leaf={leaf} tabId={tabId} focused={layout.focused === leaf.id} single={all.length === 1 || zoomed === leaf.id} first={leaf.id === all[0]?.id}
             active={active} priority={priority} fixture={fixture} renaming={renaming === leaf.id} hidden={hidden} zoomed={zoomed === leaf.id} style={style} />
         );
       }) : null}
@@ -184,8 +241,8 @@ let paneDrag: { tabId: string; leafId: string } | null = null;
 const ZONE_LABEL: Record<Direction, string> = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
 const ZONE_RECT: Record<Direction, string> = { left: "inset-y-0 left-0 w-1/2", right: "inset-y-0 right-0 w-1/2", up: "inset-x-0 top-0 h-1/2", down: "inset-x-0 bottom-0 h-1/2" };
 
-function Pane({ leaf, tabId, focused, single, active, priority, fixture, renaming, hidden, zoomed, style }: {
-  leaf: PaneLeaf; tabId: string; focused: boolean; single: boolean; active: boolean; priority: number; fixture: boolean; renaming: boolean; hidden: boolean; zoomed: boolean;
+function Pane({ leaf, tabId, focused, single, active, priority, fixture, renaming, hidden, zoomed, first, style }: {
+  leaf: PaneLeaf; tabId: string; focused: boolean; single: boolean; active: boolean; priority: number; fixture: boolean; renaming: boolean; hidden: boolean; zoomed: boolean; first: boolean;
   style: { left: number; top: number; width: number; height: number };
 }) {
   const client = useClient();
@@ -198,7 +255,9 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
   const name = shown?.name ?? "Terminal";
   const agent = agentOf({ name, ...(shown?.agent ? { agent: shown.agent } : {}) });
   const path = sample?.path ?? (facts ? displayPath(facts.cwd) : "");
-  const machineState: MachineState = computer?.health === "offline" ? "offline" : computer?.health === "reconnecting" ? "reconnecting" : "connected";
+  const link = usePaneLink(leaf.id, fixture, first);
+  const machineState: MachineState = computer?.health === "offline" || link?.link === "offline" ? "offline"
+    : computer?.health === "reconnecting" || link?.link === "reconnecting" ? "reconnecting" : "connected";
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [zone, setZone] = useState<Direction | null>(null);
   const dropTarget = (event: DragEvent<HTMLElement>): Direction | null => {
@@ -273,7 +332,16 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
           onClose={() => void closePane(ctx(), tabId, leaf.id)}
         />
       </div>
-      <XtermSlot leaf={leaf} tabId={tabId} focused={focused} active={active && !hidden} fixture={fixtureScreen} />
+      <div className={`flex min-h-0 flex-1 flex-col ${link?.link === "offline" ? "opacity-50" : ""}`}>
+        <XtermSlot leaf={leaf} tabId={tabId} focused={focused} active={active && !hidden} fixture={fixtureScreen} computerOffline={computer?.health === "offline"} />
+      </div>
+      {link?.link === "offline" ? (
+        <OfflineCard
+          label={computer?.label ?? (leaf.target.computer === "primary" ? "Main computer" : leaf.target.computer)}
+          lastAt={link.lastAt}
+          onReconnect={() => retryPanes([leaf.id])}
+        />
+      ) : null}
       {zone ? (
         <div aria-hidden className={`pointer-events-none absolute z-10 flex items-center justify-center rounded-md border border-tint-text-info bg-tint-info ${ZONE_RECT[zone]}`}>
           <span className="type-small-medium text-tint-text-info">{ZONE_LABEL[zone]}</span>
@@ -284,8 +352,8 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
   );
 }
 
-function XtermSlot({ leaf, tabId, focused, active, fixture }: { leaf: PaneLeaf; tabId: string; focused: boolean; active: boolean; fixture?: string }) {
-  return <XtermView paneId={leaf.id} target={leaf.target} focused={focused} active={active} {...(fixture !== undefined ? { fixture } : {})} onFocus={() => paneActions.focus(tabId, leaf.id)} />;
+function XtermSlot({ leaf, tabId, focused, active, fixture, computerOffline }: { leaf: PaneLeaf; tabId: string; focused: boolean; active: boolean; fixture?: string; computerOffline: boolean }) {
+  return <XtermView paneId={leaf.id} target={leaf.target} focused={focused} active={active} computerOffline={computerOffline} {...(fixture !== undefined ? { fixture } : {})} onFocus={() => paneActions.focus(tabId, leaf.id)} />;
 }
 
 function RenameField({ initial, onDone }: { initial: string; onDone(value: string | null): void }) {

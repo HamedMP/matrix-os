@@ -15,6 +15,7 @@ import { isLocal, localBridge, type LocalStreamHandle } from "./local";
 import type { PaneTarget } from "./layout";
 import { TERMINAL_FONT, terminalTheme } from "./xterm-theme";
 import { chosenXtermTheme, useTerminalAppearance } from "./appearance";
+import { linkAfter, registerRetry, retryDelay, useLinks, type PaneLink } from "./links";
 
 /** The pane's colours: the look chosen in Settings › Terminal, else the Figma `term/*` tokens. */
 const paneTheme = () => chosenXtermTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light") ?? terminalTheme();
@@ -34,7 +35,7 @@ export const paneTerminal = (paneId: string): PaneTerminal | undefined => live.g
 /** Studio/mono-13 row height at the design size. */
 const ROW_HEIGHT = 20;
 
-export type LinkState = "idle" | "connecting" | "live" | "observer" | "ended" | "error";
+export type LinkState = "idle" | "connecting" | "live" | "observer" | "ended" | "error" | PaneLink;
 
 const clampSize = (cols: number, rows: number) => ({ cols: Math.min(500, Math.max(20, cols)), rows: Math.min(200, Math.max(5, rows)) });
 
@@ -45,11 +46,13 @@ async function attachUrl(client: MatrixClient, target: PaneTarget, size: GridSiz
   return hardAttachUrl(base, target, size, token, globalThis.location?.href ?? "http://localhost/", exclusive);
 }
 
-export function XtermView({ paneId, target, focused, active, fixture, onFocus, onState }: {
+export function XtermView({ paneId, target, focused, active, fixture, computerOffline = false, onFocus, onState }: {
   paneId: string;
   target: PaneTarget;
   focused: boolean;
   active: boolean;
+  /** The computer reads offline in the inventory: a lost link shows the offline card at once. */
+  computerOffline?: boolean;
   /** DESIGN FIXTURE: ANSI text to show instead of a live terminal (`?fixture=figma`). */
   fixture?: string;
   onFocus(): void;
@@ -75,6 +78,50 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
   const onStateRef = useRef(onState);
   onStateRef.current = onState;
   useEffect(() => { onStateRef.current?.(state); }, [state]);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  /** Failed tries since the pane was last live, the pending retry, and when output last arrived. */
+  const failures = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAt = useRef<number | null>(null);
+  const offlineRef = useRef(computerOffline);
+  offlineRef.current = computerOffline;
+
+  const retryNow = useRef(() => {
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
+    setAttempt((value) => value + 1);
+  });
+  /** Lost the computer: keep the screen, say so, and try again with backoff (3f.3 / 3f.4). */
+  const lost = useRef(() => undefined as void);
+  lost.current = () => {
+    if (stateRef.current === "ended") return;
+    failures.current += 1;
+    const link = linkAfter(failures.current, offlineRef.current);
+    setState(link);
+    useLinks.getState().set(paneId, { link, computer: target.computer, lastAt: lastAt.current });
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((value) => value + 1); }, retryDelay(failures.current));
+  };
+  const linked = () => {
+    failures.current = 0;
+    useLinks.getState().set(paneId, null);
+  };
+
+  // "Retry now", the network coming back and the window regaining focus all try at once.
+  useEffect(() => {
+    const unregister = registerRetry(paneId, () => retryNow.current());
+    const wake = () => { if (failures.current > 0) retryNow.current(); };
+    window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
+    return () => {
+      unregister();
+      window.removeEventListener("online", wake);
+      window.removeEventListener("focus", wake);
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+      useLinks.getState().set(paneId, null);
+    };
+  }, [paneId]);
 
   // The xterm instance lives as long as the pane.
   useEffect(() => {
@@ -288,13 +335,16 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
           switch (event.type) {
             case "attached":
               // An attachment starts as an observer and becomes the writer at once; only a revoked lease shows.
+              linked();
               if (event.ownership !== "observer") setState("live");
               break;
             case "snapshot":
+              lastAt.current = Date.now();
               current.term.reset();
               current.term.write(event.ansi);
               break;
             case "output":
+              lastAt.current = Date.now();
               current.term.write(event.data);
               break;
             case "lease-revoked":
@@ -315,7 +365,8 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
         onClose(reason) {
           if (cancelled) return;
           connection.current = null;
-          setState((previous) => (previous === "ended" ? previous : reason === "closed" ? "idle" : "error"));
+          if (reason === "closed") setState((previous) => (previous === "ended" ? previous : "idle"));
+          else lost.current();
         },
       });
     }).then((conn) => {
@@ -328,7 +379,7 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     }).catch((error: unknown) => {
       if (cancelled) return;
       console.warn("[studio] terminal attach failed", error instanceof Error ? error.message : "unknown");
-      setState("error");
+      lost.current();
     });
     return () => {
       cancelled = true;
