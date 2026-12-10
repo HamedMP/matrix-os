@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toFileDiff, toRepoStatus } from "./api";
-import { branchLine, changeSummary, commitLabel, includedPaths, keepSelection, pullRequestHref, splitRows, statusLetter } from "./model";
+import { branchLine, changeSummary, commitLabel, includedPaths, keepSelection, pullRequestHref, splitRows } from "./model";
 import { resolveRepo, tabProject } from "./repos";
 import type { DiffHunk, RepoRef } from "./types";
 
@@ -25,11 +25,6 @@ describe("splitRows", () => {
 });
 
 describe("labels", () => {
-  it("reads porcelain codes as the five letters", () => {
-    // A merge conflict ("UU") reads as Modified: U is Untracked here.
-    expect(["M", "A", "D", "R100", "??", "C", "UU", "T"].map(statusLetter)).toEqual(["M", "A", "D", "R", "U", "A", "M", "M"]);
-  });
-
   it("writes the 83.7 branch row and 3h.1 toolbar", () => {
     expect(branchLine({ branch: "fix-ci", base: "origin/main", ahead: 2, behind: 0 })).toBe("fix-ci · 2 ahead of main");
     expect(branchLine({ branch: "fix-ci", base: "origin/main", ahead: 0, behind: 0 })).toBe("fix-ci · up to date with main");
@@ -61,7 +56,7 @@ describe("selection and commit set", () => {
 
 describe("gateway replies", () => {
   it("maps the gateway status (contract studio/source-control) and leaves the PR to the PR lookup", () => {
-    const raw = { branch: "fix-ci", base: "origin/main", ahead: 1, behind: 0, files: [{ path: "x.ts", status: "U", additions: 3, deletions: 0 }], truncated: false, hasRemote: true };
+    const raw = { branch: "fix-ci", base: "origin/main", ahead: 1, behind: 0, files: [{ path: "x.ts", status: "U" as const, additions: 3, deletions: 0 }], truncated: false, hasRemote: true };
     expect(toRepoStatus(raw)).toEqual({ ...raw, files: [{ path: "x.ts", status: "U", additions: 3, deletions: 0 }], pullRequest: null });
   });
   it("marks a cut-short or binary diff", () => {

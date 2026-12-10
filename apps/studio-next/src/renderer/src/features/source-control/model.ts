@@ -1,6 +1,6 @@
 import type { ChangedFile, DiffHunk, DiffLine, FileStatus, RepoStatus } from "./types";
 
-/** Pure helpers for the Changes views: labels, status letters, unified-diff parsing, split rows. */
+/** Pure helpers for the Changes views: labels, unified-diff parsing, split rows. */
 
 export const STATUS_LABEL: Record<FileStatus, string> = {
   M: "Modified",
@@ -18,16 +18,6 @@ export const STATUS_TONE: Record<FileStatus, string> = {
   R: "text-tint-text-working",
   U: "text-tint-text-needs-you",
 };
-
-/** A git porcelain code or a letter from the gateway as one of our five letters. Unknown codes read as Modified. */
-export function statusLetter(code: string): FileStatus {
-  const value = code.trim().toUpperCase();
-  if (value === "??" || value === "U" || value === "UNTRACKED") return "U";
-  if (value.startsWith("R") || value === "RENAMED") return "R";
-  if (value === "A" || value === "C" || value === "ADDED" || value.startsWith("A")) return "A";
-  if (value === "D" || value === "DELETED" || value.startsWith("D")) return "D";
-  return "M";
-}
 
 export function fileName(path: string): string {
   const at = path.lastIndexOf("/");

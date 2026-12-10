@@ -1,9 +1,9 @@
 import type { MatrixClient } from "@matrix-os/client";
 import {
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema,
+  ProjectCiSchema, ProjectTestsStateSchema, RerunFailedCiResponseSchema, RunProjectTestsResponseSchema,
   type CiCheck, type ProjectCi, type ProjectTestRun, type ProjectTestsState,
+  type RerunFailedCiRequest, type RerunFailedCiResponse,
 } from "@matrix-os/contracts/agents-orchestration";
-import { z } from "zod/v4";
 import { gatewayJson } from "@/features/source-control/api";
 import type { RepoRef } from "@/features/source-control/types";
 
@@ -27,16 +27,12 @@ export function projectCi(client: MatrixClient, repo: RepoRef, signal?: AbortSig
   return gatewayJson(client, repo.computer, `/api/agents/project-tests/ci?${new URLSearchParams({ projectPath: repo.path })}`, ProjectCiSchema, { timeoutMs: 20_000, ...(signal ? { signal } : {}) });
 }
 
-// Mirrors fidelity b4707e3452 `RerunFailedCiResponseSchema` (not yet in this branch's contracts).
-const RerunFailedSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("ok"), runs: z.number().int().min(1).max(10) }),
-  z.object({ state: z.literal("unavailable"), reason: z.enum(["no_pr", "no_failed", "gh_missing", "gh_unauthenticated", "error"]) }),
-]);
-export type RerunFailed = z.infer<typeof RerunFailedSchema>;
+export type RerunFailed = RerunFailedCiResponse;
 
 /** CI "Rerun failed" (3h.3): reruns the PR's failed GitHub Actions jobs (`POST …/project-tests/ci/rerun-failed`). */
 export function rerunFailedCi(client: MatrixClient, repo: RepoRef): Promise<RerunFailed> {
-  return gatewayJson(client, repo.computer, "/api/agents/project-tests/ci/rerun-failed", RerunFailedSchema, { method: "POST", timeoutMs: 30_000, body: { projectPath: repo.path } });
+  const body: RerunFailedCiRequest = { projectPath: repo.path };
+  return gatewayJson(client, repo.computer, "/api/agents/project-tests/ci/rerun-failed", RerunFailedCiResponseSchema, { method: "POST", timeoutMs: 30_000, body });
 }
 
 /** "1m 12s", "42s", "0.8 s" style durations. */

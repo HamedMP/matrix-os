@@ -1,9 +1,13 @@
 import type { MatrixClient } from "@matrix-os/client";
+import {
+  StudioSourceControlCommitResponseSchema, StudioSourceControlDiffSchema, StudioSourceControlErrorCodeSchema,
+  StudioSourceControlStatusSchema,
+  type StudioSourceControlDiff, type StudioSourceControlErrorCode, type StudioSourceControlStatus,
+} from "@matrix-os/contracts/studio";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
 import { joinGatewayPath } from "@/platform/gateway-path";
 import { computerBase } from "@/features/terminals/events";
-import { statusLetter } from "./model";
 import { COMMIT_MESSAGE_MAX, type FileDiff, type RepoRef, type RepoStatus, type SourceControlPort } from "./types";
 
 /**
@@ -14,11 +18,8 @@ import { COMMIT_MESSAGE_MAX, type FileDiff, type RepoRef, type RepoStatus, type 
 export type GatewayErrorKind = "missing" | "unreachable" | "conflict" | "invalid" | "auth" | "busy" | "failed";
 
 /** Error codes the source-control routes answer with (`{ error: code }`); anything else is dropped. */
-export const SOURCE_CONTROL_CODES = [
-  "not_a_project", "not_a_repository", "nothing_to_commit", "identity_missing", "no_remote",
-  "push_rejected", "pull_conflict", "busy", "unavailable", "invalid_request",
-] as const;
-export type SourceControlCode = (typeof SOURCE_CONTROL_CODES)[number];
+export const SOURCE_CONTROL_CODES = StudioSourceControlErrorCodeSchema.options;
+export type SourceControlCode = StudioSourceControlErrorCode;
 
 export class GatewayError extends Error {
   constructor(readonly kind: GatewayErrorKind, readonly status: number, readonly code: SourceControlCode | null = null) {
@@ -135,49 +136,28 @@ export async function pullRequestFor(client: MatrixClient, repo: RepoRef, branch
 
 // ── source control (`/api/studio/source-control/*`, fid-files-office on fidelity) ─────────────────
 
-// Mirrors `@matrix-os/contracts/studio` source-control (fidelity ab094d87b4 + 6169997fda), not yet synced
-// into this branch's contracts. A project is named by slug.
-const Count = z.number().int().min(0).max(10_000_000);
-const RepoPathSchema = z.string().min(1).max(1024).refine((value) => !value.startsWith("/") && !value.includes("\0"));
+// Shapes from `@matrix-os/contracts/studio` (source-control). A project is named by slug.
+const StatusSchema = StudioSourceControlStatusSchema;
+const DiffSchema = StudioSourceControlDiffSchema;
+const CommitSchema = StudioSourceControlCommitResponseSchema;
+const OkSchema = z.object({ ok: z.literal(true) });
 
-const StatusSchema = z.object({
-  branch: z.string().min(1).max(255),
-  base: z.string().min(1).max(255).nullable(),
-  ahead: Count,
-  behind: Count,
-  files: z.array(z.object({ path: RepoPathSchema, status: z.string().min(1).max(4), additions: Count, deletions: Count })).max(500),
-  truncated: z.boolean(),
-  hasRemote: z.boolean(),
-});
-
-export function toRepoStatus(raw: z.output<typeof StatusSchema>): RepoStatus {
+export function toRepoStatus(raw: StudioSourceControlStatus): RepoStatus {
   return {
     branch: raw.branch,
     base: raw.base,
     ahead: raw.ahead,
     behind: raw.behind,
-    files: raw.files.map((file) => ({ path: file.path, status: statusLetter(file.status), additions: file.additions, deletions: file.deletions })),
+    files: raw.files.map((file) => ({ path: file.path, status: file.status, additions: file.additions, deletions: file.deletions })),
     truncated: raw.truncated,
     hasRemote: raw.hasRemote,
     pullRequest: null,
   };
 }
 
-const DiffSchema = z.object({
-  path: RepoPathSchema,
-  hunks: z.array(z.object({
-    header: z.string().max(2000),
-    lines: z.array(z.object({ kind: z.enum(["context", "add", "del"]), oldLine: z.number().int().min(1).nullable(), newLine: z.number().int().min(1).nullable(), text: z.string().max(2000) })).max(5000),
-  })).max(1000),
-  truncated: z.boolean(),
-});
-
-export function toFileDiff(raw: z.output<typeof DiffSchema>): FileDiff {
+export function toFileDiff(raw: StudioSourceControlDiff): FileDiff {
   return { path: raw.path, hunks: raw.hunks, ...(raw.truncated ? { truncated: true } : {}) };
 }
-
-const CommitSchema = z.object({ commitId: z.string().regex(/^[0-9a-f]{7,64}$/) });
-const OkSchema = z.object({ ok: z.literal(true) });
 
 /** The real port: `/api/studio/source-control/{status,diff,commit,push,pull}` on the project's computer. */
 export function gatewayPort(client: MatrixClient, repo: RepoRef): SourceControlPort {
