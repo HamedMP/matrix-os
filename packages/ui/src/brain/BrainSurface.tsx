@@ -329,7 +329,9 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       {meeting && store.client.onboarding && (
         <HerOnboarding client={store.client.onboarding} sourcesClient={store.client.sources}
           pauseControl={<PauseButton state={pause} onToggle={() => void store.pause.toggle()} />}
-          onPrivacy={() => { setMeeting(false); store.showView("privacy"); }}
+          loadPrivacy={loadFacts(store)} sourcesPaused={pause.settings?.paused} changingPause={pause.pending}
+          onPause={pause.settings && !pause.settings.paused ? () => void store.pause.toggle() : undefined}
+          onResume={pause.settings?.paused ? () => void store.pause.toggle() : undefined}
           onClose={() => { setMeeting(false); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
           onAsk={() => { setMeeting(false); store.showAsk(); }} />
       )}

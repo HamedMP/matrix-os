@@ -1,8 +1,10 @@
 import { useMemo, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { Brain } from "lucide-react";
-import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
+import type { BrainOnboardingSummary, BrainPrivacyFacts } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
+import { PrivacyView } from "../brain/PrivacyView.js";
 import { createSourcesClient, type BrainSourcesClient } from "../brain/sources/sources-client.js";
+import { SourcesPanel } from "../brain/sources/SourcesPanel.js";
 import { PickSources, SourceAnalysis } from "./SourceStages.js";
 import { DoneView } from "./DoneView.js";
 import { LifeInterview } from "./LifeInterview.js";
@@ -13,6 +15,7 @@ import { SuggestionsView } from "./SuggestionsView.js";
 import { useHerOnboarding } from "./use-her-onboarding.js";
 import { useHerVoice } from "./use-her-voice.js";
 import { voicePrivacyLine, voiceProcessingBadge } from "../voice/privacy-line.js";
+import rabbitThinking from "./assets/rabbit-thinking.png";
 import "./her.css";
 
 export interface HerOnboardingProps {
@@ -22,7 +25,12 @@ export interface HerOnboardingProps {
   client?: OnboardingClient;
   sourcesClient?: BrainSourcesClient;
   onPrivacy?(): void;
+  loadPrivacy?(): Promise<BrainPrivacyFacts>;
   pauseControl?: ReactNode;
+  sourcesPaused?: boolean;
+  changingPause?: boolean;
+  onPause?(): void;
+  onResume?(): void;
   /** Leaves onboarding; an unfinished session resumes next time at its stage. */
   onClose(): void;
   /** Opens Ask in the Brain surface. */
@@ -35,7 +43,7 @@ const VISIBLE_STAGES = ["hello", "life", "sources", "analysing", "learned", "sug
  * "Meet your brain" (Figma C1, C2, C6, C8; typed path). Voice joins when WS-14's voice session exists,
  * The sources client adds C3 and C4. A stored source stage resumes even when its connector is unavailable.
  */
-export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose, onAsk, onPrivacy, pauseControl }: HerOnboardingProps) {
+export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose, onAsk, onPrivacy, loadPrivacy, pauseControl, sourcesPaused, changingPause, onPause, onResume }: HerOnboardingProps) {
   const client = useMemo(() => injected ?? createOnboardingClient(fetch!), [injected, fetch]);
   const sources = useMemo(() => sourcesClient ?? (fetch ? createSourcesClient(fetch) : undefined), [sourcesClient, fetch]);
   const her = useHerOnboarding(client);
@@ -43,6 +51,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const extraSteps = useSyncExternalStore(onboardingSteps.subscribe, onboardingSteps.list, onboardingSteps.list);
   const [extraIndex, setExtraIndex] = useState<number | null>(null);
   const [emptyDone, setEmptyDone] = useState<BrainOnboardingSummary | null>(null);
+  const [privacy, setPrivacy] = useState<"facts" | "sources" | null>(null);
 
   const phase = her.phase;
   const session = phase.kind === "session" ? phase.session : null;
@@ -62,13 +71,42 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
     else her.finish();
   };
   const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
+  const showPrivacy = loadPrivacy ? () => setPrivacy("facts") : onPrivacy;
+  const showSources = sources ? () => setPrivacy("sources") : undefined;
+  const paused = sourceStage && sourcesPaused === true;
 
-  const body = (
+  const onboarding = (
     <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} sources={sources} voice={voice}
       onClose={onClose} onAsk={onAsk} onAfterSuggestions={() => { void afterSuggestions(); }}
       onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
       onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
+  const body = privacy === "facts" && loadPrivacy ? (
+    <div className="her-stage her-stage--privacy">
+      <PrivacyView loadFacts={loadPrivacy} layout="flow" />
+      <div className="her-footer">
+        <button type="button" className="her-button her-button--primary" onClick={() => setPrivacy(null)}>Got it</button>
+        {showSources && <button type="button" className="her-button" onClick={showSources}>See what’s stored</button>}
+      </div>
+    </div>
+  ) : privacy === "sources" && sources ? (
+    <section className="her-stage her-stage--source-review" aria-label="Connected sources">
+      <h1 className="her-title">Connected sources</h1>
+      <SourcesPanel client={sources} onPause={paused || !onPause ? undefined : () => { setPrivacy(null); onPause(); }} />
+      <button type="button" className="her-button" onClick={() => setPrivacy(loadPrivacy ? "facts" : null)}>Back</button>
+    </section>
+  ) : paused ? (
+    <section className="her-stage her-stage--paused" aria-label="Paused">
+      <div className="her-paused-avatar" aria-hidden="true"><img src={rabbitThinking} alt="" /></div>
+      <h1 className="her-title">Paused</h1>
+      <p className="her-subtitle">Background learning is paused. Your notes stay on this computer.</p>
+      <div className="her-footer">
+        {onResume && <button type="button" className="her-button her-button--primary" disabled={changingPause} onClick={onResume}>Resume</button>}
+        <button type="button" className="her-button" onClick={onClose}>Stop and keep what you learned</button>
+        {showSources && <button type="button" className="her-button her-button--ghost" onClick={showSources}>Manage sources</button>}
+      </div>
+    </section>
+  ) : onboarding;
 
   return (
     <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "")} role="region" aria-label="Meet your brain">
@@ -79,7 +117,8 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
         </ol>
         <span className="her-topbar__end">
           {voice.talking && voice.locality ? <span className={`her-pill${voice.locality === "on_device" ? " her-pill--local" : ""}`}>{voiceProcessingBadge(voice.locality)}</span> : null}
-          {sourceStage && onPrivacy ? <button type="button" className="her-pill her-pill--local" onClick={onPrivacy}>Processing on your computer</button>
+          {paused ? <span className="her-pill her-pill--paused">Learning paused</span>
+            : sourceStage && showPrivacy ? <button type="button" className="her-pill her-pill--local" onClick={showPrivacy}>Processing on your computer</button>
             : sourceStage ? <span className="her-pill her-pill--local">Processing on your computer</span> : session && !voice.talking ? (
             session.notedBy.kind === "local_rules"
               ? <span className="her-pill her-pill--local">Processing on your computer</span>

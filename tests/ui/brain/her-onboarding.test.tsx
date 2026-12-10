@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainEntity, BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
 import { HerOnboarding } from "../../../packages/ui/src/brain-onboarding/HerOnboarding";
@@ -140,6 +140,44 @@ describe("Her voice availability", () => {
 
 describe("Her saved stages and source access", () => {
   afterEach(cleanup);
+
+  it("shows the supplied privacy facts and returns to the same source stage", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "sources");
+    const loadPrivacy = vi.fn(async () => ({
+      computerName: "Kitchen computer", vaultPath: "~/brain" as const, indexLocation: "owner_database" as const,
+      askRoute: { label: "Owner route", maxSnippets: 3, snippetChars: 500 }, googleDataToAskRoute: false,
+      onboardingSendsSourceContent: false as const, paused: false,
+    }));
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} loadPrivacy={loadPrivacy} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Processing on your computer" }));
+    const facts = screen.getByRole("region", { name: "Where your life is processed" });
+    expect(await within(facts).findByText(/Kitchen computer/)).toBeInTheDocument();
+    expect(within(facts).getByText(/3 short snippets \(500 characters each\) to Owner route/)).toBeInTheDocument();
+    expect(within(facts).getByText(/own database/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+
+    expect(await screen.findByText("Which of these can I look at?")).toBeInTheDocument();
+    expect(client.advance).toHaveBeenCalledOnce();
+  });
+
+  it("resumes the saved source stage from the pause screen without advancing it", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "sources");
+    const onResume = vi.fn();
+    const props = { client, onClose: vi.fn(), onAsk: vi.fn(), onResume };
+    const { rerender } = render(<HerOnboarding {...props} sourcesPaused />);
+
+    const paused = await screen.findByRole("region", { name: "Paused" });
+    expect(screen.queryByText("Which of these can I look at?")).not.toBeInTheDocument();
+    fireEvent.click(within(paused).getByRole("button", { name: "Resume" }));
+    expect(onResume).toHaveBeenCalledOnce();
+
+    rerender(<HerOnboarding {...props} sourcesPaused={false} />);
+    expect(await screen.findByText("Which of these can I look at?")).toBeInTheDocument();
+    expect(client.advance).toHaveBeenCalledOnce();
+  });
   it("starts a first session only after the gateway confirms there is no saved session", async () => {
     const client = fakeClient();
     vi.spyOn(client, "get").mockResolvedValue(null);
