@@ -69,7 +69,7 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [{ localDate }] = useState(stamp);
   const value = text.trim();
-  const overLimit = textEncoder.encode(value).byteLength > BRAIN_CAPTURE_TEXT_MAX_BYTES;
+  const overLimit = value.length > BRAIN_CAPTURE_TEXT_MAX_BYTES || textEncoder.encode(value).byteLength > BRAIN_CAPTURE_TEXT_MAX_BYTES;
   const detection = useDetection(client, overLimit ? "" : value, localDate, debounceMs);
   useEffect(() => { inputRef.current?.focus(); }, []);
 
@@ -116,7 +116,7 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
         <kbd>{formatShortcut(BRAIN_CAPTURE_SHORTCUT)}</kbd>
       </header>
       <textarea
-        ref={inputRef} className="mxb-capture__input" value={text} rows={3} maxLength={BRAIN_CAPTURE_TEXT_MAX_BYTES}
+        ref={inputRef} className="mxb-capture__input" value={text} rows={3}
         placeholder="Capture a thought, a task, a name…" aria-label="Capture text" aria-invalid={overLimit || undefined}
         onChange={(event) => {
           const next = event.target.value;

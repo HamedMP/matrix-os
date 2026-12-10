@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BrainDetection } from "../../../packages/contracts/src/brain/index";
+import { BRAIN_CAPTURE_TEXT_MAX_BYTES, type BrainDetection } from "../../../packages/contracts/src/brain/index";
 import { CaptureOverlay } from "../../../packages/ui/src/brain/CaptureOverlay";
 import { isCaptureShortcut } from "../../../packages/ui/src/brain/use-brain-capture";
 
@@ -99,6 +99,22 @@ describe("Brain CaptureOverlay", () => {
     expect(h.input).toHaveValue(text);
     expect(h.onSubmit).not.toHaveBeenCalled();
     expect(h.onClose).not.toHaveBeenCalled();
+  });
+
+  it("leaves native input unrestricted so an oversized ASCII draft can be shortened before saving", () => {
+    const h = setup();
+    const withinLimit = "x".repeat(BRAIN_CAPTURE_TEXT_MAX_BYTES);
+    const fullDraft = `${withinLimit}ending`;
+    expect(h.input).not.toHaveAttribute("maxlength");
+    fireEvent.change(h.input, { target: { value: fullDraft } });
+    fireEvent.keyDown(h.input, { key: "Enter" });
+    expect(h.input).toHaveValue(fullDraft);
+    expect(screen.getByRole("alert")).toHaveTextContent("Shorten this capture");
+    expect(h.onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(h.input, { target: { value: withinLimit } });
+    fireEvent.keyDown(h.input, { key: "Enter" });
+    expect(h.onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: withinLimit }));
   });
 
   it("uses ⌘⇧C as the capture shortcut, not ⌘⇧Space", () => {
