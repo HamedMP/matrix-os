@@ -12,6 +12,8 @@ import { resetCanvasTransformAnimation, useCanvasTransform } from "../../shell/s
 import { useDesktopMode } from "../../shell/src/stores/desktop-mode";
 import { bindBrowserRunsClient, createBrowserRunsFixtureClient } from "../../packages/ui/src/browser-runs/index.js";
 import { focusBrowserRun } from "../../packages/ui/src/browser-runs/run-focus.js";
+import { WebTabSurface } from "../../shell/src/components/studio/WebTabSurfaces";
+import "../../shell/src/components/browser-app/register";
 
 const socket = vi.hoisted(() => ({ connected: true, send: vi.fn(), subscribe: vi.fn(() => () => undefined) }));
 vi.mock("../../shell/src/hooks/useSocket", () => ({ useSocket: () => socket }));
@@ -20,6 +22,8 @@ vi.mock("../../shell/src/components/file-browser/FileBrowser", () => ({ FileBrow
 vi.mock("../../shell/src/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () => null }));
 vi.mock("../../shell/src/components/ChatApp", () => ({ ChatApp: () => null }));
 vi.mock("../../shell/src/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+vi.mock("../../shell/src/components/system-activity/ActivityMonitorApp", () => ({ ActivityMonitorApp: () => null }));
+vi.mock("../../shell/src/components/studio/WebChatSurface", () => ({ WebChatSurface: () => null }));
 // The KasmVNC stream itself is outside this layer; a marker shows where it mounts.
 vi.mock("../../shell/src/components/RemoteBrowserView", () => ({
   RemoteBrowserView: ({ surface }: { surface: string }) => <p data-remote-browser={surface}>remote</p>,
@@ -114,6 +118,21 @@ describe("WS-9 C1 Browser app on the web", () => {
       useDesktopMode.setState({ mode: "canvas" });
       render(<CanvasWindow win={browserWindow} />);
       await waitFor(() => expect(document.querySelector("[data-followed-run='run-flights']")).toBeTruthy(), { timeout: 3000 });
+    } finally {
+      unbind();
+    }
+  });
+
+  // #28f on QA: Web Studio's Browser tab still rendered AppViewer's streamed view, never the Browser app, so Open
+  // window (84.4) showed 'Browser unavailable' there while Web Desktop and Web Canvas followed the run.
+  it("shows the run Open window names in a Web Studio Browser tab too (84.4)", async () => {
+    serveFlags("all");
+    const unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z") }));
+    try {
+      focusBrowserRun("run-flights");
+      render(<WebTabSurface win={browserWindow} active />);
+      await waitFor(() => expect(document.querySelector("[data-followed-run='run-flights']")).toBeTruthy(), { timeout: 3000 });
+      expect(document.querySelector("[data-builtin-surface='__browser__']")).toBeTruthy();
     } finally {
       unbind();
     }
