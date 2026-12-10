@@ -605,7 +605,10 @@ export function createStoreInstallJobs(options: {
       // Known before the wait for the lock, and asked a last time with the lock held.
       await authorize();
       signal.throwIfAborted();
-      const result = await options.gallery.install(slug, { authorize: () => authorizePublication(authorize, options.timing?.authorizeMs) });
+      // With the lock held: when the publication gets it, and again once the copy is made, right
+      // before the manifest that makes it visible (a pause or a revocation during the copy).
+      const lastWord = () => authorizePublication(authorize, options.timing?.authorizeMs);
+      const result = await options.gallery.install(slug, { authorize: lastWord, beforeVisible: lastWord });
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") {
