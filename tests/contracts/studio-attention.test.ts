@@ -97,6 +97,11 @@ describe("applyAttentionAction", () => {
     expect(apply(archived, { type: "unarchive" }, at(4))).toMatchObject({ archivedAt: null });
   });
 
+  it("stores a repeated scope tag once, so one item counts once per scope (WS-15 P2)", () => {
+    const tagged = applyAttentionAction(null, { type: "archive" }, { item: terminal, now: T0, scopes: ["project:p1", "project:p1", "computer:local"] });
+    expect(tagged).toMatchObject({ ok: true, state: { scopes: ["project:p1", "computer:local"] } });
+  });
+
   it("replaces scope tags only when the input names them", () => {
     const tagged = applyAttentionAction(null, { type: "archive" }, { item: terminal, now: T0, scopes: ["project:p1"] });
     expect(tagged).toMatchObject({ ok: true, state: { scopes: ["project:p1"] } });

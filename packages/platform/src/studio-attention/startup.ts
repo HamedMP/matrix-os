@@ -16,3 +16,17 @@ export function startStudioAttention(db: PlatformDB, onCommitted?: (owner: strin
   registerStudioAttentionOperations(repository);
   return repository;
 }
+
+/**
+ * Hourly retention sweep for owners who stopped writing (their own writes prune their events). Unref'd; the caller
+ * clears it on shutdown before the database closes.
+ */
+export function startStudioAttentionSweep(repository: Pick<StudioAttentionRepository, 'sweepExpiredEvents'>, everyMs = 60 * 60_000): NodeJS.Timeout {
+  const timer = setInterval(() => {
+    void repository.sweepExpiredEvents().catch((err: unknown) => {
+      console.warn('[studio-attention] undo event sweep failed', err instanceof Error ? err.name : 'UnknownError');
+    });
+  }, everyMs);
+  timer.unref();
+  return timer;
+}
