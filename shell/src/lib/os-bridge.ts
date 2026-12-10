@@ -758,7 +758,7 @@ export function buildBridgeScript(
     }
     window.MatrixOS.db.personalWritesAvailable = function() {
       return personalWrite("personalWritesAvailable").then(function(result) {
-        return result && result.available === true;
+        return Boolean(result && result.available === true);
       }, function() { return false; });
     };
     if (app === "brain-people") {
