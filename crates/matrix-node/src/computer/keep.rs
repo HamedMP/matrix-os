@@ -3,11 +3,49 @@
 //!
 //! No command calls this yet.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use super::launch::{self, Ended, Launch, StartError, Supervised, Waits};
 use crate::error::Error;
+
+/// Why the loop is asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopWhy {
+    /// The owner switched the runtime off. Running work gets the full drain.
+    Owner,
+    /// The node itself is stopping (a restart, an update, a shutdown). The
+    /// drain is short, so the whole stop fits in the time a service
+    /// manager allows before it kills.
+    Shutdown,
+}
+
+/// The stop request, set from anywhere (a signal handler included) and
+/// read by the loop. A shutdown is not undone by a later owner stop.
+#[derive(Debug, Default)]
+pub struct Stop(AtomicU8);
+
+impl Stop {
+    pub fn new() -> Stop {
+        Stop::default()
+    }
+
+    pub fn ask(&self, why: StopWhy) {
+        let level = match why {
+            StopWhy::Owner => 1,
+            StopWhy::Shutdown => 2,
+        };
+        self.0.fetch_max(level, Ordering::SeqCst);
+    }
+
+    pub fn asked(&self) -> Option<StopWhy> {
+        match self.0.load(Ordering::SeqCst) {
+            0 => None,
+            1 => Some(StopWhy::Owner),
+            _ => Some(StopWhy::Shutdown),
+        }
+    }
+}
 
 /// The timing of the rules. The defaults are the contract's.
 #[derive(Debug, Clone)]
@@ -25,6 +63,9 @@ pub struct Policy {
     /// Before a stop that was asked for, running work gets this long to
     /// finish; what is left is marked interrupted, to be recovered.
     pub drain: Duration,
+    /// The same when the node itself is stopping. With the stop wait it
+    /// must stay under the service manager's kill timeout (launchd: 20 s).
+    pub shutdown_drain: Duration,
 }
 
 impl Default for Policy {
@@ -36,6 +77,7 @@ impl Default for Policy {
             pauses: (1..=5).filter_map(launch::restart_pause).collect(),
             steady: Duration::from_secs(600),
             drain: Duration::from_secs(60),
+            shutdown_drain: Duration::from_secs(10),
         }
     }
 }
@@ -81,10 +123,10 @@ pub enum Outcome {
 const SLICE: Duration = Duration::from_millis(50);
 
 /// Sleeps up to `wait`; true when asked to stop meanwhile.
-fn pause(wait: Duration, stop: &AtomicBool) -> bool {
+fn pause(wait: Duration, stop: &Stop) -> bool {
     let until = Instant::now() + wait;
     loop {
-        if stop.load(Ordering::SeqCst) {
+        if stop.asked().is_some() {
             return true;
         }
         let left = until.saturating_duration_since(Instant::now());
@@ -97,19 +139,19 @@ fn pause(wait: Duration, stop: &AtomicBool) -> bool {
 
 /// How a ready gateway stopped being one.
 enum Watched {
-    StopAsked,
+    StopAsked(StopWhy),
     Ended(Ended),
     Unhealthy,
 }
 
-fn watch(gateway: &mut Supervised, policy: &Policy, stop: &AtomicBool) -> Watched {
+fn watch(gateway: &mut Supervised, policy: &Policy, stop: &Stop) -> Watched {
     let mut missed = 0;
     loop {
         // Its end is noticed within a slice; its health is asked less often.
         let next_check = Instant::now() + policy.health_every;
         while Instant::now() < next_check {
-            if stop.load(Ordering::SeqCst) {
-                return Watched::StopAsked;
+            if let Some(why) = stop.asked() {
+                return Watched::StopAsked(why);
             }
             if let Some(ended) = gateway.try_exit() {
                 return Watched::Ended(ended);
@@ -135,12 +177,12 @@ fn watch(gateway: &mut Supervised, policy: &Policy, stop: &AtomicBool) -> Watche
 pub fn keep_running(
     plan: &mut dyn FnMut() -> crate::error::Result<Launch>,
     policy: &Policy,
-    stop: &AtomicBool,
+    stop: &Stop,
     report: &mut dyn FnMut(Event),
 ) -> Outcome {
     let mut failures: u32 = 0;
     loop {
-        if stop.load(Ordering::SeqCst) {
+        if stop.asked().is_some() {
             return Outcome::Stopped;
         }
         let launch = match plan() {
@@ -155,14 +197,14 @@ pub fn keep_running(
                 let watched = watch(&mut gateway, policy, stop);
                 let steady = ready_since.elapsed() >= policy.steady;
                 match watched {
-                    Watched::StopAsked => {
+                    Watched::StopAsked(why) => {
                         // A stop is always a drain first. A gateway that
                         // does not answer is stopped all the same.
-                        let drained = gateway.quiesce(
-                            launch::QuiesceReason::Stop,
-                            policy.drain,
-                            launch::OnTimeout::Interrupt,
-                        );
+                        let (reason, wait) = match why {
+                            StopWhy::Owner => (launch::QuiesceReason::Stop, policy.drain),
+                            StopWhy::Shutdown => (launch::QuiesceReason::Restart, policy.shutdown_drain),
+                        };
+                        let drained = gateway.quiesce(reason, wait, launch::OnTimeout::Interrupt);
                         report(Event::Drained(drained));
                         gateway.stop(policy.waits.stop);
                         return Outcome::Stopped;
@@ -213,15 +255,28 @@ mod tests {
         assert_eq!(policy.missed_checks, 3);
         assert_eq!(policy.steady, Duration::from_secs(600));
         assert_eq!(policy.drain, Duration::from_secs(60));
+        // Short enough, with the stop wait, for launchd's 20 s.
+        assert!(policy.shutdown_drain + policy.waits.stop < Duration::from_secs(20));
         let pauses: Vec<u64> = policy.pauses.iter().map(Duration::as_secs).collect();
         assert_eq!(pauses, [1, 2, 4, 8, 16]);
     }
 
     #[test]
+    fn a_shutdown_is_not_undone_by_a_later_owner_stop() {
+        let stop = Stop::new();
+        assert_eq!(stop.asked(), None);
+        stop.ask(StopWhy::Owner);
+        assert_eq!(stop.asked(), Some(StopWhy::Owner));
+        stop.ask(StopWhy::Shutdown);
+        stop.ask(StopWhy::Owner);
+        assert_eq!(stop.asked(), Some(StopWhy::Shutdown));
+    }
+
+    #[test]
     fn a_pause_ends_early_when_asked_to_stop() {
-        let stop = AtomicBool::new(false);
+        let stop = Stop::new();
         assert!(!pause(Duration::from_millis(60), &stop));
-        stop.store(true, Ordering::SeqCst);
+        stop.ask(StopWhy::Owner);
         let started = Instant::now();
         assert!(pause(Duration::from_secs(30), &stop));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -229,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_plan_that_cannot_be_made_starts_nothing() {
-        let stop = AtomicBool::new(false);
+        let stop = Stop::new();
         let mut events = Vec::new();
         let outcome =
             keep_running(&mut || Err(Error::local("no approval")), &Policy::default(), &stop, &mut |event| {

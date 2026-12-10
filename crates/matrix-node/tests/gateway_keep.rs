@@ -5,10 +5,9 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use matrix_node::computer::keep::{keep_running, Event, Outcome, Policy};
+use matrix_node::computer::keep::{keep_running, Event, Outcome, Policy, Stop, StopWhy};
 use matrix_node::computer::launch::{self, Ended, Launch, Quiesce, Waits};
 use serde_json::json;
 
@@ -53,6 +52,7 @@ fn quick() -> Policy {
         pauses: [10, 20, 40, 80, 160].into_iter().map(Duration::from_millis).collect(),
         steady: Duration::from_secs(600),
         drain: Duration::from_millis(1500),
+        shutdown_drain: Duration::from_millis(300),
     }
 }
 
@@ -62,9 +62,9 @@ fn run(
     home: &Path,
     modes: &[&str],
     policy: &Policy,
-    mut on_event: impl FnMut(&Event, &AtomicBool),
+    mut on_event: impl FnMut(&Event, &Stop),
 ) -> (Outcome, Vec<Event>, usize) {
-    let stop = AtomicBool::new(false);
+    let stop = Stop::new();
     let mut starts = 0;
     let mut events = Vec::new();
     let outcome = keep_running(
@@ -92,7 +92,7 @@ fn a_gateway_that_crashes_is_started_again_with_growing_pauses_until_it_is_ready
     let (_root, home) = closed_root();
     let (outcome, events, starts) = run(&home, &["crash", "crash", "ready"], &quick(), |event, stop| {
         if matches!(event, Event::Ready { .. }) {
-            stop.store(true, Ordering::SeqCst);
+            stop.ask(StopWhy::Owner);
         }
     });
     assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
@@ -158,7 +158,7 @@ fn a_ready_gateway_that_goes_away_or_stops_answering_ready_is_replaced() {
             if matches!(event, Event::Ready { .. }) {
                 ready += 1;
                 if ready == 2 {
-                    stop.store(true, Ordering::SeqCst);
+                    stop.ask(StopWhy::Owner);
                 }
             }
         });
@@ -182,7 +182,7 @@ fn a_gateway_that_stayed_ready_long_enough_starts_its_count_again() {
             ready += 1;
             // More starts than the pauses alone would ever allow.
             if ready == 8 {
-                stop.store(true, Ordering::SeqCst);
+                stop.ask(StopWhy::Owner);
             }
         }
     });
@@ -201,7 +201,7 @@ fn a_stop_during_a_pause_or_a_slow_start_returns_promptly() {
     let started = Instant::now();
     let (outcome, _, starts) = run(&home, &["crash"], &policy, |event, stop| {
         if matches!(event, Event::Restarting { .. }) {
-            stop.store(true, Ordering::SeqCst);
+            stop.ask(StopWhy::Owner);
         }
     });
     assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
@@ -222,16 +222,20 @@ fn a_second_loop_on_the_same_folder_does_not_start_a_second_gateway() {
 
 #[test]
 fn an_asked_for_stop_drains_the_gateway_first_and_stops_it_whatever_it_answers() {
-    for (mode, drained) in [
-        ("ready", Some(Quiesce::Quiesced { interrupted: 0 })),
+    let owner = json!({"reason": "stop", "waitMs": 1500, "onTimeout": "interrupt"});
+    // The node itself going down: a short drain, so the stop fits a service manager's limit.
+    let shutdown = json!({"reason": "restart", "waitMs": 300, "onTimeout": "interrupt"});
+    for (mode, why, drained, sent) in [
+        ("ready", StopWhy::Owner, Some(Quiesce::Quiesced { interrupted: 0 }), &owner),
         // Work that did not finish in time is interrupted, to be recovered.
-        ("busy", Some(Quiesce::Quiesced { interrupted: 2 })),
-        ("quiesce-fails", None),
+        ("busy", StopWhy::Owner, Some(Quiesce::Quiesced { interrupted: 2 }), &owner),
+        ("quiesce-fails", StopWhy::Owner, None, &owner),
+        ("busy", StopWhy::Shutdown, Some(Quiesce::Quiesced { interrupted: 2 }), &shutdown),
     ] {
         let (_root, home) = closed_root();
         let (outcome, events, _) = run(&home, &[mode], &quick(), |event, stop| {
             if matches!(event, Event::Ready { .. }) {
-                stop.store(true, Ordering::SeqCst);
+                stop.ask(why);
             }
         });
         assert!(matches!(outcome, Outcome::Stopped), "{mode}: {outcome:?}");
@@ -246,10 +250,10 @@ fn an_asked_for_stop_drains_the_gateway_first_and_stops_it_whatever_it_answers()
             .collect();
         assert_eq!(asked.len(), 1, "{mode}");
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(asked[0]["body"].as_str().expect("body"))
+            &serde_json::from_str::<serde_json::Value>(asked[0]["body"].as_str().expect("body"))
                 .expect("json"),
-            json!({"reason": "stop", "waitMs": 1500, "onTimeout": "interrupt"}),
-            "{mode}"
+            sent,
+            "{mode} {why:?}"
         );
         assert!(asked[0]["headers"].as_array().expect("headers").contains(&json!("authorization")));
     }
