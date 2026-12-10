@@ -122,6 +122,20 @@ describe("QuickTerminalSearch", () => {
     expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "mac:main/1", split: true }));
   });
 
+  it("keeps the first result reachable when ArrowDown arrives before the search completes", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const computers = [computer("main", "Main computer", async () => result([hit("deploy-check", 3, "deploy")]))];
+    render(<QuickTerminalSearch computers={computers} onOpen={onOpen} onClose={() => undefined} />);
+    const input = screen.getByLabelText("Find terminal", { selector: "input" });
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ address: "main:main/3", split: false }));
+    expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option").id);
+  });
+
   it("no skeleton before 150ms, and an unreachable world offers Retry instead of 'No matches'", async () => {
     vi.useFakeTimers();
     const onRetry = vi.fn();

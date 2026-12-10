@@ -1,3 +1,4 @@
+import "@matrix-os/ui/terminal-search.css";
 import "@matrix-os/ui/terminal-appearance.css";
 import { useSyncExternalStore } from "react";
 import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
