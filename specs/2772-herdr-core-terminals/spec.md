@@ -4,6 +4,7 @@
 - **Folds in:** ENG-741 (engine), ENG-742 (find any terminal), the themes half of ENG-653. **Depends on** ENG-739 (PR #4055, draft).
 - **Status:** engine decisions 1–4 approved by Hamed on 2026-12-07; this update adds themes, import, ENG-742 search and the program quality bar. Owner: Hamed. Adversarial review on 2026-12-07 checked Figma ids, code references on `origin/main` (1b7603845b) and the quality gates; open questions 7–11 are new.
 - **Builds on:** 2692, 2701, 2706, 2716 (desktop link, ENG-574, open stack #3744–#3750). **Design:** Figma `USFVlYYFZ3WKJBAzFZSceC`, page "Studio · Orca core".
+- **Companion spec:** [Herdr agent status and renderer qualification](agent-status.md).
 
 ## Goal and users
 
