@@ -1,4 +1,5 @@
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
+import { admittedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
@@ -62,7 +63,7 @@ export interface TurnAdmissionOptions {
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
 
-export interface CanonicalTurnProvenance {
+export interface CanonicalTurnProvenance extends OwnerHttpInputProvenance {
   [PROJECT_SETUP_DRAFTING]?: { revision: number; mode?: never } | {
     revision: number; mode: "interview"; prompt: string;
     withheldMarkdown: ProjectSetupMarkdownKind[];
@@ -120,6 +121,9 @@ async function admitTimedTurn(
       || !interview.prompt.trim() || Buffer.byteLength(interview.prompt) > 60 * 1024)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Project setup is unavailable."), 400);
     }
+    if (input.botCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
+      throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Agent setup is private to its owner."), 400);
+    }
     if (input.routineCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Persistent task selection is unavailable."), 400);
     }
@@ -145,6 +149,8 @@ async function admitTimedTurn(
     let prepared;
     try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input); }
     catch (error: unknown) { return mapRepositoryError(error); }
+    if (input.botCreation && !prepared?.context?.botCreation) throw new CanonicalChatOrchestrationError(
+      safeError("capability_mismatch", "Bot drafting is unavailable in this Chat."), 400);
     const effective = { ...input, ...prepared };
     timer?.mark("admission_pre_catalog", phaseStartedAt);
     const catalogStartedAt = timer ? performance.now() : 0;
@@ -247,7 +253,7 @@ async function admitTimedTurn(
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
     const continuation = provenance?.[ACCOUNT_SWITCH_CONTINUATION];
     if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, accountRef: await accountProof });
-    const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
+    const resume = prepared?.context?.agent || prepared?.context?.botCreation || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
       instanceId: validated.instance.id,
@@ -344,6 +350,7 @@ async function admitTimedTurn(
       timer?.mark("admission_post_catalog", phaseStartedAt);
       const repositoryStartedAt = timer ? performance.now() : 0;
       admitted = await deps.repository.admitTurn(owner, {
+        ...admittedOwnerHttpInput(principal, owner, provenance),
         chatId,
         baseRevision: input.baseRevision,
         requestHash,

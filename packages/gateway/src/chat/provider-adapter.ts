@@ -1,3 +1,4 @@
+import { BotSetupQuestionSchema, BotProposalActivitySchema, BotConnectionRequestedSchema, ChatRunContextSchema } from "@matrix-os/contracts";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "@matrix-os/contracts";
 import { PlaintextToolPreviewSchema } from "./plaintext-tool-preview.js";
 import {
@@ -40,6 +41,9 @@ export const ChatAccountLimitSchema = z.object({
 export type ChatAccountLimit = z.infer<typeof ChatAccountLimitSchema>;
 
 export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
+  BotProposalActivitySchema.extend({ type: z.literal("bot.draft.proposed") }).strict(),
+  BotSetupQuestionSchema.extend({ type: z.literal("bot.setup.question") }).strict(),
+  BotConnectionRequestedSchema.extend({ type: z.literal("bot.connection.requested") }).strict(),
   z.object({
     type: z.literal("assistant.delta"),
     messageId: SafeProviderRefSchema.optional(),
@@ -279,6 +283,7 @@ export function parseCanonicalProviderRunInput<State>(
   if (input.nativeScheduled) z.object({ sourceRunId: CanonicalChatRunIdSchema,
     sessionId: z.string().min(1).max(512).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/), promptId: z.uuid() }).strict().parse(input.nativeScheduled);
   CanonicalOwnerScopeSchema.parse(input.owner);
+  if (input.context) ChatRunContextSchema.parse(input.context);
   CanonicalChatModelSelectionSchema.parse(input.selection);
   z.array(CanonicalChatMessagePartSchema).min(1).max(64).parse(input.parts);
   CanonicalProviderRunPromptSchema.parse(input.prompt);

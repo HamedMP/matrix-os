@@ -154,6 +154,7 @@ export interface ChatTurnsTable {
   client_request_id: string;
   base_message_seq: number;
   input_message_id: string;
+  owner_http_input: Generated<boolean>;
   status: "accepted" | "running" | "completed" | "failed" | "aborted";
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -207,6 +208,7 @@ export interface ChatQueuedTurnsTable {
   position: number;
   status: "queued" | "claimed" | "cancelled" | "interrupted" | "unauthorized" | "unavailable";
   parts: JsonValue;
+  owner_http_input: Generated<boolean>;
   driver_kind: string;
   instance_id: string;
   selection: JsonValue;
@@ -246,6 +248,7 @@ export interface ChatRunEventsTable {
   /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
   write_seq?: string | number | null;
   event: JsonValue;
+  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -594,6 +597,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
     )
   `.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
+  await sql`ALTER TABLE chat_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS actor_request_id TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS requesting_actor_id TEXT`.execute(db);
@@ -711,7 +716,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
+    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
   `.execute(db);
   await sql`
     WITH existing_max AS (

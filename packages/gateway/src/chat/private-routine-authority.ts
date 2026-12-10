@@ -1,3 +1,5 @@
+import type { BotCreationSnapshot } from "@matrix-os/contracts";
+import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import { sql, type Expression, type Kysely, type Transaction } from "kysely";
 import type { ChatDatabase } from "./database.js";
 import type { ChatOwner } from "./records.js";
@@ -26,6 +28,20 @@ export async function hasNonPrivateChatScope(executor: Executor, owner: ChatOwne
   return result.rows[0]!.non_private;
 }
 
+/** Settings suggestions only use an owner's active direct Chat without a wider audience. */
+export async function privateBotSourceChat(db: Executor, owner: ChatOwner, chatId: string) {
+  if (owner.type !== "personal" || isRoutineDirectChatId(chatId)) return undefined;
+  return db.selectFrom("chats").select("title")
+    .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", owner.ownerId)
+    .where("lifecycle", "=", "active").where("project_id", "is", null).where("collaboration", "is", null)
+    .where(eb => eb.not(eb.exists(eb.selectFrom("bot_chat_bindings").select("chat_id")
+      .whereRef("bot_chat_bindings.chat_id", "=", "chats.id").where("removed_at", "is", null).where("kind", "!=", "direct"))))
+    .where(eb => eb.not(hasNonPrivateChatScopeSql(eb.ref("chats.owner_type"), eb.ref("chats.owner_id"), eb.ref("chats.id"))))
+    .where(eb => eb.not(eb.exists(eb.selectFrom("chat_shares").select("id")
+      .whereRef("chat_shares.chat_id", "=", "chats.id").where("expires_at", ">", new Date()))))
+    .executeTakeFirst();
+}
+
 /** Caller holds the Chat row lock through admission/output commit. Never lock a scope after Chat. */
 export async function assertPrivateRoutineRequest(executor: Executor, owner: ChatOwner, chatId: string, requestId: string): Promise<void> {
   if (!requestId.startsWith("req_routine_")) return;
@@ -34,7 +50,20 @@ export async function assertPrivateRoutineRequest(executor: Executor, owner: Cha
   }
 }
 
-/** Preserve source identity when a routine queue is steered into an ordinary turn or retried. */
+/** Managed Pi stores its transcript by owner and Chat; a setup Chat may resume only its own seed/session.
+ * Called under the Chat row lock for direct and queued admissions before any content is written. */
+export async function assertPrivateChatAdmission(executor: Executor, owner: ChatOwner, chatId: string,
+  requestId: string, setup?: BotCreationSnapshot): Promise<void> {
+  await assertPrivateRoutineRequest(executor, owner, chatId, requestId);
+  const history = executor.selectFrom("chat_runs").select("id").where("chat_id", "=", chatId);
+  const incompatible = setup
+    ? history.where(sql<boolean>`(context_snapshot->'botCreation'->>'sessionId' IS DISTINCT FROM ${setup.sessionId}
+      OR context_snapshot->'botCreation'->'seed' IS DISTINCT FROM ${JSON.stringify(setup.seed)}::jsonb)`)
+    : history.where(sql<boolean>`context_snapshot->'botCreation' IS NOT NULL`);
+  if (await incompatible.limit(1).executeTakeFirst()) throw new ChatConflictError(chatId, 0);
+}
+
+/** Preserve private source identity when an automatic queue is steered into an ordinary turn or retried. */
 export async function assertPrivateRoutineTurn(executor: Executor, owner: ChatOwner, chatId: string, turnId: string): Promise<void> {
   const turn = await executor.selectFrom("chat_turns").select("client_request_id")
     .where("id", "=", turnId).where("chat_id", "=", chatId).executeTakeFirst();
@@ -49,8 +78,10 @@ export async function assertPrivateRoutineTurn(executor: Executor, owner: ChatOw
 
 /** Use the persisted turn, including retries whose run request ID changes. */
 export async function assertPrivateRoutineRun(executor: Executor, owner: ChatOwner, chatId: string, runId: string): Promise<void> {
-  const run = await executor.selectFrom("chat_runs").select("turn_id")
+  const run = await executor.selectFrom("chat_runs")
+    .select(["turn_id", sql<boolean>`context_snapshot->'botCreation' IS NOT NULL`.as("drafting")])
     .where("id", "=", runId).where("chat_id", "=", chatId).executeTakeFirst();
+  if (run?.drafting && await hasNonPrivateChatScope(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
   if (run) await assertPrivateRoutineTurn(executor, owner, chatId, run.turn_id);
 }
 

@@ -1,3 +1,4 @@
+import { canProposeBotSettings } from "../chat/bot-settings-authority.js";
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
 import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
 import { CLAUDE_GMAIL_HARNESS_ID } from '../chat/claude-gmail-route.js';
@@ -505,6 +506,7 @@ export async function startBots(options: {
     routineProposals: routineCli?.proposals,
     ...(chatgptPlanPeers ? { resolveRoutineProposalRoute: (ownerId: string, model: string) => chatgptPlanPeers.resolveRoutineProposal(ownerId, model) } : {}),
     inputHistory,
+    settingsProposals: (ownerId, chatId, runId, agentId) => canProposeBotSettings(options.repository.kysely, { type: "personal", ownerId }, chatId, runId, agentId),
     homePath: options.homePath, expectedOwnerId: options.runtimeOwnerId, assertSource: revalidateSource,
     ...(isolatedChat ? { isolatedChat } : {}),
     personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId },
@@ -552,6 +554,7 @@ export async function startBots(options: {
   const tools = createBotToolDispatcher({
     authorizeExternalEgress: googleData.assertToolEgressAllowed,
     ...(pilot.enabled ? { artifactWrites: createGooglePilotArtifactAdmission(registry) } : {}),
+    proposeSettings: orchestrator.proposeSettings,
     homePath: options.homePath, githubDeveloper, managedRoutine: { execute: managed.executeRoutine }, routines, ...(jevTools ? { jev: jevTools } : {}), managedTools: ownerTools, managedWorkspace: managedAdmission.workspace, interactions, memory,
     assertSource: revalidateSource,
     assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),

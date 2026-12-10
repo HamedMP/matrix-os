@@ -18,6 +18,7 @@ import type { CanonicalUpdateChatTitleRequest } from "@matrix-os/contracts";
 import { projectChatReadState, writeChatReadState } from "./read-state-repository.js";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { findChatTurnAdmission, findChatRetryAdmission } from "./admission-replay.js";
+import type { OwnerHttpInputProvenance } from "./owner-http-input.js";
 import {
   NativeScheduledSourceSchema, readNativeScheduledCheckpoint, readNativeScheduledSource,
   type NativeScheduledCheckpoint, type NativeScheduledSource, type NativeScheduledSourceRecord,
@@ -182,7 +183,7 @@ export interface UpdateChatInput {
   currentSelection?: CanonicalChatModelSelection;
 }
 
-export interface AdmitTurnInput {
+export interface AdmitTurnInput extends OwnerHttpInputProvenance {
   requestHash?: string;
   chatId: string;
   baseRevision: number;

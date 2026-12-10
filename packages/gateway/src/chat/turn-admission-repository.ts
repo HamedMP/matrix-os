@@ -1,4 +1,5 @@
-import { assertPrivateRoutineRequest } from "./private-routine-authority.js";
+import { hasOwnerHttpInput } from "./owner-http-input.js";
+import { assertPrivateChatAdmission, hasNonPrivateChatScope } from "./private-routine-authority.js";
 import { createHash } from "node:crypto";
 import { verifyClaudeNativeRecoveryGeneration, type ClaudeNativeRecoveryAdmissionFence } from "./claude-native-recovery-store.js";
 import { NATIVE_SCHEDULED_INPUT_TEXT, nativeScheduledRequestHash, nativeScheduledRequestId, NativeScheduledSourceSchema, readNativeScheduledSource, sameNativeScheduledRun, type NativeScheduledSource } from "./native-scheduled-source.js";
@@ -101,7 +102,10 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
       if (current.lifecycle !== "active") {
         throw new ChatConflictError(input.chatId, Number(current.revision));
       }
-      await assertPrivateRoutineRequest(trx, owner, input.chatId, turn.clientRequestId);
+      if (run.context?.botCreation && (current.project_id || await hasNonPrivateChatScope(trx, owner, input.chatId))) {
+        throw new ChatConflictError(input.chatId, Number(current.revision));
+      }
+      await assertPrivateChatAdmission(trx, owner, input.chatId, turn.clientRequestId, run.context?.botCreation);
       if (current.collaboration !== null) {
         throw new ChatConflictError(input.chatId, Number(current.revision));
       }
@@ -154,6 +158,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         client_request_id: turn.clientRequestId,
         base_message_seq: turn.baseMessageSeq,
         input_message_id: turn.inputMessageId,
+        owner_http_input: !source && hasOwnerHttpInput(owner, input, message.actorId),
         status: turn.status,
         created_at: turn.createdAt,
         updated_at: turn.updatedAt,

@@ -74,6 +74,8 @@ export * from "#chat-branching";
 export * from "#memory";
 export * from "#chat-defaults";
 export * from "#canonical-chat-content";
+export * from "#bot-creation-draft";
+export * from "#bot-creation-wire";
 export {
   CanonicalChatCompatibilityProjectionSchema,
 } from "#canonical-chat-compatibility";

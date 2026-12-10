@@ -1,6 +1,7 @@
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
+import { admittedOwnerHttpInput } from "./owner-http-input.js";
 import {
   CanonicalChatQueueAdmissionResponseSchema,
   CanonicalChatSafeErrorSchema,
@@ -76,6 +77,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
   now: () => Date;
 }): Promise<CanonicalChatQueueAdmissionResponse> {
   const input = CanonicalQueueChatTurnRequestSchema.parse(options.input);
+  if (input.botCreation) throw new CanonicalQueueAdmissionError(safeError("capability_mismatch", "Send a new message with the current Bot draft after this run finishes."), 400);
   if (input.routineCreation && (options.owner.type !== "personal" || options.principal.userId !== options.owner.ownerId)) {
     throw new CanonicalQueueAdmissionError(safeError("authorization_failed", "Persistent task selection is unavailable."), 400);
   }
@@ -177,6 +179,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
   }
   const context = routineCreationContext(input, prepared?.context);
   const enqueued = await options.repository.enqueueQueuedTurn(options.owner, {
+    ...admittedOwnerHttpInput(options.principal, options.owner, options.provenance),
     chatId: options.chatId,
     baseRevision: input.baseRevision,
     queuedTurnId: `qturn_${randomUUID().replaceAll("-", "")}`,

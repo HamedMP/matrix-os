@@ -1,3 +1,4 @@
+import { BotCreationSnapshotSchema } from "#bot-creation-draft";
 import { z } from "zod/v4";
 import { OrganizationDriveContextReferenceSchema } from "#organization-drive-context";
 import { canonicalBoundedText, canonicalSafeLabel, canonicalEncodedByteLength } from "#canonical-chat-primitives";
@@ -23,6 +24,7 @@ export type ProjectSetupMarkdownKind = z.infer<typeof ProjectSetupMarkdownKindSc
 export const ChatRunContextSchema = z.object({
   version: z.literal(1),
   requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+  botCreation: BotCreationSnapshotSchema.optional(),
   routineCreation: z.literal("matrix").optional(),
   projectSetupDraft: z.object({
     revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -58,7 +60,10 @@ export const ChatRunContextSchema = z.object({
     }).strict()).min(1).max(24),
     truncated: z.boolean(),
   }).strict().optional(),
-}).strict().refine((value) => canonicalEncodedByteLength(value) <= 64 * 1024, {
+}).strict().refine(value => !value.botCreation || (!value.routineCreation && !value.history && !value.agent
+  && !value.chats.length && !value.drives?.length && !value.projectSetupDraft && !value.memory && !value.reply), {
+  message: "Bot creation cannot inherit saved Agent or reference authority",
+}).refine((value) => canonicalEncodedByteLength(value) <= 64 * 1024, {
   message: "Resolved Chat context exceeds its byte limit",
 });
 

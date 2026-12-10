@@ -45,6 +45,8 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     if (context.latestRun.context?.projectSetupDraft) {
       throw new CanonicalChatOrchestrationError(safeError("run_unavailable", "Retry from project setup.", false, []), 409);
     }
+    if (context.latestRun.context?.botCreation) throw new CanonicalChatOrchestrationError(
+      safeError("capability_mismatch", "Send a new message with the current Bot draft instead of retrying this run."), 400);
     if (context.latestRun.driverKind === "matrix_bot" && context.turn.clientRequestId.startsWith("req_routine_")) {
       throw new CanonicalChatOrchestrationError(
         safeError("run_unavailable", "Review this routine's status before requesting new work.", false, []), 409,

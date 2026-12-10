@@ -11,7 +11,7 @@ import { projectBotToolDisplay } from "./tool-event-display.js";
  * found afterwards is failed, its runtime stopped, and nothing is replayed.
  */
 import { createHash } from "node:crypto";
-import { BOT_ATTACHMENT_UNAVAILABLE_MESSAGE, type BotEvent } from "@matrix-os/contracts";
+import { BOT_ATTACHMENT_UNAVAILABLE_MESSAGE, BOT_SETTINGS_PROPOSAL_ACTIVITY_ID, BOT_CONNECTION_REQUEST_ACTIVITY_ID, type BotEvent } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import {
   CanonicalProviderRunEventSchema,
@@ -67,13 +67,13 @@ export function mapBotEvent(event: BotEvent["event"], options: { toolOutputKey?:
       }
       return deltas;
     }
-    case "tool_progress":
-      return projectBotToolDisplay(event, safeRef("tool", event.toolCallId), TOOL_LABELS[event.capability] ?? "Using a tool", options.toolOutputKey) ?? [{
-        type: "tool.progress",
-        toolCallId: safeRef("tool", event.toolCallId),
-        label: TOOL_LABELS[event.capability] ?? "Using a tool",
-        status: event.phase === "started" || event.phase === "updated" ? "running" : event.phase,
-      }];
+    case "tool_progress": {
+      const id = safeRef("tool", event.toolCallId);
+      const status = event.phase === "started" || event.phase === "updated" ? "running" : event.phase;
+      if (event.capability === "bot.settings.propose") return [];
+      const label = TOOL_LABELS[event.capability] ?? "Using a tool";
+      return projectBotToolDisplay(event, id, label, options.toolOutputKey) ?? [{ type: "tool.progress", toolCallId: id, label, status }];
+    }
     case "activity":
       return [{
         type: "agent.activity",
@@ -157,7 +157,17 @@ export function createMatrixBotChatProviderAdapter(options: {
       let resultUnconfirmed = false;
       try {
         for await (const item of handle.events) {
-          if (item.kind === "routine_action") { yield CanonicalProviderRunEventSchema.parse(item.event); continue; }
+          if (item.kind === "broker_activity") {
+            yield CanonicalProviderRunEventSchema.parse(item.event);
+            if (item.event.type === "bot.draft.proposed") {
+              yield CanonicalProviderRunEventSchema.parse({ type: "agent.activity", activityId: BOT_SETTINGS_PROPOSAL_ACTIVITY_ID,
+                kind: "phase", label: "Suggested changes", status: "completed" });
+            } else if (item.event.type === "bot.connection.requested") {
+              yield { type: "agent.activity", activityId: BOT_CONNECTION_REQUEST_ACTIVITY_ID,
+                kind: "phase", label: "Connection setup", status: "completed" };
+            }
+            continue;
+          }
           if (item.kind === "state") {
             if(scheduled && item.state.taskId===scheduled.backgroundTaskId) ownsScheduledTask=true;
             yield CanonicalProviderRunEventSchema.parse({ type: "state.updated", state: BotChatStateSchema.parse(item.state) });

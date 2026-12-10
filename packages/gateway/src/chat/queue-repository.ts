@@ -1,5 +1,6 @@
 import { sanitizeClaimedSlackParts } from "../slack/stored-request.js";
-import { assertPrivateRoutineRequest, hasNonPrivateChatScope, cancelNonPrivateRoutineQueue } from "./private-routine-authority.js";
+import { hasOwnerHttpInput, promotedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
+import { assertPrivateChatAdmission, hasNonPrivateChatScope, cancelNonPrivateRoutineQueue } from "./private-routine-authority.js";
 import { listQueuedChatCandidates } from "./queued-chat-candidates.js";
 import {associateAdmittedDriveChat} from "./drive-project-database.js";
 import { releaseTerminalQueuedSteer } from "./queued-steer-cleanup.js";
@@ -67,7 +68,7 @@ const ACTIVE_RUNS = ["accepted", "running", "waiting_for_approval", "waiting_for
 const SAFE_PROVIDER_ACCESS_SOURCE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const PROVIDER_ROUTE_GENERATION = /^[a-f0-9]{64}$/;
 
-export interface EnqueueQueuedTurnInput {
+export interface EnqueueQueuedTurnInput extends OwnerHttpInputProvenance {
   requestHash?: string;
   chatId: string;
   baseRevision: number;
@@ -615,7 +616,7 @@ export class ChatQueueRepository {
       if (chat.lifecycle !== "active") {
         throw new ChatConflictError(chatId, Number(chat.revision));
       }
-      await assertPrivateRoutineRequest(trx, owner, chatId, clientRequestId);
+      await assertPrivateChatAdmission(trx, owner, chatId, clientRequestId);
       if (chat.collaboration !== null) {
         throw new ChatConflictError(chatId, Number(chat.revision));
       }
@@ -636,6 +637,7 @@ export class ChatQueueRepository {
         position,
         status: "queued",
         parts: jsonb(input.parts),
+        owner_http_input: hasOwnerHttpInput(owner, input, owner.ownerId),
         driver_kind: input.driverKind,
         instance_id: selection.instanceId,
         selection: jsonb(selection),
@@ -854,6 +856,7 @@ export class ChatQueueRepository {
       }
       const updated = await trx.updateTable("chat_queued_turns").set({
         parts: jsonb(parts),
+        owner_http_input: false,
         updated_at: updatedAt,
       }).where("id", "=", queuedTurnId)
         .where("chat_id", "=", chatId)
@@ -1206,6 +1209,7 @@ export class ChatQueueRepository {
         client_request_id: turn.clientRequestId,
         base_message_seq: turn.baseMessageSeq,
         input_message_id: turn.inputMessageId,
+        owner_http_input: chat.collaboration === null && promotedOwnerHttpInput(owner, row),
         status: turn.status,
         created_at: claimedAt,
         updated_at: claimedAt,

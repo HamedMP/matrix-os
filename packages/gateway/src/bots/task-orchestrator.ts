@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { BotSettingsProposalInput } from "@matrix-os/contracts";
 import type { BotInputHistoryReader } from "./historical-input.js";
 import { createBotWorkerDrain } from "./worker-drain.js";
 import { BOT_FUNDED_IMAGE_TOTAL_MAX_BYTES } from "@matrix-os/contracts";
@@ -64,7 +66,7 @@ const SERVED_CAPABILITIES: readonly BotToolCapability[] = [
 ];
 
 export type BotTurnEvent =
-  | { kind: "routine_action"; event: import("../chat/provider-adapter.js").CanonicalProviderRunEvent }
+  | { kind: "broker_activity"; event: import("../chat/provider-adapter.js").CanonicalProviderRunEvent }
   | { kind: "event"; event: BotEvent["event"] }
   | { kind: "state"; state: BotChatRunState };
 
@@ -88,6 +90,7 @@ export interface BotTurnHandle {
 }
 
 interface ActiveRun {
+  settingsDraft?: { botId: string; revision: number; proposed: boolean };
   ownerId: string;
   chatId: string;
   inputs?: SteerableBotInputs;
@@ -118,6 +121,7 @@ export function createBotTaskOrchestrator(deps: {
   /** Task writes and their `bot.task.updated` events commit together. */
   transact: BotStateTransactions;
   interactions?: Pick<BotInteractionService, "answerWithMessage">;
+  settingsProposals?(ownerId: string, chatId: string, runId: string, botId: string): Promise<boolean>;
   routineTools?: boolean;
   resolveRoutineProposalRoute?(ownerId: string, model: string): Promise<ResolvedBotRoute>;
   /** Server-owned durable checker; no request or model field can provide phase authority. */
@@ -466,6 +470,17 @@ export function createBotTaskOrchestrator(deps: {
       && (capability !== "github.developer" || !input.backgroundTaskId)
       && (!group || ["integration.inventory", "integration.call"].includes(capability)));
     if (!isolatedModel && !group && !input.backgroundTaskId && deps.routineTools) capabilities.push("routine.propose", "routine.control");
+    if (deps.settingsProposals && chatBinding.kind === "direct" && !isolatedModel && !input.backgroundTaskId && !internalScheduleChat) {
+      try {
+        if (await setup(() => deps.settingsProposals!(input.ownerId, input.chatId, input.runId, botId))) {
+          capabilities.push("bot.settings.propose");
+          run.settingsDraft = { botId: agent.id, revision: agent.revision, proposed: false };
+        }
+      } catch (error: unknown) {
+        if (interrupted(error)) return settle(task, interruptedStatus());
+        console.warn("[bots] Settings proposal unavailable:", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
     if (run.inputs.fileAliases.length && !capabilities.includes("artifact.read")) return settle(task, "blocked", "policy_denied");
     try { if (!isolatedModel && !group && !input.backgroundTaskId && await setup(async () => await deps.executorReady?.(input.ownerId, botId))) capabilities.push('agent.task'); }
     catch (error) { console.warn('[bots] Saved task executor unavailable:', error instanceof Error ? error.name : 'UnknownError'); return interrupted(error) ? settle(task, interruptedStatus()) : settle(task, 'blocked', 'policy_denied'); }
@@ -627,12 +642,25 @@ export function createBotTaskOrchestrator(deps: {
   return {
     runSource,
     eventSink,
+    proposeSettings(binding: import("./runtime-registry.js").BotRuntimeBinding, proposal: BotSettingsProposalInput) {
+      const run = active.get(binding.runId);
+      if (!run?.settingsDraft || run.stopping || run.finished || run.signal.aborted || run.settingsDraft.proposed
+        || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId || run.settingsDraft.botId !== binding.botId
+        || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration
+        || !binding.capabilities.includes("bot.settings.propose")) throw new BotBrokerActionError("denied");
+      run.settingsDraft.proposed = true;
+      const identity = { proposalId: `proposal_${randomUUID().replaceAll("-", "")}`,
+        sessionId: binding.botId, baseDraftRevision: run.settingsDraft.revision };
+      run.queue.push({ kind: "broker_activity", event: "resource" in proposal
+        ? { type: "bot.connection.requested", ...identity, resource: proposal.resource }
+        : { type: "bot.draft.proposed", ...identity, patch: proposal.patch } });
+    },
     publishRoutineAction(binding: import("./runtime-registry.js").BotRuntimeBinding, event: import("../chat/provider-adapter.js").CanonicalProviderRunEvent) {
       const run = active.get(binding.runId);
       if (!run || run.stopping || run.finished || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId
         || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration
         || !["approval.requested", "approval.resolved"].includes(event.type)) throw new BotBrokerActionError("stale_generation");
-      run.queue.push({ kind: "routine_action", event });
+      run.queue.push({ kind: "broker_activity", event });
     },
     directBot,
     async readSubmittedArtifact(binding: import("./runtime-registry.js").PiRuntimeBinding, args: Extract<import("@matrix-os/contracts").BotToolRequest, { capability: "artifact.read" }>["args"]) {

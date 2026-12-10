@@ -732,14 +732,21 @@ it("lays out projects like the other rail sections and older chats like ordinary
 });
 
 it("continues paging older project chats beyond 1,000 rows with a bounded window", async () => {
-  let page = 0;
-  const request = vi.fn(async (url: string) => {
+  const requestPage = vi.fn(async (projectId: string, cursor: string | null) => {
+    const page = cursor === null ? 1 : Number(cursor.slice("chatcur_page_".length));
     // Every page is full and claims more, as a very large project would.
-    const batch = url.includes("projectId=france") ? `s${page}` : `i${++page}`;
+    const batch = `${projectId === "france" ? "s" : "i"}${page}`;
     return Response.json({ items: Array.from({ length: 100 }, (_, index) => ({ chat: { id: `chat_${batch}_${index}`, title: `Older ${batch} ${index}` } })),
-      nextCursor: "chatcur_more" });
+      nextCursor: `chatcur_page_${page + 1}` });
   });
-  vi.stubGlobal("fetch", request);
+  vi.stubGlobal("fetch", async (url: string) => {
+    const { pathname, searchParams } = new URL(url);
+    const projectId = searchParams.get("projectId");
+    if (pathname !== "/vm/main/api/chats" || (projectId !== "proj_france" && projectId !== "france")) {
+      return new Response(null, { status: 404 });
+    }
+    return requestPage(projectId, searchParams.get("cursor"));
+  });
   const { result } = renderHook(() => usePagedProjectChats({ id: "proj_france", slug: "france", name: "France" }, "https://example.test/vm/main", false, true));
   for (let loads = 0; loads < 10; loads += 1) {
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -749,9 +756,10 @@ it("continues paging older project chats beyond 1,000 rows with a bounded window
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.fetched).toHaveLength(500);
   expect(result.current.fetched.some(row => row.id === "chat_i11_99")).toBe(true);
+  expect(result.current.fetched.some(row => row.id === "chat_s11_99")).toBe(true);
   expect(result.current.capped).toBe(false);
   expect(result.current.hasMore).toBe(true);
-  expect(request).toHaveBeenCalledTimes(22);
+  expect(requestPage).toHaveBeenCalledTimes(22);
 });
 it("refreshes an expanded server-paged project when a new live chat joins it", async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({projects:[{id:"proj_new",slug:"proj_new",name:"New project"}]})));
