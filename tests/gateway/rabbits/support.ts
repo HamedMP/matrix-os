@@ -23,6 +23,7 @@ export async function createRabbitHarness(options: {
   wrapHatcher?: (hatcher: RabbitHatcher) => RabbitHatcher;
   beforeBotWorkspace?: (botId: string) => Promise<void>;
   migrate?: (db: import("kysely").Kysely<unknown>) => Promise<unknown>;
+  templateStoreFetch?: typeof fetch;
 } = {}) {
   const database = await createBotStateDatabase();
   const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-"));
@@ -45,6 +46,7 @@ export async function createRabbitHarness(options: {
     env: options.env ?? FLAGS_ON,
     ...(options.featureGate ? { featureGate: options.featureGate } : {}),
     ...(options.migrate ? { migrate: options.migrate } : {}),
+    ...(options.templateStoreFetch ? { templateStoreFetch: options.templateStoreFetch } : {}),
     // Session principal from a test header; `x-test-scopes` simulates a WS-2 scoped token.
     getPrincipal: (context) => {
       const userId = context.req.header("x-test-user");

@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
+import { CanonicalChatRequestIdSchema } from "#canonical-chat";
+import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { BotRoutineScheduleSchema } from "#bots/routines";
 import { RABBIT_ACTION_CLASSES } from "#rabbits/autonomy";
 import { RabbitLookSchema } from "#rabbits/look";
@@ -50,15 +52,44 @@ export const RabbitTemplateVersionSchema = z.strictObject({
 });
 export type RabbitTemplateVersion = z.infer<typeof RabbitTemplateVersionSchema>;
 
+const TemplateExpirySchema = z.iso.datetime({ offset: true }).nullable();
+const TemplateAudienceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("public") }),
+  z.strictObject({ kind: z.literal("team"), organizationId: canonicalReferenceId(128) }),
+]);
+
 export const RabbitTemplateLinkSchema = z.strictObject({
   slug: RabbitTemplateSlugSchema,
   version: RabbitTemplateVersionSchema,
-  audience: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("public") }),
-    z.strictObject({ kind: z.literal("team"), organizationId: canonicalReferenceId(128) }),
-  ]),
+  audience: TemplateAudienceSchema,
   requireSignIn: z.boolean(),
-  expiresAt: z.iso.datetime({ offset: true }).nullable(),
-  revokedAt: z.iso.datetime({ offset: true }).nullable(),
+  expiresAt: TemplateExpirySchema,
+  revokedAt: TemplateExpirySchema,
 }).refine((share) => share.audience.kind !== "team" || share.requireSignIn, { message: "Team shares require sign-in" });
 export type RabbitTemplateLink = z.infer<typeof RabbitTemplateLinkSchema>;
+
+export const RabbitTemplatePublishInputSchema = z.strictObject({
+  clientRequestId: CanonicalChatRequestIdSchema,
+  audience: TemplateAudienceSchema,
+  requireSignIn: z.boolean().optional(),
+  expiresAt: TemplateExpirySchema.optional(),
+}).refine((share) => share.audience.kind !== "team" || share.requireSignIn !== false, { message: "Team shares require sign-in" });
+
+export const RabbitTemplateMachinePublishSchema = RabbitTemplatePublishInputSchema.safeExtend({
+  runtimeSlot: MatrixComputerRuntimeSlotSchema,
+  version: RabbitTemplateVersionSchema,
+});
+export const RabbitTemplatePublishResponseSchema = z.strictObject({ link: RabbitTemplateLinkSchema });
+
+export const RabbitTemplateMachineResolveSchema = z.strictObject({
+  runtimeSlot: MatrixComputerRuntimeSlotSchema,
+  slug: RabbitTemplateSlugSchema,
+});
+export const RabbitTemplateResolveResponseSchema = z.strictObject({ version: RabbitTemplateVersionSchema });
+
+export const RABBIT_TEMPLATE_LINK_PREFIX = "https://matrix-os.com/t/";
+export const RabbitTemplateImportLinkInputSchema = z.strictObject({
+  clientRequestId: CanonicalChatRequestIdSchema,
+  url: z.string().max(RABBIT_TEMPLATE_LINK_PREFIX.length + 64).refine((url) =>
+    url.startsWith(RABBIT_TEMPLATE_LINK_PREFIX) && RabbitTemplateSlugSchema.safeParse(url.slice(RABBIT_TEMPLATE_LINK_PREFIX.length)).success),
+});
