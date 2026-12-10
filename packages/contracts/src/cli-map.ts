@@ -44,6 +44,9 @@ export const CLI_MAP: readonly CliMapRow[] = Object.freeze([
   { command: "collaboration inbox | shared | accept | decline | open | discuss | requests | ask | cancel | retry | approve | terminal | project | terminal-watch | terminal-stop | resource-*", journey: "J4, J8", frames: "34.4, 15.x, 5.7", status: "partial", note: "Covers shared work, not the full activity inbox", owner: 4,
     paths: [["collaboration"]], blockedOn: "agents.inbox.list" },
   { command: "api describe | openapi", journey: "Settings", frames: "22.1", status: "shipped", note: "The public API of a computer", owner: 2, paths: [["api", "describe"], ["api", "openapi"]] },
+  { command: "matrix views ls | install | enable | disable | uninstall | undo · matrix theme ls | show | set", journey: "Views & themes", frames: "21.x, 19.1", status: "shipped",
+    note: "Sandboxed Git installs preview permissions before confirmation. Undo restores a recently uninstalled view.", owner: 2,
+    paths: [["views", "ls"], ["views", "install"], ["views", "enable"], ["views", "disable"], ["views", "uninstall"], ["views", "undo"], ["theme", "ls"], ["theme", "show"], ["theme", "set"]] },
 
   // 39.2 missing (with the parts that shipped)
   { command: "matrix computers ls | add | rm | open", journey: "J1 Start", frames: "30.1, 3f.x, sidebar", status: "partial", note: "ls and show ship; add, rm and open wait for the 2707 enrollment operations", owner: 2,
@@ -59,8 +62,7 @@ export const CLI_MAP: readonly CliMapRow[] = Object.freeze([
   { command: "matrix usage · matrix tokens", journey: "J9, Settings", frames: "3g.2, 22.2", status: "partial", note: "tokens ls | create | revoke ship; usage waits for WS-15", owner: 2,
     paths: [["tokens", "ls"], ["tokens", "create"], ["tokens", "revoke"]], blockedOn: "usage.summary" },
   { command: "matrix policy show · matrix secrets ls | rotate", journey: "J3, Settings", frames: "28.2, 29.1", status: "missing", note: "Effective policy and vault", owner: 4, blockedOn: "vault.list" },
-  { command: "matrix views install | ls · matrix theme set", journey: "Views & themes", frames: "21.x, 19.1", status: "partial", note: "views ls | enable | disable and theme ls | show | set ship; install waits for B5", owner: 2,
-    paths: [["views", "ls"], ["views", "enable"], ["views", "disable"], ["theme", "ls"], ["theme", "show"], ["theme", "set"]], blockedOn: "views.install.preview" },
+
   { command: "matrix team ls | assign", journey: "J8 Collaborate", frames: "15.x", status: "missing", note: "People and AI employees", owner: 11, blockedOn: "team.members.list" },
   { command: "matrix fleet provision --template", journey: "J10 FDE", frames: "23.3–23.5", status: "missing", note: "Post-launch", owner: 11, blockedOn: "fleet.provision" },
   { command: "matrix discover · matrix voice", journey: "J11, Matrix agent", frames: "32.x, 24.x", status: "missing", note: "Later", owner: 12, blockedOn: "discovery.programmes.list" },
