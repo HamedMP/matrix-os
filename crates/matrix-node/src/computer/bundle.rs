@@ -489,6 +489,14 @@ pub fn install(
 /// Goes back to the bundle that was in use before the last install, if it
 /// is still the one that was recorded. The two swap places, so a second
 /// roll-back returns to the newer one.
+///
+/// After a roll-back the newer version is still on disk as the kept
+/// bundle, so `install` refuses to fetch that same version again: the way
+/// forward is this function once more, or a release with a newer version.
+///
+/// Like the node's own update, the signed manifest carries no expiry or
+/// sequence number: a release host that keeps serving an old manifest can
+/// hold a machine on an old gateway, though it can never move it back.
 pub fn rollback(paths: &NodePaths) -> Result<Bundle> {
     let mut installed = Installed::load(paths);
     let previous = installed
@@ -599,6 +607,38 @@ mod tests {
         ] {
             assert!(select(&manifest(bad.clone()), Channel::Stable, "linux-x64", None).is_err(), "{bad}");
         }
+    }
+
+    /// The fixture the release writer's side signs and its TypeScript
+    /// reader accepts (`tests/contracts/compute-nodes.test.ts`): the node
+    /// must verify the same bytes and select the same archives from them.
+    #[test]
+    fn the_shared_signed_gateway_fixture_verifies_and_offers_both_machine_kinds() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        let fixture = crate::fixtures::read("release-manifest-gateway.json");
+        let text = fixture["manifest"].as_str().unwrap();
+        let signature = fixture["signature"].as_str().unwrap();
+        let key = crate::updater::release_key().expect("the development key in a debug build");
+        assert_eq!(fixture["publicKey"], URL_SAFE_NO_PAD.encode(key.as_bytes()));
+
+        let manifest = crate::updater::verify_manifest(text.as_bytes(), signature, &key).unwrap();
+        for (target, size) in [("linux-x64", 209_715_200), ("linux-arm64", 12_345_678)] {
+            let selected = select(&manifest, Channel::Stable, target, Some("1.3.9")).unwrap().unwrap();
+            assert_eq!(selected.path, format!("gateway/1.4.0/matrix-gateway-{target}.tar.gz"));
+            assert_eq!((selected.version.as_str(), selected.size), ("1.4.0", size));
+            assert_eq!(select(&manifest, Channel::Stable, target, Some("1.4.0")).unwrap(), None);
+        }
+        // The largest archive the fixture names is exactly the largest accepted.
+        assert_eq!(MAX_ARCHIVE_BYTES, 209_715_200);
+        // The node binary's own entry in the same manifest is untouched by the gateway's.
+        assert_eq!(manifest.version, "0.2.0");
+
+        // One changed byte anywhere in the signed text, the gateway part included, is refused.
+        let altered =
+            text.replace("gateway/1.4.0/matrix-gateway-linux-x64", "gateway/1.4.0/matrix-gateway-linux-x65");
+        assert_ne!(altered, text);
+        assert!(crate::updater::verify_manifest(altered.as_bytes(), signature, &key).is_err());
     }
 
     #[test]

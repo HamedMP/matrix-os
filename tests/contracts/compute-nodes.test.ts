@@ -262,10 +262,59 @@ describe("matrix-node release manifest", () => {
       { ...manifest, targets: { [target]: { ...artifact, url: `0.1.0/matrix-node-${target}.tar.gz` } } },
       { ...manifest, targets: { [target]: { ...artifact, sha256: "ABC" } } },
       { ...manifest, targets: { [target]: { ...artifact, size: 0 } } },
+      { ...manifest, targets: { [target]: { ...artifact, size: 64 * 1024 * 1024 + 1 } } },
       { ...manifest, targets: { "riscv64gc-unknown-linux-gnu": artifact } },
     ];
     for (const body of invalid) {
       expect(MatrixNodeReleaseManifestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
+describe("matrix-node gateway offer", () => {
+  const release = fixture("release-manifest-gateway.json");
+  const manifest = JSON.parse(release.manifest);
+  const gateway = manifest.gateway;
+  const artifact = gateway.targets["linux-x64"];
+
+  it("preserves both gateway targets under the existing release signature", () => {
+    const key = ed25519PublicKey(release.publicKey);
+    const signature = Buffer.from(release.signature, "base64");
+    const message = (body: string) => Buffer.from(MATRIX_NODE_RELEASE_SIGNING_DOMAIN + body);
+    expect(verify(null, message(release.manifest), key, signature)).toBe(true);
+    const changed = release.manifest.replace(artifact.sha256, "0".repeat(64));
+    expect(changed).not.toBe(release.manifest);
+    expect(verify(null, message(changed), key, signature)).toBe(false);
+
+    const parsed = MatrixNodeReleaseManifestSchema.parse(manifest);
+    expect(parsed).toEqual(manifest);
+    expect(parsed.gateway?.version).toBe("1.4.0");
+    expect(parsed.gateway?.targets["linux-x64"]?.size).toBe(200 * 1024 * 1024);
+    const oneTarget = { ...manifest, gateway: { ...gateway, targets: { "linux-x64": artifact } } };
+    expect(MatrixNodeReleaseManifestSchema.parse(oneTarget)).toEqual(oneTarget);
+  });
+
+  it("rejects malformed or out-of-bounds gateway offers", () => {
+    const forX64 = (patch: Record<string, unknown>) => ({
+      ...gateway,
+      targets: { "linux-x64": { ...artifact, ...patch } },
+    });
+    const oversizedVersion = "18446744073709551616.0.0";
+    const invalid = [
+      null,
+      { ...gateway, version: "../1.4.0" },
+      { ...gateway, targets: { "x86_64-unknown-linux-musl": artifact } },
+      forX64({ url: "https://example.test/gateway.tar.gz" }),
+      forX64({ url: "gateway/1.3.0/matrix-gateway-linux-x64.tar.gz" }),
+      forX64({ url: "gateway/1.4.0/matrix-gateway-linux-arm64.tar.gz" }),
+      forX64({ sha256: "A".repeat(64) }),
+      forX64({ size: 0 }),
+      forX64({ size: 200 * 1024 * 1024 + 1 }),
+      { ...forX64({ url: `gateway/${oversizedVersion}/matrix-gateway-linux-x64.tar.gz` }), version: oversizedVersion },
+      forX64({ entry: "gateway/local-entry.mjs" }),
+    ];
+    for (const offer of invalid) {
+      expect(MatrixNodeReleaseManifestSchema.safeParse({ ...manifest, gateway: offer }).success).toBe(false);
     }
   });
 });
