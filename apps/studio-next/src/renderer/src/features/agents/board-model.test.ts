@@ -25,6 +25,8 @@ describe("Agents › Board model (85.1)", () => {
     // A summary that lags its goals: the header counts what the rows show.
     const lagging = { ...program, goalCount: 0, agentCount: 0, computerCount: 1 };
     expect(programLine(lagging, [{ agentCount: 3 }, { agentCount: 1 }])).toBe("space · 2 goals · 4 agents on 1 computer");
+    // Goals planned but no live agent yet (QA: rows "3 agents · 1 computer" are the planned team).
+    expect(programLine(lagging, [{ agentCount: 0 }, { agentCount: 0 }])).toBe("space · 2 goals · no agents running yet");
     expect(programPills(program).map((pill) => pill.label)).toEqual(["11 on track", "2 stalled", "3 need you", "1 failed"]);
     expect(programPills({ ...program, counts: { on_track: 1, stalled: 0, needs_you: 0, failed: 0, done: 0 } })).toHaveLength(1);
   });

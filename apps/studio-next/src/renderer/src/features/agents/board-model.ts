@@ -18,14 +18,16 @@ export function programPills(program: ProgramSummary | null): Array<{ label: str
 }
 
 /**
- * "space · 17 goals · 41 agents on 3 computers". The header never says fewer agents or goals than the
- * rows under it show (a program summary that lags its goals read "0 agents" over rows of 3 + 1).
+ * "space · 17 goals · 41 agents on 3 computers" (live agents). The header never says fewer agents or goals
+ * than the rows under it show. With no live agent yet it says so, instead of "0 agents on 1 computer" over
+ * goal rows whose planned team reads "3 agents · 1 computer".
  */
 export function programLine(program: ProgramSummary, goals: ReadonlyArray<Pick<GoalSummary, "agentCount">> = []): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const agents = Math.max(program.agentCount, goals.reduce((sum, goal) => sum + goal.agentCount, 0));
   const goalCount = Math.max(program.goalCount, goals.length);
-  return `space · ${plural(goalCount, "goal")} · ${plural(agents, "agent")} on ${plural(program.computerCount, "computer")}`;
+  if (agents === 0) return `space · ${plural(goalCount, "goal")} · no agents running yet`;
+  return `space · ${plural(goalCount, "goal")} · ${plural(agents, "agent")} on ${plural(Math.max(1, program.computerCount), "computer")}`;
 }
 
 /** Layers bar: fraction done and the bar tone (failed red, stalled orange, else blue). */
