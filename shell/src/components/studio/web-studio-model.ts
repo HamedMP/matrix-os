@@ -53,8 +53,11 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-/** Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle. */
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now()): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
+/**
+ * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
+ * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
+ */
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
       const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
@@ -67,6 +70,7 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       return {
         id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
         ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
       };
     });
 }
