@@ -128,7 +128,7 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       };
     }
     case "failed":
-      return { pill: "Stopped", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
+      return { pill: "Failed", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
     case "stopped":
       return { pill: "Stopped", tone: "neutral", line: run.reason ?? "Stopped by you", actions: ["steps"], attention: false, live: false };
     case "expired":

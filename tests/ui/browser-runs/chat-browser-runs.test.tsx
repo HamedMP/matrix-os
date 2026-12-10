@@ -131,6 +131,7 @@ describe("Chat · failed, stopped and queued (84.7)", () => {
     mount("chat-expenses", { onRetry });
     const cards = await screen.findAllByTestId("browser-run-card");
     expect(cards.map((card) => card.getAttribute("data-state"))).toEqual(["failed", "queued"]);
+    expect(within(cards[0]!).getByText("Failed")).toBeTruthy();
     expect(within(cards[0]!).getByText("Timed out (3 tries) · form not submitted")).toBeTruthy();
     fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalled();
@@ -180,9 +181,28 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
   });
 
   // Fault: a purchase whose page fields omit the price asks the owner to approve blind.
-  it("always shows the server-set amount of a purchase", () => {
-    render(<ApprovalCard approval={{ ...base, title: "Pixel wants to buy 1 ticket", riskClass: "purchase", amountMinor: 41230, currency: "USD" }} computerName="Main computer" onDecide={vi.fn()} />);
-    expect(screen.getByText("$412.30 USD")).toBeTruthy();
+  it("always shows the server-set amount of a purchase alongside Total, Card and origin", () => {
+    render(
+      <ApprovalCard
+        approval={{
+          ...base,
+          title: "the rabbit wants to buy 1 ticket",
+          riskClass: "purchase",
+          origin: "example.org",
+          page: "Checkout",
+          amountMinor: 41230,
+          currency: "USD",
+          fields: [{ label: "Total", value: "$412.30", mono: true }, { label: "Card", value: null }],
+        }}
+        computerName="Main computer"
+        onDecide={vi.fn()}
+      />,
+    );
+    const card = screen.getByTestId("browser-approval");
+    expect(within(card).getByText("Checkout · example.org")).toBeTruthy();
+    expect(within(card).getByText("$412.30 USD")).toBeTruthy();
+    expect(within(card).getByText("$412.30")).toBeTruthy();
+    expect(within(card).getByText("hidden")).toBeTruthy();
   });
 
   it("offers Approve once for a delete", () => {
