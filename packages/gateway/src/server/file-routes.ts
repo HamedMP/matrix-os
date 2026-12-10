@@ -89,7 +89,13 @@ const TrashRestoreSchema = z.object({
 });
 
 export interface FileRouteDeps {
+  /** The Files root (D9: This computer's home when MATRIX_FILES_ROOT is set, else MATRIX_HOME). */
   homePath: string;
+  /**
+   * Where Files keeps its own state (MATRIX_HOME). When it isn't the Files root, Trash, versions, tags, recents,
+   * jobs and search refuse (503) until they keep their state there, so nothing is written into the user's home.
+   */
+  stateHome?: string;
   getOwnerId?: (c: Context) => string;
   getPrincipal?: (c: Context) => RequestPrincipal;
   filePreviewService?: FilePreviewService;
@@ -106,6 +112,11 @@ export interface FileRouteDeps {
 }
 
 const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "target"] as const;
+
+/** Routes that keep Files' own state next to the files (Part B moves it to MATRIX_HOME). */
+const STATE_ROUTES = ["/api/files/delete", "/api/files/delete-if-unchanged", "/api/files/trash", "/api/files/versions",
+  "/api/files/tags", "/api/files/recents", "/api/files/jobs", "/api/files/search", "/api/files/text-search"] as const;
+const isStateRoute = (route: string) => STATE_ROUTES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 const MAX_PATH_FIELD_ITEMS = 1_000;
 
 /** The path-like strings in a small JSON body (top level and `paths`/`items` arrays), for the D9 excluded answer. */
@@ -151,6 +162,16 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge });
   const jsonMutationLimit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: tooLarge });
   const touchBodyLimit = bodyLimit({ maxSize: FILES_TOUCH_BODY_LIMIT + 8 * 1024, onError: tooLarge });
+
+  // D9 Part A fails closed: with the Files root apart from MATRIX_HOME, state features refuse instead of writing
+  // Trash, versions or indexes into the user's home (or searching past the exclusions).
+  const separateState = deps.stateHome !== undefined && resolve(deps.stateHome) !== resolve(homePath);
+  if (separateState) {
+    app.use("*", async (c, next) => {
+      if (!isStateRoute(c.req.path)) return next();
+      return c.json({ error: "Not available for this computer's files yet", code: "state_unavailable" }, 503);
+    });
+  }
 
   // D9: a path This computer's Files root leaves out answers as excluded, never as missing (t1jb). Only roots with
   // exclusions inspect the request; the JSON copy is read up to the mutation body limit (larger bodies are refused

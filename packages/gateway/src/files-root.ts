@@ -74,3 +74,17 @@ export function registerFilesRootPolicy(policy: FilesRootPolicy): () => void {
   if (policy.excluded.length === 0) return () => undefined;
   return setFilesRootExclusions(policy.root, policy.excluded);
 }
+
+const gatewayPolicies = new Map<string, FilesRootPolicy>();
+
+/** The gateway's Files root for this MATRIX_HOME, from its environment; its exclusions are applied once. */
+export function gatewayFilesRoot(matrixHome: string, env: Readonly<Record<string, string | undefined>> = process.env): FilesRootPolicy {
+  const known = gatewayPolicies.get(matrixHome);
+  if (known) return known;
+  const policy = createFilesRootPolicy({ matrixHome, env, platform: process.platform });
+  registerFilesRootPolicy(policy);
+  if (gatewayPolicies.size >= 8) gatewayPolicies.delete(gatewayPolicies.keys().next().value!);
+  gatewayPolicies.set(matrixHome, policy);
+  if (policy.separate) console.info(`[files-root] Files root is the account home with ${policy.excluded.length} excluded paths`);
+  return policy;
+}

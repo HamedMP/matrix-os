@@ -118,3 +118,37 @@ describe("Files routes on This computer's home", () => {
     expect((await post(app, "/api/files/rename", { from: "notes.md", to: "projects/notes.md" })).status).toBeLessThan(300);
   });
 });
+
+// Part A fails closed: Files' own state (Trash, versions, tags, recents, jobs, search) must live in MATRIX_HOME, never
+// in This computer's home. Until it does, those routes refuse when the root isn't MATRIX_HOME.
+describe("Files state features on a separate root", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
+  });
+
+  it("refuses Trash, versions, tags, recents, jobs and search, and writes nothing into the home", async () => {
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    const refused = [
+      await post(app, "/api/files/delete", { path: "notes.md" }),
+      await get(app, "/api/files/trash", {}),
+      await get(app, "/api/files/versions", { path: "notes.md" }),
+      await get(app, "/api/files/tags", { dir: "" }),
+      await get(app, "/api/files/recents", {}),
+      await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] }),
+      await get(app, "/api/files/text-search", { q: "Notes" }),
+      await get(app, "/api/files/search", { q: "notes" }),
+    ];
+    for (const response of refused) expect(response.status).toBe(503);
+    expect(existsSync(join(home, "notes.md"))).toBe(true);
+    expect(existsSync(join(home, ".trash"))).toBe(false);
+    // Browsing still works.
+    expect((await get(app, "/api/files/list", { path: "" })).status).toBe(200);
+  });
+
+  it("keeps every feature when the root is MATRIX_HOME (cloud)", async () => {
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: matrixHome, stateHome: matrixHome });
+    expect((await get(app, "/api/files/trash", {})).status).not.toBe(503);
+  });
+});
