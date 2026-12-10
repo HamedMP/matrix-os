@@ -17,7 +17,6 @@ it("names New chat independently of its shortcut and preserves rail actions", ()
  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
  render(<><WorkRailHeader shortcutAvailable onNewChat={create} onCollapse={collapse} showCollapseControl /><WorkRailSearchControls onSearch={search} /></>);
  const button = screen.getByRole("button", { name: "New chat", exact: true });
- expect(button.querySelector("kbd")?.textContent).toBe("⌘N");
  fireEvent.click(button);
  fireEvent.click(screen.getByRole("button", { name: "Hide Chat navigation" }));
  fireEvent.click(screen.getByRole("button", { name: "Search chats" }));
@@ -26,10 +25,11 @@ it("names New chat independently of its shortcut and preserves rail actions", ()
  expect(screen.getByRole("button", { name: "Search chats" }).querySelector("kbd")?.textContent).toMatch(/⌘K|Ctrl\+K/);
 });
 
-it.each([['mac', '⌘N'], ['other', 'Ctrl+N']] as const)('shows the actual New Chat accelerator on %s', (platform, label) => {
+it.each(["mac", "other"] as const)("shows a New chat hint only when New has a custom binding on %s", (platform) => {
  loadBindings(platform);
  render(<WorkRailHeader shortcutAvailable onNewChat={vi.fn()} onCollapse={vi.fn()} showCollapseControl={false} />);
- expect(screen.getByRole('button', {name:'New chat'}).querySelector('kbd')?.textContent).toBe(label);
+ const button = screen.getByRole("button", { name: "New chat" });
+ expect(button.querySelector("kbd")).toBeNull();
 });
 it('follows a rebinding and hides the hint when the action is unbound or bindings are not loaded', () => {
  loadBindings('mac', { 'tabs.new-context': ['Cmd+Shift+N'] });

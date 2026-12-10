@@ -168,7 +168,7 @@ describe("createAppMenuTemplate", () => {
     const expected: Array<[string, string, string | undefined]> = [
       ["Matrix OS", "Close Selected App", "Cmd+Q"],
       ["Matrix OS", "Settings…", "Cmd+,"],
-      ["File", "New", "Cmd+N"],
+      ["File", "New", undefined],
       ["File", "New Tab", "Cmd+T"],
       ["File", "Close Tab", "Cmd+W"],
       ["File", "New Agent Thread", "Cmd+Shift+J"],
@@ -203,6 +203,18 @@ describe("createAppMenuTemplate", () => {
     expect(switchItems.map((item) => item.accelerator)).toEqual(
       ["Cmd+1", "Cmd+2", "Cmd+3", "Cmd+4", "Cmd+5", "Cmd+6", "Cmd+7", "Cmd+8", "Cmd+9"],
     );
+  });
+
+  it.each([
+    ["darwin", "Cmd+N"],
+    ["linux", "Ctrl+N"],
+    ["win32", "Ctrl+N"],
+  ] as const)("keeps File → New clickable without claiming %s's default key", (platform, key) => {
+    const opts = options({ platform });
+    const template = createAppMenuTemplate(opts);
+    expect(accelerators(template, platform)).not.toContain(key);
+    click(find(submenu(template, "File"), "New"));
+    expect(opts.runShortcut).toHaveBeenCalledWith("tabs.new-context");
   });
 
   it("places the Apps menu right before Window", () => {
@@ -363,7 +375,7 @@ describe("createAppMenuTemplate", () => {
 
     const fileItems = submenu(template, "File");
     const expectations = [
-      ["New", "Ctrl+N"],
+      ["New", undefined],
       ["New Agent Thread", "Ctrl+Shift+J"],
       // Ctrl+J is a terminal control chord, so only the menu accelerator carries it here.
       ["Matrix Agent", "Ctrl+J"],

@@ -176,7 +176,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...herdr("Cmd+K")),
   action("nav.quick-open", "navigation", "Go to file", "Find and open a file by name.", ...mod("P")),
   action("nav.settings", "navigation", "Settings", "Open Settings.", ...mod(",")),
-  action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),
+  // Studio dispatches New chat in the renderer. File → New still accepts a custom binding.
+  action("tabs.new-context", "tabs", "New", "Create something new in the current app.", [], []),
   action("tabs.new", "tabs", "New tab", "Open a new tab in the current app.", ...mod("T")),
   action("tabs.close", "tabs", "Close tab", "Close the current tab.", ...mod("W")),
   action("chat.new-thread", "chat", "New agent thread", "Start a new thread with an agent.", ...mod("Shift+J")),
