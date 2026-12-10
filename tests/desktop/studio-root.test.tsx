@@ -605,6 +605,24 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    it("All computers opens the chooser for the focused local terminal's computer", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "all" });
+        useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
+        expect(localCalls()).toHaveLength(0);
+        await act(async () => { fireEvent.click(shell); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30 }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t9");
+      } finally { restore(); }
+    });
+
     it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockClear();
@@ -627,6 +645,20 @@ describe("Electron Studio root", () => {
         await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
         expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
         expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("the tab-bar New terminal keeps the SSH host's shell action", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "build-server/t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menuitem", { name: /^Shell/ })).toBeNull();
       } finally { restore(); }
     });
 

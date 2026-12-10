@@ -10,7 +10,7 @@ import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
-import { useStudioTarget } from "./studio-actions";
+import type { NewTerminalTarget } from "./studio-actions";
 
 /** The agents This computer's terminal can start (local-terminal:create's agent list). */
 const LOCAL_AGENTS: readonly LocalTerminalAgent[] = ["claude", "codex", "opencode", "pi"];
@@ -77,20 +77,25 @@ export function useDesktopRowTerminalChooser({ onManage }: { onManage(): void })
 }
 
 /**
- * Electron's New… › New terminal chooser (Figma 25.1, t1jb) for the sidebar's selected computer: This computer through
- * local IPC, the connected Matrix computer through WS-1's binding (its pane opens via openAgentTerminal). Undefined
- * when neither is available, so New terminal opens a terminal as before.
+ * Electron's New… › New terminal chooser (Figma 25.1). Uses the same computer selection as the shell shortcut.
+ * This computer uses local IPC and the connected Matrix computer uses its canonical binding. SSH keeps its existing
+ * shell action while inventory is unavailable.
  */
-export function useDesktopTerminalChooser({ onManage, shellShortcut }: { onManage(): void; shellShortcut?: string }): (() => ReactNode) | undefined {
-  const selection = useStudioTarget((state) => state.selection);
+export function useDesktopTerminalChooser({ target, computerId, onManage, shellShortcut }: {
+  target: NewTerminalTarget;
+  computerId: string;
+  onManage(): void;
+  shellShortcut?: string;
+}): (() => ReactNode) | undefined {
   const state = useComputerBinding();
   const onError = () => toast.error("Couldn't start that terminal.");
-  if (selection === "local") {
+  if (target.kind === "local" && !target.machine) {
     return () => <SourcedTerminalChooser shellShortcut={shellShortcut} onManage={onManage} onError={onError}
       source={localTerminalChooserSource({ id: "local", name: computerIdentityStore.nameOf("local", "This computer"), kind: "local", connection: "connected" })} />;
   }
-  if (state.status !== "bound") return undefined;
+  if (target.kind !== "matrix" || state.status !== "bound") return undefined;
   const binding = state.binding;
+  if (binding.computerId !== computerId) return undefined;
   return () => {
     const slot = binding.target.runtimeSlot;
     const source = hostedTerminalChooserSource({
