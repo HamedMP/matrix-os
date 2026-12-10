@@ -12,6 +12,7 @@ import {
   effectiveAttention,
   type AttentionState,
 } from "../../packages/contracts/src/studio/attention.js";
+import { defaultUiConfig } from "../../packages/contracts/src/studio/ui-config.js";
 
 const WS = `tws_${"a".repeat(32)}`;
 const TAB = `tt_${"b".repeat(32)}`;
@@ -111,8 +112,9 @@ describe("effectiveAttention", () => {
   });
   const opts = { nowMs: Date.parse(at(30)), idleSettleDays: ATTENTION_IDLE_SETTLE_DEFAULT_DAYS };
 
-  it("defaults idle auto-settle to 7 days (Hamed 14:3x)", () => {
+  it("defaults idle auto-settle to 7 days, the same setting as the sidebar's idleShelfDays (Hamed 14:3x, t14m)", () => {
     expect(ATTENTION_IDLE_SETTLE_DEFAULT_DAYS).toBe(7);
+    expect(defaultUiConfig("sidebar").idleShelfDays).toBe(ATTENTION_IDLE_SETTLE_DEFAULT_DAYS);
   });
 
   it("wakes a timed snooze at its time and an until-reply snooze on the first reply after it", () => {

@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { StudioComputerIdSchema } from "#studio/computer-id";
+import { SIDEBAR_IDLE_SHELF_DEFAULT_DAYS } from "#studio/ui-config";
 
 /**
  * Attention shelves (Hamed 14:3x research decisions; Figma 97.7 3610:2, Inbox 97.9 3620:2). The owner's server state
@@ -13,7 +14,8 @@ import { StudioComputerIdSchema } from "#studio/computer-id";
  * not stored yet, the client persists it with `settle` so it reaches the Settled history.
  */
 
-export const ATTENTION_IDLE_SETTLE_DEFAULT_DAYS = 7;
+/** The sidebar config's `idleShelfDays` default; pass the owner's value as `idleSettleDays`. */
+export const ATTENTION_IDLE_SETTLE_DEFAULT_DAYS = SIDEBAR_IDLE_SHELF_DEFAULT_DAYS;
 /** The furthest a snooze may reach. */
 export const ATTENTION_MAX_SNOOZE_MS = 366 * 86_400_000;
 export const ATTENTION_MAX_SCOPES = 4;
