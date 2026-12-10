@@ -1,5 +1,6 @@
 import { DEFAULT_NOTIFICATION_PREFERENCES, NotificationPreferencesSchema } from "@matrix-os/contracts/notifications";
 import { describe, expect, it } from "vitest";
+import { runtimeParam } from "./api";
 import { accessCaption, preapprovalSummary } from "./browser";
 import { runCaption, sessionsCaption } from "./imports";
 import { applyNotify, notifyView } from "./notify-model";
@@ -96,6 +97,14 @@ describe("browser agent access (84.16)", () => {
   it("summarises a routine's pre-approvals by action and site", () => {
     expect(preapprovalSummary({ rabbitId: "r", routineId: "w", rabbitName: "Pixel", routineName: "Weekly", items: [{ origin: "web.dev", actionClass: "submit" }, { origin: "vercel.com", actionClass: "download" }] }))
       .toBe("Submit forms on web.dev · Download from vercel.com");
+  });
+});
+
+describe("agents & providers per computer (93.6)", () => {
+  it("routes a second computer's provider calls by its runtime slot and refuses anything else", () => {
+    expect(runtimeParam("primary")).toBe("");
+    expect(runtimeParam("owned-9a7e0001")).toBe("&runtime=owned-9a7e0001");
+    expect(() => runtimeParam("x&runtime=primary")).toThrow();
   });
 });
 

@@ -97,6 +97,21 @@ describe("turn on", () => {
     expect(rows.find((row) => row.harness === "claude")!.turnOn).toBeUndefined();
   });
 
+  it("OpenCode's free route (no sign-in needed) reads Ready when on, and Turn on when off, never 'Set up'", () => {
+    const data = snapshot();
+    data.accessSources.push({ id: "harness_opencode_opencode", kind: "harness_profile", fundingKind: "harness_owned", providerId: null, accountId: null, displayName: "OpenCode account",
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" }, eligibleModelIds: [], usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "not_authenticated", asOf: null } } as unknown as typeof data.accessSources[number]);
+    const opencode = { ...data.harnesses[0]!, id: "harness_opencode", harness: "opencode", displayName: "OpenCode", authState: "unknown", accessSourceId: "harness_opencode_opencode", selectedAccountId: null } as unknown as typeof data.harnesses[number];
+    data.harnesses.push(opencode);
+    const free = new Set(["harness_opencode_opencode"]);
+    const on = routeRows(data, free).find((row) => row.harness === "opencode")!;
+    expect(on).toMatchObject({ paidThrough: "Free · no sign-in needed", status: { label: "Ready", tone: "done" } });
+    expect(on.turnOn).toBeUndefined();
+    data.harnesses[1] = { ...opencode, enabled: false } as typeof data.harnesses[number];
+    expect(routeRows(data, free).find((row) => row.harness === "opencode")!.turnOn).toEqual({ type: "set_harness_enabled", harnessInstanceId: "harness_opencode", enabled: true });
+    expect(routeRows(data, new Set()).find((row) => row.harness === "opencode")!.paidThrough).toBe("OpenCode account");
+  });
+
   it("never offers it on a read-only computer", () => {
     const data = snapshot();
     data.access = { mode: "read_only", reason: "runtime_unavailable" } as typeof data.access;

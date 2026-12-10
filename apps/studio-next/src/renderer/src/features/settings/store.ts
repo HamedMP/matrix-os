@@ -17,11 +17,15 @@ interface SettingsState {
   setQuery(query: string): void;
   loadProviders(options?: { refresh?: boolean; force?: boolean }): Promise<void>;
   setSnapshot(snapshot: ProviderSettingsSnapshot): void;
+  /** Agents & providers per computer (93.6): the runtime slot whose harnesses the page shows and changes. */
+  computer: string;
+  setComputer(slot: string): void;
 }
 
 const FRESH_MS = 30_000;
 let loadedAt = 0;
 let inFlight: Promise<void> | null = null;
+let inFlightFor = "";
 
 /** Deep link and captures: `?settings=<page>&sub=<harness or computer slot>`. */
 function initialPage(): { page: PageId; sub: string | null } {
@@ -49,27 +53,40 @@ export const useSettings = create<SettingsState>((set, get) => ({
     set({ query: query.slice(0, 80) });
   },
   async loadProviders({ refresh = false, force = false } = {}) {
-    if (inFlight) return inFlight;
+    const computer = get().computer;
+    if (inFlight && inFlightFor === computer) return inFlight;
     if (!force && !refresh && get().provider.snapshot && Date.now() - loadedAt < FRESH_MS) return;
     const previous = get().provider;
     set({ provider: { ...previous, status: previous.snapshot ? previous.status : "loading", refreshing: true } });
-    inFlight = (async () => {
+    let request: Promise<void> | null = null;
+    request = (async () => {
       try {
-        const snapshot = await fetchProviderSettings(refresh);
+        const snapshot = await fetchProviderSettings(refresh, computer);
+        if (get().computer !== computer) return; // the owner switched computers meanwhile
         loadedAt = Date.now();
         set({ provider: { status: "ready", snapshot, refreshing: false } });
       } catch (error: unknown) {
+        if (get().computer !== computer) return;
         console.error("[settings] provider settings unavailable", error instanceof Error ? error.message : typeof error);
         set({ provider: { status: previous.snapshot ? "ready" : "error", snapshot: previous.snapshot, refreshing: false } });
       } finally {
-        inFlight = null;
+        if (inFlight === request) inFlight = null;
       }
     })();
-    return inFlight;
+    inFlight = request;
+    inFlightFor = computer;
+    return request;
   },
   setSnapshot(snapshot) {
     loadedAt = Date.now();
     set({ provider: { status: "ready", snapshot, refreshing: false } });
+  },
+  computer: "primary",
+  setComputer(slot) {
+    if (slot === get().computer || !/^[a-z0-9-]{1,64}$/.test(slot)) return;
+    loadedAt = 0;
+    set({ computer: slot, provider: { status: "loading", snapshot: null, refreshing: true } });
+    void get().loadProviders({ force: true });
   },
 }));
 

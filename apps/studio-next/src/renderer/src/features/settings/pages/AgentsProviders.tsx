@@ -1,8 +1,9 @@
 import { ChevronRight, Plus, RotateCw } from "lucide-react";
 import { useEffect, useState, type MouseEvent } from "react";
 import type { ChatDefaults } from "@matrix-os/contracts";
-import { AgentMark, Button, GlyphIcon, IconButton, InfoTip, Pill, Select, SettingsRow, Switch, type SelectOption } from "@matrix-os/studio-ui";
+import { AgentMark, Button, GlyphIcon, IconButton, InfoTip, Pill, SegmentedControl, Select, SettingsRow, Switch, type SelectOption } from "@matrix-os/studio-ui";
 import { notify } from "@/platform/notifications";
+import { useComputers } from "@/platform/use-computers";
 import { AddAccountDialog } from "../AddAccount";
 import { fetchChatDefaults, saveNewChatDefault, SettingsRequestError } from "../data/api";
 import { useLocalPrefs } from "../data/local-prefs";
@@ -16,10 +17,25 @@ import { useSettings } from "../store";
 export function AgentsProvidersPage() {
   const view = useProviderView();
   const [adding, setAdding] = useState(false);
+  const { computers } = useComputers();
+  const slot = useSettings((state) => state.computer);
+  const setComputer = useSettings((state) => state.setComputer);
+  const selected = computers.find((computer) => computer.slot === slot);
+  const several = computers.length > 1 && !view.fixture;
   return (
     <>
+      {several ? (
+        <Section
+          title="Computer"
+          description="Each computer keeps its own logins."
+          className="mb-7"
+          action={<SegmentedControl label="Computer" size="md" value={slot} options={computers.slice(0, 6).map((computer) => ({ value: computer.slot, label: computer.label }))} onChange={setComputer} />}
+        >
+          {null}
+        </Section>
+      ) : null}
       <Section
-        title="Harnesses and model routes"
+        title={several ? `Harnesses on ${selected?.label ?? "this computer"}` : "Harnesses and model routes"}
         description="One access source per harness."
         action={(
           <span className="flex items-center gap-1.5">
@@ -31,7 +47,7 @@ export function AgentsProvidersPage() {
       >
         <RoutesTable view={view} />
       </Section>
-      <Defaults view={view} />
+      {slot === "primary" ? <Defaults view={view} /> : null}
       <AddAccountDialog open={adding} onClose={() => setAdding(false)} view={view} />
     </>
   );

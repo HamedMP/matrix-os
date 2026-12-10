@@ -23,14 +23,16 @@ export function useProviderMutation() {
       return false;
     }
     try {
-      const result = await mutateProviderSettings(snapshot, mutation);
+      const computer = useSettings.getState().computer;
+      const result = await mutateProviderSettings(snapshot, mutation, computer);
+      if (useSettings.getState().computer !== computer) return true; // switched computers meanwhile; that view reloads its own
       useSettings.getState().setSnapshot(result.snapshot);
       if (result.kind === "login_attempt") {
         const { action } = result.attempt;
         if (action.kind === "open_terminal") {
           // The sign-in runs in a terminal tab; Settings steps aside so the tab is visible.
           leaveSettings();
-          shellContext(client).openTab({ kind: "terminal", title: "Sign in", computer: "primary", params: { sessionId: action.terminalSessionId } });
+          shellContext(client).openTab({ kind: "terminal", title: "Sign in", computer, params: { sessionId: action.terminalSessionId } });
         } else if ("url" in action && typeof action.url === "string") {
           window.open(action.url, "_blank", "noopener");
         }

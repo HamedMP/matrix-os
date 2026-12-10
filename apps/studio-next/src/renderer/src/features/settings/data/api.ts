@@ -19,6 +19,7 @@ import {
 } from "@matrix-os/contracts/ai-accounts";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { recordNoSignIn } from "./no-sign-in";
 
 /**
  * Settings talks to the selected computer's gateway through this origin (the dev server or
@@ -73,6 +74,10 @@ export function tolerateSnapshot(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const sources = (value as { accessSources?: unknown }).accessSources;
   if (!Array.isArray(sources)) return value;
+  recordNoSignIn(sources.flatMap((source: unknown) => {
+    const record = source && typeof source === "object" ? source as { id?: unknown; localObservation?: { state?: unknown } } : null;
+    return record && typeof record.id === "string" && record.localObservation?.state === "not_required" ? [record.id] : [];
+  }));
   return {
     ...value,
     accessSources: sources.map((source: unknown) => {
@@ -89,16 +94,23 @@ const TolerantMutationResponse = z.preprocess(
 ) as unknown as typeof ProviderSettingsMutationResponseSchema;
 
 /** V3 snapshot with allowance windows. A cold call can take a while (native usage probes), so 45 s. */
-export function fetchProviderSettings(refresh = false): Promise<ProviderSettingsSnapshot> {
-  return request(`/api/ai/provider-settings?${SNAPSHOT_QUERY}${refresh ? "&refresh=true" : ""}`, TolerantSnapshot, { timeoutMs: 45_000 });
+export function fetchProviderSettings(refresh = false, runtime = "primary"): Promise<ProviderSettingsSnapshot> {
+  return request(`/api/ai/provider-settings?${SNAPSHOT_QUERY}${refresh ? "&refresh=true" : ""}${runtimeParam(runtime)}`, TolerantSnapshot, { timeoutMs: 45_000 });
 }
 
 export type MutationInput = ProviderSettingsMutation extends infer M ? M extends unknown ? Omit<M, "expectedRevision" | "idempotencyKey"> : never : never;
 
 /** One revision-checked provider mutation; returns the new snapshot (and a login attempt when there is one). */
-export function mutateProviderSettings(snapshot: ProviderSettingsSnapshot, mutation: MutationInput) {
+export function mutateProviderSettings(snapshot: ProviderSettingsSnapshot, mutation: MutationInput, runtime = "primary") {
   const body = { ...mutation, expectedRevision: snapshot.revision, idempotencyKey: `studio-${crypto.randomUUID()}` };
-  return request(`/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true`, TolerantMutationResponse, { method: "POST", body, timeoutMs: 30_000 });
+  return request(`/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true${runtimeParam(runtime)}`, TolerantMutationResponse, { method: "POST", body, timeoutMs: 30_000 });
+}
+
+/** `&runtime=<slot>` routes the call to that computer's gateway through the door; the Main computer needs none. */
+export function runtimeParam(runtime: string): string {
+  if (runtime === "primary") return "";
+  if (!/^[a-z0-9-]{1,64}$/.test(runtime)) throw new SettingsRequestError(400, "invalid_request");
+  return `&runtime=${runtime}`;
 }
 
 export function fetchPool(harness: PoolHarness): Promise<AccountPool> {

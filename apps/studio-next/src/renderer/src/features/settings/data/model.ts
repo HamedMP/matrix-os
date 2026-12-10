@@ -8,6 +8,7 @@ import type { AccountPool } from "@matrix-os/contracts/ai-accounts";
 import type { MutationInput } from "./api";
 import type { PillTone, QuotaTone } from "@matrix-os/studio-ui";
 import { quotaTone } from "@matrix-os/studio-ui";
+import { noSignInSources } from "./no-sign-in";
 
 /**
  * Pure projections of the provider-settings V3 snapshot (`GET /api/ai/provider-settings`) into the
@@ -124,22 +125,30 @@ export function turnOnFor(snapshot: ProviderSettingsSnapshot, harness: ProviderH
 }
 
 /** 3g.1 table: one row per harness on this computer (catalog harnesses not added yet read "Not set up"). */
-export function routeRows(snapshot: ProviderSettingsSnapshot): RouteRow[] {
+export function routeRows(snapshot: ProviderSettingsSnapshot, noSignIn: ReadonlySet<string> = noSignInSources()): RouteRow[] {
   const readOnly = snapshot.access.mode === "read_only";
   const rows: RouteRow[] = snapshot.harnesses.map((harness) => {
     const source = sourceOf(snapshot, harness.accessSourceId ?? harness.configuredAccessSourceId);
     const account = snapshot.accounts.find((candidate) => candidate.id === (harness.selectedAccountId ?? source?.accountId));
+    // A harness whose own route needs no sign-in (OpenCode's free models) is ready once it's on.
+    const free = Boolean(source && noSignIn.has(source.id) && !source.accountId);
     let paidThrough = source?.displayName ?? account?.displayName ?? "Not connected";
     if (source?.kind === "matrix_gateway") paidThrough = "Matrix AI";
+    else if (free) paidThrough = "Free · no sign-in needed";
     paidThrough += planSuffix(account);
+    const status = free && harness.enabled && harness.installState !== "missing" && harness.installState !== "failed" && !readOnly
+      ? { label: "Ready", tone: "done" as const }
+      : harnessStatus(harness, source, readOnly);
     return {
       harness: harness.harness,
       instanceId: harness.id,
       name: harness.displayName,
       paidThrough,
       model: modelName(snapshot, harness.route.providerId, harness.route.modelId),
-      status: harnessStatus(harness, source, readOnly),
-      ...(readOnly ? {} : turnOnFor(snapshot, harness, source)),
+      status,
+      ...(readOnly ? {} : free && !harness.enabled && harness.installState !== "missing" && harness.installState !== "failed"
+        ? { turnOn: { type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: true } satisfies MutationInput }
+        : turnOnFor(snapshot, harness, source)),
     };
   });
   for (const entry of snapshot.harnessCatalog) {
