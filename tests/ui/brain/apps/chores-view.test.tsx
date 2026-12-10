@@ -10,7 +10,7 @@ afterEach(() => {
   Reflect.deleteProperty(window, "MatrixOS");
 });
 
-it("keeps both assignments and the pending request when the app has no atomic swap", async () => {
+it.each(["old host", "old gateway"])("keeps both assignments and the pending request on an %s", async (version) => {
   const chores = [
     { id: "bins", name: "Bins", assignee: "You", day: 0, weight: 1 },
     { id: "laundry", name: "Laundry", assignee: "Sam", day: 2, weight: 1 },
@@ -27,6 +27,7 @@ it("keeps both assignments and the pending request when the app has no atomic sw
       find: async (table: string) => table === "chores" ? chores : table === "swaps" ? [swap] : [],
       findOne: async () => swap,
       update,
+      ...(version === "old gateway" ? { personalWritesAvailable: async () => false, acceptChoreSwap: vi.fn() } : {}),
     } },
   });
   render(<App />);
@@ -41,4 +42,45 @@ it("keeps both assignments and the pending request when the app has no atomic sw
   expect(screen.getByText("Swapping chores is temporarily unavailable.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Swap a chore" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Not this week" })).toBeEnabled();
+});
+
+it("sends raw ordered assignees and reloads the rota after an already accepted swap", async () => {
+  let chores = [
+    { id: "bins", name: "Bins", assignee: null as string | null, day: 0, weight: 1 },
+    { id: "laundry", name: "Laundry", assignee: "Sam", day: 2, weight: 1 },
+  ];
+  let swap = { id: "swap-1", chore_id: "laundry", with_chore_id: "bins", status: "requested" };
+  const acceptChoreSwap = vi.fn()
+    .mockResolvedValueOnce({ ok: false, reason: "stale" })
+    .mockImplementationOnce(async () => {
+      chores = [{ ...chores[0]!, assignee: "Sam" }, { ...chores[1]!, assignee: null }];
+      swap = { ...swap, status: "accepted" };
+      return { ok: true, outcome: "already_accepted", swapId: swap.id };
+    });
+  const update = vi.fn();
+  Object.defineProperty(window, "MatrixOS", {
+    configurable: true,
+    value: { db: {
+      find: async (table: string) => table === "chores" ? chores : table === "swaps" ? [swap] : [],
+      personalWritesAvailable: async () => true,
+      acceptChoreSwap,
+      update,
+    } },
+  });
+  render(<App />);
+
+  const accept = await screen.findByRole("button", { name: "Swap", exact: true });
+  await act(async () => { fireEvent.click(accept); });
+  expect(screen.getByRole("alert")).toHaveTextContent("The swap changed. Check the refreshed rota before trying again.");
+  expect(screen.getByRole("button", { name: "Bins: You, mark done" })).toBeVisible();
+  expect(acceptChoreSwap).toHaveBeenCalledExactlyOnceWith({
+    swapId: "swap-1", chore: { id: "laundry", assignee: "Sam" }, withChore: { id: "bins", assignee: null },
+  });
+
+  await act(async () => { fireEvent.click(accept); });
+  expect(screen.getByRole("button", { name: "Bins: Sam, mark done" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Laundry: You, mark done" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Swap", exact: true })).not.toBeInTheDocument();
+  expect(acceptChoreSwap).toHaveBeenCalledTimes(2);
+  expect(update).not.toHaveBeenCalled();
 });
