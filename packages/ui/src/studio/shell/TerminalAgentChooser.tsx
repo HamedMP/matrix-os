@@ -122,3 +122,29 @@ export function TerminalAgentChooserMenu({ trigger, align = "start", container, 
     </DropdownPrimitive.Root>
   );
 }
+
+/** Figma 25.1's agent order. */
+const CHOOSER_ORDER: readonly AgentMarkKind[] = ["claude", "codex", "opencode", "pi", "hermes", "antigravity"];
+const CHOOSER_LABELS: Partial<Record<AgentMarkKind, string>> = {
+  claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", hermes: "Hermes", antigravity: "Antigravity",
+};
+
+/**
+ * One computer's chooser rows: the agents its catalog offers, in Figma order, with the inventory's states (null while it
+ * loads: Checking…; an agent it leaves out: unknown, so still startable). `installers` names the agents this computer
+ * can install in a visible terminal, with the note shown after "Not installed · ".
+ */
+export function terminalChooserAgents(input: {
+  offered: readonly AgentMarkKind[];
+  states: Partial<Record<AgentMarkKind, "installed" | "missing" | "unknown">> | null;
+  installers?: Partial<Record<AgentMarkKind, string>>;
+}): TerminalChooserAgent[] {
+  return CHOOSER_ORDER.filter((id) => input.offered.includes(id) && CHOOSER_LABELS[id]).map((id) => {
+    const note = input.installers?.[id];
+    return {
+      id, label: CHOOSER_LABELS[id]!,
+      state: input.states === null ? "checking" : input.states[id] ?? "unknown",
+      ...(note !== undefined ? { installable: true, installNote: note } : {}),
+    };
+  });
+}

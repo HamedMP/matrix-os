@@ -8,7 +8,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  TabBar, TerminalAgentChooser, TerminalAgentChooserMenu, useNewMenuSections,
+  TabBar, TerminalAgentChooser, TerminalAgentChooserMenu, terminalChooserAgents, useNewMenuSections,
   type TabView, type TerminalChooserAgent, type TerminalChooserComputer,
 } from "@matrix-os/ui/studio";
 
@@ -117,5 +117,26 @@ describe("New… › New terminal opens the chooser in place (t1jb)", () => {
       expect(screen.getByRole("menuitem", { name: "New chat" })).toBeInTheDocument();
     });
     expect(screen.queryByText("New terminal on")).not.toBeInTheDocument();
+  });
+});
+
+// Hosts turn a computer's catalog and inventory into rows the same way (WS-1: omitted agents are unknown; WS-4: a row
+// only for an agent the catalog offers, so Antigravity appears only once its launcher and installer are carried).
+describe("terminalChooserAgents", () => {
+  it("orders the offered agents as Figma, checks while the inventory is pending, and treats omitted ones as unknown", () => {
+    expect(terminalChooserAgents({ offered: ["pi", "claude", "hermes", "codex", "opencode"], states: null }).map((a) => [a.label, a.state])).toEqual([
+      ["Claude", "checking"], ["Codex", "checking"], ["OpenCode", "checking"], ["Pi", "checking"], ["Hermes", "checking"],
+    ]);
+    expect(terminalChooserAgents({ offered: ["claude", "codex", "pi"], states: { claude: "installed", pi: "missing" } }).map((a) => a.state))
+      .toEqual(["installed", "unknown", "missing"]);
+  });
+
+  it("offers Install only for agents with an installer, and no Antigravity row unless the catalog has it", () => {
+    const rows = terminalChooserAgents({ offered: ["claude", "antigravity"], states: { claude: "missing", antigravity: "missing" }, installers: { antigravity: "official installer, about 40 s" } });
+    expect(rows).toEqual([
+      { id: "claude", label: "Claude", state: "missing" },
+      { id: "antigravity", label: "Antigravity", state: "missing", installable: true, installNote: "official installer, about 40 s" },
+    ]);
+    expect(terminalChooserAgents({ offered: ["claude", "codex"], states: {} }).some((a) => a.id === "antigravity")).toBe(false);
   });
 });
