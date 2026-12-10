@@ -2,21 +2,27 @@
  * Spec 2789 §19 (ENG-767): `POST /api/collaboration/scopes/:scopeId/stop`, the owner's Stop sharing
  * for a standalone Chat. It reads no new-share switch: stopping an existing share stays available
  * with every admission switch off. The body is bounded by the composition's mutation `bodyLimit`.
+ *
+ * Authentication is the create route's owner-runtime identity (an owner-runtime session, or the
+ * runtime-bound relay proof), bound to the scope's runtime and organization plus current organization
+ * membership. It is not bound to the scope's authority generation, so a lost response can be
+ * recovered with a fresh session after the stop ended every old scope session.
  */
 import { CollaborationIdSchema, CollaborationScopeStopReceiptSchema, CollaborationScopeStopRequestSchema } from "@matrix-os/contracts";
 import type { Context, Hono } from "hono";
 import { CollaborationAuthorizationError } from "./authority.js";
+import { readDirectCredentials } from "./direct-routes.js";
 import {
-  authorizeOwnerScope,
   digest,
   handle,
   notifyScope,
+  ownerRuntimeIdentity,
   readJson,
+  requireOrganizationMembership,
+  requireOwnerCreationProof,
   verifyHttp,
   type CollaborationRouteOptions,
 } from "./route-support.js";
-
-const OWNER_RUNTIME_HEADER = "x-matrix-collaboration-owner-runtime";
 
 export function registerChatScopeStopRoutes(routes: Hono, options: CollaborationRouteOptions): void {
   routes.post("/api/collaboration/scopes/:scopeId/stop", async (c) => handle(c, async () => {
@@ -46,8 +52,9 @@ export function registerChatScopeStopRoutes(routes: Hono, options: Collaboration
 }
 
 /**
- * The owner proof path of the other owner scope mutations. A signed collaborator gets 403; an actor
- * with no access to the scope gets the same generic 404 as an unknown scope.
+ * The create route's owner-runtime identity, bound to this scope's runtime and organization, plus
+ * fresh organization membership. A signed collaborator gets 403; an actor with no access to the
+ * scope, another owner, an unknown scope or another organization get the same generic 404.
  */
 async function authorizeStopOwner(
   options: CollaborationRouteOptions,
@@ -55,14 +62,30 @@ async function authorizeStopOwner(
   bytes: Uint8Array,
   scopeId: string,
 ): Promise<string> {
-  if (c.req.header(OWNER_RUNTIME_HEADER) === "1" || options.directSessions) {
-    return (await authorizeOwnerScope(options, c, bytes, scopeId)).actorId;
+  let actorId: string;
+  let sessionOrganizationId: string | undefined;
+  if (readDirectCredentials(c)) {
+    const identity = await ownerRuntimeIdentity(options, c, bytes, options.runtimeId);
+    actorId = identity.actorId;
+    sessionOrganizationId = identity.organizationId;
+  } else {
+    const proof = await verifyHttp(options.verifier, c, bytes);
+    if (proof.actorId !== proof.ownerId) await refuseNonOwner(options, scopeId, proof.actorId);
+    requireOwnerCreationProof(proof, proof.runtimeId, options.runtimeId);
+    actorId = proof.actorId;
   }
-  const proof = await verifyHttp(options.verifier, c, bytes);
-  if (proof.scopeId !== scopeId) throw new CollaborationAuthorizationError("not_found", "Scope not found");
-  if (proof.actorId === proof.ownerId) return proof.actorId;
+  const scope = await options.repository.getScope(scopeId);
+  if (!scope || scope.ownerId !== actorId || !scope.organizationId || scope.authorityRuntimeId !== options.runtimeId
+    || (sessionOrganizationId !== undefined && sessionOrganizationId !== scope.organizationId)) {
+    throw new CollaborationAuthorizationError("not_found", "Scope not found");
+  }
+  await requireOrganizationMembership(options, actorId, scope.organizationId);
+  return actorId;
+}
+
+async function refuseNonOwner(options: CollaborationRouteOptions, scopeId: string, actorId: string): Promise<never> {
   try {
-    await options.authority.authorize({ scopeId, actorId: proof.actorId, action: "read" });
+    await options.authority.authorize({ scopeId, actorId, action: "read" });
   } catch (error: unknown) {
     if (error instanceof CollaborationAuthorizationError && error.code !== "unavailable") {
       throw new CollaborationAuthorizationError("not_found", "Scope not found");

@@ -42,7 +42,7 @@ const MAX_LISTED_GRANTS = 100;
 /** Organization-wide activations listed for Team withdrawal; revocation itself is set-based and unbounded. */
 const MAX_NOTIFIED_ACTIVATIONS = 1_000;
 
-export type ChatScopeStopErrorCode = "not_found" | "not_shared" | "stale_revision" | "project_access";
+export type ChatScopeStopErrorCode = "not_found" | "already_stopped" | "stale_revision" | "project_access";
 
 export class ChatScopeStopError extends Error {
   constructor(
@@ -120,7 +120,8 @@ export class ChatScopeStopRepository {
     if (scope.kind !== "chat") throw new ChatScopeStopError("not_found", "Shared Chat not found");
     await requireAcceptedOwner(trx, scope.id, input.actorId);
     await requireNoCutoverMaintenance(trx, scope.id);
-    if (scope.lifecycle !== "shared") throw new ChatScopeStopError("not_shared", "Chat is not shared");
+    // A different request on a stopped scope is refused whatever revision it names (frozen contract).
+    if (scope.lifecycle !== "shared") throw new ChatScopeStopError("already_stopped", "Chat sharing already stopped");
     if (Number(scope.revision) !== input.expectedRevision) {
       throw new ChatScopeStopError("stale_revision", "Scope revision changed");
     }

@@ -49,11 +49,11 @@ realDescribe("Chat Stop sharing on PostgreSQL", () => {
     expectedRevision: 1, payloadHash: "a".repeat(64),
   });
 
-  it("commits exactly one of two concurrent stops; the loser sees not_shared", async () => {
+  it("commits exactly one of two concurrent stops; the loser sees already_stopped", async () => {
     const results = await whileScopeLocked(fixture, 2, () => [stop(1), stop(2)]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
-    expect(rejected.reason).toMatchObject({ code: "not_shared" });
+    expect(rejected.reason).toMatchObject({ code: "already_stopped" });
     expect(await auditCount(fixture)).toBe(1);
   });
 

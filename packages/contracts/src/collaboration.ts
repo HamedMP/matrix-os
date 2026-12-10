@@ -347,7 +347,7 @@ export const CollaborationScopeStopRequestSchema = z.object({
 }).strict();
 
 /** The 409 `code` values a refused stop names, besides the generic `conflict`. */
-export const CollaborationScopeStopConflictSchema = z.enum(["not_shared", "stale_revision", "project_access"]);
+export const CollaborationScopeStopConflictSchema = z.enum(["already_stopped", "stale_revision", "project_access"]);
 
 const StopCountSchema = z.number().int().min(0).max(1_000_000);
 
