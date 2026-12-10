@@ -9,7 +9,7 @@ import type { PublicApiBinding } from "#public-api/bindings";
  * each aggregate below; nothing else in the registry changes.
  */
 // Domain imports, one line each:
-// import * as growth from "#public-api/domains/growth";
+import * as growth from "#public-api/domains/growth";
 import * as mcp from "#public-api/domains/mcp";
 import * as agents from "#public-api/domains/agents";
 import * as academy from "#public-api/domains/academy";
@@ -26,7 +26,7 @@ import * as tasks from "#public-api/domains/tasks";
 import * as schedules from "#public-api/domains/schedules";
 
 export const DOMAIN_SCOPES = {
-  // ...growth.SCOPES,
+  ...growth.SCOPES,
   ...mcp.SCOPES,
   ...agents.SCOPES,
   ...academy.SCOPES,
@@ -44,7 +44,7 @@ export const DOMAIN_SCOPES = {
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
-  // ...growth.OPERATIONS,
+  ...growth.OPERATIONS,
   ...mcp.OPERATIONS,
   ...agents.OPERATIONS,
   ...academy.OPERATIONS,
@@ -62,7 +62,7 @@ export const DOMAIN_OPERATIONS = {
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
-  // ...growth.BINDINGS,
+  ...growth.BINDINGS,
   ...mcp.BINDINGS,
   ...agents.BINDINGS,
   ...academy.BINDINGS,
