@@ -36,6 +36,7 @@ const AGENTS = [
   agent("reviewer", "w:t2", 2, { parentNodeId: "factory", harness: "codex" }),
   agent("dev", "w:t4", 4),
   agent("ghost", "w:none", 9, { parentNodeId: "factory" }),
+  agent("noref", "", 10, { parentNodeId: "factory", terminalId: null }),
 ];
 // Slice 1b: these check row visuals at a fixed depth, so Then by: Status (shelves) is off.
 const rows = (collapsed: Record<string, boolean> = {}) => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, { computers: [MAIN], agents: AGENTS, now: Date.now() }, { collapsed }).rows;
@@ -68,7 +69,8 @@ describe("slice 2 rows", () => {
     expect(row(/^reviewer, subagent$/).querySelectorAll(".st-tree-line")).toHaveLength(1);
   });
 
-  it("the chevron folds an agent; the row opens its terminal; an agent with no listed terminal opens nothing", () => {
+  // WS-4: an agent whose terminal is not listed (a partial list) opens by its terminal ref; only one with no ref is inert.
+  it("the chevron folds an agent; the row opens its terminal, listed or not; an agent with no terminal ref opens nothing", () => {
     const onOpen = vi.fn();
     const onToggle = vi.fn();
     render(<SidebarTree rows={rows()} onOpen={onOpen} onToggle={onToggle} initialHeight={900} />);
@@ -80,6 +82,9 @@ describe("slice 2 rows", () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "a:computer:main:factory", session: expect.objectContaining({ id: "w:t1" }) }));
     onOpen.mockClear();
     fireEvent.click(row(/^ghost, subagent/));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "a:computer:main:ghost", session: expect.objectContaining({ id: "w:none" }) }));
+    onOpen.mockClear();
+    fireEvent.click(row(/^noref, subagent/));
     expect(onOpen).not.toHaveBeenCalled();
   });
 

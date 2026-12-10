@@ -1,16 +1,16 @@
 import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes } from "@matrix-os/ui/studio";
-import { createStudioTerminalInFolder, mkdirStudioFolder } from "../../lib/studio-terminal-host";
-import { useShellSessions } from "../../stores/shell-sessions";
-import { useTabs } from "../../stores/tabs";
+import { activeStudioTabId, createStudioTerminalInFolder, mkdirStudioFolder, openStudioTerminalTab } from "../../lib/studio-terminal-host";
 import { createDesktopGitUrlMode } from "../board/clone-folder";
 import { activateStudioTab } from "./studio-actions";
 
+/** Shows the tab just opened (Studio's surface switch), as the sidebar's own openers do. */
+function showTab(id: string | null): void {
+  if (id) activateStudioTab(id);
+}
+
 /** Opens (or focuses) a terminal session's Studio tab, as the folder page's "Open terminal here" does. */
 function openTerminalTab(sessionName: string): void {
-  const session = useShellSessions.getState().sessions.find((entry) => entry.name === sessionName);
-  useTabs.getState().openTab({ kind: "terminal", title: session?.subtitle ?? sessionName, sessionName });
-  const active = useTabs.getState().activeTabId;
-  if (active) activateStudioTab(active);
+  showTab(openStudioTerminalTab(sessionName));
 }
 
 /**
@@ -25,7 +25,7 @@ export function desktopInlineCreateModes(): InlineCreateModes {
     createFolderInlineMode({
       homeParent: "projects",
       mkdir: (input, signal) => mkdirStudioFolder({ computerId: input.computerId, name: input.name, parent: input.parentFolder, requestId: input.requestId }, signal),
-      onCreated: ({ computerId, folder }) => openFolderPage({ computerId, path: folder }),
+      onCreated: ({ computerId, folder }) => { openFolderPage({ computerId, path: folder }); showTab(activeStudioTabId()); },
     }),
     createTerminalInlineMode({
       open: async (input) => {

@@ -79,6 +79,32 @@ export async function deleteStudioTerminalTab(workspaceId: string, tabId: string
 }
 
 /**
+ * WS-1 Open logs: `GET …/tabs/:tab/logs?incarnation=…&lines=200` for an ended tab's exact incarnation; the raw JSON
+ * (the Inbox validates it). Throws on a failed request.
+ */
+export async function readStudioTerminalLogs(workspaceId: string, tabId: string, incarnation: string, signal: AbortSignal): Promise<unknown> {
+  const query = new URLSearchParams({ incarnation, lines: "200" });
+  const response = await fetch(tabUrl(workspaceId, tabId, `/logs?${query}`), {
+    headers: { Accept: "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
+  });
+  if (!response.ok) throw new Error(`Logs failed (${response.status})`);
+  return response.json();
+}
+
+/**
+ * WS-1 Restart: `POST …/tabs/:tab/restart {expectedIncarnation, requestId}`; the raw 201 body (`{ tab }`). The caller
+ * keeps `requestId` for retries of the same restart. Throws on a failed request.
+ */
+export async function restartStudioTerminalTab(workspaceId: string, tabId: string, expectedIncarnation: string, requestId: string): Promise<unknown> {
+  const response = await fetch(tabUrl(workspaceId, tabId, "/restart"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedIncarnation, requestId }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Restart failed (${response.status})`);
+  return response.json();
+}
+
+/**
  * A tab action (`/interrupt`, `/ui-state`, or the tab itself) on `workspaceId:tabId`; true when the gateway accepts it.
  * Never throws: a malformed ref is false and a failed request is logged and false.
  */

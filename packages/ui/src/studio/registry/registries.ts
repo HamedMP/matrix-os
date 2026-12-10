@@ -85,6 +85,23 @@ export interface TabSurface extends Flagged {
    * sidebar and the tab strip, keeps the rail and status bar, and passes `onBack` ("Back to app").
    */
   page?: boolean;
+  /**
+   * The project this tab belongs to (a project slug or id on the tab's computer), for the right panel's Files and
+   * Search when the tab itself carries none (fid-files-office 3h.1: a file's diff tab). Null when unknown.
+   */
+  projectFor?: (ref: StudioTabRef) => string | null;
+}
+
+/** The project a tab's registered surface declares for `ref`; null when it has none, or its lookup throws. */
+export function surfaceProjectFor(ref: StudioTabRef | null, list = tabSurfaces.list()): string | null {
+  const surface = ref ? resolveTabSurface(ref, list) : null;
+  if (!surface?.projectFor || !ref) return null;
+  try {
+    return surface.projectFor(ref) || null;
+  } catch (error: unknown) {
+    console.warn("[studio] tab surface project lookup failed:", surface.id, error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
 }
 
 /** The D68 metadata of the surface that renders `ref`. */

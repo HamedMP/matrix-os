@@ -16,6 +16,9 @@
 .desktop-chat-design p { margin: 0; }
 .side-chat-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px; gap: 14px; }
 .side-chat-transcript { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 14px; overflow-y: auto; }
+/* Figma 5.12 side chat head: "forked from turn N" meta, then the read-only line. */
+.side-chat-head { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--chat-muted); }
+.side-chat-meta { color: var(--chat-muted); }
 .side-chat-note { display: flex; align-items: center; gap: 8px; flex-shrink: 0; border-radius: 8px; padding: 8px 10px; color: var(--chat-muted); background: var(--chat-fill); font-size: 12px; line-height: 16px; }
 .side-chat-note svg { flex-shrink: 0; }
 .side-chat-user { display: flex; justify-content: flex-end; }

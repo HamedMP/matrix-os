@@ -2,6 +2,7 @@ import { Terminal } from "@xterm/xterm";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { createPortal } from "react-dom";
 import { TerminalControls, captureTerminalFileDrag, terminalDropFiles, terminalDropMimeType, MAX_TERMINAL_DROP_FILES, createTerminalNativeHistory, createTerminalGridPresentation, measureTerminalGridDimensions } from "@matrix-os/ui";
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
   resolveTerminalClipboardKeyEvent,
   classifyTerminalPointerEvent,
@@ -139,6 +140,7 @@ interface TerminalViewProps {
   focused?: boolean;
   /** Uses the app's color mode when the pane has no account look. */
   followAppTheme?: boolean;
+  paneTheme?: XtermThemeOptions;
   /**
    * Keys the surrounding window's menu owns: the terminal neither sends them
    * to its program nor cancels them, so the menu accelerator still fires.
@@ -192,6 +194,7 @@ export default function TerminalView({
   snapshotKey: snapshotKeyProp,
   focused,
   followAppTheme,
+  paneTheme,
   reservedKeys,
 }: TerminalViewProps) {
   const snapshotKey = snapshotKeyProp ?? sessionName;
@@ -218,8 +221,8 @@ export default function TerminalView({
   const accountScrollback = useTerminalAppearance((state) => state.account?.scrollback ?? null);
   const accountOptionAsMeta = useTerminalAppearance((state) => state.account?.optionAsMeta ?? null);
   const appMode = useAppearance((state) => followAppTheme ? state.resolvedMode : undefined);
-  const terminalTheme = useMemo(() => getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme, appMode),
-    [terminalThemeId, accountXtermTheme, appMode]);
+  const terminalTheme = useMemo(() => paneTheme ?? getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme, appMode),
+    [paneTheme, terminalThemeId, accountXtermTheme, appMode]);
   const terminalThemeRef = useRef(terminalTheme);
   useLayoutEffect(() => { terminalThemeRef.current = terminalTheme; }, [terminalTheme]);
   // Read by a terminal created later (session switch) and by the grid's configured font size.
