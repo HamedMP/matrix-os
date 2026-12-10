@@ -43,7 +43,7 @@ import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import "@matrix-os/ui/browser-runs.css";
 import { bindShellBrowserRuns } from "@/components/browser-runs/bind-browser-runs";
 import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
-import { Server } from "lucide-react";
+import { Server, Upload } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
 import { registerWebAppsTab } from "./WebAppsTab";
@@ -80,6 +80,15 @@ setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_I
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 // ws16 growth: WebStudio registers it with this page's gateway client, per signed-in owner (no side-effect import).
+registerStudioCommand({
+  id: "growth-import-chats",
+  title: "Import chats",
+  group: "Settings",
+  keywords: ["chat history", "export", "chatgpt", "claude", "gemini"],
+  flag: "studio_v2_growth",
+  icon: Upload,
+  run: () => host.openSettings("chat-import"),
+});
 registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
   mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),
