@@ -8,6 +8,7 @@ import { fixtureActive } from "@/platform/launch";
 import { notify } from "@/platform/notifications";
 import { useComputersStore } from "@/platform/use-computers";
 import { FIXTURE_DETAILS } from "./fixtures";
+import { orFallback } from "@/platform/json";
 
 /**
  * Goals the Matrix orchestrator drives (section 94), from the main computer's Board
@@ -69,7 +70,7 @@ async function load(client: MatrixClient): Promise<void> {
 /** Goal ids that already have workers on some computer (nodes labelled `goal=<id>`). */
 async function goalsWithWorkers(client: MatrixClient): Promise<Set<string>> {
   const slots = useComputersStore.getState().computers.filter((computer) => computer.kind !== "this-mac" && computer.health !== "offline").map((computer) => computer.slot);
-  const results = await Promise.all((slots.length ? slots : ["primary"]).map((slot) => client.computer(slot).agents.nodes.list({}, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => ({ nodes: [] }))));
+  const results = await Promise.all((slots.length ? slots : ["primary"]).map((slot) => client.computer(slot).agents.nodes.list({}, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(orFallback("orchestration workers", { nodes: [] }))));
   const ids = new Set<string>();
   for (const result of results) for (const node of result.nodes) if (node.labels.goal && !node.archived) ids.add(node.labels.goal);
   return ids;

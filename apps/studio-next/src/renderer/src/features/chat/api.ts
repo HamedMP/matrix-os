@@ -319,7 +319,12 @@ export function computerBase(client: MatrixClient, slot: string | null): () => P
       if (!/^\/vm\/[A-Za-z0-9._-]{1,64}\/?(?:\?runtime=[A-Za-z0-9._:-]{1,160})?$/.test(computer.gatewayPath)) throw new ChatRequestError(502, "invalid_gateway_path");
       return computer.gatewayPath.replace(/\/+(?=\?|$)/, "");
     });
-    resolved.catch(() => { resolved = null; });
-    return resolved;
+    const attempt = resolved;
+    attempt.catch((error: unknown) => {
+      // Forget a failed lookup so the next call asks again; the caller reports it.
+      if (resolved === attempt) resolved = null;
+      console.warn("[chat] computer address unavailable", error instanceof ChatRequestError ? error.code : error instanceof Error ? error.name : typeof error);
+    });
+    return attempt;
   };
 }

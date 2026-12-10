@@ -15,6 +15,7 @@ import { homeIcon } from "./Gallery";
 import { autonomyLabel, needMeters, shortDate } from "./model";
 import { FIGMA_RABBITS } from "./fixtures";
 import { useRabbits } from "./store";
+import { orFallback } from "@/platform/json";
 
 interface ProfileData {
   profile: RabbitProfile;
@@ -48,9 +49,9 @@ export function RabbitProfileSurface({ tab, active }: SurfaceProps) {
       // The profile decides the page; the side lists may fail alone and show as empty.
       const [profile, skills, memory, events] = await Promise.all([
         rabbitsApi.profile(rabbitId),
-        rabbitsApi.skills(rabbitId).catch(() => []),
-        rabbitsApi.memory(rabbitId).catch(() => []),
-        rabbitsApi.lifeEvents(rabbitId).catch(() => []),
+        rabbitsApi.skills(rabbitId).catch(orFallback("rabbits skills", [])),
+        rabbitsApi.memory(rabbitId).catch(orFallback("rabbits memory", [])),
+        rabbitsApi.lifeEvents(rabbitId).catch(orFallback("rabbits life events", [])),
       ]);
       setData({ profile, skills, memory, events });
       setFailed(false);

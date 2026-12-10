@@ -7,6 +7,7 @@ import type { ComputerReach } from "./activity-model";
 import { FIXTURE_COUNTS, FIXTURE_EDGES, FIXTURE_ITEMS, FIXTURE_REACH } from "./fixtures";
 import { FIXTURE_NODES } from "./running-fixtures";
 import { visibleOnRunning, type NodeEntry } from "./running-model";
+import { orFallback } from "@/platform/json";
 
 const POLL_MS = 15_000;
 const COMPUTER_TIMEOUT_MS = 10_000;
@@ -60,7 +61,7 @@ export function useAgentsActivity(): AgentsActivity {
         const signal = AbortSignal.timeout(COMPUTER_TIMEOUT_MS);
         const [inbox, graph, nodes] = await Promise.all([
           remote.agents.inbox.list({ filter: "all", limit: 100 }, { signal }),
-          remote.agents.waitGraph.get({}, { signal }).catch(() => ({ edges: [] as WaitEdge[] })),
+          remote.agents.waitGraph.get({}, { signal }).catch(orFallback("agents wait graph", { edges: [] as WaitEdge[] })),
           remote.agents.nodes.list({}, { signal }).catch((error: unknown) => {
             console.warn("[agents] nodes unavailable on a computer", error instanceof Error ? error.name : "UnknownError");
             return { nodes: [] };
@@ -79,8 +80,8 @@ export function useAgentsActivity(): AgentsActivity {
       }
     }));
     const [rabbits, board] = await Promise.all([
-      client.rabbits.list({ limit: 100 }).then((result) => result.rabbits.length).catch(() => null),
-      client.agents.goals.list({}).then((result) => result.program?.goalCount ?? result.goals.length).catch(() => null),
+      client.rabbits.list({ limit: 100 }).then((result) => result.rabbits.length).catch(orFallback<number | null>("agents rabbits count", null)),
+      client.agents.goals.list({}).then((result) => result.program?.goalCount ?? result.goals.length).catch(orFallback<number | null>("agents goals count", null)),
     ]);
     const nodes = results.flatMap((result) => result.nodes);
     const now = new Date();

@@ -5,6 +5,7 @@ import {
 } from "@matrix-os/contracts/brain";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { jsonOrNull } from "@/platform/json";
 
 /**
  * The computer's Brain routes (gateway `/api/brain/*`, WS-7). No `brain.*` SDK namespace yet: same-origin
@@ -36,7 +37,7 @@ async function request<S extends z.ZodType>(schema: S, path: string, init: { met
     throw new BrainApiError(0);
   }
   if (response.status === 409) {
-    const body: unknown = await response.json().catch(() => null);
+    const body: unknown = await jsonOrNull(response, "brain");
     const current = z.object({ current: BrainNoteSchema.nullable() }).safeParse(body);
     throw new BrainApiError(409, current.success ? current.data.current : null);
   }

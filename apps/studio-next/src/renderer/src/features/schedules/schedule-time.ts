@@ -22,8 +22,10 @@ export function validZone(zone: string): boolean {
   try {
     formatter(zone);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    // Intl rejects an unknown time zone with a RangeError; anything else is a real fault.
+    if (error instanceof RangeError) return false;
+    throw error;
   }
 }
 

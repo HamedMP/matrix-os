@@ -1,6 +1,7 @@
 import { FilesTextSearchResultSchema, type FilesTextSearchResult } from "@matrix-os/contracts/files-api";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { jsonOrNull } from "@/platform/json";
 
 /**
  * Verify panels read the computer's text search (`/api/files/text-search`, F-16), its projects
@@ -28,7 +29,7 @@ async function request<S extends z.ZodType>(schema: S, path: string, signal?: Ab
     throw new VerifyApiError(0);
   }
   if (!response.ok) throw new VerifyApiError(response.status);
-  const parsed = schema.safeParse(await response.json().catch(() => null));
+  const parsed = schema.safeParse(await jsonOrNull(response, "verify"));
   if (!parsed.success) {
     console.warn("[verify] reply did not match the contract", path.split("?")[0]);
     throw new VerifyApiError(502);

@@ -8,6 +8,7 @@ import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
 import { joinGatewayPath } from "@/platform/gateway-path";
 import { computerBase } from "@/features/terminals/events";
+import { jsonOrNull } from "@/platform/json";
 import { COMMIT_MESSAGE_MAX, type FileDiff, type RepoRef, type RepoStatus, type SourceControlPort } from "./types";
 
 /**
@@ -77,7 +78,7 @@ export async function gatewayJson<S extends z.ZodType>(
     console.warn("[source-control]", init.method ?? "GET", path.split("?")[0], response.status, code ?? "");
     throw new GatewayError(kindOf(response.status), response.status, code);
   }
-  const parsed = schema.safeParse(await response.json().catch(() => null));
+  const parsed = schema.safeParse(await jsonOrNull(response, "source-control"));
   if (!parsed.success) {
     console.warn("[source-control] reply did not match", path.split("?")[0]);
     throw new GatewayError("failed", 502);

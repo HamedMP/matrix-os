@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { jsonOrNull } from "@/platform/json";
 
 /**
  * The owner's side of "Bring your computers" (spec 2798, Figma 87.1-87.3): the platform's Studio
@@ -141,7 +142,7 @@ async function call<T>(fetcher: Fetcher, schema: z.ZodType<T>, path: string, met
     throw new ComputeApiError("unavailable");
   }
   if (response.status < 200 || response.status >= 300) throw new ComputeApiError(codeFor(response.status));
-  const parsed = schema.safeParse(await response.json().catch(() => null));
+  const parsed = schema.safeParse(await jsonOrNull(response, "computers"));
   if (!parsed.success) {
     console.warn("[computers] unexpected response", path, parsed.error.issues.length);
     throw new ComputeApiError("unavailable");

@@ -7,6 +7,7 @@ import { useComputers } from "@/platform/use-computers";
 import { agentsFixture } from "./data";
 import { FIXTURE_ACCOUNTS, FIXTURE_FLEET, FIXTURE_GOALS, FIXTURE_PROGRAM } from "./board-fixtures";
 import type { MixHarness } from "./board-model";
+import { jsonOrNull } from "@/platform/json";
 
 const POLL_MS = 20_000;
 const TIMEOUT_MS = 10_000;
@@ -127,7 +128,7 @@ export async function createGoal(input: GoalCreateInput, clientRequestId: string
     body: JSON.stringify({ ...input, clientRequestId }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  const body = (await response.json().catch(() => null)) as { ok?: boolean; result?: GoalSummary; error?: { code?: string } } | null;
+  const body = (await jsonOrNull(response, "agents")) as { ok?: boolean; result?: GoalSummary; error?: { code?: string } } | null;
   if (!response.ok || !body?.ok || !body.result) throw new GoalCreateError(body?.error?.code ?? (response.status === 404 ? "not_found" : "unavailable"));
   return body.result;
 }
@@ -155,7 +156,7 @@ export async function getGoal(goalId: string, signal?: AbortSignal): Promise<Goa
     body: JSON.stringify({ goalId }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
   });
-  const body = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown; error?: { code?: string } } | null;
+  const body = (await jsonOrNull(response, "agents")) as { ok?: boolean; result?: unknown; error?: { code?: string } } | null;
   if (!response.ok || !body?.ok) throw new GoalCreateError(body?.error?.code ?? "unavailable");
   const parsed = GoalDetailWithPlanSchema.safeParse(body.result);
   if (!parsed.success) throw new GoalCreateError("unavailable");

@@ -19,7 +19,12 @@ export function currentBearer(): Promise<string> {
     if (host) bearer = host.bearer();
     else if (import.meta.env.DEV) bearer = devDeviceBearer("");
     else bearer = Promise.reject(new Error("sign-in is only wired for Electron and dev web builds"));
-    bearer.catch(() => { bearer = null; });
+    // Forget a failed sign-in so the next call tries again; callers report it.
+    const attempt = bearer;
+    attempt.catch((error: unknown) => {
+      if (bearer === attempt) bearer = null;
+      console.warn("[studio] sign-in failed", error instanceof Error ? error.name : typeof error);
+    });
   }
   return bearer;
 }

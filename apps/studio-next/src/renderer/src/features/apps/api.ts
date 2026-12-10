@@ -4,6 +4,7 @@ import {
 } from "@matrix-os/contracts/store";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { jsonOrNull } from "@/platform/json";
 
 /**
  * Apps on the computer (gateway `GET /api/apps`) and the Matrix Store (gateway `/api/store/*`, spec 2786).
@@ -34,7 +35,7 @@ async function request<S extends z.ZodType>(schema: S, path: string, init: { met
     throw new AppsApiError(0);
   }
   if (!response.ok) {
-    const body: unknown = await response.json().catch(() => null);
+    const body: unknown = await jsonOrNull(response, "apps");
     const code = z.object({ code: z.string().max(64) }).safeParse(body);
     throw new AppsApiError(response.status, code.success ? code.data.code : null);
   }
