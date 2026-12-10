@@ -568,6 +568,38 @@ mod tests {
         }
     }
 
+    /// The fixture the release writer's side signs and its TypeScript
+    /// reader accepts (`tests/contracts/compute-nodes.test.ts`): the node
+    /// must verify the same bytes and select the same archives from them.
+    #[test]
+    fn the_shared_signed_gateway_fixture_verifies_and_offers_both_machine_kinds() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        let fixture = crate::fixtures::read("release-manifest-gateway.json");
+        let text = fixture["manifest"].as_str().unwrap();
+        let signature = fixture["signature"].as_str().unwrap();
+        let key = crate::updater::release_key().expect("the development key in a debug build");
+        assert_eq!(fixture["publicKey"], URL_SAFE_NO_PAD.encode(key.as_bytes()));
+
+        let manifest = crate::updater::verify_manifest(text.as_bytes(), signature, &key).unwrap();
+        for (target, size) in [("linux-x64", 209_715_200), ("linux-arm64", 12_345_678)] {
+            let selected = select(&manifest, Channel::Stable, target, Some("1.3.9")).unwrap().unwrap();
+            assert_eq!(selected.path, format!("gateway/1.4.0/matrix-gateway-{target}.tar.gz"));
+            assert_eq!((selected.version.as_str(), selected.size), ("1.4.0", size));
+            assert_eq!(select(&manifest, Channel::Stable, target, Some("1.4.0")).unwrap(), None);
+        }
+        // The largest archive the fixture names is exactly the largest accepted.
+        assert_eq!(MAX_ARCHIVE_BYTES, 209_715_200);
+        // The node binary's own entry in the same manifest is untouched by the gateway's.
+        assert_eq!(manifest.version, "0.2.0");
+
+        // One changed byte anywhere in the signed text, the gateway part included, is refused.
+        let altered =
+            text.replace("gateway/1.4.0/matrix-gateway-linux-x64", "gateway/1.4.0/matrix-gateway-linux-x65");
+        assert_ne!(altered, text);
+        assert!(crate::updater::verify_manifest(altered.as_bytes(), signature, &key).is_err());
+    }
+
     #[test]
     fn members_stay_inside_the_bundle() {
         assert_eq!(member_path(Path::new("./gateway/a.mjs")), Some(PathBuf::from("gateway/a.mjs")));
