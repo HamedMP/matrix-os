@@ -4,6 +4,7 @@ export * from "./files-provider";
 export * from "./file-presentation";
 export * from "./selection-model";
 export * from "./use-files-listing";
+export type { FilesExplorerRequest } from "./use-new-folder-request";
 export * from "./virtual-window";
 export * from "./FilePreviewBody";
 export * from "./FilesViews";
