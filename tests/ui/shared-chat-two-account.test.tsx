@@ -233,10 +233,10 @@ describe("shared Chat two-account lifecycle", () => {
     );
     expect(await within(owner.container).findByLabelText("Message Chat")).toBeVisible();
     expect(owner.container.querySelector('[data-slot="message-scroller-content"]')).not.toBeNull();
-    expect(within(owner.container).queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(await within(owner.container).findByRole("button", { name: "Ask the agent" })).toBeEnabled();
     expect(await within(editor.container).findByLabelText("Message Chat")).toBeVisible();
     expect(editor.container.querySelector('[data-slot="message-scroller-content"]')).not.toBeNull();
-    expect(within(editor.container).queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(await within(editor.container).findByRole("button", { name: "Ask the agent" })).toBeEnabled();
 
     fireEvent.click(within(editor.container).getByRole("button", { name: "Open discussion" }));
     fireEvent.change(await within(editor.container).findByLabelText("Add a discussion note"), {
@@ -249,6 +249,7 @@ describe("shared Chat two-account lifecycle", () => {
     expect(await within(editor.container).findByText("Ada joined the discussion")).toBeVisible();
 
     fireEvent.click(within(editor.container).getByRole("button", { name: "Close discussion panel" }));
+    fireEvent.click(within(editor.container).getByRole("button", { name: "Ask the agent" }));
     fireEvent.change(within(editor.container).getByLabelText("Message Chat"), {
       target: { value: "Summarize the launch decision" },
     });

@@ -433,6 +433,7 @@ export default function ChatTab({
   sharedScopeId,
   sharedHeaderContainer,
   onSharedChatMetadata,
+  onSharedChatUnavailable,
   draftRequest,
   onDraftConsumed,
   externalNavigation = false,
@@ -449,6 +450,8 @@ export default function ChatTab({
   sharedScopeId?: string;
   sharedHeaderContainer?: HTMLElement | null;
   onSharedChatMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
+  /** fid-shell L2 binds this to retire a shared tab whose scope ended. */
+  onSharedChatUnavailable?: (scopeId: string) => void;
   draftRequest?: ChatAgentDraftRequest | null;
   onDraftConsumed?: (id: number) => void;
   externalNavigation?: boolean;
@@ -470,6 +473,7 @@ export default function ChatTab({
       sharedScopeId={sharedScopeId}
       sharedHeaderContainer={sharedHeaderContainer}
       onSharedChatMetadata={onSharedChatMetadata}
+      onSharedChatUnavailable={onSharedChatUnavailable}
       draftRequest={draftRequest}
       onDraftConsumed={onDraftConsumed}
       active={active}

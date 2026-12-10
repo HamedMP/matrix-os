@@ -104,7 +104,7 @@ vi.mock("../../shell/src/lib/collaboration", () => ({
 }));
 
 describe("web Chat shared collaboration integration", () => {
-  it("keeps the normal Chat frame and one ordinary AI composer", async () => {
+  it("keeps the normal Chat frame and one shared composer", async () => {
     render(
       <ChatApp
         collaborationView={{ kind: "chat", scopeId }}
@@ -128,8 +128,10 @@ describe("web Chat shared collaboration integration", () => {
     expect(document.querySelector('[data-slot="collaboration-session-subheader"]')).toBeNull();
     expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Open discussion" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
-    expect(screen.getByLabelText("Message Chat")).toBeDisabled();
+    // This Editor's scope advertises no AI requests: Message team only.
+    expect(screen.queryByRole("button", { name: "Ask the agent" })).toBeNull();
+    expect(screen.getAllByLabelText("Message Chat")).toHaveLength(1);
+    expect(screen.getByLabelText("Message Chat")).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Setup" })).toBeNull();
   });
 

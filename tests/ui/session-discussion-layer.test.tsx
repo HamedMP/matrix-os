@@ -42,10 +42,13 @@ describe("SessionDiscussionLayer", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("supports Escape and makes viewer discussion read-only", () => {
+  it("supports Escape and gives a Viewer the notes with no comment box", () => {
     const close = vi.fn();
     render(<SessionDiscussionLayer open onClose={close} discussion={{ ...discussion, readOnly: true }} />);
-    expect(screen.getByLabelText("Add a discussion note")).toBeDisabled();
+    expect(screen.getByText("Human-only note")).toBeVisible();
+    expect(screen.getByText("You are a viewer. You can read this discussion.")).toBeVisible();
+    expect(screen.queryByLabelText("Add a discussion note")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Post note" })).toBeNull();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(close).toHaveBeenCalledOnce();
   });

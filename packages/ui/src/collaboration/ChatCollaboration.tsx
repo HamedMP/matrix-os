@@ -33,7 +33,7 @@ import { notifyCollaborationDiscoveryChanged } from "./discovery-events.js";
 import { isAcceptedProjectOwnedByRail } from "./discovery-visibility.js";
 import { SharedAppViewer } from "./SharedAppViewer.js";
 import { createSharedAppTransport, startSharedAppLaunch, type SharedAppInitialLaunch } from "./shared-app-transport.js";
-import type { CollaborationDirectClient } from "./direct-client.js";
+import { CollaborationDirectError, type CollaborationDirectClient } from "./direct-client.js";
 
 type DiscoveryItem = z.infer<typeof CollaborationDiscoveryItemSchema>;
 type SharedMessage = z.infer<typeof CollaborationSharedChatMessageSchema>;
@@ -62,6 +62,7 @@ export function ChatCollaboration({
   headerContainer,
   layers,
   hideAcceptedProjects = false,
+  onUnavailable,
 }: {
   view: ChatCollaborationView;
   api: CollaborationApi;
@@ -78,6 +79,8 @@ export function ChatCollaboration({
   layers?: CollaborationOverlayLayers;
   /** A host with a dedicated project navigator can keep accepted projects out of this list. */
   hideAcceptedProjects?: boolean;
+  /** A shared Chat scope (view kind `chat`) became forbidden, revoked or missing. */
+  onUnavailable?: () => void;
 }) {
   if (view.kind === "home") {
     return <CollaborationHome api={api} openInvitation={openInvitation} openChat={openChat}
@@ -97,7 +100,8 @@ export function ChatCollaboration({
     runtimeId={runtimeId ?? "platform"} chatId={view.chatId} projectId={view.projectId} storage={storage} onMetadata={onChatMetadata}
     headerContainer={headerContainer} layers={layers} />;
   return <SharedChatPanel api={api} actorId={actorId} runtimeId={runtimeId ?? "platform"}
-    scopeId={view.scopeId} storage={storage} onMetadata={onChatMetadata} headerContainer={headerContainer} layers={layers} />;
+    scopeId={view.scopeId} storage={storage} onMetadata={onChatMetadata} headerContainer={headerContainer} layers={layers}
+    onUnavailable={onUnavailable} />;
 }
 
 function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevision }: {
@@ -570,19 +574,23 @@ function reduceSharedChat(state: SharedChatState, action: SharedChatAction): Sha
   }
 }
 
-function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, onMetadata }: {
+function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, onMetadata, onUnavailable }: {
   api: CollaborationApi;
   actorId: string;
   runtimeId: string;
   scopeId: string;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   onMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
+  /** The scope is forbidden, revoked or gone. A host clears the view and stops reopening it. */
+  onUnavailable?: () => void;
 }) {
   const [state, dispatch] = useReducer(reduceSharedChat, initialSharedChatState);
   const loadGeneration = useRef(0);
   const recoveryGeneration = useRef<number | null>(null);
   const onMetadataRef = useRef(onMetadata);
   useEffect(() => { onMetadataRef.current = onMetadata; }, [onMetadata]);
+  const onUnavailableRef = useRef(onUnavailable);
+  useEffect(() => { onUnavailableRef.current = onUnavailable; }, [onUnavailable]);
   const stateRef = useRef(state);
   useEffect(() => { stateRef.current = state; }, [state]);
   const draftStore = useMemo(() => createCollaborationDraftStore(storage ?? browserStorage()), [storage]);
@@ -605,7 +613,12 @@ function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, on
       markRead(api, base, nextMessages);
     } catch (failure: unknown) {
       console.warn("[chat-collaboration] Chat load failed", failure instanceof Error ? failure.name : "UnknownError");
-      if (generation === loadGeneration.current) dispatch({ type: "load_failed" });
+      if (generation !== loadGeneration.current) return;
+      dispatch({ type: "load_failed" });
+      // Only an authority answer ends the view; a network failure keeps it for a retry.
+      if (failure instanceof CollaborationDirectError && (failure.code === "denied" || failure.code === "not_found")) {
+        onUnavailableRef.current?.();
+      }
     }
   }, [api, scopeId]);
   const recoverCanonical = useCallback(async () => {
@@ -672,26 +685,49 @@ function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, on
   useEffect(() => {
     if (!state.scope) return;
     const key = collaborationDraftKey({ actorId, runtimeId, scopeId, chatId: state.scope.resourceId });
-    dispatch({ type: "draft_changed", draft: draftStore.load(collaborationDraftModeKey(key, "ai"), "ai") });
+    // Message team is the default; only a saved explicit choice reopens Ask the agent.
+    const mode = draftStore.loadSelectedMode(key);
+    dispatch({ type: "draft_changed", draft: draftStore.load(collaborationDraftModeKey(key, mode), mode) });
   }, [actorId, draftStore, runtimeId, state.scope, scopeId]);
-  useEffect(() => api.subscribe?.(
-    scopeId,
-    recoverCanonical,
-    () => dispatch({ type: "unavailable" }),
-    (connection) => dispatch({ type: "connection_changed", connection }),
-  ), [api, recoverCanonical, scopeId]);
+  useEffect(() => {
+    let stopped = false;
+    let unsubscribe: (() => void) | undefined;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      unsubscribe?.();
+    };
+    unsubscribe = api.subscribe?.(
+      scopeId,
+      recoverCanonical,
+      () => {
+        // The authority ended access: stop this stream and let the host clear the view.
+        dispatch({ type: "unavailable" });
+        stop();
+        onUnavailableRef.current?.();
+      },
+      (connection) => dispatch({ type: "connection_changed", connection }),
+    );
+    if (stopped) unsubscribe?.();
+    return stop;
+  }, [api, recoverCanonical, scopeId]);
   const updateDraft = (text: string, mode: CollaborationDraft["mode"] = state.draft.mode) => {
     const next = { text, mode };
     dispatch({ type: "draft_changed", draft: next });
     if (state.scope) draftStore.save(collaborationDraftModeKey(draftKey, mode), next);
   };
+  // Choosing Message team or Ask the agent keeps the typed text; only Send decides where it goes.
   const changeDraftMode = (mode: CollaborationDraft["mode"]) => {
+    const previous = state.draft;
+    const next = { text: previous.text, mode };
+    dispatch({ type: "draft_changed", draft: next });
+    if (!state.scope || previous.mode === mode) return;
+    draftStore.save(collaborationDraftModeKey(draftKey, mode), next);
+    draftStore.save(collaborationDraftModeKey(draftKey, previous.mode), { text: "", mode: previous.mode });
     draftStore.saveSelectedMode(draftKey, mode);
-    dispatch({ type: "draft_changed", draft: draftStore.load(collaborationDraftModeKey(draftKey, mode), mode) });
   };
   const send = async () => {
-    if (!state.scope || state.draft.mode !== "discussion" || !state.draft.text.trim()
-      || !deriveChatPermissions(state.scope).canDiscuss) return;
+    if (!state.scope || !state.draft.text.trim() || !deriveChatPermissions(state.scope).canDiscuss) return;
     dispatch({ type: "send_started" });
     try {
       await api.post(`/api/collaboration/scopes/${encodeURIComponent(scopeId)}/chat/messages`, {
@@ -849,6 +885,7 @@ function NativeSharedMessageView({ message, actorId, ownerId }: {
       <span>{message.attribution?.displayName ?? "Unknown participant"}</span>
       {message.attribution?.actorId === actorId ? <span className="text-muted-foreground">(You)</span>
         : message.attribution?.actorId === ownerId ? <span className="text-muted-foreground">(Owner)</span> : null}
+      <span className="rounded px-1 text-muted-foreground">{message.audience === "team" ? "To the team" : "Asked the agent"}</span>
       <span aria-hidden className="grid size-5 place-items-center rounded-full bg-[var(--bg-hover)] text-[9px] font-semibold">
         {(message.attribution?.displayName ?? "?").slice(0, 1).toUpperCase()}
       </span>

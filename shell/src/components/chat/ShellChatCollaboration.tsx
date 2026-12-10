@@ -15,9 +15,7 @@ import { sharedAppDeepLink } from "@/lib/shared-app-target";
 const e2eBypass = process.env.NEXT_PUBLIC_E2E_TEST_BYPASS === "1";
 const COLLABORATION_LAYERS = { dialog: SHELL_Z_INDEX.appDialog, popover: SHELL_Z_INDEX.popover };
 
-export function ShellChatCollaboration({
-  ...props
-}: {
+type ShellChatCollaborationProps = {
   view: ChatCollaborationView;
   onOpenChat?: (scopeId: string) => void;
   /** Opens a shared project in this Chats app; never a standalone page. */
@@ -25,21 +23,20 @@ export function ShellChatCollaboration({
   onOpenApp?: (target: CollaborativeAppDirectoryItem) => void;
   onSessionMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
   headerContainer?: HTMLElement | null;
-}) {
+  /** A shared Chat scope ended: the host clears the view instead of keeping a dead one open. */
+  onUnavailable?: () => void;
+};
+
+export function ShellChatCollaboration({
+  ...props
+}: ShellChatCollaborationProps) {
   const nativeActorId = useNativeCollaborationActor();
   return nativeActorId
     ? <ShellChatCollaborationContent {...props} actorId={nativeActorId} nativeSession />
     : <AccountShellChatCollaboration {...props} />;
 }
 
-function AccountShellChatCollaboration(props: {
-  view: ChatCollaborationView;
-  onOpenChat?: (scopeId: string) => void;
-  onOpenProject?: (scopeId: string) => void;
-  onOpenApp?: (target: CollaborativeAppDirectoryItem) => void;
-  onSessionMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
-  headerContainer?: HTMLElement | null;
-}) {
+function AccountShellChatCollaboration(props: ShellChatCollaborationProps) {
   const { isLoaded, userId } = useShellAuthIdentity();
   const actorId = userId ?? (e2eBypass ? "user_e2e" : null);
   if (!isLoaded && !e2eBypass) return <p role="status" className="p-8">Loading shared Chat…</p>;
@@ -53,16 +50,10 @@ function ShellChatCollaborationContent({
   onOpenApp,
   onSessionMetadata,
   headerContainer,
+  onUnavailable,
   actorId,
   nativeSession,
-}: {
-  view: ChatCollaborationView;
-  onOpenChat?: (scopeId: string) => void;
-  /** Opens a shared project in this Chats app; never a standalone page. */
-  onOpenProject?: (scopeId: string) => void;
-  onOpenApp?: (target: CollaborativeAppDirectoryItem) => void;
-  onSessionMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
-  headerContainer?: HTMLElement | null;
+}: ShellChatCollaborationProps & {
   actorId: string | null;
   nativeSession: boolean;
 }) {
@@ -96,6 +87,7 @@ function ShellChatCollaborationContent({
       layers={COLLABORATION_LAYERS}
       onChatMetadata={onSessionMetadata}
       headerContainer={headerContainer}
+      onUnavailable={onUnavailable}
       openInvitation={(invitationId) => router.push(`/shared/invitations/${encodeURIComponent(invitationId)}`)}
       openChat={(scopeId) => {
         onOpenChat?.(scopeId);

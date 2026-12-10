@@ -25,6 +25,7 @@ export function CanonicalChatRoute({
   sharedScopeId,
   sharedHeaderContainer,
   onSharedChatMetadata,
+  onSharedChatUnavailable,
   draftRequest,
   onDraftConsumed,
   projectLabel,
@@ -45,6 +46,7 @@ export function CanonicalChatRoute({
   sharedScopeId?: string;
   sharedHeaderContainer?: HTMLElement | null;
   onSharedChatMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
+  onSharedChatUnavailable?: (scopeId: string) => void;
   draftRequest?: ChatAgentDraftRequest | null;
   onDraftConsumed?: (id: number) => void;
   projectLabel?: string;
@@ -166,6 +168,7 @@ export function CanonicalChatRoute({
       sharedScopeId={sharedScopeId}
       sharedHeaderContainer={sharedHeaderContainer}
       onSharedChatMetadata={onSharedChatMetadata}
+      onSharedChatUnavailable={onSharedChatUnavailable}
       draftRequest={draftRequest}
       onDraftConsumed={onDraftConsumed}
       projectLabel={projectLabel}

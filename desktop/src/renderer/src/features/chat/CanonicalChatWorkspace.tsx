@@ -29,7 +29,6 @@ import {
   BotComposerControls,
   useDirectBotBinding, useBotExecution, botSubmissionParts,
   BotDraftRecoveryPanel,
-  SharedChatPanel,
   sharedChatMembershipFromProjection,
 } from "@matrix-os/ui";
 import type { ChatAgentDraftRequest } from "@matrix-os/ui";
@@ -89,6 +88,7 @@ import {
   type SharedChatComposerSubmission,
 } from "./SharedChatComposer";
 import { SharedChatSurface } from "./SharedChatSurface";
+import { DesktopSharedChatPanel } from "./DesktopSharedChatPanel";
 import { QueuedTurnsPanel, type QueuedTurnAction } from "./QueuedTurnsPanel";
 import { useCanonicalChatRouteController } from "./use-canonical-chat-route-controller";
 import { isHistoricalWorktreeMissing } from "./canonical-chat-turn-admission";
@@ -139,6 +139,7 @@ function CanonicalChatWorkspaceContent({
   sharedScopeId,
   sharedHeaderContainer,
   onSharedChatMetadata,
+  onSharedChatUnavailable,
   draftRequest,
   onDraftConsumed,
   projectLabel,
@@ -161,6 +162,8 @@ function CanonicalChatWorkspaceContent({
   sharedScopeId?: string;
   sharedHeaderContainer?: HTMLElement | null;
   onSharedChatMetadata?: (metadata: { title: string; role: "owner" | "editor" | "viewer" }) => void;
+  /** The recipient's shared scope ended; the view is already cleared. */
+  onSharedChatUnavailable?: (scopeId: string) => void;
   draftRequest?: ChatAgentDraftRequest | null;
   onDraftConsumed?: (id: number) => void;
   projectLabel?: string;
@@ -1332,9 +1335,10 @@ function CanonicalChatWorkspaceContent({
         {matrixAttachments.dialog}
         {sharedScopeId || projectedSharedChat ? (
           collaborationApi && actorId ? (
-            sharedScopeId ? <SharedChatPanel api={collaborationApi} actorId={actorId}
+            sharedScopeId ? <DesktopSharedChatPanel api={collaborationApi} actorId={actorId}
               runtimeId={`desktop:${runtimeSlot}`} scopeId={sharedScopeId}
-              headerContainer={sharedHeaderContainer} onMetadata={onSharedChatMetadata} />
+              headerContainer={sharedHeaderContainer} onMetadata={onSharedChatMetadata}
+              onSharedChatUnavailable={onSharedChatUnavailable} />
               : <CanonicalSharedChatPanel api={collaborationApi} actorId={actorId}
                 runtimeId={`desktop:${runtimeSlot}`} chatId={controller.detail!.record.chat.id}
                 projectId={controller.detail!.record.projectId ?? undefined}

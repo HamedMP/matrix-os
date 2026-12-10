@@ -811,7 +811,7 @@ function ChatAppContent({
 
         {collaborationView ? (
           <ShellChatCollaboration view={collaborationView} onOpenChat={onOpenSharedChat} onOpenProject={onOpenSharedProject}
-            onOpenApp={onOpenSharedApp}
+            onOpenApp={onOpenSharedApp} onUnavailable={onOpenSharedHome}
             onSessionMetadata={handleSharedMetadata} headerContainer={collaborationHeaderContainer} />
         ) : <>
         {projectSetup.header}

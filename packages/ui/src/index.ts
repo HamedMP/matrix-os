@@ -197,6 +197,13 @@ export {
   type SharedChatMembershipProjection,
 } from "./collaboration/chat-projection.js";
 export { SharedChatControls } from "./collaboration/SharedChatControls.js";
+export {
+  sharedChatAgentReasonCopy,
+  sharedChatComposerModel,
+  type SharedChatAgentReason,
+  type SharedChatAiStatus,
+  type SharedChatComposerModel,
+} from "./collaboration/shared-chat-composer-model.js";
 export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.js";
 export { LegacyLiveAccessButton } from "./collaboration/LegacyLiveAccessButton.js";
 export { LegacyResourceAccessButton } from "./collaboration/LegacyResourceAccessButton.js";
