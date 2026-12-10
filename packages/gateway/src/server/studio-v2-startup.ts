@@ -78,6 +78,8 @@ export interface StudioV2StartupContext {
   aiProviders: Pick<AiProviderService, "getSnapshot">;
   /** WS-5's Chat run path, bound to `lifecycle.accountSwitch` by the ws5 module (5.5 mid-task switch). */
   chatAccountSwitch?: Pick<import("../chat/account-switch-binding.js").ChatAccountSwitchBinding, "bind"> | null;
+  /** WS-5's tool-free commit message drafts for Source control (Figma 3h.1); null when canonical Chat is off. */
+  commitMessageDrafter?: import("../chat/commit-message-draft.js").CommitMessageDrafter | null;
 }
 
 /**

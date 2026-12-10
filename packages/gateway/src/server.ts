@@ -1588,7 +1588,7 @@ export async function createGateway(config: GatewayConfig) {
     if (botServices?.managedAdapter) canonicalExecutableDriverKinds.push("matrix_pi");
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
-      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore,
+      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore, commitMessageDraft: { providers: aiProviderService, fundedCredentialProvider, ...(fundedAdmission ? { fundedAdmission } : {}) },
       executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
@@ -1790,7 +1790,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
-    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatRuntime?.accountSwitch ?? null,
+    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatRuntime?.accountSwitch ?? null, commitMessageDrafter: canonicalChatRuntime?.commitMessageDrafter ?? null,
     readApiPublicKey: publicApiGate.apiPublicKey,
     readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
       providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),

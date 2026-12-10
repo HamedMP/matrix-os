@@ -21,6 +21,7 @@ import { createProjectManager, type PullRequestSummary } from "../project-manage
 import { ownerScopeFromPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { SourceControlError, type StudioSourceControl } from "./git-repo.js";
 import type { StudioPrFacts } from "./pr-facts.js";
+import type { CommitMessageDrafter } from "../chat/commit-message-draft.js";
 
 const BODY_LIMIT_BYTES = 16 * 1024;
 /** 64 absolute folders of up to 1 KiB each, plus JSON. */
@@ -105,6 +106,8 @@ export function createStudioSourceControlRoutes(options: {
   listPullRequests: PullRequestLister;
   /** The Review shelf's `pr` fact; without it the route answers 503. */
   prFacts?: StudioPrFacts;
+  /** WS-5's commit message drafter ("Ask Matrix to write the message"); absent when canonical Chat is off. */
+  commitMessageDrafter?: CommitMessageDrafter;
 }) {
   const routes = new Hono();
   const limit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) });
