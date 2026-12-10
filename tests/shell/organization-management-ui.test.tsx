@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrganizationMcpVisibilityNotice } from "@matrix-os/ui";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
@@ -38,6 +38,7 @@ import OrganizationSection, {
 } from "../../shell/src/components/settings/sections/OrganizationSection";
 import { InviteMembersDialog } from "../../shell/src/components/organization/OrganizationDialogs";
 import { readOrganizationSelection } from "../../shell/src/lib/organization-selection";
+import { useTeamActiveOrganization } from "../../shell/src/components/organization/team-studio";
 
 const northwind: OrganizationManagementSummary = {
   organizationId: "org_northwind",
@@ -291,6 +292,51 @@ describe("web organization settings", () => {
       await act(async () => { fireEvent.click(retry); });
       expect(screen.getByText("nima@example.com")).toBeTruthy();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a partial preview directory out of Team and Settings until retry provides a complete list", async () => {
+    clerkState.userId = null;
+    clerkState.organization = null;
+    document.documentElement.dataset.matrixDevOwnerInventory = "1";
+    let complete = false;
+    try {
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete, organizations: [northwind] } : path.endsWith("/members") ? { members } : { invitations: [] });
+      render(<OrganizationSection />);
+      const team = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(apiState.release.mock.calls.length).toBeGreaterThanOrEqual(2));
+      expect(team.result.current).toBeNull();
+      expect(apiState.get.mock.calls.every(([path]) => path === "/api/organizations")).toBe(true);
+      complete = true;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("nima@example.com")).toBeTruthy();
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(northwind.organizationId));
+    } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
+  });
+
+  it("keeps the Settings preview selection when Team is already open and when it reopens", async () => {
+    clerkState.userId = null;
+    clerkState.organization = null;
+    document.documentElement.dataset.matrixDevOwnerInventory = "1";
+    try {
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete: true, organizations: [northwind, acme] } : path.endsWith("/members") ? { members } : { invitations: [] });
+      const settings = render(<OrganizationSection />);
+      const team = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(northwind.organizationId));
+      fireEvent.click(await screen.findByRole("button", { name: acme.name }));
+      await waitFor(() => expect(team.result.current?.organizationId).toBe(acme.organizationId));
+      expect(screen.getByRole("heading", { name: acme.name })).toBeTruthy();
+      settings.unmount();
+      team.unmount();
+      const reopened = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(reopened.result.current?.organizationId).toBe(acme.organizationId));
+      reopened.unmount();
+      apiState.get.mockResolvedValue({ complete: true, organizations: [northwind] });
+      const afterAccessLoss = renderHook(() => useTeamActiveOrganization());
+      await waitFor(() => expect(afterAccessLoss.result.current?.organizationId).toBe(northwind.organizationId));
+      expect(clerkState.setActive).not.toHaveBeenCalled();
+    } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
   });
 
   it("reads the local door’s organization without Clerk and offers no management actions", async () => {

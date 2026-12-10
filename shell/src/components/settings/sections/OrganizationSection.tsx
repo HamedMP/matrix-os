@@ -14,7 +14,7 @@ import { ShellTeamPanel } from "@/components/organization/ShellTeamPanel";
 import { organizationInitials } from "@/components/organization/organization-mark";
 import { useShellOrganizationDirectory } from "@/components/organization/useShellOrganizationDirectory";
 import { useShellOrganizationActions } from "@/components/organization/useShellOrganizationActions";
-import { useShellOrganizationsFor } from "@/components/organization/useShellOrganizations";
+import { isLocalOrganizationPreview, refreshPreviewDirectory, selectPreviewOrganization, useDirectoryWithLocalPreview } from "@/components/organization/local-preview-directory";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 
 function roleLabel(role: OrganizationManagementMember["role"]): string {
@@ -149,28 +149,29 @@ export default function OrganizationSection() {
   const [memberActionActorId, setMemberActionActorId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const logoInput = useRef<HTMLInputElement>(null);
-  const refresh = useCallback(() => setRefreshKey((current) => current + 1), []);
   const origin = useBrowserOrigin();
   // On the local preview door the platform authenticates the read. Clerk supplies
   // neither an active organization nor a user for account-management actions.
-  const doorDirectory = !userId && Boolean(origin) && typeof document !== "undefined"
-    && document.documentElement.dataset.matrixDevOwnerInventory === "1"
-    && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-  const scope = userId ?? (doorDirectory ? "local-preview-directory" : null);
-  const listing = useShellOrganizationsFor(scope, refreshKey);
-  const [previewSelection, setPreviewSelection] = useState<string | null>(null);
-  const activeId = doorDirectory ? previewSelection : clerkOrganization?.id;
+  const doorDirectory = Boolean(origin) && isLocalOrganizationPreview(userId, clerkOrganization?.id);
+  const { listing, previewOrganization, scope } = useDirectoryWithLocalPreview(doorDirectory, "only", userId ?? null, refreshKey);
+  const refresh = useCallback(() => {
+    if (doorDirectory) refreshPreviewDirectory();
+    setRefreshKey((current) => current + 1);
+  }, [doorDirectory]);
   const organizations = listing.state === "loaded" ? listing.organizations : [];
-  const organization = organizations.find((candidate) => candidate.organizationId === activeId)
-    ?? (doorDirectory && organizations.length === 1 ? organizations[0] : null);
+  const organization = doorDirectory ? previewOrganization
+    : organizations.find((candidate) => candidate.organizationId === clerkOrganization?.id);
   const directory = useShellOrganizationDirectory(organization?.organizationId ?? null, organization?.role === "org:admin", scope ?? "", refreshKey);
   const actions = useShellOrganizationActions(userId ? organization?.organizationId ?? null : null, refresh);
   const withMcpClient = useOrganizationMcpClient(origin, organization?.organizationId ?? null);
 
   if (listing.state === "loading") return <OrganizationLoading key={refreshKey} retry={refresh} />;
   if (listing.state === "failed") return <ReadFailure message="Organization settings couldn’t be loaded." retry={refresh} />;
+  if (doorDirectory && !listing.complete) {
+    return <ReadFailure message="The organization list is incomplete." retry={refresh} />;
+  }
   const switcher = doorDirectory
-    ? organizations.length > 1 && <div aria-label="Organizations">{organizations.map((org) => <Button variant="outline" key={org.organizationId} onClick={() => setPreviewSelection(org.organizationId)}>{org.name}</Button>)}</div>
+    ? organizations.length > 1 && <div aria-label="Organizations">{organizations.map((org) => <Button variant="outline" key={org.organizationId} onClick={() => selectPreviewOrganization(org.organizationId)}>{org.name}</Button>)}</div>
     : <OrganizationSwitcherMenu organizations={organizations} onChanged={refresh} showSettingsAction={false} />;
   if (!organization) return <NoOrganizationState hasOrganizations={organizations.length > 0} switcher={switcher} />;
 

@@ -33,7 +33,7 @@ afterEach(() => {
 describe("Team's active organization", () => {
   it("on the dev door without Clerk, uses the first organization the platform lists", () => {
     document.documentElement.dataset.matrixDevOwnerInventory = "1";
-    listing.value = { state: "loaded", organizations: [org("org_MatrixDev", "Matrix (dev)"), org("org_Other", "Other")] };
+    listing.value = { state: "loaded", complete: true, organizations: [org("org_MatrixDev", "Matrix (dev)"), org("org_Other", "Other")] };
     const { result } = renderHook(() => useTeamActiveOrganization());
     expect(result.current).toEqual({ organizationId: "org_MatrixDev", name: "Matrix (dev)" });
     expect(listing.scopes.at(-1)).toBe("local-preview-directory");
@@ -43,7 +43,7 @@ describe("Team's active organization", () => {
     document.documentElement.dataset.matrixDevOwnerInventory = "1";
     clerk.userId = "user_1";
     clerk.organization = { id: "org_Clerk1", name: "Acme" };
-    listing.value = { state: "loaded", organizations: [org("org_MatrixDev", "Matrix (dev)")] };
+    listing.value = { state: "loaded", complete: true, organizations: [org("org_MatrixDev", "Matrix (dev)")] };
     expect(renderHook(() => useTeamActiveOrganization()).result.current).toEqual({ organizationId: "org_Clerk1", name: "Acme" });
     expect(listing.scopes.every((scope) => scope === null)).toBe(true);
   });
@@ -51,13 +51,13 @@ describe("Team's active organization", () => {
   it("a signed-in Clerk user without an organization stays on No organization, even on a door host", () => {
     document.documentElement.dataset.matrixDevOwnerInventory = "1";
     clerk.userId = "user_1";
-    listing.value = { state: "loaded", organizations: [org("org_MatrixDev", "Matrix (dev)")] };
+    listing.value = { state: "loaded", complete: true, organizations: [org("org_MatrixDev", "Matrix (dev)")] };
     expect(renderHook(() => useTeamActiveOrganization()).result.current).toBeNull();
     expect(listing.scopes.every((scope) => scope === null)).toBe(true);
   });
 
   it("a page without the dev-owner marker (production) never falls back", () => {
-    listing.value = { state: "loaded", organizations: [org("org_MatrixDev", "Matrix (dev)")] };
+    listing.value = { state: "loaded", complete: true, organizations: [org("org_MatrixDev", "Matrix (dev)")] };
     expect(renderHook(() => useTeamActiveOrganization()).result.current).toBeNull();
     expect(listing.scopes.every((scope) => scope === null)).toBe(true);
   });
