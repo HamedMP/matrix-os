@@ -87,6 +87,10 @@ describe("createWebProject", () => {
     expect(await createWebProject({ kind: "scratch", name: "x", folder: "code", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: conflict.fetchImpl }))
       .toEqual({ ok: false, message: "A folder with that name already exists there." });
     expect(conflict.calls).toHaveLength(1);
+    // ENG-760 (WS-4 ebfb533029): binding a populated non-Git folder is refused with project_requires_git.
+    const git = gateway(Response.json({ error: { code: "project_requires_git", message: "raw" } }, { status: 409 }));
+    expect(await createWebProject({ kind: "scratch", name: "x", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: git.fetchImpl }))
+      .toEqual({ ok: false, message: "Choose an empty folder or a Git repository with a commit." });
     const parent = gateway(Response.json({ error: { code: "invalid_parent", message: "raw" } }, { status: 400 }));
     expect(await createWebProject({ kind: "scratch", name: "x", folder: "nope", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: parent.fetchImpl }))
       .toEqual({ ok: false, message: "That folder isn't available. Pick a folder in your home, like ~/code." });

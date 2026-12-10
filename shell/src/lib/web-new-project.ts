@@ -42,6 +42,8 @@ function failureMessage(kind: WebNewProjectRequest["kind"], code: string | null)
       return "A folder with that name already exists there.";
     case "invalid_parent":
       return "That folder isn't available. Pick a folder in your home, like ~/code.";
+    case "project_requires_git":
+      return "Choose an empty folder or a Git repository with a commit.";
     default:
       return kind === "clone" ? "Couldn't clone the repository. Check the link and try again." : "Couldn't create the project. Try again.";
   }
@@ -110,7 +112,6 @@ export async function createWebProject(
     sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
       name: request.name, mode: "folder", path: folder.data.path, clientRequestId: `${request.requestId}_bind`, ...worktree,
     }, CREATE_TIMEOUT_MS, "scratch");
-    if (!sent.ok) return { ok: false, message: "The folder was made but couldn't become a project. Try again." };
   } else {
     sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
       name: request.name, mode: "scratch", clientRequestId: request.requestId, ...worktree,
