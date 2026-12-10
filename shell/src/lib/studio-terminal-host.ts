@@ -7,6 +7,9 @@
 // to hide Chat tabs, pinned, agent, cwd, updatedAt).
 import { getGatewayUrl } from "@/lib/gateway";
 
+/** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
+export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
+
 const API_TIMEOUT_MS = 10_000;
 
 async function readGatewayJson(path: string): Promise<unknown> {

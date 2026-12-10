@@ -8,8 +8,9 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, withNativeFolders,
+  useSidebarThenBy, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
 } from "@matrix-os/ui/studio";
+import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
@@ -388,8 +389,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
   const addProject = () => openStudioNewProject();
-  // Figma L7.1 New… menu on the tab-strip +.
-  const newMenu = useNewMenuSections({ isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" }, newProject: { run: addProject } });
+  // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
+  // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
+  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
+  const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
+  // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
+  const newMenu = useNewMenuSections({
+    isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" },
+    newFolder: { run: () => openInline(computerId, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(computerId, "git-url") } },
+  });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Live Figma 3a.9: each Set up Matrix row carries its action ("Manage" once done).
   const checklistActions = {
@@ -527,14 +536,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
-            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal and New project target that computer.
+            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.
             newMenuFor={(id) => scopeNewMenu(newMenu, {
               "new-terminal": () => { void openNewStudioTerminal(id); },
-              "new-project": () => {
-                const row = computers.find((entry) => entry.id === id);
-                openStudioNewProject(row ? { id: row.id, name: row.label, kind: row.kind } : null);
-              },
+              "new-folder": () => openInline(id, "folder"),
+              "open-folder-git-url": () => openInline(id, "git-url"),
             })}
+            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            // The new folder shows up through the normal refresh.
+            onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}

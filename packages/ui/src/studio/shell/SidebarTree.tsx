@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
@@ -7,6 +7,9 @@ import { VirtualList } from "../primitives/VirtualList.js";
 import { ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShowAllRow, ZoneRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
+import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.js";
+import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
+import { sidebarFolderLabel } from "../model/sidebar-items.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
@@ -75,9 +78,58 @@ export interface SidebarTreeProps {
   onOpenScope?: (scope: SidebarScope) => void;
   /** "N chats · Show all": open the scope's Chats page. Without it, the row is plain text. */
   onShowAllChats?: (scope: SidebarChatScope) => void;
+  /**
+   * Slice 1d (Figma 99.2): the inline create row, rendered under the row whose "+" opened it, else under the header
+   * matching its place (a folder group, then the computer row), else at the top of Live.
+   */
+  inlineCreate?: SidebarInlineCreateSpec | null;
+  /** The inline row closed (Esc, empty blur, or a success with its result); focus returns to the "+" that opened it. */
+  onInlineCreateClose?: (result?: Extract<InlineCreateResult, { ok: true }>) => void;
 }
 
-function isExpandable(row: SidebarRow): row is Extract<SidebarRow, { expanded: boolean }> {
+export interface SidebarInlineCreateSpec {
+  place: InlineCreatePlace;
+  modes: InlineCreateModes;
+  initialMode: InlineCreateModeId;
+  /** The computer the hint names; defaults to the place's computer id. */
+  computerLabel?: string;
+}
+
+/** The inline create row's slots in the list (it is INLINE_CREATE_ROWS rows tall; slot 0 renders it). */
+interface InlineSlot { type: "inline-create"; key: string; depth: number; slot: number }
+type TreeRow = SidebarRow | InlineSlot;
+
+/** The computer a header row belongs to (for matching a "+" to the inline row's place). */
+function rowComputer(row: SidebarRow): string | undefined {
+  if (row.type === "computer") return row.computer.id;
+  if (row.type === "group" || row.type === "project") return row.computerId;
+  return undefined;
+}
+
+/** Where the inline row goes: after the row whose "+" opened it, a matching folder or computer header, or Live's head. */
+function inlineAnchor(rows: readonly SidebarRow[], spec: SidebarInlineCreateSpec, plusKey: string | null): number {
+  const { computerId, parentFolder } = spec.place;
+  if (plusKey) {
+    const index = rows.findIndex((row) => row.key === plusKey && rowComputer(row) === computerId);
+    if (index >= 0) return index;
+  }
+  if (parentFolder) {
+    const label = sidebarFolderLabel(parentFolder);
+    const index = rows.findIndex((row) => row.type === "group" && ((row.scope?.kind === "folder" && row.scope.id === label) || (row.group === "folder" && row.label === label)));
+    if (index >= 0) return index;
+  }
+  const computer = rows.findIndex((row) => row.type === "computer" && row.computer.id === computerId);
+  if (computer >= 0) return computer;
+  return rows.findIndex((row) => row.type === "zone" && row.zone === "live");
+}
+
+function withInlineRow(rows: readonly SidebarRow[], anchor: number): TreeRow[] {
+  const depth = anchor >= 0 ? (rows[anchor]?.depth ?? 0) + 1 : 1;
+  const slots: InlineSlot[] = Array.from({ length: INLINE_CREATE_ROWS }, (_, slot) => ({ type: "inline-create", key: `inline-create:${slot}`, depth, slot }));
+  return [...rows.slice(0, anchor + 1), ...slots, ...rows.slice(anchor + 1)];
+}
+
+function isExpandable(row: TreeRow): row is Extract<SidebarRow, { expanded: boolean }> {
   return row.type === "computer" || row.type === "project" || row.type === "workspace" || (row.type === "group" && row.collapsible)
     || row.type === "zone" || (row.type === "session" && row.expanded !== undefined);
 }
@@ -86,7 +138,7 @@ function isExpandable(row: SidebarRow): row is Extract<SidebarRow, { expanded: b
  * Computer headers, zones, group heads and "Show more" toggle on click (a computer click never filters; ↗ is the page).
  * An agent or split row opens its terminal (its chevron toggles); one with nothing to open (inert) toggles instead.
  */
-function togglesOnClick(row: SidebarRow): boolean {
+function togglesOnClick(row: TreeRow): boolean {
   return row.type === "computer" || row.type === "workspace" || (row.type === "group" && row.collapsible) || row.type === "zone" || row.type === "more"
     || (row.type === "session" && row.inert === true && row.expanded !== undefined);
 }
@@ -98,7 +150,7 @@ function sessionSub(row: Extract<SidebarRow, { type: "session" }>): string | und
   return undefined;
 }
 
-function parentIndex(rows: readonly SidebarRow[], index: number): number {
+function parentIndex(rows: readonly TreeRow[], index: number): number {
   const depth = rows[index]?.depth ?? 0;
   for (let i = index - 1; i >= 0; i -= 1) if ((rows[i]?.depth ?? 0) < depth && rows[i]!.type !== "section") return i;
   return -1;
@@ -109,17 +161,35 @@ function parentIndex(rows: readonly SidebarRow[], index: number): number {
  * Virtualized (≤ 60 rows in the DOM for 10,000), roving tabindex, ↑↓ move, ← collapses or goes to the
  * parent, → expands, Enter opens.
  */
-function isFocusable(row: SidebarRow | undefined): boolean {
-  return row !== undefined && row.type !== "section" && row.type !== "cap" && !(row.type === "group" && !row.collapsible);
+function isFocusable(row: TreeRow | undefined): boolean {
+  return row !== undefined && row.type !== "section" && row.type !== "cap" && row.type !== "inline-create" && !(row.type === "group" && !row.collapsible);
 }
 
 /** Nearest focusable row at or after `from` in `direction`; -1 when none. */
-function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 1 | -1): number {
+function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 | -1): number {
   for (let i = from; i >= 0 && i < rows.length; i += direction) if (isFocusable(rows[i])) return i;
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
+  // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
+  const plusKey = useRef<string | null>(null);
+  const anchor = inlineCreate ? inlineAnchor(sourceRows, inlineCreate, plusKey.current) : -1;
+  const anchorKey = anchor >= 0 ? sourceRows[anchor]!.key : null;
+  const rows: readonly TreeRow[] = inlineCreate ? withInlineRow(sourceRows, anchor) : sourceRows;
+  const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
+    const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
+    plusKey.current = null;
+    onInlineCreateClose?.(result);
+    if (!anchorKey) return;
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`st-row-${anchorKey}`);
+      if (!row) return;
+      // Focus within the row reveals its hover "+", which then takes focus.
+      row.focus();
+      if (fromPlus) row.querySelector<HTMLElement>(".st-row-menu-boundary button")?.focus();
+    });
+  };
   /** What a non-toggle row does on click or Enter: a pinned scope opens its page, Show all its Chats page. */
   const activate = (row: SidebarRow) => {
     if (row.type === "scope") onOpenScope?.(row.scope);
@@ -152,7 +222,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = rows[focus];
-    if (!row) return;
+    if (!row || row.type === "inline-create") return;
     switch (event.key) {
       case "ArrowDown": event.preventDefault(); move(focus + 1, 1); break;
       case "ArrowUp": event.preventDefault(); move(focus - 1, -1); break;
@@ -187,6 +257,19 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
 
   const renderRow = (index: number, style: CSSProperties) => {
     const row = rows[index]!;
+    if (row.type === "inline-create") {
+      if (row.slot > 0 || !inlineCreate) return <div key={row.key} style={style} role="none" />;
+      return (
+        <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 }} role="none">
+          <SidebarInlineCreate place={inlineCreate.place} modes={inlineCreate.modes} initialMode={inlineCreate.initialMode}
+            computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} />
+        </div>
+      );
+    }
+    // A press on the row's "+" (pointer or keyboard) marks it as the place an inline create row opens under.
+    const markPlus = (event: { target: EventTarget }) => {
+      if ((event.target as Element).closest?.(".st-row-menu-boundary")) plusKey.current = row.key;
+    };
     const common = {
       id: `st-row-${row.key}`,
       focused: index === focus,
@@ -268,7 +351,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         return never;
       }
     }
-    return <div key={row.key} style={style} role="none">{wrapRow ? wrapRow(row, element) : element}</div>;
+    return <div key={row.key} style={style} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}>{wrapRow ? wrapRow(row, element) : element}</div>;
   };
 
   return (

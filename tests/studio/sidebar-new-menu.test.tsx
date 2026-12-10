@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Hamed 2026-12-09 (studio-next-gaps.md, item 1): a computer's "+" opens the Figma New… menu (L7.1 `3184:125248`:
-// New chat, New terminal, New agent session | New project, …), not just a terminal. Faults detected: the "+" ran
+// New chat, New terminal, New agent session | New folder, Open folder…), not just a terminal. Faults detected: the "+" ran
 // New terminal directly; the menu's New terminal started on the wrong computer; the "+" also opened or toggled the row.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
@@ -23,9 +23,12 @@ const computers: TreeComputer[] = [
   { id: "computer:build", label: "build-server", kind: "ssh", connection: "connected", projects: [] },
 ];
 
-const base = (newTerminal: () => void, newProject: () => void): MenuSection[] => [
+const base = (newTerminal: () => void, newFolder: () => void, fromGitUrl: () => void = vi.fn()): MenuSection[] => [
   { id: "start", items: [{ id: "new-chat", label: "New chat", onSelect: vi.fn() }, { id: "new-terminal", label: "New terminal", onSelect: newTerminal }] },
-  { id: "create", items: [{ id: "new-project", label: "New project", onSelect: newProject }] },
+  { id: "create", items: [
+    { id: "new-folder", label: "New folder", onSelect: newFolder },
+    { id: "open-folder", label: "Open folder…", onSelect: () => undefined, children: [{ id: "open-folder-git-url", label: "From a Git URL", onSelect: fromGitUrl }] },
+  ] },
 ];
 
 function openPlus(label: string) {
@@ -41,19 +44,21 @@ describe("sidebar computer New… menu", () => {
     const onOpen = vi.fn();
     const onToggle = vi.fn();
     const started: string[] = [];
-    const newProject = vi.fn();
-    const newMenuFor = (computerId: string) => scopeNewMenu(base(() => started.push("unscoped"), newProject), { "new-terminal": () => started.push(computerId) });
+    const newMenuFor = (computerId: string) => scopeNewMenu(base(() => started.push("unscoped"), () => started.push("folder unscoped")), {
+      "new-terminal": () => started.push(computerId),
+      "new-folder": () => started.push(`folder ${computerId}`),
+    });
     render(<SidebarTree rows={rows} onOpen={onOpen} onToggle={onToggle} newMenuFor={newMenuFor} initialHeight={900} />);
 
     const menu = openPlus("build-server");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["New chat", "New terminal", "New project"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["New chat", "New terminal", "New folder", "Open folder…"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "New terminal" }));
     expect(started).toEqual(["computer:build"]);
     expect(onOpen).not.toHaveBeenCalled();
     expect(onToggle).not.toHaveBeenCalled();
 
-    fireEvent.click(within(openPlus("Main computer")).getByRole("menuitem", { name: "New project" }));
-    expect(newProject).toHaveBeenCalledOnce();
+    fireEvent.click(within(openPlus("Main computer")).getByRole("menuitem", { name: "New folder" }));
+    expect(started).toEqual(["computer:build", "folder computer:main"]);
   });
 
   it("a project's + opens the menu for that project; the loose Terminals group has none", () => {
@@ -72,11 +77,16 @@ describe("sidebar computer New… menu", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("scopeNewMenu replaces only the named items and keeps the rest", () => {
+  it("scopeNewMenu replaces only the named items (submenu children included) and keeps the rest", () => {
     const keep = vi.fn();
-    const sections = scopeNewMenu(base(keep, keep), { "new-terminal": () => undefined });
-    expect(sections.map((section) => section.items.map((item) => item.id))).toEqual([["new-chat", "new-terminal"], ["new-project"]]);
+    const scopedGit = vi.fn();
+    const unscopedGit = vi.fn();
+    const sections = scopeNewMenu(base(keep, keep, unscopedGit), { "new-terminal": () => undefined, "open-folder-git-url": scopedGit });
+    expect(sections.map((section) => section.items.map((item) => item.id))).toEqual([["new-chat", "new-terminal"], ["new-folder", "open-folder"]]);
     sections[1]!.items[0]!.onSelect();
     expect(keep).toHaveBeenCalledOnce();
+    sections[1]!.items[1]!.children![0]!.onSelect();
+    expect(scopedGit).toHaveBeenCalledOnce();
+    expect(unscopedGit).not.toHaveBeenCalled();
   });
 });

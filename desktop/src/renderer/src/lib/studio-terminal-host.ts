@@ -3,8 +3,12 @@
 //
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
+import { AppError } from "./errors";
 import { useConnection } from "../stores/connection";
+import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
@@ -83,6 +87,45 @@ export async function readStudioHerdrInventory(): Promise<{ discovered: unknown;
   const discovered = await readOptional(api, "/api/terminal/herdr-import");
   if (discovered === null) return { discovered: null, adopted: null };
   return { discovered, adopted: await readOptional(api, "/api/terminal/workspaces?scopes=herdr") };
+}
+
+const FOLDER_TIMEOUT_MS = 30_000;
+
+/** The client for a Matrix computer's row: this computer's api, or another computer's through its runtime slot. */
+function computerClient(computerId: string): ApiClient | null {
+  const { api, runtimeSlot } = useConnection.getState();
+  if (!api) return null;
+  if (computerId === studioComputerIdForSlot(runtimeSlot ?? "primary")) return api;
+  const slot = useRuntimeComputers.getState().computers.find((computer) => studioComputerIdForSlot(computer.runtimeSlot) === computerId)?.runtimeSlot;
+  return slot ? api.forRuntime(slot) : null;
+}
+
+/**
+ * The sidebar's inline New folder (slice 1d) on a Matrix computer: the exclusive `POST /api/projects/mkdir` New project
+ * uses, under `parent` ("" = the route's default ~/projects). Resolves to the canonical home-relative folder, or the
+ * route's error code ("offline", "other_computer" for This Mac and SSH machines, null when unknown).
+ */
+export async function mkdirStudioFolder(
+  input: { computerId: string; name: string; parent: string; requestId: string },
+  signal: AbortSignal,
+): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
+  const client = computerClient(input.computerId);
+  if (!client) return { ok: false, code: "other_computer" };
+  try {
+    const body = await client.post<{ path?: unknown }>(
+      "/api/projects/mkdir",
+      { name: input.name, ...(input.parent ? { parent: input.parent } : {}), clientRequestId: input.requestId },
+      { timeoutMs: FOLDER_TIMEOUT_MS, signal },
+    );
+    const folder = typeof body.path === "string" ? safeHomeRelativeFolder(body.path) : null;
+    if (folder) return { ok: true, folder };
+    console.warn("[studio] new folder answer missing a canonical folder");
+    return { ok: false, code: null };
+  } catch (error: unknown) {
+    console.warn("[studio] new folder failed:", error instanceof AppError ? error.category : error instanceof Error ? error.name : "UnknownError");
+    if (error instanceof AppError && (error.category === "offline" || error.category === "timeout")) return { ok: false, code: "offline" };
+    return { ok: false, code: error instanceof AppError ? error.detail ?? null : null };
+  }
 }
 
 /** The active Studio tab (a terminal tab carries its `sessionName`), if any. */

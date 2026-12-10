@@ -700,20 +700,29 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
-    // fid-shell: New project from another computer's "+" opened on the current computer; it now preselects that row.
-    it("a computer row's New project opens New project on that row's computer", async () => {
+    // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
+    // row under that row's computer (Folder only on Electron: its new-terminal path takes no folder yet), never the New
+    // project dialog; Esc closes it.
+    it("a computer row's New folder opens the inline row under that row's computer", async () => {
       const { restore } = await setup({ status: "ready", id: "t9" });
-      const { useStudioNewProjectTarget } = await import("@desktop/renderer/src/features/board/studio-new-project-target");
       const { useUi } = await import("@desktop/renderer/src/stores/ui");
       try {
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
         await groupByComputer();
         const plus = screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!;
+        const name = plus.getAttribute("aria-label")!.slice("New in ".length);
         await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
-        expect(useUi.getState().createProjectOpen).toBe(true);
-        expect(useStudioNewProjectTarget.getState().target).toMatchObject({ id: expect.stringMatching(/^computer:/), name: plus.getAttribute("aria-label")!.slice("New in ".length) });
-      } finally { restore(); useUi.getState().setCreateProjectOpen(false); useStudioNewProjectTarget.setState({ target: null }); }
+        const menu = within(screen.getByRole("menu"));
+        expect(menu.queryByRole("menuitem", { name: /New project/ })).toBeNull();
+        await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
+        expect(useUi.getState().createProjectOpen).toBe(false);
+        const row = screen.getByRole("group", { name: `New in ${name}` });
+        expect(within(row).queryByRole("radiogroup")).toBeNull();
+        expect(within(row).getByText("~/projects/")).toBeInTheDocument();
+        expect(within(row).getByText(`↵ create on ${name} · esc cancel`)).toBeInTheDocument();
+        await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
+        expect(screen.queryByRole("group", { name: `New in ${name}` })).toBeNull();
+      } finally { restore(); }
     });
 
     it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {

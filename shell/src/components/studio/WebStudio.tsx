@@ -15,7 +15,7 @@ import {
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, withEventFolders,
+  useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -44,6 +44,7 @@ import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { WebStudioNewProject } from "@/components/studio/WebStudioNewProject";
+import { webInlineCreateModes } from "./web-inline-create-modes";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
@@ -415,8 +416,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The computer whose "+" opened it (null = closed); the tab-strip New… and home Add project target this computer.
   const [newProjectFor, setNewProjectFor] = useState<string | null>(null);
   const newProject = () => setNewProjectFor(COMPUTER_ID);
-  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
-  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
+  // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
+  // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
+  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
+    const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
+    setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
+  };
+  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
+  const newMenu = useNewMenuSections({
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" },
+    newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
+  });
   const agentEnabled = useShellMatrixAgentEnabled();
 
   // Studio's palette (3b.9–3b.11), sidebar, right panel, tab N, view switch and registered command keys, captured
@@ -503,9 +515,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
-              "new-project": () => setNewProjectFor(computerId),
+              "new-folder": () => openInline(computerId, "folder", project),
+              "open-folder-git-url": () => openInline(computerId, "git-url", project),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
             })}
+            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            // The new folder or terminal shows up through the normal refresh.
+            onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}

@@ -11,7 +11,7 @@ import { ComputerRow } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
 import { SectionHeader } from "./SectionHeader.js";
-import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
+import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarInlineCreateSpec, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
 import { GroupBySwitcher } from "./GroupBySwitcher.js";
 import type { SidebarGroupBy, SidebarThenBy } from "../model/sidebar-config.js";
@@ -47,15 +47,23 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onGroupByChange?: (groupBy: SidebarGroupBy) => void;
   thenBy?: SidebarThenBy;
   onThenByChange?: (thenBy: SidebarThenBy) => void;
+  /** Slice 1d (Figma 99.2): the inline create row (null = closed); its hint names the place's computer. */
+  inlineCreate?: Omit<SidebarInlineCreateSpec, "computerLabel"> | null;
+}
+
+/** The inline row with the computer label its hint names. */
+function inlineSpec(computers: readonly TreeComputer[], spec: StudioSidebarProps["inlineCreate"]): SidebarInlineCreateSpec | null {
+  if (!spec) return null;
+  return { ...spec, computerLabel: computers.find((computer) => computer.id === spec.place.computerId)?.label ?? "this computer" };
 }
 
 type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
 
 /** Sidebar slice 1b: search, Group by, then one list of zones. */
 function GroupedSidebar(props: OptionAProps) {
-  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange,
+  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate,
     split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
-    computers: _computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
+    computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
   return (
     <div className="st-sidebar ph-no-capture" data-group-by={groupBy}>
@@ -63,7 +71,7 @@ function GroupedSidebar(props: OptionAProps) {
       <GroupBySwitcher value={groupBy} onChange={onGroupByChange} thenBy={thenBy} onThenByChange={onThenByChange} />
       <div className="st-sidebar-bottom">
         {notice}
-        <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} />
+        <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
@@ -185,7 +193,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
@@ -234,7 +242,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
         />
         {notice}
         {/* Figma 3b.13: "+" sits on each computer row; a host without per-computer targeting gets its New there. */}
-        <SidebarTree rows={treeRows} {...tree} label="Sessions by computer" onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
+        <SidebarTree rows={treeRows} {...tree} label="Sessions by computer" onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} inlineCreate={inlineSpec(computers, inlineCreate)} />
         {/* Figma 3b.2: Pinned and Chats dock at the bottom with their own scroll, so chat history stays reachable. */}
         <div className="st-sidebar-dock">
           <SidebarTree rows={dockRows} {...tree} label="Chats" initialHeight={dockRows.length * SIDEBAR_ROW_HEIGHT} sectionActions={tree.sectionActions ?? ((section) => (section === "chats" ? <>

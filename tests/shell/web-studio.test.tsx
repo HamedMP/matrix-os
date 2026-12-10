@@ -48,6 +48,7 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
   openNewWebTerminal: () => openNewWebTerminal(),
+  openWebTerminalInFolder: vi.fn(async () => true),
 }));
 // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
 vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
@@ -737,18 +738,37 @@ describe("Web Studio", () => {
     expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
   });
 
-  // fid-shell: a computer row's "+" New project ignored the row; it now opens on that row's computer.
-  it("a computer row's New… > New project opens New project on that computer", async () => {
-    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+  // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
+  // row under that computer (Folder · Terminal; no Chat/Agent path takes a folder yet), not a New project dialog; Esc
+  // closes it. Open folder… › From a Git URL opens the same row in git-url mode, with no picker.
+  it("a computer row's New… > New folder opens the inline row under that computer; Open folder… > From a Git URL its git-url mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await groupByComputer();
-    const plus = screen.getByRole("button", { name: "New in Main computer" });
-    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
-    const dialog = screen.getByRole("dialog", { name: "New project" });
-    expect(within(dialog).getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
+    const openPlus = async () => {
+      const plus = screen.getByRole("button", { name: "New in Main computer" });
+      await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      return within(screen.getByRole("menu"));
+    };
+    const menu = await openPlus();
+    expect(menu.queryByRole("menuitem", { name: /New project/ })).toBeNull();
+    await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
+    const row = screen.getByRole("group", { name: "New in Main computer" });
+    expect(within(within(row).getByRole("radiogroup")).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Folder", "Terminal"]);
+    expect(within(row).getByText("~/projects/")).toBeInTheDocument();
+    expect(within(row).getByText("↵ create on Main computer · esc cancel")).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
+    expect(screen.queryByRole("group", { name: "New in Main computer" })).toBeNull();
+    // Focus returns to the "+" that opened the row (a frame later).
+    await waitFor(() => expect(screen.getByRole("button", { name: "New in Main computer" })).toHaveFocus());
+
+    const again = await openPlus();
+    await act(async () => { fireEvent.pointerMove(again.getByRole("menuitem", { name: "Open folder…" })); fireEvent.keyDown(again.getByRole("menuitem", { name: "Open folder…" }), { key: "ArrowRight" }); });
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: "From a Git URL" })); });
+    const git = screen.getByRole("group", { name: "New in Main computer" });
+    expect(within(git).queryByRole("radiogroup")).toBeNull();
+    expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
   });
 
   // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).
