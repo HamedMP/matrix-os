@@ -73,9 +73,11 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
       const timer = setTimeout(() => setPending((current) => (current?.next === next ? null : current)), UNDO_MS);
       setPending({ row, next, timer, label: type === "dismiss" ? "Dismissed" : "Snoozed for 1 day" });
     } catch (error: unknown) {
+      const label = row.item.actions.find((action) => action.type === type)?.label
+        ?? (type === "dismiss" ? "Dismiss" : "Snooze");
       setNotice(error instanceof AgentsClientError && error.code === "stale_revision"
         ? "This item changed: review it again"
-        : "Something went wrong · Retry");
+        : `Couldn't ${type} this item. Select ${label} to try again.`);
     }
   }
   async function undo() {

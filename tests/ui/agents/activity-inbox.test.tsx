@@ -83,6 +83,34 @@ describe("Activity inbox (real component, store, client and gateway routes)", ()
     expect(rows.items[0]?.state).toBe("open");
   });
 
+  it.each([
+    { type: "dismiss", label: "Dismiss", success: "Dismissed", state: "dismissed" },
+    { type: "snooze", label: "Snooze 1 day", success: "Snoozed for 1 day", state: "snoozed" },
+  ] as const)("restores the row and points to $label when the action fails", async ({ type, label, success, state }) => {
+    const item = await services.inbox.upsert(OWNER, terminalItem("w1:t1", { actions: [{ type, label }] }));
+    if (!item) throw new Error("Expected a new Activity item");
+    const transport = gatewayTransport(services);
+    let actionAttempts = 0;
+    const client = createAgentsClient({
+      ...transport,
+      request(path, init) {
+        if (path.endsWith("/actions") && ++actionAttempts === 1) return Promise.resolve(new Response(null, { status: 503 }));
+        return transport.request(path, init);
+      },
+    });
+    store = createAgentsInboxStore({ computers: [{ computerId: "main", name: "Main computer", client }] });
+    store.start();
+    render(<ActivityInbox store={store} onOpen={vi.fn()} device="test" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    expect(await screen.findByText(`Couldn't ${type} this item. Select ${label} to try again.`)).toBeInTheDocument();
+    expect(await services.inbox.get(OWNER, item.id)).toMatchObject({ state: "open" });
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(await screen.findByText(success)).toBeInTheDocument();
+    expect(actionAttempts).toBe(2);
+    expect(await services.inbox.get(OWNER, item.id)).toMatchObject({ state });
+  });
+
   it("Agents page groups needs-you first and opens the selected item's pane", async () => {
     await services.inbox.upsert(OWNER, terminalItem("w1:done", { kind: "done", title: "lint", preview: "12 files" }));
     await services.inbox.upsert(OWNER, terminalItem("w1:ask", { title: "ux-pass", preview: "Wants to edit 3 files" }));
