@@ -227,7 +227,17 @@ const coreOperations = {
     input: ComputersListInputSchema,
     output: ComputersListOutputSchema,
   },
-  /** One computer by runtime slot. */
+  "computers.health": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
+    input: z.strictObject({ runtimeSlot: ComputersGetInputSchema.shape.computer }),
+    output: z.strictObject({
+      runtimeSlot: ComputersGetInputSchema.shape.computer, heartbeatAgeMs: z.number().int().nonnegative().nullable(),
+      updateChannel: z.enum(["dev", "canary", "beta", "stable"]).nullable(),
+      runningVersion: z.string().max(128).nullable(), installedVersion: z.string().max(128).nullable(),
+      /** Is the running release different from the one installed on disk? */
+      versionDrift: z.boolean().nullable(),
+    }),
+  },
   "computers.update": {
     since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.manage",
     input: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, label: OwnedMachineNameSchema }),

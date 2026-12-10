@@ -89,6 +89,7 @@ import {
   sanitizeProxyResponseHeaders,
 } from './proxy-headers.js';
 import { appOrigin } from './origins.js';
+import { createComputerHealthReader } from './public-api/computer-health.js';
 import {
   createStripeBillingClient,
   createUnavailableStripeBillingClient,
@@ -604,6 +605,7 @@ export function createApp(deps: {
   }
   const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+    computerHealth: createComputerHealthReader(db, { platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher }),
     appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
