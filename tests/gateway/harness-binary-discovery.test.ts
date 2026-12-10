@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -39,7 +39,7 @@ it("finds known and configured ACP executables across PATH, the Matrix prefix an
 
 it("uses the override as one executable path and keeps a vanished override distinct from auto-discovery", async () => {
   const path = join(home, "bin");
-  const override = await executable(join(home, "special tools", "custom codex"), "codex 4.0.0");
+  const override = await executable(join(home, "special tools", "custom codex; literal"), "codex 4.0.0");
   await executable(join(path, "codex"), "codex 3.0.0");
   const env = { home, path, systemDirectories: [], nodePrefix: join(home, "isolated-prefix") };
   const first = await discoverHarnessBinaries({ ...env, overrides: { codex: override } });
@@ -58,9 +58,17 @@ it("rejects relative, control-bearing, non-executable and writable executable pa
   await writeFile(writable, "fixture", { mode: 0o700 });
   const link = join(home, "link");
   await symlink(writable, link);
-  const { chmod } = await import("node:fs/promises");
   await chmod(writable, 0o722);
   for (const invalid of ["bin/tool", "~/bad\npath", "~/plain", "~/link", home]) {
     expect(await validateHarnessExecutable(home, invalid)).toBeNull();
   }
+});
+
+it("keeps a slow installed executable even when its version deadline expires", async () => {
+  const command = join(home, "codex");
+  await writeFile(command, "#!/bin/sh\nexec /bin/sleep 5\n", { mode: 0o700 });
+  const before = Date.now();
+  const rows = await discoverHarnessBinaries({ home, path: home, systemDirectories: [], nodePrefix: join(home, "unused-runtime") });
+  expect(Date.now() - before).toBeLessThan(3_500);
+  expect(rows.find(row => row.id === "codex")?.binary).toMatchObject({ state: "found", version: null });
 });
