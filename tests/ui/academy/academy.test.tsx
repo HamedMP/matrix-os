@@ -3,7 +3,7 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AcademyApp, AcademySettingsPanel, createAcademyFixtureClient, createAcademyWorkshopFixtureClient, registerAcademyStudio,
 } from "../../../packages/ui/src/academy/index.js";
@@ -13,6 +13,7 @@ import { StudioPageBackContext } from "../../../packages/ui/src/studio/shell/Stu
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
+beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= vi.fn(); });
 
 describe("Academy home (86.1, 86.8)", () => {
   it("shows today's lesson, the four stats, picks, two tracks and the tutor column", async () => {
@@ -133,9 +134,11 @@ describe("Tracks and lessons (86.3, 86.4, 86.14)", () => {
       const hero = within(detail).getByRole("heading", { name: "Agentic coding" }).closest(".ac-hero");
       expect(hero).not.toBeNull();
       expect(getComputedStyle(hero!).flexDirection).toBe("row");
+      expect(getComputedStyle(hero!).flexWrap).toBe("wrap");
       fireEvent.click(screen.getByRole("tab", { name: "Workshops" }));
       const exercise = await screen.findByRole("region", { name: "Exercise" });
       expect(getComputedStyle(exercise).flexDirection).toBe("row");
+      expect(getComputedStyle(exercise).flexWrap).toBe("wrap");
     } finally {
       stylesheet.remove();
     }
@@ -152,6 +155,9 @@ describe("Tracks and lessons (86.3, 86.4, 86.14)", () => {
     expect(within(detail).getByText("Lesson 3 checks")).toBeTruthy();
     expect(within(detail).getByText("git push blocked by profile")).toBeTruthy();
     expect(within(detail).getByText("2 of 6 done")).toBeTruthy();
+    fireEvent.keyDown(within(detail).getByRole("combobox", { name: "Practice project" }), { key: "ArrowDown" });
+    const projectOption = await screen.findByRole("option", { name: /matrix-os · Main computer/ });
+    expect(projectOption.closest(".ph-no-capture")).not.toBeNull();
   });
 
   it("runs a lesson: the first check names what failed, the second passes, then Keep", async () => {

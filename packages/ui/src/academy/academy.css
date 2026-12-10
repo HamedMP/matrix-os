@@ -26,8 +26,9 @@ a.st-btn[data-variant="primary"] { color: var(--studio-action-primary-fg); }
 .ac-home-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); gap: var(--studio-space-5); align-items: start; }
 
 /* Cards */
-.sx-card.ac-row { flex-direction: row; }
-.sx-card.ac-hero { flex-direction: row; gap: var(--studio-space-5); align-items: center; padding: var(--studio-space-6); }
+.sx-card.ac-row, .sx-card.ac-hero { flex-direction: row; flex-wrap: wrap; }
+.sx-card.ac-hero { gap: var(--studio-space-5); align-items: center; padding: var(--studio-space-6); }
+.sx-card:is(.ac-row, .ac-hero) > .ac-grow { min-width: min(14rem, 100%); }
 .ac-icon-tile { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--studio-radius-md); background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
 .ac-icon-tile svg { width: 16px; height: 16px; }
 .ac-icon-tile[data-size="lg"] { width: 56px; height: 56px; border-radius: var(--studio-radius-lg); }

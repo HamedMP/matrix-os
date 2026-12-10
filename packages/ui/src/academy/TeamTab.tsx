@@ -62,8 +62,8 @@ export function TeamTab({ client, orgClient, orgId, Page, onOpenWorkshops }: Tea
   }
   const data = overview.data;
   if (data.status === "no_access") return <Page><EmptyState icon={ShieldCheck} title="Team access required" description="An organization admin can access this view." /></Page>;
+  if (data.status === "not_enabled") return <Page subtitle={data.orgName}><TeamNotEnabled /></Page>;
   const subtitle = `${data.orgName} · ${data.memberCount} people`;
-  if (data.status === "not_enabled") return <Page subtitle={subtitle}><TeamNotEnabled /></Page>;
 
   const tabs = SUB_TABS.filter((tab) => tab.id !== "workshops" || onOpenWorkshops);
   const assignButton = <Button tone="studio" size="sm" onClick={() => setAssign({})}><Plus aria-hidden />Assign</Button>;
@@ -74,10 +74,10 @@ export function TeamTab({ client, orgClient, orgId, Page, onOpenWorkshops }: Tea
   let pageSubtitle = subtitle;
   let actions = (
     <>
-      <Select value={period} onValueChange={(value) => setPeriod(value as AcademyPeriod)}>
+      {data.tiles.adoption || data.tiles.weeklyActive ? <Select value={period} onValueChange={(value) => setPeriod(value as AcademyPeriod)}>
         <SelectTrigger tone="studio" aria-label="Period"><SelectValue /></SelectTrigger>
         <SelectContent>{(Object.keys(PERIOD_LABEL) as AcademyPeriod[]).map((key) => <SelectItem key={key} value={key}>{PERIOD_LABEL[key]}</SelectItem>)}</SelectContent>
-      </Select>
+      </Select> : null}
       {exportButton}{assignButton}
     </>
   );
@@ -110,7 +110,7 @@ export function TeamTab({ client, orgClient, orgId, Page, onOpenWorkshops }: Tea
       {body}
       {assign ? (
         <AssignDialog open onClose={() => setAssign(null)} client={orgClient} orgId={orgId} overview={data} tracks={tracks.data ?? []} preset={assign}
-          onAssigned={(people) => { setAssign(null); setNotice(`Assigned to ${people} people.`); assignments.reload(); }} />
+          onAssigned={(people) => { setAssign(null); setNotice(`Assigned to ${people} people.`); assignments.reload(); overview.reload(); }} />
       ) : null}
     </Page>
   );
