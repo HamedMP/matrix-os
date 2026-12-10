@@ -103,6 +103,7 @@ export * from "./shell/studio-attention.js";
 // Spec 2789 §19 (ENG-767): the shared-item tab (`{ kind: "shared" }`), its opener, saved path and the re-authorization contract.
 export * from "./shell/shared-open.js";
 export * from "./shell/shared-path.js";
+export * from "./shell/folder-share-menu.js";
 export * from "./shell/shared-access.js";
 export * from "./shell/StudioShared.js";
 export * from "./shell/shared-host.js";

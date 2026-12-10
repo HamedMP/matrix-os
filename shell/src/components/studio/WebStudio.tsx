@@ -21,6 +21,7 @@ import {
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
@@ -530,12 +531,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
+  // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
+  const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
+  const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
-    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     openFolder: openFolderPage,
+    ...(shareFolder ? { shareFolder } : {}),
     // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
     canStartTerminal: (computerId) => computerId === COMPUTER_ID,
     newTerminal: ({ computerId, folder }) => {
@@ -545,7 +550,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openScope: scopeOpener.open,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, folderHost, newTerminal, scopeOpener, inboxHost]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
@@ -659,7 +664,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedSidebarKey}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
             onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
           />}
           </div>
