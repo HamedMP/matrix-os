@@ -106,4 +106,21 @@ describe("sidebar inline rename", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ key: expect.any(String) }), "kiki-2");
   });
+
+  // ui-review P2 (18800ea822): clicking into another field mid-rename closes the field without pulling focus back.
+  it("a click into another field mid-rename leaves focus there; Escape returns focus to the row", async () => {
+    const rows = buildSessionTree({ computers, selection: "all" });
+    render(<><SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} onRenameSession={vi.fn()} initialHeight={900} /><input aria-label="Composer" /></>);
+    const row = screen.getAllByRole("treeitem").find((el) => el.getAttribute("aria-label")?.startsWith("kiki"))!;
+    fireEvent.doubleClick(row);
+    const composer = screen.getByRole("textbox", { name: "Composer" });
+    act(() => { composer.focus(); });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("textbox", { name: "Rename kiki" })).toBeNull();
+    expect(composer).toHaveFocus();
+    fireEvent.doubleClick(row);
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Rename kiki" }), { key: "Escape" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(row).toHaveFocus();
+  });
 });

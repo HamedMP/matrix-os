@@ -138,17 +138,18 @@ export interface SessionRowProps extends RowBase {
   /** Inline rename: the label becomes a field while editing. */
   editing?: boolean;
   onRenameCommit?: (name: string) => void;
-  onRenameCancel?: () => void;
+  /** `via`: "key" (Escape, unchanged Enter) returns focus to the row; "blur" leaves focus where it went. */
+  onRenameCancel?: (via: "key" | "blur") => void;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
 /** Inline rename (Hamed 2026-12-10): Enter saves a changed, non-empty name; Escape or a click away keeps the old one. */
-function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (name: string) => void; onCancel: () => void }) {
+function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (name: string) => void; onCancel: (via: "key" | "blur") => void }) {
   const [value, setValue] = useState(title);
   const finish = () => {
     const next = value.trim();
     if (next && next !== title) onCommit(next);
-    else onCancel();
+    else onCancel("key");
   };
   return (
     <input
@@ -163,9 +164,10 @@ function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (
         // The tree's arrow/Enter keys must not act while typing a name.
         event.stopPropagation();
         if (event.key === "Enter") { event.preventDefault(); finish(); }
-        else if (event.key === "Escape") { event.preventDefault(); onCancel(); }
+        else if (event.key === "Escape") { event.preventDefault(); onCancel("key"); }
       }}
-      onBlur={onCancel}
+      // A click elsewhere just closes the field; focus stays where the user put it.
+      onBlur={() => onCancel("blur")}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     />

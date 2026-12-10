@@ -18,7 +18,11 @@ const renameListeners = new Set<(sessionId: string) => void>();
  * The row menu's Rename: the sidebar row of terminal `sessionId` turns into its inline name field. Deferred a frame
  * so the menu has closed and returned focus to the row before the field takes it (ui-review P2).
  */
+/** A few sidebars (Web, Electron, the docked Chats tree) subscribe; the cap only stops a leak from growing. */
+const MAX_RENAME_LISTENERS = 16;
+
 export function subscribeSidebarRename(listener: (sessionId: string) => void): () => void {
+  if (renameListeners.size >= MAX_RENAME_LISTENERS) renameListeners.delete(renameListeners.values().next().value!);
   renameListeners.add(listener);
   return () => { renameListeners.delete(listener); };
 }
@@ -186,7 +190,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
           tooltip={`ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           editing={editing}
           onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); focusRow(sessionRow.key); }}
-          onRenameCancel={() => { setEditingKey(null); focusRow(sessionRow.key); }}
+          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(sessionRow.key); }}
           onDoubleClick={onRenameSession ? () => setEditingKey(row.key) : undefined}
         />;
         break;
