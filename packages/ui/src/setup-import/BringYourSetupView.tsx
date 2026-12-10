@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
 import type { SetupImportClient } from "@matrix-os/client";
 import type { ConflictChoice, DetectedTool, ImportRun, ImportSource, ScanResult, ScanTarget } from "@matrix-os/contracts/setup-import";
@@ -12,6 +12,7 @@ import { ImportProgressView } from "./ImportProgressView.js";
 import { ReviewImport } from "./ReviewImport.js";
 import { SOURCE_LOGO, defaultSelection, scanTotals } from "./setup-import-model.js";
 import { WelcomeReportBody, WelcomeReportFallback, type WelcomeReportActions } from "./WelcomeReportView.js";
+import "./setup-import.css";
 
 export const RUN_POLL_MS = 1500;
 
@@ -45,7 +46,7 @@ function DetectStep({ scan, picked, onToggle, onPreview, onRescan, busy }: {
   const tools = scan.tools.filter((tool) => tool.source !== "generic");
   return (
     <>
-      <div className="cx-grid-3">
+      <div className="cx-grid-3 setup-import-tools">
         {scan.tools.map((tool) => <ToolCard key={tool.source} tool={tool} picked={picked.has(tool.source)} onToggle={() => onToggle(tool.source)} />)}
       </div>
       <div className="cx-actions">
@@ -93,6 +94,11 @@ function useRunPolling(client: SetupImportClient, run: ImportRun | null, onRun: 
   return { reconnecting: running && failures >= 2, retry: () => { setFailures(0); setReads((value) => value + 1); } };
 }
 
+export interface SetupImportRunLocation {
+  runId: string;
+  showReport: boolean;
+}
+
 export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onUndo"> {
   client: SetupImportClient;
   /** A server scan target id; omitted, the first computer the server can scan is used (Studio ids are not scan ids). */
@@ -102,6 +108,8 @@ export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onU
   onPickFolder?: () => void;
   onBackground?: () => void;
   embedded?: boolean;
+  initialWorkflow?: { run: ImportRun; showReport: boolean };
+  onRememberRun?: (location: SetupImportRunLocation | null) => void;
 }
 
 /** The importing page's title says what happened, never "imported" for a cancel or a failure. */
@@ -111,13 +119,22 @@ const RUN_TITLE: Record<ImportRun["status"], string> = {
 };
 
 /** Section 87.5-87.8: detect → review → import with undo → Welcome Report. Nothing imports before Import. */
-export function BringYourSetupView({ client, computerId: initialComputer, showCrumbs = true, onPickFolder, onBackground, embedded = false, ...actions }: BringYourSetupViewProps) {
-  const [run, setRun] = useState<ImportRun | null>(null);
-  const [showReport, setShowReport] = useState(false);
+export function BringYourSetupView({ client, computerId: initialComputer, showCrumbs = true, onPickFolder, onBackground, embedded, initialWorkflow, onRememberRun, ...actions }: BringYourSetupViewProps) {
+  const [run, setRun] = useState<ImportRun | null>(initialWorkflow?.run ?? null);
+  const [showReport, setShowReport] = useState(initialWorkflow?.showReport ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const polling = useRunPolling(client, run, setRun);
   const crumbs = (trail: string[]) => (showCrumbs ? trail : undefined);
+  const startAgain = () => {
+    onRememberRun?.(null);
+    setRun(null);
+    setShowReport(false);
+  };
+  const leaveRun = (returnToApp: (() => void) | undefined, report: boolean) => run && returnToApp ? () => {
+    onRememberRun?.({ runId: run.id, showReport: report });
+    returnToApp();
+  } : undefined;
 
   const step = (write: () => Promise<ImportRun>) => {
     setBusy(true);
@@ -157,26 +174,31 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
     page = <DetectPage client={client} initialComputer={initialComputer} crumbs={crumbs(["Settings", "Bring your setup"])} busy={busy} onPickFolder={onPickFolder}
       onPreview={(computerId, sources) => step(() => client.runs.create({ computerId, sources }))} />;
   } else if (run.status === "preview") {
-    page = <><PageHero crumbs={crumbs(["Bring your setup", "Preview"])} title="Review import" subtitle="Undoable per item. Originals stay untouched." />
-      <ReviewImport run={run} busy={busy} onBack={() => setRun(null)} onApply={apply} /></>;
+    page = <><PageHero crumbs={crumbs(["Bring your setup", "Preview"])} title="Review import" subtitle="Undoable per item. Originals stay untouched." mascot={false} />
+      <ReviewImport run={run} busy={busy} onBack={startAgain} onApply={apply} /></>;
   } else if (showReport) {
-    page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])} actions={{ ...actions, onUndo: () => setShowReport(false) }} />;
+    page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])}
+      actions={{ ...actions, onOpenStudio: leaveRun(actions.onOpenStudio, true), onUndo: () => setShowReport(false) }} />;
   } else {
     page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={RUN_TITLE[run.status]} subtitle="Streaming to ~/history/ on Main." />
-      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)}
-        onStartAgain={() => setRun(null)} onRetry={() => step(() => client.runs.create({ computerId: run.computerId, sources: run.sources }))} /></>;
+      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={leaveRun(onBackground, false)} onReport={() => setShowReport(true)}
+        onStartAgain={startAgain} onRetry={() => step(() => client.runs.create({ computerId: run.computerId, sources: run.sources }))} /></>;
   }
 
   return (
-    <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">
+    <SetupImportFrame embedded={embedded}>
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
       {polling.reconnecting ? (
         <div className="cx-actions" role="status"><span className="cx-meta">Reconnecting…</span><span className="cx-meta">Progress may be out of date.</span>
           <Button tone="studio" variant="secondary" size="sm" onClick={polling.retry}>Retry</Button></div>
       ) : null}
       {page}
-    </div>
+    </SetupImportFrame>
   );
+}
+
+export function SetupImportFrame({ children, embedded }: { children: ReactNode; embedded?: boolean }) {
+  return <div className="cx-page setup-import-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">{children}</div>;
 }
 
 function TargetChips({ targets, computerId, onSelect, onPickFolder }: { targets: readonly ScanTarget[]; computerId: string; onSelect: (computerId: string) => void; onPickFolder?: () => void }) {
@@ -224,8 +246,13 @@ function DetectBody({ client, targets, initial, busy, onPickFolder, onPreview }:
   const [computerId, setComputerId] = useState(initial);
   const [unpicked, setUnpicked] = useState<ReadonlySet<string>>(new Set());
   const name = targets.find((target) => target.computerId === computerId)?.computerName ?? computerId;
-  const scan = useSectionResource((signal) => client.scan({ computerId }, { signal }), `scan:${computerId}`);
-  const picked = new Set(scan.data ? defaultSelection(scan.data).filter((source) => !unpicked.has(source)) : []);
+  const scan = useSectionResource(async (signal) => {
+    const result = await client.scan({ computerId }, { signal });
+    if (result.computerId !== computerId) throw new Error("Scan result is for a different computer");
+    return result;
+  }, `scan:${computerId}`);
+  const selectedScan = scan.data?.computerId === computerId ? scan.data : null;
+  const picked = new Set(selectedScan ? defaultSelection(selectedScan).filter((source) => !unpicked.has(source)) : []);
   const toggle = (source: ImportSource) => setUnpicked((prev) => {
     const next = new Set(prev);
     if (next.has(source)) next.delete(source); else next.add(source);
@@ -235,10 +262,12 @@ function DetectBody({ client, targets, initial, busy, onPickFolder, onPreview }:
   return (
     <>
       <TargetChips targets={targets} computerId={computerId} onSelect={select} onPickFolder={onPickFolder} />
-      <p className="cx-meta" role="note">Scanning {name}, where your Matrix runs.</p>
-      {scan.data ? <DetectStep scan={scan.data} picked={picked} onToggle={toggle} busy={busy} onPreview={() => onPreview(computerId, [...picked])} onRescan={scan.reload} /> : null}
-      {!scan.data && scan.status === "error" ? <SectionError title="Scan unavailable" onRetry={scan.reload} /> : null}
-      {!scan.data && scan.status !== "error" ? <SectionLoading slow={scan.slow} label="Scanning" /> : null}
+      {scan.status === "loading" ? <p className="cx-meta" role="note">Scanning {name}{computerId === initial ? ", where your Matrix runs." : "…"}</p> : null}
+      {scan.status === "ready" && selectedScan && targets.length === 1 ? <p className="cx-meta" role="note">Tools were scanned on {name}, where your Matrix runs.</p> : null}
+      {selectedScan ? <DetectStep scan={selectedScan} picked={picked} onToggle={toggle} busy={busy}
+        onPreview={() => onPreview(selectedScan.computerId, [...picked])} onRescan={scan.reload} /> : null}
+      {!selectedScan && scan.status === "error" ? <SectionError title="Scan unavailable" onRetry={scan.reload} /> : null}
+      {!selectedScan && scan.status !== "error" ? <SectionLoading slow={scan.slow} label="Scanning" /> : null}
     </>
   );
 }

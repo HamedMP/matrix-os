@@ -1,0 +1,12 @@
+/* The section 87 grids use the full Settings content width at desktop sizes. */
+.mx-settings-column:has(.setup-import-page) { max-width: 1044px; }
+
+.setup-import-tools .cx-card {
+  gap: var(--studio-space-1);
+  padding: var(--studio-space-3);
+}
+.setup-import-tools .cx-card[data-emphasis="strong"] { border-width: 1px; }
+
+.setup-import-page .cx-progress > span,
+.setup-import-page .cx-bar[data-rank="0"] > span { background: var(--studio-brand-accent); }
+.setup-import-page .cx-finding { background: var(--studio-surface-base); }

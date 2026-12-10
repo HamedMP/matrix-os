@@ -33,7 +33,10 @@ const DISCONNECTED: SetupImportClient = {
 };
 
 let source: (() => SetupImportNamespace | null) | null = null;
-let cached: { ns: SetupImportNamespace; client: SetupImportClient } | null = null;
+interface SetupImportBinding { id: number; client: SetupImportClient }
+const disconnectedBinding: SetupImportBinding = { id: 0, client: DISCONNECTED };
+let generation = 0;
+let cached: (SetupImportBinding & { ns: SetupImportNamespace }) | null = null;
 
 /** The host binds its gateway client once at registration; the namespace is read on each call. */
 export function bindSetupImportClient(next: (() => SetupImportNamespace | null) | null): void {
@@ -42,12 +45,18 @@ export function bindSetupImportClient(next: (() => SetupImportNamespace | null) 
 }
 
 /** The bound gateway client, stable while its connection is; unavailable until a host binds one (tests inject the fixture). */
+export function setupImportBinding(): SetupImportBinding {
+  const ns = source?.();
+  if (!ns) {
+    cached = null;
+    return disconnectedBinding;
+  }
+  if (cached?.ns !== ns) cached = { id: ++generation, ns, client: setupImportClientFrom(ns) };
+  return cached;
+}
+
 export function setupImportClient(): SetupImportClient {
-  if (!source) return DISCONNECTED;
-  const ns = source();
-  if (!ns) return DISCONNECTED;
-  if (cached?.ns !== ns) cached = { ns, client: setupImportClientFrom(ns) };
-  return cached.client;
+  return setupImportBinding().client;
 }
 
 export function setupImportTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {
