@@ -69,7 +69,7 @@ describe("buildSidebarModel · Group by Space (95.16)", () => {
 
   it("agents hold their subagents and terminals; a split holds its panes; chats come last", () => {
     const list = listRows(rows).filter((row) => row.type === "item" || row.type === "split" || row.type === "pane");
-    expect(list.map((row) => [row.key, row.type === "head" ? 0 : (row as { depth: number }).depth])).toEqual([
+    expect(list.map((row) => [row.key, (row as { depth: number }).depth])).toEqual([
       ["item:a:primary:factory", 0],
       ["item:a:primary:reviewer", 1],
       ["item:a:primary:buntest", 2],
@@ -138,7 +138,8 @@ describe("buildSidebarModel · Group by Space (95.16)", () => {
 describe("buildSidebarModel · other groupings (95.1b)", () => {
   it("Computer: every computer with everything on it; agents keep subagents, splits keep panes", () => {
     const rows = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "computer" }, data(), ui());
-    expect(rows[0]).toMatchObject({ type: "group", key: "group:computer:primary", label: "Main computer" });
+    expect(rows[0]).toMatchObject({ type: "head", key: "head:list", label: "Grouped by computer" });
+    expect(rows[1]).toMatchObject({ type: "group", key: "group:computer:primary", label: "Main computer" });
     expect(keys(rows)).toContain("pane:t:logs");
     expect(rows.find((row) => row.key === "item:a:primary:reviewer")).toMatchObject({ depth: 1, offset: 1 });
     expect(keys(rows).some((key) => key.startsWith("space:"))).toBe(false);

@@ -8,7 +8,10 @@ import { Icon, Spinner } from "@matrix-os/studio-ui";
 import { FIXTURE_STATUS, useFixtureRows } from "./fixtures";
 import { StudioHome } from "./Home";
 import { AddProjectDialog, openAddProject } from "./AddProject";
-import { StudioSidebar } from "./Sidebar";
+import { OptionASidebar } from "./sidebar/SidebarA";
+import { ScopeSurface, ScopeTabLead } from "./sidebar/ScopeSurface";
+import { SCOPE_KIND } from "./sidebar/actions";
+import { useSidebarConfig } from "./sidebar/config";
 import { countStatuses } from "./tree";
 import { useAllSessionRows } from "./use-sessions";
 import { useComputerFilter } from "@/shell/computer-filter";
@@ -28,11 +31,17 @@ function openRunning(ctx: ShellContext): void {
 export default defineFeature({
   id: "studio",
   rail: { label: "Studio", icon: Layers, order: 10 },
-  sidebar: StudioSidebar,
+  // Figma 95.16 option A (Hamed 13:4x): spaces & projects, then the selected space's tree.
+  sidebar: OptionASidebar,
   home: StudioHome,
   sessions: { id: "studio-figma-fixture", useRows: useFixtureRows },
   overlays: [AddProjectDialog],
+  surfaces: { [SCOPE_KIND]: { icon: Layers, component: ScopeSurface, tabLead: ScopeTabLead } },
   commands: [
+    ...(["space", "computer", "project", "folder"] as const).map((groupBy) => ({
+      id: `sidebar.group-by-${groupBy}`, title: `Group sidebar by ${groupBy}`, group: "View",
+      run: () => { useSidebarConfig.getState().patch({ groupBy }); },
+    })),
     {
       id: "project.add", title: "Add project…", group: "Projects",
       run: (ctx) => openAddProject(ctx.activeTab?.computer ?? useComputerFilter.getState().slot),

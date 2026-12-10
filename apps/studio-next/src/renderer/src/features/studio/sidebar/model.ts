@@ -465,7 +465,8 @@ function groupedRows(config: SidebarConfig, data: SidebarData, all: readonly SbI
     groups.push(...folders.values(), chats);
   }
 
-  const out: SidebarRow[] = [];
+  // The switcher's home in these groupings (95.1b "Group by"), so Space is one click away.
+  const out: SidebarRow[] = [{ type: "head", key: "head:list", label: `Grouped by ${config.groupBy}`, ...(searching ? { count: visible.length, note: `of ${all.length}` } : {}), action: "none" }];
   const idle: Node[] = [];
   for (const group of groups) {
     if (!group.members.length) continue;

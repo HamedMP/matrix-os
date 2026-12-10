@@ -1,4 +1,4 @@
-import { Ellipsis, Laptop, Monitor, Moon, PanelRight, Plus, Sun, X } from "lucide-react";
+import { Bookmark, Ellipsis, Laptop, Monitor, Moon, PanelRight, Plus, Sun, X } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import type { Tab } from "@/platform/feature";
 import { registry } from "@/platform/registry";
@@ -22,10 +22,17 @@ export function TabBar() {
   const showMarks = new Set(tabs.map((tab) => tab.computer).filter(Boolean)).size > 1 || computers.length > 1;
   const plus = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const pinned = tabs.filter((tab) => tab.params.pinned === true);
+  const rest = pinned.length ? tabs.filter((tab) => tab.params.pinned !== true) : tabs;
   return (
     <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border-default bg-surface-base px-1.5">
       <div role="tablist" aria-label="Open tabs" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-        {tabs.map((tab) => (
+        {/* Figma 95.12: pinned tabs (scopes) stay at the left, then a hairline, then the rest in order. */}
+        {pinned.map((tab) => (
+          <TabButton key={tab.id} tab={tab} active={tab.id === activeTabId} showMark={false} pinned />
+        ))}
+        {pinned.length ? <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border-default" /> : null}
+        {rest.map((tab) => (
           <TabButton key={tab.id} tab={tab} active={tab.id === activeTabId} showMark={showMarks} />
         ))}
       </div>
@@ -39,11 +46,39 @@ export function TabBar() {
 }
 
 /** Memoized: a status change on one tab re-renders that tab only. */
-const TabButton = memo(function TabButton({ tab, active, showMark }: { tab: Tab; active: boolean; showMark: boolean }) {
+const TabButton = memo(function TabButton({ tab, active, showMark, pinned = false }: { tab: Tab; active: boolean; showMark: boolean; pinned?: boolean }) {
   const activate = useWorkspace((state) => state.activateTab);
   const { computers } = useComputers();
   const computer = computers.find((candidate) => candidate.slot === tab.computer);
   const surface = registry.surfaces.get(tab.kind);
+  const Lead = surface?.tabLead;
+  if (pinned) {
+    // Figma 95.12 pinned scope tab: lead, name, filled bookmark (click it to unpin); no close.
+    return (
+      <div
+        role="tab"
+        tabIndex={active ? 0 : -1}
+        aria-selected={active}
+        title={`${tab.title} · pinned`}
+        onClick={() => activate(tab.id)}
+        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") activate(tab.id); }}
+        className={`group flex h-[26px] shrink-0 items-center gap-1.5 rounded-md pr-2 pl-[9px] transition-colors duration-100 ${active ? "bg-sidebar-hover" : "hover:bg-surface-hover"}`}
+      >
+        {Lead ? <Lead tab={tab} /> : surface ? <GlyphIcon glyph={surface.icon} size={14} className="shrink-0 text-text-muted" /> : null}
+        <span className={`type-small max-w-[160px] truncate ${active ? "text-text-primary" : "text-text-muted"}`}>{tab.title}</span>
+        <button
+          type="button"
+          aria-label={`Unpin ${tab.title}`}
+          title="Unpin"
+          tabIndex={-1}
+          onClick={(event) => { event.stopPropagation(); useWorkspace.getState().updateTab(tab.id, { params: { ...tab.params, pinned: false } }); }}
+          className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-text-muted hover:text-text-primary"
+        >
+          <Icon icon={Bookmark} size={11} className="fill-current" />
+        </button>
+      </div>
+    );
+  }
   return (
     <div
       role="tab"
@@ -55,7 +90,7 @@ const TabButton = memo(function TabButton({ tab, active, showMark }: { tab: Tab;
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") activate(tab.id); }}
       className={`group relative flex h-7 max-w-[240px] shrink-0 items-center gap-1.5 rounded-md pr-1.5 pl-2 transition-colors duration-100 ${active ? "bg-sidebar-hover" : "hover:bg-surface-hover"}`}
     >
-      {surface ? <GlyphIcon glyph={surface.icon} size={14} className="shrink-0 text-text-muted" /> : null}
+      {Lead ? <Lead tab={tab} /> : surface ? <GlyphIcon glyph={surface.icon} size={14} className="shrink-0 text-text-muted" /> : null}
       <span className={`type-small min-w-0 truncate ${active ? "text-text-primary" : "text-text-muted"}`}>{tab.title}</span>
       {tab.status && tab.status !== "idle" ? <StatusGlyph status={tab.status} /> : null}
       {/* Figma 3b.1: with more than one computer a tab names its computer in a small chip ("▭ Main"). */}

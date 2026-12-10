@@ -46,6 +46,16 @@ describe("assembleSidebarData", () => {
     expect(data.items[0]).toMatchObject({ project: "primary:proj_mos", folder: "~/projects/matrix-os/repo" });
   });
 
+  it("a project workspace reads as its project, never its raw proj_ id; an agent with no live terminal sits in main", () => {
+    const data = assembleSidebarData(input({
+      facts: [facts(1, { workspaceId: WS_PROJ, projectId: "proj_mos" }), facts(2)],
+      nodes: [{ node: node("orphan", { workspaceId: `tws_${"c".repeat(32)}`, tabId: tab(7) }), slot: "primary" }],
+      spaceNames: { [`primary:${WS_PROJ}`]: "proj_b1b5661e-ae1f-48a8", [`primary:${WS_MAIN}`]: "main" },
+    }));
+    expect(data.spaces.map((space) => space.name)).toEqual(["main", "matrix-os"]);
+    expect(data.items.find((entry) => entry.key === "a:primary:orphan")?.space).toBe(`primary:${WS_MAIN}`);
+  });
+
   it("an agent with a live terminal is one row with that terminal's status; its subagent nests under it", () => {
     const live = facts(9, { workspaceId: WS_PROJ, agentStatus: "blocked" });
     const data = assembleSidebarData(input({

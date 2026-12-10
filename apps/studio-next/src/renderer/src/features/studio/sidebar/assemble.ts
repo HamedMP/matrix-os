@@ -44,7 +44,8 @@ export interface AssembleInput {
 }
 
 const HARNESS: Record<string, AgentKind> = { claude: "claude", codex: "codex", opencode: "opencode", pi: "pi", hermes: "hermes", agy: "antigravity", antigravity: "antigravity" };
-const REPO_FOLDER = /^(?:~\/|\/home\/[^/]+\/)?projects\/([A-Za-z0-9][\w.-]{0,62})(?:\/|$)/;
+const RAW_PROJECT_ID = /^proj_[0-9a-f-]{8,}$/i;
+const REPO_FOLDER =/^(?:~\/|\/home\/[^/]+\/)?projects\/([A-Za-z0-9][\w.-]{0,62})(?:\/|$)/;
 
 const time = (iso: string | undefined): number | null => {
   const at = iso ? Date.parse(iso) : NaN;
@@ -90,7 +91,9 @@ export function assembleSidebarData(input: AssembleInput): SidebarData {
     const id = `${slot}:${workspaceId}`;
     if (spaces.has(id)) return id;
     const project = projectId ? input.projects[slot]?.find((candidate) => candidate.id === projectId) : undefined;
-    const name = input.local.names[id] ?? input.spaceNames[id] ?? project?.slug ?? (workspaceId === "local" ? "local" : "main");
+    // A project workspace's address space is its raw project id: the project's slug reads better.
+    const directory = input.spaceNames[id] && !RAW_PROJECT_ID.test(input.spaceNames[id]!) ? input.spaceNames[id] : undefined;
+    const name = input.local.names[id] ?? project?.slug ?? directory ?? (projectId ? "project" : workspaceId === "local" ? "local" : "main");
     spaces.set(id, {
       id, computer: slot, name, color: input.local.colors[id] ?? spaceColorFor(id), local: false,
       ...(project ? { repo: project.name, ...(project.behind ? { behind: project.behind } : {}) } : {}),
@@ -129,7 +132,8 @@ export function assembleSidebarData(input: AssembleInput): SidebarData {
       ...(harness && harness !== "shell" ? { process: harness } : live ? { process: agentOf(live) === "shell" ? "" : agentOf(live) } : {}),
       agent, status,
       ...(meta ? { meta: meta.text, ...(meta.tone ? { metaTone: meta.tone } : {}) } : {}),
-      space: spaceFor(key, slot, derive(slot, node.workspaceId, live?.projectId)),
+      // A node whose workspace has no live terminal here (ended, or not listed yet) sits in the computer's main space.
+      space: spaceFor(key, slot, live ? derive(slot, node.workspaceId, live.projectId) : spaces.has(`${slot}:${node.workspaceId}`) ? `${slot}:${node.workspaceId}` : mainOf.get(slot) ?? derive(slot, "main", undefined)),
       project, folder: live ? displayPath(live.cwd) : null,
       parent: node.parentNodeId ? `a:${slot}:${node.parentNodeId}` : null,
       activeAt: time(node.lastProgressAt), pinned: node.pinned,

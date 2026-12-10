@@ -35,6 +35,8 @@ export interface SurfaceDefinition {
   confirmClose?(tab: Tab): { title: string; body?: string; confirm: string } | null;
   /** ⌘⇧T and session restore: false when the tab's session is gone (an ended terminal, a deleted chat). Default true. */
   canReopen?(tab: Tab): boolean;
+  /** A tab-specific lead in place of `icon` (a space's colour square, a project's letter tile; Figma 95.12). */
+  tabLead?: ComponentType<{ tab: Tab }>;
 }
 
 /** What commands, new-tab actions and status items can do. */
