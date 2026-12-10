@@ -13,6 +13,7 @@ const setup = vi.hoisted(() => ({
   receiveInput: null as ((data: string) => void) | null,
   appearance: null as Record<string, unknown> | null,
   themeId: "light",
+  themeListeners: new Set<() => void>(),
   resize: vi.fn(),
 }));
 
@@ -21,10 +22,23 @@ vi.mock("../../shell/src/lib/shell-auth-identity", () => ({ useShellAuthIdentity
 vi.mock("../../shell/src/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "selected" }) }));
 vi.mock("../../shell/src/lib/collaboration", () => ({ createShellCollaborationApi: () => setup.api, releaseShellCollaborationApi: vi.fn() }));
 vi.mock("../../shell/src/hooks/useTheme", () => ({ useTheme: () => ({ colors: {}, fonts: {} }) }));
-vi.mock("../../shell/src/stores/terminal-settings", () => ({ useTerminalSettings: (select: (state: unknown) => unknown) =>
-  select({ themeId: setup.themeId, fontSize: 17, fontFamily: "Fira Code" }) }));
-vi.mock("../../desktop/src/renderer/src/stores/terminal-appearance", () => ({ useTerminalAppearance: (select: (state: unknown) => unknown) =>
-  select({ themeId: setup.themeId }) }));
+const observeAppearance = vi.hoisted(() => ({
+  subscribe(listener: () => void) {
+    setup.themeListeners.add(listener);
+    return () => { setup.themeListeners.delete(listener); };
+  },
+  snapshot: () => setup.themeId,
+}));
+vi.mock("../../shell/src/stores/terminal-settings", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { useTerminalSettings: (select: (state: unknown) => unknown) =>
+    select({ themeId: useSyncExternalStore(observeAppearance.subscribe, observeAppearance.snapshot), fontSize: 17, fontFamily: "Fira Code" }) };
+});
+vi.mock("../../desktop/src/renderer/src/stores/terminal-appearance", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { useTerminalAppearance: (select: (state: unknown) => unknown) =>
+    select({ themeId: useSyncExternalStore(observeAppearance.subscribe, observeAppearance.snapshot) }) };
+});
 vi.mock("../../desktop/src/renderer/src/lib/collaboration", () => ({ createDesktopCollaborationApi: () => setup.api, releaseDesktopCollaborationApi: vi.fn() }));
 vi.mock("../../desktop/src/renderer/src/stores/connection", () => ({
   useConnection: (select: (state: { userId: string; platformHost: string }) => unknown) =>
@@ -94,14 +108,16 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
   it("uses the viewer's terminal appearance and keeps its attachment while changing the look", async () => {
     const { world, target } = fixture("viewer");
     const props = { scopeId, team: target };
-    const mounted = render(<Host {...props} />);
+    render(<Host {...props} />);
     await attach(world);
     const appearance = setup.appearance;
     expect(appearance?.theme).toMatchObject({ background: "#FBF1C7" });
     expect(appearance).toMatchObject({ fontFamily: expect.stringContaining(_host === "Web" ? "Fira Code" : "JetBrains Mono"),
       fontSize: _host === "Web" ? 17 : 13 });
-    setup.themeId = "dark";
-    mounted.rerender(<Host {...props} />);
+    act(() => {
+      setup.themeId = "dark";
+      for (const listener of setup.themeListeners) listener();
+    });
     expect(setup.appearance).toBe(appearance);
     expect(appearance?.theme).toMatchObject({ background: "#0C0C0C" });
     expect(world.sockets).toHaveLength(1);
