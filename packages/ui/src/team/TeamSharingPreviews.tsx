@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Folder, Users } from "lucide-react";
+import { Folder, SquareTerminal, Users, type LucideIcon } from "lucide-react";
 import { StudioSharedOffline } from "../studio/shell/StudioSharedOffline.js";
 import { TeamSharePeople, type TeamShareActivity, type TeamSharePeopleAction, type TeamSharePeopleRow } from "./TeamSharePeople.js";
 import "./team-sharing-previews.css";
@@ -19,9 +19,9 @@ const activity: readonly TeamShareActivity[] = [
   { id: "four", at: "2026-12-10T16:55:00Z", actor: "Riley Hart", action: "shared" },
 ];
 
-function PreviewHeading({ title, detail, children }: { title: string; detail: string; children?: ReactNode }) {
+function PreviewHeading({ title, detail, icon: Icon = Folder, children }: { title: string; detail: string; icon?: LucideIcon; children?: ReactNode }) {
   return <header className="team-sharing-preview-heading">
-    <div><Folder aria-hidden size={18} /><h1>{title}</h1><span>{detail}</span></div>
+    <div><Icon aria-hidden size={18} /><h1>{title}</h1><span>{detail}</span></div>
     <small>Sample data · preview</small>
     {children}
   </header>;
@@ -55,7 +55,7 @@ const offlineItems = [
 export function TeamShareOfflinePreview() {
   const [status, setStatus] = useState("");
   return <article className="team-sharing-preview">
-    <PreviewHeading title="api-server" detail="Shared terminal · Riley Hart" />
+    <PreviewHeading title="api-server" detail="Shared terminal · Riley Hart" icon={SquareTerminal} />
     <StudioSharedOffline ownerName="Riley Hart" computerName="Studio VM" lastSeen={lastSeen} role="viewer" items={offlineItems}
       onRetry={() => setStatus("Studio VM is still offline.")} onMessageOwner={() => setStatus("Messaging is disabled in this preview.")} />
     {status ? <p className="team-sharing-preview-status" role="status">{status}</p> : null}

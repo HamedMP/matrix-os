@@ -28,13 +28,19 @@ function formatLastSeen(iso: string | null | undefined): string | null {
   return new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+function computerLabel(ownerName?: string, computerName?: string): string {
+  if (ownerName && computerName) return `${ownerName} · ${computerName}`;
+  if (computerName) return computerName;
+  return ownerName ? `${ownerName}’s computer` : "The owner's computer";
+}
+
 /** Use safe presentation fields from the current authorized directory only. Resource output belongs to the live view. */
 export function StudioSharedOffline({ lastSeen, role, ownerName, computerName, items = [], onRetry, onMessageOwner, close }: StudioSharedOfflineProps) {
   const when = formatLastSeen(lastSeen);
-  const title = ownerName && computerName ? `${ownerName} · ${computerName} is offline` : "The owner's computer is offline";
+  const title = `${computerLabel(ownerName, computerName)} is offline`;
   return <div className="st-shared ph-no-capture st-shared-offline" data-availability="offline">
     <EmptyState icon={Laptop} title={title}
-      description="Shared items will be available when that computer is back online.">
+      description="Going offline doesn’t remove shared items or change your role.">
       <div className="st-shared-offline-meta">
         {when ? <span><Clock aria-hidden size={13} />Last seen {when}</span> : null}
         {role ? <span>Your last verified role was {roleLabel[role]}.</span> : null}
