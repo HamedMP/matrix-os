@@ -23,14 +23,18 @@ vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
 const APP = "<!doctype html><html><head><title>Folio</title></head><body><script>window.ran = true</script></body></html>";
 const PENDING = "<!doctype html><title>Still installing</title><p>This app is still being installed or updated.</p>";
 let settled = false;
+/** After a rollback the app is gone: its document answers 404. */
+let rolledBack = false;
 
 beforeEach(() => {
   settled = false;
+  rolledBack = false;
   vi.mocked(openAppSession).mockClear();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes("/api/collaboration/")) return Response.json(null);
+    if (url.endsWith("/apps/folio/") && rolledBack) return new Response("Not found", { status: 404 });
     if (url.endsWith("/apps/folio/")) return settled ? new Response(APP, { headers: { "content-type": "text/html" } }) : new Response(PENDING, { status: 409, headers: { "content-type": "text/html" } });
     return new Response(null, { status: 404 });
   }));
@@ -72,5 +76,20 @@ describe("AppViewer with a Store app that is still finishing", () => {
     settled = true;
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("window.ran = true"));
+  });
+
+  // Fault (Codex r11 P2-2): only a runnable answer cleared the pending state, so a first install
+  // that recovery took back kept saying "Finishing the install" and kept asking.
+  it("stops saying the install is finishing once the computer took it back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<AppViewer path="apps/folio" />);
+    await screen.findByText("Finishing the install");
+    rolledBack = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await waitFor(() => expect(screen.queryByText("Finishing the install")).toBeNull());
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/apps/folio/")).length;
+    const after = asked();
+    for (let i = 0; i < 4; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(asked()).toBe(after);
   });
 });

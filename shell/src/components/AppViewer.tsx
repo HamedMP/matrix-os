@@ -458,10 +458,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const baseHref = documentBaseHref;
     fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
       .then((response) => {
-        if (isPublicationPendingAnswer(source, response)) {
-          if (!cancelled) setPendingUrl(documentUrl);
-          throw new Error("Publication pending");
-        }
+        // Any other answer settles it: a runnable page, or a failure (the install was taken back).
+        const pending = isPublicationPendingAnswer(source, response);
+        if (!cancelled) setPendingUrl(pending ? documentUrl : null);
+        if (pending) throw new Error("Publication pending");
         // A file page runs only when the gateway marks it as the owner's own: Matrix
         // Store code read from a file route stays text and is never put in the frame.
         if (!isRunnableAppDocument(source, response)) {
@@ -480,7 +480,6 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           // A runnable answer replaces an earlier refusal for the same page (it changed on disk).
           setBlockedUrl(null);
-          setPendingUrl(null);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
             // A legacy page's scripts and styles come from /files/, which answers no credentialed CORS request.
