@@ -343,15 +343,16 @@ describe("canonical coding Chat Provider adapter", () => {
         providerId: "pi",
         model: "anthropic:claude-sonnet-5",
         approvalPolicy: "on_request",
-        sandboxMode: "read_only",
+        sandboxMode: "workspace_write",
       }),
     );
   });
 
-  // Pi can enforce only read-only. OpenCode supervised asks before shell, edit and web
-  // fetch (approval bridge), but Plan mode still plans without changing anything.
+  // Supervised Pi and OpenCode ask before shell and file changes (approval bridges),
+  // but Plan mode still plans without changing anything.
   it.each([
-    ["pi", "pi_default", "pi", "default", "read_only"],
+    ["pi", "pi_default", "pi", "default", "workspace_write"],
+    ["pi", "pi_default", "pi", "review", "read_only"],
     ["opencode", "opencode_default", "opencode", "default", "workspace_write"],
     ["opencode", "opencode_default", "opencode", "review", "read_only"],
   ] as const)(

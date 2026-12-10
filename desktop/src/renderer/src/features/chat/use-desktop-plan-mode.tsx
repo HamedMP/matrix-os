@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   ACT_INTERACTION_MODE, APPROVE_PLAN_TEXT, nextPlanInteractionMode, PLAN_INTERACTION_MODE, PlanModeControl, planModeSupported,
   type CanonicalComposerSelection,
@@ -20,13 +20,37 @@ export function useDesktopPlanMode(input: {
   draftEmpty: boolean;
   /** The chat this composer belongs to; an approval settling after another chat opens leaves that chat alone. */
   chatId?: string | null;
+  /** Bumped by Studio's Plan card (Figma 83.5): approve through this same path. */
+  approveRequest?: number;
+  /** False when the Plan card holds the one Approve plan button. */
+  approveButton?: boolean;
 }): ReactNode {
-  const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty, chatId = null } = input;
+  const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty, chatId = null, approveRequest = 0, approveButton = true } = input;
   const enabled = useDesktopStudioV2Chat() === true;
   const latestSelection = useRef(selection);
   const latestChat = useRef(chatId);
   // Updated after each commit, never during render; the approval reads them when its send settles.
   useLayoutEffect(() => { latestSelection.current = selection; latestChat.current = chatId; });
+  const approve = () => {
+    if (!selection) return;
+    // Submit first, then switch to Act: changing the selection mid-submission would cancel the approval turn.
+    const approvedKey = JSON.stringify(selection);
+    const approvedChat = chatId;
+    const approved = onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
+    void Promise.resolve(approved).catch((error: unknown) => {
+      console.warn("[chat] Plan approval send failed:", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => {
+      // Only if nothing changed meanwhile (another chat, model or mode): never write stale settings back.
+      if (latestChat.current === approvedChat && JSON.stringify(latestSelection.current) === approvedKey) onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
+    });
+  };
+  const approveRequested = useEffectEvent(() => { if (enabled && canApprove && draftEmpty) approve(); });
+  const handledRequest = useRef(approveRequest);
+  useEffect(() => {
+    if (approveRequest === handledRequest.current) return;
+    handledRequest.current = approveRequest;
+    approveRequested();
+  }, [approveRequest]);
   if (!enabled || !selection) return null;
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (
@@ -36,18 +60,8 @@ export function useDesktopPlanMode(input: {
       onToggle={() => onSelectionChange({ ...selection, interactionMode: nextPlanInteractionMode(selection.interactionMode) })}
       canApprove={canApprove}
       draftEmpty={draftEmpty}
-      onApprove={() => {
-        // Submit first, then switch to Act: changing the selection mid-submission would cancel the approval turn.
-        const approvedKey = JSON.stringify(selection);
-        const approvedChat = chatId;
-        const approved = onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
-        void Promise.resolve(approved).catch((error: unknown) => {
-          console.warn("[chat] Plan approval send failed:", error instanceof Error ? error.name : "UnknownError");
-        }).finally(() => {
-          // Only if nothing changed meanwhile (another chat, model or mode): never write stale settings back.
-          if (latestChat.current === approvedChat && JSON.stringify(latestSelection.current) === approvedKey) onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
-        });
-      }}
+      approveButton={approveButton}
+      onApprove={approve}
     />
   );
 }

@@ -1,32 +1,38 @@
 import { useEffect, useRef } from "react";
 import { Tooltip } from "../../Tooltip.js";
+import { useChatApprovalDock } from "../chat-approval-dock.js";
 import { PLAN_MODE_SENTENCE } from "./plan-mode.js";
 
 /**
  * Composer Plan mode control (34.12 pill, 83.5 Approve plan). Hidden when the agent cannot plan first.
- * ⇧Tab toggles while focus is inside this composer; ⌘↩ (Ctrl+↩) approves when a plan is waiting and the draft is empty.
+ * ⇧Tab toggles while focus is inside this composer; ⌘↩ (Ctrl+↩) approves when a plan is waiting and the draft is empty,
+ * unless a docked tool approval is waiting: that one takes ⌘↩. Studio passes `approveButton={false}` because the
+ * Plan card on the reply holds the one Approve plan button.
  */
-export function PlanModeControl({ supported, on, onToggle, canApprove = false, onApprove, draftEmpty = true }: {
+export function PlanModeControl({ supported, on, onToggle, canApprove = false, onApprove, draftEmpty = true, approveButton = true }: {
   supported: boolean;
   on: boolean;
   onToggle(): void;
   canApprove?: boolean;
   onApprove?(): void;
   draftEmpty?: boolean;
+  approveButton?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const latest = useRef({ supported, on, onToggle, canApprove, onApprove, draftEmpty });
-  useEffect(() => { latest.current = { supported, on, onToggle, canApprove, onApprove, draftEmpty }; });
+  const dockStore = useChatApprovalDock()?.store;
+  const latest = useRef({ supported, on, onToggle, canApprove, onApprove, draftEmpty, dockStore });
+  useEffect(() => { latest.current = { supported, on, onToggle, canApprove, onApprove, draftEmpty, dockStore }; });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const composer = ref.current?.closest('[data-slot="chat-composer"], .prompt-card');
       const target = event.target instanceof Node ? event.target : null;
       if (!composer || !target || !composer.contains(target)) return;
       const state = latest.current;
+      const toolApprovalWaiting = event.defaultPrevented || Boolean(state.dockStore?.getSnapshot().dockedKey);
       if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && state.supported) {
         event.preventDefault();
         state.onToggle();
-      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && state.canApprove && state.draftEmpty && state.onApprove) {
+      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !toolApprovalWaiting && state.canApprove && state.draftEmpty && state.onApprove) {
         event.preventDefault();
         event.stopPropagation();
         state.onApprove();
@@ -49,7 +55,7 @@ export function PlanModeControl({ supported, on, onToggle, canApprove = false, o
         </button>
       </Tooltip>
       {/* `canApprove` comes from the latest completed Plan run, not the toggle: switching away keeps Approve. */}
-      {canApprove && onApprove ? (
+      {approveButton && canApprove && onApprove ? (
         <button type="button" onClick={onApprove} disabled={!draftEmpty}
           title={draftEmpty ? "Approving switches to Act mode, same agent" : "Send or clear your draft first"}
           className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
