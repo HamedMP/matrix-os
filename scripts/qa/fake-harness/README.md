@@ -41,33 +41,33 @@ The installer refuses these targets:
 
 Uninstall removes only the files the installer wrote.
 
-While installed, the fakes shadow any `claude` or `pi` that appears later on the QA gateway's `PATH`, for every QA Chat, Settings check and model discovery. Uninstall them after the capture.
+While installed, the fakes shadow any `claude`, `codex` or `pi` that appears later on the QA gateway's `PATH`, for every QA Chat, Settings check and model discovery. Uninstall them after the capture.
 
 The installer records the sha256 of every file it writes in `qa-identity.json`.
 
 ## Preflight (before enabling the fixture)
 
 ```bash
-node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <QA Main gateway pid>
+node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude]
 ```
 
 The preflight reads the gateway's environment from `/proc/<pid>/environ`. It reports variable names only, never values.
 
-It then resolves `claude` and `pi` with the gateway's own code under that environment:
+It then resolves the source (default `codex`) and `pi` with the gateway's own code under that environment. Nothing is executed during resolution.
 
-- the Chat launch;
-- the Provider V3 `claude auth status` resolution;
-- the Pi provider;
-- the Settings and Chat Pi model catalogs.
-
-Nothing is executed during resolution.
+- Codex Chat, native admission, the event bridge, the model catalog and detection: `resolveWorkspaceProviderRuntime(...).codexExecutable`, the single path `server.ts` hands to all of them.
+- The Settings Codex connection and account lifecycle: `resolveCodexNativeExecutable`.
+- Claude: the Chat launch and the Provider V3 `claude auth status` resolution.
+- Pi: the Pi provider and the Settings and Chat Pi model catalogs.
 
 It exits non-zero, and the fixture must not be enabled, unless all of these hold:
 
 - every resolution is the installed fake;
 - every installed file matches its recorded hash and the reviewed source in the checkout;
 - the gateway is QA Main (handle `studio-qa`, a registered home and slot, the install prefix);
-- the gateway environment has no `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY` or `CODEX_*` variable;
+- the gateway composes the source and Pi workspace providers (`MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS`);
+- for Codex, the runner's control socket `<home>/system/coding-agents/provider-events/sess_<uuid>.sock` fits the 108-byte Unix socket path limit;
+- the gateway environment has no `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_*`, `CODEX_*` or `CHATGPT_*` variable;
 - `MATRIX_FUNDED_AI_ENABLED` and `MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED` are both exactly `false`.
 
 ## Egress watch (the whole fixture window)
@@ -76,7 +76,7 @@ It exits non-zero, and the fixture must not be enabled, unless all of these hold
 node scripts/qa/fake-harness/egress-watch.mjs --gateway-pid <pid> --log <file> [--interval-ms 100]
 ```
 
-Start the watch before installing the fakes, and stop it with SIGINT or SIGTERM after uninstalling them. Every interval it maps the sockets of the gateway and all its descendants (fakes, probes, `systemd-run --scope` launches) to `/proc/net`. It logs every socket whose remote address is not loopback.
+Start the watch before installing the fakes, and stop it with SIGINT or SIGTERM after uninstalling them. Every interval it maps the sockets of the gateway and all its descendants (fakes, probes, `systemd-run --scope` launches) to `/proc/net`. It also follows the gateway's background Chat jobs: systemd runs them as `matrix-chat-job-*.service` outside the gateway tree, so the watch matches any process whose command line names `$MATRIX_HOME/system/background-agents/`, plus its descendants. It logs every socket whose remote address is not loopback.
 
 Exit codes:
 
@@ -92,4 +92,5 @@ Limits: the watch polls, so a socket that opens and closes within one interval c
 Receipts are written to `$HOME/.matrix-qa-fake-harness/receipts/<harness>-<time>-<id>.json`. Files are mode 0600, and the newest 50 per harness are kept.
 
 - The `pi` receipt records the instruction (the text before the summary header), the summary part, the launch mode, cwd, provider, model and tools, and the reply.
+- The `codex` receipt records the thread launch (cwd, model, approval policy, sandbox, model provider), the turn's input text and the limit it reported.
 - The `claude` receipt records the prompt, cwd, model and the limit it reported.

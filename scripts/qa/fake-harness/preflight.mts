@@ -2,11 +2,19 @@
 // qa-env runs it against the QA Main gateway BEFORE enabling the fixture; a non-zero exit means
 // do not enable it. Run from a checkout with node_modules:
 //
-//   node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <pid>
+//   node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <pid> [--source codex|claude]
 //
+// The source is `codex` for #24e (orchestrator option b); `claude` checks the documented fallback.
 // It reads the gateway's environment from /proc/<pid>/environ (variable NAMES are reported, values
-// never), then resolves `claude` and `pi` with the gateway's OWN resolution code under that
+// never), then resolves the source and `pi` with the gateway's OWN resolution code under that
 // environment, never a reimplementation:
+//   resolve.chat.codex      resolveWorkspaceProviderRuntime(gateway env).codexExecutable: the one path
+//                           server.ts hands to the agent launcher (Chat runner), native admission and
+//                           the V3 account reader, the event bridge, the model catalog and detection.
+//   resolve.settings.codex  resolveCodexNativeExecutable, as the Settings Codex connection and the
+//                           account lifecycle (login status, logout, account metadata) resolve it.
+//   gateway.codex_control_socket  the runner's control socket for this home fits the 108-byte
+//                           Unix socket path limit (codexProviderControlPath).
 //   resolve.chat.claude     buildClaudeChatLaunch + claudeChatLaunchEnvironment + resolveClaudeNativeProtocol
 //                           (the absolute command Chat probes and launches; the same PATH lookup as
 //                           agent-launcher detection and the SDK model inventory, which spawn `claude`
@@ -17,8 +25,9 @@
 //   resolve.settings.pi     resolvePiCommand with buildPiChildEnvironment, as the Settings and Chat
 //                           Pi model catalogs call it.
 // Each must be the installed fake, whose files must match the installer's recorded sha256 and the
-// reviewed source in this checkout. The gateway environment must name the QA Main runtime, carry
-// no provider credential variable, and have funded AI and its control plane off.
+// reviewed source in this checkout. The gateway environment must name the QA Main runtime, enable
+// the source and Pi workspace providers, carry no provider credential variable (Anthropic, Claude,
+// OPENAI_*, CODEX_*, CHATGPT_*), and have funded AI and its control plane off.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync, realpathSync } from "node:fs";
@@ -27,8 +36,10 @@ import { fileURLToPath } from "node:url";
 
 const QA_HANDLE = "studio-qa";
 const INSTALL_DIRECTORY = "matrix-qa-fake-harness";
-const HARNESSES = ["claude", "pi"] as const;
-const CREDENTIAL_NAME = /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|OPENAI_API_KEY|CODEX_[A-Z0-9_]*)$/;
+type Source = "codex" | "claude";
+const RUNTIME_FILES = ["qa-guard.mjs", "qa-receipt.mjs", "claude.mjs", "codex.mjs", "pi.mjs"];
+const CREDENTIAL_NAME = /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|OPENAI_[A-Z0-9_]*|CODEX_[A-Z0-9_]*|CHATGPT_[A-Z0-9_]*)$/;
+const UNIX_SOCKET_PATH_MAX_BYTES = 107;
 const FUNDED_OFF = ["MATRIX_FUNDED_AI_ENABLED", "MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED"];
 const SOURCE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const GATEWAY_SOURCE = join(SOURCE_DIRECTORY, "../../../packages/gateway/src");
@@ -80,8 +91,9 @@ function noExecSpawn() {
   return child;
 }
 
-export async function runPreflight(pid: number): Promise<{ ok: boolean; checks: Check[] }> {
+export async function runPreflight(pid: number, source: Source = "codex"): Promise<{ ok: boolean; checks: Check[] }> {
   const checks: Check[] = [];
+  const harnesses = [source, "pi"] as const;
   const env = readGatewayEnvironment(pid);
   const prefix = realOrNull(env.get("MATRIX_NODE_PREFIX"));
   const home = realOrNull(env.get("MATRIX_HOME"));
@@ -112,8 +124,8 @@ export async function runPreflight(pid: number): Promise<{ ok: boolean; checks: 
 
   // Installed files: exactly what the installer recorded, and exactly the reviewed source here.
   const recorded = identity?.sha256 ?? {};
-  const expectedFiles = [...HARNESSES.map((harness) => `bin/${harness}`),
-    ...["qa-guard.mjs", "qa-receipt.mjs", "claude.mjs", "pi.mjs"].map((file) => `lib/${INSTALL_DIRECTORY}/${file}`)];
+  const expectedFiles = [...harnesses.map((harness) => `bin/${harness}`),
+    ...RUNTIME_FILES.map((file) => `lib/${INSTALL_DIRECTORY}/${file}`)];
   const hashMismatch: string[] = [];
   const sourceMismatch: string[] = [];
   for (const relative of expectedFiles) {
@@ -144,30 +156,71 @@ export async function runPreflight(pid: number): Promise<{ ok: boolean; checks: 
   const { resolveClaudeNativeProtocol } = await import(join(GATEWAY_SOURCE, "chat/claude-native-protocol.ts"));
   const { resolveClaudeNativeExecutable } = await import(join(GATEWAY_SOURCE, "ai-providers/claude-native-executable.ts"));
   const { buildPiChildEnvironment, resolvePiCommand } = await import(join(GATEWAY_SOURCE, "coding-agents/pi-process-environment.ts"));
+  const { resolveWorkspaceProviderRuntime } = await import(join(GATEWAY_SOURCE, "coding-agents/workspace-provider-config.ts"));
   const runtimeHome = home ?? env.get("MATRIX_HOME") ?? "/nonexistent-matrix-home";
+  const gatewayEnvironment = Object.fromEntries(env);
 
-  const expectFake = (id: string, harness: "claude" | "pi", resolved: string, also?: string) => {
+  const expectFake = (id: string, harness: Source | "pi", resolve: () => string, also?: () => string) => {
     const expected = identity ? join(identity.prefix, "bin", harness) : null;
-    const reason = !expected ? "no_qa_fake_install"
-      : realOrNull(resolved) !== expected ? "resolves_to_another_binary"
-        : also !== undefined && realOrNull(also) !== expected ? "catalog_resolves_to_another_binary" : undefined;
-    checks.push({ id, ok: !reason, resolved, ...(reason ? { reason } : {}) });
+    let resolved: string | undefined;
+    let reason: string | undefined;
+    try {
+      resolved = resolve();
+      reason = !expected ? "no_qa_fake_install"
+        : realOrNull(resolved) === null ? "resolves_to_a_missing_binary"
+          : realOrNull(resolved) !== expected ? "resolves_to_another_binary"
+            : also !== undefined && realOrNull(also()) !== expected ? "catalog_resolves_to_another_binary" : undefined;
+    } catch (error: unknown) {
+      reason = `unresolvable_${errorCode(error).toLowerCase()}`;
+    }
+    checks.push({ id, ok: !reason, ...(resolved ? { resolved } : {}), ...(reason ? { reason } : {}) });
   };
 
-  const launch = buildClaudeChatLaunch({
-    input: { executionRoot: runtimeHome, selection: { instanceId: "claude_code_default", model: "claude-sonnet-5" }, interactionMode: "default" },
-    homePath: runtimeHome, prompt: "preflight", permissionMode: "default", matrixCustomMcp: false, matrixCustomMcpScope: "chat_discovery",
-  });
-  const runEnv = claudeChatLaunchEnvironment(launch, buildAgentRuntimeEnvironment(runtimeHome));
-  const protocol = await resolveClaudeNativeProtocol({ command: launch.command, cwd: launch.cwd, env: runEnv,
-    signal: AbortSignal.timeout(10_000), spawnFn: noExecSpawn as never });
-  expectFake("resolve.chat.claude", "claude", protocol.command);
-  expectFake("resolve.settings.claude", "claude", resolveClaudeNativeExecutable(runtimeHome));
-  expectFake("resolve.chat.pi", "pi", resolvePiCommand(undefined, undefined));
-  expectFake("resolve.settings.pi", "pi", resolvePiCommand(undefined, buildPiChildEnvironment(buildAgentRuntimeEnvironment(runtimeHome))),
-    resolvePiCommand(undefined, buildPiChildEnvironment({ HOME: runtimeHome })));
-  if (identity && !HARNESSES.every((harness) => identity.harnesses?.includes(harness))) {
-    checks.push({ id: "install.harnesses", ok: false, reason: "both_claude_and_pi_must_be_installed" });
+  // The workspace providers the gateway composes into Chat (server.ts resolveWorkspaceProviderRuntime).
+  let providers: string[] = [];
+  try {
+    providers = resolveWorkspaceProviderRuntime(gatewayEnvironment).agents;
+  } catch (error: unknown) {
+    checks.push({ id: "gateway.workspace_providers", ok: false, reason: `invalid_${errorCode(error).toLowerCase()}` });
+  }
+  if (!checks.some((check) => check.id === "gateway.workspace_providers")) {
+    const missing = harnesses.filter((harness) => !providers.includes(harness));
+    checks.push({ id: "gateway.workspace_providers", ok: missing.length === 0, names: missing,
+      ...(missing.length ? { reason: "source_and_pi_must_be_enabled" } : {}) });
+  }
+
+  if (source === "codex") {
+    const { resolveCodexNativeExecutable } = await import(join(GATEWAY_SOURCE, "ai-providers/codex-native-terminal-command.ts"));
+    const { codexNativeEnvironment } = await import(join(GATEWAY_SOURCE, "ai-providers/codex-native-environment.ts"));
+    const { codexProviderControlPath } = await import(join(GATEWAY_SOURCE, "coding-agents/codex-control-client.ts"));
+    expectFake("resolve.chat.codex", "codex", () => {
+      const executable = resolveWorkspaceProviderRuntime({ ...gatewayEnvironment,
+        MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex" }).codexExecutable;
+      if (!executable) throw new Error("codex_not_configured");
+      return executable;
+    });
+    expectFake("resolve.settings.codex", "codex", () => resolveCodexNativeExecutable(runtimeHome),
+      () => resolveCodexNativeExecutable(runtimeHome, codexNativeEnvironment(runtimeHome, buildAgentRuntimeEnvironment(runtimeHome))));
+    const socket = codexProviderControlPath(runtimeHome, `sess_${"0".repeat(8)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(12)}`);
+    const bytes = Buffer.byteLength(socket);
+    checks.push({ id: "gateway.codex_control_socket", ok: bytes <= UNIX_SOCKET_PATH_MAX_BYTES, resolved: socket,
+      ...(bytes > UNIX_SOCKET_PATH_MAX_BYTES ? { reason: `socket_path_${bytes}_bytes_exceeds_${UNIX_SOCKET_PATH_MAX_BYTES}` } : {}) });
+  } else {
+    const launch = buildClaudeChatLaunch({
+      input: { executionRoot: runtimeHome, selection: { instanceId: "claude_code_default", model: "claude-sonnet-5" }, interactionMode: "default" },
+      homePath: runtimeHome, prompt: "preflight", permissionMode: "default", matrixCustomMcp: false, matrixCustomMcpScope: "chat_discovery",
+    });
+    const runEnv = claudeChatLaunchEnvironment(launch, buildAgentRuntimeEnvironment(runtimeHome));
+    const protocol = await resolveClaudeNativeProtocol({ command: launch.command, cwd: launch.cwd, env: runEnv,
+      signal: AbortSignal.timeout(10_000), spawnFn: noExecSpawn as never });
+    expectFake("resolve.chat.claude", "claude", () => protocol.command);
+    expectFake("resolve.settings.claude", "claude", () => resolveClaudeNativeExecutable(runtimeHome));
+  }
+  expectFake("resolve.chat.pi", "pi", () => resolvePiCommand(undefined, undefined));
+  expectFake("resolve.settings.pi", "pi", () => resolvePiCommand(undefined, buildPiChildEnvironment(buildAgentRuntimeEnvironment(runtimeHome))),
+    () => resolvePiCommand(undefined, buildPiChildEnvironment({ HOME: runtimeHome })));
+  if (identity && !harnesses.every((harness) => identity.harnesses?.includes(harness))) {
+    checks.push({ id: "install.harnesses", ok: false, reason: `${source}_and_pi_must_be_installed` });
   }
   return { ok: checks.every((check) => check.ok), checks };
 }
@@ -175,12 +228,14 @@ export async function runPreflight(pid: number): Promise<{ ok: boolean; checks: 
 if (process.argv[1] && realOrNull(process.argv[1]) === realOrNull(fileURLToPath(import.meta.url))) {
   const index = process.argv.indexOf("--gateway-pid");
   const pid = Number(index > 0 ? process.argv[index + 1] : NaN);
-  if (!Number.isSafeInteger(pid) || pid <= 1) {
-    process.stderr.write("usage: preflight.mts --gateway-pid <QA Main gateway pid>\n");
+  const sourceIndex = process.argv.indexOf("--source");
+  const source = sourceIndex > 0 ? process.argv[sourceIndex + 1] : "codex";
+  if (!Number.isSafeInteger(pid) || pid <= 1 || (source !== "codex" && source !== "claude")) {
+    process.stderr.write("usage: preflight.mts --gateway-pid <QA Main gateway pid> [--source codex|claude]\n");
     process.exit(2);
   }
   try {
-    const report = await runPreflight(pid);
+    const report = await runPreflight(pid, source);
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     process.stderr.write(report.ok ? "preflight: OK, the fixture may be enabled\n"
       : `preflight: FAILED (${report.checks.filter((check) => !check.ok).map((check) => check.id).join(", ")}); do not enable the fixture\n`);

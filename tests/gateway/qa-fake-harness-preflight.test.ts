@@ -4,7 +4,14 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountSettings, createChatSwitchWorld, switchCatalog } from "../fixtures/chat-account-switch";
-import { FAKE_HARNESS_SOURCE, installQaFakeHarness } from "../helpers/qa-fake-harness";
+import { FAKE_HARNESS_SOURCE, installQaFakeHarness, runInstaller, writeQaHandle } from "../helpers/qa-fake-harness";
+import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher";
+import { resolveWorkspaceProviderRuntime } from "../../packages/gateway/src/coding-agents/workspace-provider-config";
+import { resolveCodexNativeExecutable } from "../../packages/gateway/src/ai-providers/codex-native-terminal-command";
+import { codexNativeEnvironment } from "../../packages/gateway/src/ai-providers/codex-native-environment";
+import { createCodexNativeAccountMetadataReader } from "../../packages/gateway/src/ai-providers/codex-native-account-metadata";
+import { createCodexEventBridge } from "../../packages/gateway/src/coding-agents/codex-event-bridge";
+import { createCodexModelCatalogSource } from "../../packages/gateway/src/chat/codex-model-catalog";
 import { buildAgentRuntimeEnvironment } from "../../packages/gateway/src/agent-launcher";
 import { buildKernelCredentialLaunch } from "../../packages/gateway/src/kernel-credentials";
 import { resolveClaudeNativeExecutable } from "../../packages/gateway/src/ai-providers/claude-native-executable";
@@ -47,7 +54,8 @@ function qaGatewayEnv(f: Fakes, extra: Record<string, string> = {}): Record<stri
   return {
     PATH: `${join(f.root, "gateway-path")}:/usr/bin:/bin`, HOME: "/home/hamed", MATRIX_HOME: f.home,
     MATRIX_NODE_PREFIX: f.prefix, MATRIX_HANDLE: "studio-qa", MATRIX_RUNTIME_SLOT: "primary",
-    MATRIX_FUNDED_AI_ENABLED: "false", MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "false", ...extra,
+    MATRIX_FUNDED_AI_ENABLED: "false", MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "false",
+    MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "claude,codex,pi", ...extra,
   };
 }
 
@@ -59,8 +67,8 @@ async function realStub(directory: string, name: string, marker?: string): Promi
   return path;
 }
 
-function preflight(pid: number) {
-  const result = spawnSync(process.execPath, ["--conditions=development", "--import", TSX, PREFLIGHT, "--gateway-pid", String(pid)],
+function preflight(pid: number, source: "codex" | "claude" = "codex") {
+  const result = spawnSync(process.execPath, ["--conditions=development", "--import", TSX, PREFLIGHT, "--gateway-pid", String(pid), "--source", source],
     { encoding: "utf8", timeout: 60_000, cwd: resolve(__dirname, "../..") });
   let report: { ok: boolean; checks: Array<{ id: string; ok: boolean; reason?: string; resolved?: string; names?: string[] }> } | null = null;
   try {
@@ -74,45 +82,74 @@ function preflight(pid: number) {
 const failed = (report: ReturnType<typeof preflight>["report"]) => report?.checks.filter((check) => !check.ok).map((check) => check.id) ?? [];
 
 describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", () => {
-  it("passes when Chat and Provider V3 resolve both fakes and the environment is clean", async () => {
-    fakes = await installQaFakeHarness();
-    const result = preflight(await standInGateway(qaGatewayEnv(fakes)));
+  it("passes for the Codex source when Chat, native admission and Settings resolve the fakes and the environment is clean", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi" })));
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.report!.ok).toBe(true);
     expect(result.report!.checks.map((check) => check.id)).toEqual(expect.arrayContaining([
       "gateway.identity", "gateway.credentials", "gateway.funded_ai", "install.hashes", "install.reviewed_source",
-      "resolve.chat.claude", "resolve.settings.claude", "resolve.chat.pi", "resolve.settings.pi"]));
+      "gateway.workspace_providers", "resolve.chat.codex", "resolve.settings.codex", "gateway.codex_control_socket",
+      "resolve.chat.pi", "resolve.settings.pi"]));
+    expect(result.report!.checks.find((check) => check.id === "resolve.chat.codex")!.resolved).toBe(join(fakes.prefix, "bin", "codex"));
+  }, 90_000);
+
+  it("passes for the Claude fallback source", async () => {
+    fakes = await installQaFakeHarness(["claude", "pi"]);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes)), "claude");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.report!.checks.find((check) => check.id === "resolve.chat.claude")!.resolved).toBe(join(fakes.prefix, "bin", "claude"));
   }, 90_000);
 
   it("fails closed when a real claude comes earlier on the Chat launch PATH", async () => {
     fakes = await installQaFakeHarness();
     const stub = await realStub(join(fakes.home, ".local", "bin"), "claude");
-    const result = preflight(await standInGateway(qaGatewayEnv(fakes)));
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes)), "claude");
     expect(result.status).toBe(1);
     expect(failed(result.report)).toEqual(["resolve.chat.claude"]);
     expect(result.report!.checks.find((check) => check.id === "resolve.chat.claude")!.resolved).toBe(stub);
   }, 90_000);
 
-  it("fails closed when the gateway's prefix is another prefix holding real binaries", async () => {
+  it.each(["codex", "claude"] as const)("fails closed (%s source) when the gateway's prefix is another prefix holding real binaries", async (source) => {
     fakes = await installQaFakeHarness();
     const other = join(fakes.root, "devnode");
-    await realStub(join(other, "bin"), "claude");
-    await realStub(join(other, "bin"), "pi");
-    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_NODE_PREFIX: other })));
+    for (const name of ["claude", "codex", "pi"]) await realStub(join(other, "bin"), name);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_NODE_PREFIX: other })), source);
     expect(result.status).toBe(1);
-    expect(failed(result.report)).toEqual(expect.arrayContaining(["gateway.identity", "resolve.chat.claude",
-      "resolve.settings.claude", "resolve.chat.pi", "resolve.settings.pi"]));
+    expect(failed(result.report)).toEqual(expect.arrayContaining(["gateway.identity", `resolve.chat.${source}`,
+      `resolve.settings.${source}`, "resolve.chat.pi", "resolve.settings.pi"]));
   }, 90_000);
 
-  it("fails closed when a fake is missing and a real one sits later on the gateway PATH", async () => {
+  it.each(["codex", "claude"] as const)("fails closed (%s) when the fake is missing and a real one sits later on the gateway PATH", async (source) => {
     fakes = await installQaFakeHarness();
-    await rm(join(fakes.prefix, "bin", "claude"));
-    const stub = await realStub(join(fakes.root, "gateway-path"), "claude");
-    const result = preflight(await standInGateway(qaGatewayEnv(fakes)));
+    await rm(join(fakes.prefix, "bin", source));
+    const stub = await realStub(join(fakes.root, "gateway-path"), source);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes)), source);
     expect(result.status).toBe(1);
-    expect(failed(result.report)).toEqual(expect.arrayContaining(["install.hashes", "resolve.chat.claude", "resolve.settings.claude"]));
-    expect(result.report!.checks.find((check) => check.id === "resolve.chat.claude")!.resolved).toBe(stub);
+    expect(failed(result.report)).toEqual(expect.arrayContaining(["install.hashes", `resolve.chat.${source}`, `resolve.settings.${source}`]));
+    expect(result.report!.checks.find((check) => check.id === `resolve.settings.${source}`)!.resolved).toBe(stub);
+    // Chat pins Codex to the prefix path (no PATH fallback); Claude's Chat launch walks PATH.
+    expect(result.report!.checks.find((check) => check.id === `resolve.chat.${source}`)).toMatchObject(source === "codex"
+      ? { resolved: join(fakes.prefix, "bin", "codex"), reason: "resolves_to_a_missing_binary" } : { resolved: stub });
+  }, 90_000);
+
+  it("fails closed when the Codex runner's control socket path cannot fit the Unix limit for this home", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    // As long as /home/hamed/projects/studio-v2-swarm/devhome-qa (47 bytes): the socket would need 131.
+    const longHome = join(fakes.root, "q".repeat(47 - fakes.root.length - 1));
+    await writeQaHandle(longHome);
+    expect(runInstaller(["install", "--prefix", fakes.prefix, "--home", `${longHome}=primary`]).status).toBe(0);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_HOME: longHome })));
+    expect(result.status).toBe(1);
+    expect(failed(result.report)).toEqual(["gateway.codex_control_socket"]);
+    expect(result.report!.checks.find((check) => check.id === "gateway.codex_control_socket")!.reason).toBe("socket_path_131_bytes_exceeds_107");
+  }, 90_000);
+
+  it("fails closed when the gateway does not compose the source or Pi workspace provider", async () => {
+    fakes = await installQaFakeHarness(["codex", "pi"]);
+    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex" })));
+    expect(result.status).toBe(1);
+    expect(failed(result.report)).toEqual(["gateway.workspace_providers"]);
+    expect(result.report!.checks.find((check) => check.id === "gateway.workspace_providers")!.names).toEqual(["pi"]);
   }, 90_000);
 
   it("fails closed when an installed fake was modified", async () => {
@@ -128,12 +165,14 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
     const secret = "sk-ant-api03-must-never-be-printed";
     const result = preflight(await standInGateway(qaGatewayEnv(fakes, {
       ANTHROPIC_API_KEY: secret, CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret", CODEX_HOME: "/codex-home", OPENAI_API_KEY: "",
+      OPENAI_BASE_URL: "https://example.invalid", CHATGPT_ACCESS_TOKEN: "chatgpt-secret", MATRIX_CODEX_TURN_DEADLINE_MS: "60000",
       MATRIX_FUNDED_AI_ENABLED: "true",
     })));
     expect(result.status).toBe(1);
     expect(failed(result.report)).toEqual(["gateway.credentials", "gateway.funded_ai"]);
     expect(result.report!.checks.find((check) => check.id === "gateway.credentials")!.names!.sort())
-      .toEqual(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "OPENAI_API_KEY"]);
+      .toEqual(["ANTHROPIC_API_KEY", "CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
+    expect(result.stdout + result.stderr).not.toContain("chatgpt-secret");
     expect(result.stdout + result.stderr).not.toContain(secret);
     expect(result.stdout + result.stderr).not.toContain("oauth-secret");
   }, 90_000);
@@ -216,4 +255,35 @@ describe("with a fake removed, the gateway's own fallback behaviour", () => {
     expect(seen).toContain(`HOME=${fakes.home}`);
     expect(seen.split("\n")).not.toContain("ANTHROPIC_API_KEY");
   }, 60_000);
+
+  it("Codex Chat, native admission, the event bridge, the model catalog and detection refuse: their path is the absolute prefix binary", async () => {
+    fakes = await installQaFakeHarness(["codex"]);
+    await rm(join(fakes.prefix, "bin", "codex"));
+    const marker = join(fakes.root, "real-codex-ran");
+    await realStub(join(fakes.root, "gateway-path"), "codex", marker);
+    vi.stubEnv("MATRIX_NODE_PREFIX", fakes.prefix);
+    vi.stubEnv("MATRIX_HOME", fakes.home);
+    vi.stubEnv("PATH", `${join(fakes.root, "gateway-path")}:${process.env.PATH}`);
+    // server.ts: one executable for the launcher, native admission, the event bridge and the catalog.
+    const executable = resolveWorkspaceProviderRuntime({ ...process.env, MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "codex,pi" }).codexExecutable!;
+    expect(executable).toBe(join(fakes.prefix, "bin", "codex"));
+    expect(await createCodexEventBridge({ homePath: fakes.home, codexExecutable: executable }).healthCheck()).toEqual({ ok: false });
+    expect(await createCodexNativeAccountMetadataReader({ executable, cwd: fakes.home,
+      environment: codexNativeEnvironment(fakes.home, { PATH: process.env.PATH ?? "", MATRIX_NODE_PREFIX: fakes.prefix }) })({ includeUsage: false })).toBeNull();
+    await expect(createCodexModelCatalogSource({ executable, cwd: fakes.home, maxAttempts: 1 })(
+      { id: "codex", kind: "codex", availability: "available", authStatus: "unknown", installStatus: "installed" } as never)).rejects.toThrow();
+    const detected = await createAgentLauncher({ runtimeHome: fakes.home, cwd: fakes.home, codexExecutable: executable }).detectAgentCredentials();
+    expect(detected.agents.find((agent) => agent.id === "codex")).toMatchObject({ installState: "missing" });
+    expect(existsSync(marker)).toBe(false);
+  }, 60_000);
+
+  it("FINDING (not patched): the Settings Codex connection and account lifecycle fall back to the next codex on the gateway PATH", async () => {
+    fakes = await installQaFakeHarness(["codex"]);
+    await rm(join(fakes.prefix, "bin", "codex"));
+    const stub = await realStub(join(fakes.root, "gateway-path"), "codex");
+    vi.stubEnv("MATRIX_NODE_PREFIX", fakes.prefix);
+    vi.stubEnv("PATH", `${join(fakes.root, "gateway-path")}:${process.env.PATH}`);
+    // codex-settings-connection.ts and provider-cli-account-lifecycle.ts (login status, logout, metadata).
+    expect(resolveCodexNativeExecutable(fakes.home)).toBe(stub);
+  });
 });

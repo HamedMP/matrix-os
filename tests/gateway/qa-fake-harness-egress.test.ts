@@ -84,4 +84,25 @@ describe("egress watch over the QA Main gateway process tree", () => {
     expect(await watch(gateway.pid!, log, 3_000)).toBe(3);
     expect((await events(log)).at(-1)).toMatchObject({ event: "end", reason: "gateway_exited" });
   }, 15_000);
+
+  it("follows the gateway's background Chat jobs, which systemd runs outside the gateway tree", async () => {
+    directory = await mkdtemp(join(tmpdir(), "qa-egress-"));
+    const log = join(directory, "egress.log");
+    const home = join(directory, "home");
+    const gateway = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", env: { ...process.env, MATRIX_HOME: home } });
+    processes.push(gateway);
+    // A matrix-chat-job service: node background-agent-runner.mjs <home>/system/background-agents/<bg>/launch.json,
+    // whose descendant (the Codex runner / codex child) opens the socket. It is not a child of the gateway.
+    const job = spawn(process.execPath, ["-e", `const { spawn } = require("node:child_process");
+      const child = spawn(process.execPath, ["-e", ${JSON.stringify(`const socket = require("node:dgram").createSocket("udp4");
+        setTimeout(() => socket.connect(9, "192.0.2.1", () => setTimeout(() => socket.close(), 1500)), 300);`)}], { stdio: "ignore" });
+      setTimeout(() => { child.kill(); process.exit(0); }, 4000);`, join(home, "system", "background-agents", "bg_qa", "launch.json")], { stdio: "ignore" });
+    processes.push(job);
+    expect(await watch(gateway.pid!, log, 2_500)).toBe(1);
+    const recorded = await events(log);
+    expect(recorded[0]).toMatchObject({ event: "start", followsBackgroundJobs: true });
+    expect(recorded.filter((event) => event.event === "egress")).toEqual([
+      expect.objectContaining({ proto: "udp", remote: "192.0.2.1:9", via: "background-agent" }),
+    ]);
+  }, 15_000);
 });
