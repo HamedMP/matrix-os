@@ -2,12 +2,12 @@
 import React from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsView, ControlBar, controlBarCopy, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
-  runActionWeight, runCardCopy,
+  AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsGroups, BrowserRunsSurface, BrowserRunsView, ControlBar, controlBarCopy, bindBrowserRunsClient, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
+  LiveTile, normalizeBrowserComputerId, runActionWeight, runCardCopy, useBrowserRunsCount,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
@@ -26,7 +26,8 @@ describe("run card copy (browser-use §States, Figma 84.0)", () => {
     expect(runCardCopy(byId["run-2fa"]!)).toMatchObject({ pill: "Verification needed", actions: ["take_control", "stop"], attention: true });
     expect(runCardCopy(byId["run-queued"]!)).toMatchObject({ pill: "Waiting for a browser", line: "2/2 windows busy · queued next", live: false });
     expect(runCardCopy(byId["run-done"]!)).toMatchObject({ pill: "Done · 14 steps · 2m 10s", line: "Held United 1528 · $412.30 · until Dec 9, 11:59 pm", actions: ["open", "steps"] });
-    expect(runCardCopy(byId["run-failed"]!)).toMatchObject({ pill: "Stopped", tone: "failed", line: "Timed out (3 tries) · form not submitted", actions: ["retry", "open"] });
+    expect(runCardCopy(byId["run-failed"]!)).toMatchObject({ pill: "Failed", tone: "failed", line: "Timed out (3 tries) · form not submitted", actions: ["retry", "open"] });
+    expect(runCardCopy({ ...byId["run-failed"]!, state: "stopped", reason: "Stopped by you" })).toMatchObject({ pill: "Stopped", tone: "neutral" });
     expect(runCardCopy(byId["run-first"]!)).toMatchObject({ pill: "First browser task", tone: "brand", actions: ["allow", "not_now"], live: false });
     // Fault: a queued run on an offline computer offers nothing to do.
     expect(runCardCopy(byId["run-queued"]!, { computerOnline: false }).actions).toContain("wake");
@@ -115,10 +116,13 @@ describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
 
 describe("Dark (84.17)", () => {
   // Fault: a hard-coded colour stays light when Settings › Appearance is Dark.
-  it("styles browser use with Studio tokens only", () => {
+  it("styles browser use with Studio tokens only and responsive container queries for narrow panels", () => {
     const css = readFileSync(join(__dirname, "../../../packages/ui/src/browser-runs/browser-runs.css"), "utf8");
     expect(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi)).toBeNull();
     expect(css).toContain("var(--studio-surface-raised)");
+    // Fault: narrow aside squeezes ApprovalCard values to 0px and clips RunCard titles.
+    expect(css).toContain("container-type: inline-size");
+    expect(css).toContain("@container");
   });
 });
 
@@ -145,6 +149,7 @@ describe("Browser runs tiles (84.15)", () => {
     expect(tiles.at(-1)!.getAttribute("data-state")).toBe("queued");
     expect(within(tiles.at(-1)!).getByText("Starts when a window frees")).toBeTruthy();
     expect(screen.getByText("1 browsing · 1 queued")).toBeTruthy();
+    expect(screen.getByText("Isolated windows per child · click to watch.")).toBeTruthy();
     const booking = within(main).getAllByTestId("browser-live-tile").find((tile) => tile.getAttribute("data-state") === "waiting_approval")!;
     expect(booking.getAttribute("data-attention")).toBe("true");
     fireEvent.click(booking);
@@ -173,5 +178,145 @@ describe("Browser runs tiles (84.15)", () => {
     // A revision that moved on is a changed request, not a lost write.
     expect((await screen.findByRole("alert")).textContent).toBe("This request changed. Check it again.");
     expect(screen.getAllByText("Browsing united.com").length).toBeGreaterThan(0);
+  });
+
+  // Fault: failed run tile is labelled "Stopped" instead of "Failed" (84.15).
+  it("labels failed tiles Failed and stopped tiles Stopped", async () => {
+    const byId = await seeded();
+    const failed = byId["run-failed"]!;
+    const stopped: BrowserRun = { ...failed, runId: "run-stopped-test", state: "stopped", reason: "Stopped by you" };
+    render(<><LiveTile run={failed} onOpen={() => undefined} /><LiveTile run={stopped} onOpen={() => undefined} /></>);
+    const tiles = screen.getAllByTestId("browser-live-tile");
+    expect(within(tiles[0]!).getByText("Failed")).toBeTruthy();
+    expect(within(tiles[0]!).queryByText("Stopped")).toBeNull();
+    expect(within(tiles[1]!).getByText("Stopped")).toBeTruthy();
+  });
+
+  // Fault: Agents › Running (WS-4) needs the grouped live tiles + footer note without BrowserRunsView's outer SectionPage header.
+  it("exports BrowserRunsGroups, embedded BrowserRunsView/Surface, and useBrowserRunsCount for Agents › Running", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const [{ runs }, { computers }] = await Promise.all([client.list({ limit: 100 }), client.agentAccess.list()]);
+    const accessById = new Map(computers.map((row) => [row.computerId, row]));
+    render(<BrowserRunsGroups runs={runs} accessById={accessById} onSelect={() => undefined} />);
+    expect(screen.getByRole("region", { name: "Main computer" })).toBeTruthy();
+    expect(screen.getByText("Isolated windows per child · click to watch.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1, name: "Browser runs" })).toBeNull();
+    cleanup();
+
+    render(<BrowserRunsView client={client} embedded refreshMs={0} />);
+    expect(await screen.findByRole("region", { name: "Main computer" })).toBeTruthy();
+    expect(screen.getByText("Isolated windows per child · click to watch.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1, name: "Browser runs" })).toBeNull();
+    cleanup();
+
+    let unbind = () => undefined as void;
+    const countHook = renderHook(() => useBrowserRunsCount(0));
+    expect(countHook.result.current).toEqual({ total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, truncated: false, ready: false });
+    act(() => { unbind = bindBrowserRunsClient(client); });
+    await waitFor(() => expect(countHook.result.current.ready).toBe(true));
+    expect(countHook.result.current.truncated).toBe(false);
+    expect(countHook.result.current.total).toBe(runs.length);
+    expect(countHook.result.current.browsing).toBe(1);
+    expect(countHook.result.current.queued).toBe(1);
+    expect(countHook.result.current.active).toBeGreaterThanOrEqual(2);
+
+    // Fault: Agents header selector passes raw runtime slot "primary"; counts and embedded view must normalize to computer:primary and scope the aside.
+    expect(normalizeBrowserComputerId("primary")).toBe("computer:primary");
+    expect(normalizeBrowserComputerId("computer:build-server")).toBe("computer:build-server");
+    expect(normalizeBrowserComputerId("local")).toBe("local");
+    expect(normalizeBrowserComputerId("ssh:prod")).toBe("ssh:prod");
+    expect(normalizeBrowserComputerId("all")).toBeUndefined();
+    const scopedCount = renderHook(() => useBrowserRunsCount({ computerId: "primary", refreshMs: 0 }));
+    await waitFor(() => expect(scopedCount.result.current.ready).toBe(true));
+    expect(scopedCount.result.current.total).toBe(runs.filter((run) => run.computerId === "computer:primary").length);
+    expect(scopedCount.result.current.queued).toBe(0);
+
+    const { rerender } = render(<BrowserRunsSurface embedded computerId="primary" />);
+    expect(await screen.findByRole("region", { name: "Main computer" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "build-server" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1, name: "Browser runs" })).toBeNull();
+    // Selecting a run on Main computer opens its aside; switching to build-server scopes the aside away from Main computer.
+    const bookingTile = within(screen.getByRole("region", { name: "Main computer" }))
+      .getAllByTestId("browser-live-tile")
+      .find((tile) => tile.getAttribute("data-state") === "waiting_approval")!;
+    fireEvent.click(bookingTile);
+    expect(await screen.findByTestId("browser-approval")).toBeTruthy();
+    rerender(<BrowserRunsSurface embedded computerId="computer:build-server" />);
+    expect(await screen.findByRole("region", { name: "build-server" })).toBeTruthy();
+    expect(screen.queryByTestId("browser-approval")).toBeNull();
+    // Fault: activeOnly must hide finished runs (e.g. failed) and keep the selected aside scoped to active runs.
+    rerender(<BrowserRunsSurface embedded computerId="computer:build-server" activeOnly />);
+    expect(await screen.findByRole("region", { name: "build-server" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "build-server" })).queryByText(/Browsed concur\.com/)).toBeNull();
+    act(() => unbind());
+  });
+
+  // Fault: useBrowserRunsCount ignores nextCursor and reports a capped 100-run page as ready: true.
+  it("follows nextCursor for exact counts and marks truncated + ready: false when capped", async () => {
+    const baseClient = createBrowserRunsFixtureClient({ now });
+    const allRuns = (await baseClient.list({ limit: 100 })).runs;
+    const page1 = allRuns.slice(0, 4);
+    const page2 = allRuns.slice(4);
+    const paginated = {
+      ...baseClient,
+      list: async (query: { cursor?: string }) => (query.cursor === "p2"
+        ? { runs: page2, nextCursor: null }
+        : { runs: page1, nextCursor: "p2" }),
+    };
+    let unbind = () => undefined as void;
+    const exact = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(paginated); });
+    await waitFor(() => expect(exact.result.current.ready).toBe(true));
+    expect(exact.result.current.truncated).toBe(false);
+    expect(exact.result.current.total).toBe(allRuns.length);
+    expect(exact.result.current.active).toBe(allRuns.filter((r) => !["done", "failed", "stopped", "expired"].includes(r.state)).length);
+    act(() => unbind());
+    exact.unmount();
+
+    // Still has nextCursor at the page cap: never claim ready: true on a truncated count.
+    let pageCalls = 0;
+    const endless = {
+      ...baseClient,
+      list: async () => {
+        pageCalls += 1;
+        return { runs: page1.slice(0, 1), nextCursor: `cursor-${pageCalls}` };
+      },
+    };
+    const capped = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(endless); });
+    await waitFor(() => expect(capped.result.current.truncated).toBe(true));
+    expect(capped.result.current.ready).toBe(false);
+    expect(capped.result.current.total).toBeGreaterThan(0);
+    act(() => unbind());
+    capped.unmount();
+  });
+
+  // Fault: BrowserRunsView loads only page 1 while useBrowserRunsCount follows nextCursor; an active run on page 2
+  // makes the Browsers chip show 1 while the embedded activeOnly grid shows empty.
+  it("loads paginated runs in embedded activeOnly BrowserRunsSurface so page-2 active runs match useBrowserRunsCount", async () => {
+    const baseClient = createBrowserRunsFixtureClient({ now });
+    const allRuns = (await baseClient.list({ limit: 100 })).runs;
+    const endedOnPage1 = allRuns.filter((run) => run.state === "done" || run.state === "failed");
+    const activeOnPage2 = allRuns.filter((run) => run.state === "browsing");
+    expect(endedOnPage1.length).toBeGreaterThan(0);
+    expect(activeOnPage2).toHaveLength(1);
+    const paginated = {
+      ...baseClient,
+      list: async (query: { cursor?: string }) => (query.cursor === "p2"
+        ? { runs: activeOnPage2, nextCursor: null }
+        : { runs: endedOnPage1, nextCursor: "p2" }),
+    };
+    let unbind = () => undefined as void;
+    const countHook = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(paginated); });
+    await waitFor(() => expect(countHook.result.current.ready).toBe(true));
+    expect(countHook.result.current.active).toBe(1);
+
+    render(<BrowserRunsSurface embedded activeOnly refreshMs={0} />);
+    const tiles = await screen.findAllByTestId("browser-live-tile");
+    expect(tiles).toHaveLength(1);
+    expect(within(tiles[0]!).getByText(/Browsing united\.com/)).toBeTruthy();
+    act(() => unbind());
+    countHook.unmount();
   });
 });

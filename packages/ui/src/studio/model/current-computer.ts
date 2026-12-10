@@ -7,8 +7,11 @@ import type { TreeComputer, TreeProject, TreeSession } from "./session-tree.js";
 export interface SessionSummaryLike {
   /** Stable key used to open the session (Electron: the terminal address). */
   name: string;
+  incarnation?: string;
   /** What the user calls it (Electron: `subtitle`); falls back to `name`. */
   title?: string;
+  revision?: number;
+  pinned?: boolean;
   projectId?: string;
   project?: string;
   status?: "active" | "exited" | "degraded";
@@ -84,7 +87,7 @@ export function buildCurrentComputer(input: CurrentComputerInput): TreeComputer 
   }
   for (const session of input.sessions) {
     const status = sessionStatus(session);
-    const tree: TreeSession = { id: session.name, title: sessionTitle(session), kind: "terminal", status, meta: sessionMeta(session, status, input.now) };
+    const tree: TreeSession = { id: session.name, incarnation: session.incarnation, title: sessionTitle(session), kind: "terminal", status, meta: sessionMeta(session, status, input.now) };
     const key = (session.projectId && projectKeys.get(session.projectId)) ?? (session.project && projectKeys.get(session.project));
     if (key) byProject.get(key)!.push(tree);
     else loose.push(tree);

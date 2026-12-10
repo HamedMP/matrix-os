@@ -62,3 +62,17 @@ describe("terminal row menu (L10.2)", () => {
     expect(deleteSession).not.toHaveBeenCalled();
   });
 });
+
+it("pins the selected Electron terminal through the optimistic session store", async () => {
+  const api = { patch: vi.fn().mockResolvedValue({}) };
+  useConnection.setState({ api: api as never });
+  useShellSessions.setState({ sessions: [{ name: ctx.id, workspaceId: "tws_a", tabId: "tt_1", revision: 6, pinned: false } as never] });
+  const action = buildRowMenu(ctx, sidebarRowMenus.list(), () => true).flatMap(section => section.items).find(item => item.label === "Pin");
+  expect(action).toBeDefined();
+  action!.run?.(ctx);
+  expect(useShellSessions.getState().sessions[0]?.pinned).toBe(true);
+  await vi.waitFor(() => expect(api.patch).toHaveBeenCalledWith("/api/terminal/workspaces/tws_a/tabs/tt_1/ui-state", { pinned: true, baseRevision: 6 }));
+  expect(labels().flat(2)).toContain("Unpin");
+  useConnection.setState({ api: null });
+  expect(labels().flat(2)).not.toContain("Unpin");
+});

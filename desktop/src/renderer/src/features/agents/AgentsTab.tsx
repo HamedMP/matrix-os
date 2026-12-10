@@ -4,9 +4,10 @@ import { studioHost, tabSurfaces, useRegistry, useAgentsSourceGeneration } from 
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { activateStudioTab, openNewStudioTerminal } from "../studio/studio-actions";
-import { openAgentTerminal } from "./open-agent-terminal";
+import { openAgentChat, openAgentTerminal } from "./open-agent-terminal";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
+import { browserRunsEnabled } from "@matrix-os/ui/browser-runs";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import RabbitsTab, { useDesktopRabbitsSource } from "../rabbits/RabbitsTab";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
@@ -16,6 +17,12 @@ type PageProps = React.ComponentProps<typeof AgentsPage>;
 
 /** How an agent row opens on this host (its terminal, on its own computer); also the Swarm tab's. */
 export const openAgentsTarget: InboxOpenHandler = (target, context) => {
+  if (target.kind === "chat") {
+    void openAgentChat(target.chatId, context.computerId, chatId => {
+      const id = useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
+      activateStudioTab(id);
+    });
+  }
   if (target.kind === "terminal" || target.kind === "approval") void openAgentTerminal(target, context.computerId);
 };
 
@@ -52,6 +59,7 @@ export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   // Re-render on a computer switch so the page reads the rebuilt store.
   const scope = useSyncExternalStore(useConnection.subscribe, () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`);
   const props: PageProps = {
+    runningSources: browserRunsEnabled(flag),
     store: desktopAgentsInbox.store(), onOpen: openAgentsTarget, device: "electron",
     onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
   };

@@ -48,7 +48,7 @@ export function SourceControlView({ port, onOpenFile, review }: SourceControlVie
   return (
     <div className="st-sc-view">
       <div className="st-sc-main">
-        {view.loadState === "error" ? <SourceControlLoadError stale={view.status !== null} onRetry={() => void view.refresh()} /> : null}
+        {view.loadState === "error" ? <SourceControlLoadError stale={view.status !== null} notRepository={view.loadErrorKind === "not_a_repository"} onRetry={() => void view.refresh()} /> : null}
         {view.status && files.length === 0 ? (
           <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
         ) : null}

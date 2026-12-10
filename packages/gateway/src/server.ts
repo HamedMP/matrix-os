@@ -1735,7 +1735,7 @@ export async function createGateway(config: GatewayConfig) {
     chatRepository, chatOrchestrator: canonicalChatOrchestrator, chatExecutionRoots: canonicalChatExecutionRoots,
     // The catalog chat admission uses, so a task's first turn picks modes its agent supports.
     chatCatalog: botServices?.adapter ? withBotProviderInstance(canonicalChatProviderCatalog) : canonicalChatProviderCatalog,
-    terminalRuntime: terminalWorkspaceRuntime, legacySessions: codingAgentSessionManager });
+    terminalRuntime: terminalWorkspaceRuntime, legacySessions: codingAgentSessionManager, assignedTasks: { ownerIds: terminalRuntimeOwnerIds, integrations: internalIntegrationBaseUrl && internalPlatformToken ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken }) : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null } });
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
   const githubSettingsStore = providerSettingsStore;
   const githubDeveloperSetup = registerGithubDeveloperSetup({

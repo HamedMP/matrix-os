@@ -640,3 +640,16 @@
 
 /* Wraps a row's New… "+" so its menu's events stay out of the row; no box of its own. */
 .st-row-menu-boundary { display: contents; }
+
+
+/* Terminal pane and Theme popovers, Figma 3113:60105 and 3113:60142. */
+.st-menu:has(.st-menu-item[data-submenu="theme"]), .st-menu[data-submenu="theme"] {
+  box-sizing: border-box; width: 240px; padding: 6px;
+}
+.st-menu-radio-group, .st-menu:has(.st-menu-item[data-submenu="theme"]) > [role="none"] { display: grid; gap: 2px; }
+.st-menu[data-submenu="theme"] [aria-checked="true"],
+.st-menu-item[data-submenu="theme"][data-state="open"] { background: var(--studio-surface-hover); }
+.st-pane-look-workspace { position: relative; height: clamp(360px, 70vh, 832px); }
+.st-pane-look-slot { position: absolute; box-sizing: border-box; padding: 4px; }
+.st-pane-look-preview { height: 100%; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 10px; }
+.st-pane-look-preview pre { margin: 0; padding: 10px 14px; font: 13px/22px var(--studio-font-mono, monospace); }

@@ -12,6 +12,7 @@ import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
 import { connectionDetail, SwarmOverview } from "./SwarmOverview.js";
 import type { BlockedActions } from "./BlockedRow.js";
+import { RunningSources } from "./RunningSources.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
@@ -27,11 +28,12 @@ type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
 const noCommand = () => null;
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack, blockedActions }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, runningSources, windowTitled, onOpenComputers, onBack, blockedActions }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
   computerCount?: number;
+  runningSources?: boolean;
   windowTitled?: boolean;
   onOpenComputers?: () => void;
   rabbits?: { count: number | null; content: ReactNode };
@@ -149,7 +151,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     </div>}
     {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody statusFilter={statusFilter} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
+      <AgentsTabBody runningSources={runningSources} statusFilter={statusFilter} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
@@ -200,8 +202,9 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
     : <Button tone="studio" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, statusFilter, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
+function AgentsTabBody({ tab, runningSources, statusFilter, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
   tab: AgentsTab;
+  runningSources?: boolean;
   statusFilter: AgentsStatusFilter | null;
   blockedActions?: BlockedActions;
   display: RunningDisplay;
@@ -229,7 +232,9 @@ function AgentsTabBody({ tab, statusFilter, display, grouping, scope, store, onO
     return <div className="min-h-0 flex-1 overflow-y-auto"><SwarmOverview store={store} onOpen={onOpen} onNewTask={onNewAgent} /></div>;
   }
   if (tab === "running") {
-    return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} workingOnly={statusFilter === "working"} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
+    const terminals = <RunningTab key={JSON.stringify(scope)} workingOnly={statusFilter === "working"} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} />;
+    return <div className="min-h-0 flex-1 overflow-y-auto">{runningSources && display.view === "cards" && !display.selecting && !statusFilter
+      ? <RunningSources scope={scope} store={store} onOpen={onOpen}>{terminals}</RunningSources> : terminals}</div>;
   }
   return <ActivityView needsYouOnly={statusFilter === "needs-you"} onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;
 }
