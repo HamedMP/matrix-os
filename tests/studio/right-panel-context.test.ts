@@ -39,4 +39,25 @@ describe("right panel context", () => {
   it("a tab without a project has no project folder", () => {
     expect(rightPanelContextFor({ computerId: A, projectId: null, activeTab: null }, paths, vi.fn()).projectPath).toBeNull();
   });
+
+  // Fault (fid-files-office on QA 78d7d1c4ae): Files/Search got only the gateway's absolute localPath and asked
+  // /api/files for "~//home/…". The context also names the project, so they can ask the gateway for its
+  // home-relative folder (files-location); projectPath stays absolute for Source control and terminal folders.
+  it("names the active tab's project (id and slug) on its own computer, alongside the absolute folder", () => {
+    const absolute = projectPathsByComputer([
+      { computerId: A, projects: [{ slug: "site", id: "proj_site", localPath: "/home/matrix/home/projects/site/repo" }, { slug: "notes" }] },
+      { computerId: B, projects: [{ slug: "site", id: "proj_other", localPath: "/srv/site" }] },
+    ]);
+    const bySlug = rightPanelContextFor({ computerId: A, projectId: "site", activeTab: null }, absolute, vi.fn());
+    expect(bySlug.project).toEqual({ id: "proj_site", slug: "site" });
+    expect(bySlug.projectPath).toBe("/home/matrix/home/projects/site/repo");
+    expect(rightPanelContextFor({ computerId: A, projectId: "proj_site", activeTab: null }, absolute, vi.fn()).project).toEqual({ id: "proj_site", slug: "site" });
+    expect(rightPanelContextFor({ computerId: B, projectId: "site", activeTab: null }, absolute, vi.fn()).project).toEqual({ id: "proj_other", slug: "site" });
+    // A project without a folder on record (or without an id) is still named; its folder stays unknown.
+    const noFolder = rightPanelContextFor({ computerId: A, projectId: "notes", activeTab: null }, absolute, vi.fn());
+    expect(noFolder.project).toEqual({ id: null, slug: "notes" });
+    expect(noFolder.projectPath).toBeNull();
+    expect(rightPanelContextFor({ computerId: "ssh:build", projectId: "site", activeTab: null }, absolute, vi.fn()).project).toBeNull();
+    expect(rightPanelContextFor({ computerId: A, projectId: null, activeTab: null }, absolute, vi.fn()).project).toBeNull();
+  });
 });
