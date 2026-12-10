@@ -62,6 +62,9 @@ const reattach = async () => {
   await attach(last().options.ownership === "observe" ? "observer" : "writer");
 };
 const allSent = () => sockets.flatMap((socket) => socket.sent);
+/** M3.1: the Observe | Control switch sits on Observe (watching, with Control one tap away). */
+const watchingSelected = () => screen.getByRole("radio", { name: "Observe" }).props.accessibilityState?.selected === true
+  && screen.getByRole("radio", { name: "Control" }).props.accessibilityState?.selected === false;
 const drop = async () => {
   const socket = last();
   socket.open = false;
@@ -137,6 +140,21 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(last().sent).toEqual(["\x03"]);
   });
 
+  it("M3.1: the Observe | Control switch shows the mode, and Observe gives the session back", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    await takeControl(1);
+    expect(screen.getByRole("radio", { name: "Control" }).props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(screen.getByRole("radio", { name: "Observe" }));
+    await act(async () => undefined);
+    expect(last().options.ownership).toBe("observe");
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    expect(screen.queryByTestId("session-key-bar")).toBeNull();
+  });
+
   it("falls back to watching with Resume here when another device takes control", async () => {
     renderView();
     await act(async () => undefined);
@@ -164,7 +182,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await reattach();
     expect(mockConnect).toHaveBeenCalledTimes(3);
     expect(screen.getByText("Main computer · Watching")).toBeTruthy();
-    expect(screen.getByText("Take control")).toBeTruthy();
+    expect(watchingSelected()).toBe(true);
     expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
     expect(screen.queryByTestId("session-not-sent")).toBeNull();
   });
@@ -199,7 +217,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(screen.getByText("2 keystrokes were not sent")).toBeTruthy();
       expect(screen.getByText("Main computer · Watching")).toBeTruthy();
       expect(screen.queryByTestId("session-key-bar")).toBeNull();
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
     } finally {
       jest.useRealTimers();
     }
@@ -239,7 +257,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(last().options.ownership).toBe("observe");
       await reattach();
       expect(allSent()).toEqual([]);
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
       expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
       expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
     } finally {
