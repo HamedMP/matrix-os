@@ -29,6 +29,8 @@ import { ConnectAgentPage } from "./pages/ConnectAgent";
 import { SessionSearchPage } from "./pages/SessionSearch";
 import { SkillsPage } from "./pages/Skills";
 import { QuickCommandsPage } from "./pages/QuickCommands";
+import { ComputerUsePage } from "./pages/ComputerUse";
+import { WorkspaceCleanupPage } from "./pages/WorkspaceCleanup";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -152,6 +154,10 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <ConnectAgentPage />;
     case "quick-commands":
       return <QuickCommandsPage />;
+    case "computer-use":
+      return <ComputerUsePage />;
+    case "workspace-cleanup":
+      return <WorkspaceCleanupPage />;
     case "rabbits-approvals":
       return <Elsewhere page={page} body="Each rabbit's approvals, autonomy and budget are on its own page in Rabbits." open="Open Rabbits" rail="rabbits" />;
     case "schedules":
