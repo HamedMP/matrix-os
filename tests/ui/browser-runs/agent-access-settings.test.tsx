@@ -56,16 +56,18 @@ describe("Settings › Browser › Agent access (84.16)", () => {
     expect(screen.getByText("No routine is pre-approved.")).toBeTruthy();
   });
 
-  it("formats access and pre-approval lines and maps generic cloud kinds to plan names", () => {
+  it("formats access and pre-approval lines without inferring billing plans from windowCap", () => {
     expect(computerAccessLine({ computerId: "c", state: "unset", mode: "risky", windowsInUse: 0, windowCap: 2, signedInSites: [], revision: 0 })).toBe("2 windows · not asked yet");
-    // Fault: raw "cloud" computerKind leaks into 84.16 and 84.15 instead of naming the plan.
-    expect(computerAccessLine({ computerId: "c1", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 2, signedInSites: [], revision: 1 })).toBe("Starter · 1/2 windows");
-    expect(computerAccessLine({ computerId: "c2", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 5, windowCap: 5, queued: 1, signedInSites: [], revision: 1 })).toBe("Builder · 5/5 windows · 1 queued");
-    expect(computerAccessLine({ computerId: "c3", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 0, windowCap: 1, signedInSites: [], revision: 1 })).toBe("Free · 1 window");
+    // Fault: guessing billing plan names (Free/Starter/Builder) from windowCap mislabels a Builder computer capped at 2.
+    expect(computerAccessLine({ computerId: "c1", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 2, signedInSites: [], revision: 1 })).toBe("Cloud · 1/2 windows");
+    expect(computerAccessLine({ computerId: "c2", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 5, windowCap: 5, queued: 1, signedInSites: [], revision: 1 })).toBe("Cloud · 5/5 windows · 1 queued");
+    expect(computerAccessLine({ computerId: "c3", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 0, windowCap: 1, signedInSites: [], revision: 1 })).toBe("Cloud · 1 window");
+    // Explicit plan or machine labels pass through unchanged regardless of windowCap.
+    expect(computerAccessLine({ computerId: "c4", computerKind: "Builder", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 2, signedInSites: [], revision: 1 })).toBe("Builder · 1/2 windows");
     expect(groupCapacityLine(
       { computerId: "c2", computerName: "Main computer", live: [], queued: [] },
       { computerId: "c2", computerKind: "cloud", state: "allowed", mode: "risky", windowsInUse: 5, windowCap: 5, signedInSites: [], revision: 1 },
-    )).toBe("5 of 5 browser windows · Builder");
+    )).toBe("5 of 5 browser windows · Cloud");
     expect(preapprovalLine({ rabbitId: "r", routineId: "t", rabbitName: "R", routineName: "T", items: [
       { id: "p", rabbitId: "r", routineId: "t", routineRevision: 1, origin: "united.com", actionClass: "purchase", maxAmountMinor: 50000, currency: "USD", createdAt: now().toISOString(), revokedAt: null },
     ] })).toBe("Buy on united.com up to $500.00");

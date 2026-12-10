@@ -55,19 +55,14 @@ export function normalizeBrowserComputerId(computerId: string | null | undefined
 }
 
 /**
- * Display label for a computer's plan or hardware (Figma 84.15 & 84.16): replaces generic "cloud"
- * with the plan name matching its window cap (Free = 1, Starter = 2, Builder = 4+) while keeping
- * explicit plan or machine labels unchanged.
+ * Display label for a computer's explicit plan or machine kind (Figma 84.15 & 84.16). Never guesses a
+ * billing plan from `windowCap`; generic kinds ("cloud", "this_mac") normalize to generic display labels.
  */
-export function computerKindLabel(row: Pick<BrowserAgentAccess, "computerKind" | "windowCap">): string | null {
+export function computerKindLabel(row: Pick<BrowserAgentAccess, "computerKind">): string | null {
   const raw = row.computerKind?.trim();
   if (!raw) return null;
   const lower = raw.toLowerCase();
-  if (lower === "cloud") {
-    if (row.windowCap >= 4) return "Builder";
-    if (row.windowCap >= 2) return "Starter";
-    return "Free";
-  }
+  if (lower === "cloud") return "Cloud";
   if (lower === "this_mac") return "This Mac";
   return raw;
 }

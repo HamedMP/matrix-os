@@ -211,9 +211,10 @@ describe("Browser runs tiles (84.15)", () => {
 
     let unbind = () => undefined as void;
     const countHook = renderHook(() => useBrowserRunsCount(0));
-    expect(countHook.result.current).toEqual({ total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, ready: false });
+    expect(countHook.result.current).toEqual({ total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, truncated: false, ready: false });
     act(() => { unbind = bindBrowserRunsClient(client); });
     await waitFor(() => expect(countHook.result.current.ready).toBe(true));
+    expect(countHook.result.current.truncated).toBe(false);
     expect(countHook.result.current.total).toBe(runs.length);
     expect(countHook.result.current.browsing).toBe(1);
     expect(countHook.result.current.queued).toBe(1);
@@ -248,5 +249,45 @@ describe("Browser runs tiles (84.15)", () => {
     expect(await screen.findByRole("region", { name: "build-server" })).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "build-server" })).queryByText(/Browsed concur\.com/)).toBeNull();
     act(() => unbind());
+  });
+
+  // Fault: useBrowserRunsCount ignores nextCursor and reports a capped 100-run page as ready: true.
+  it("follows nextCursor for exact counts and marks truncated + ready: false when capped", async () => {
+    const baseClient = createBrowserRunsFixtureClient({ now });
+    const allRuns = (await baseClient.list({ limit: 100 })).runs;
+    const page1 = allRuns.slice(0, 4);
+    const page2 = allRuns.slice(4);
+    const paginated = {
+      ...baseClient,
+      list: async (query: { cursor?: string }) => (query.cursor === "p2"
+        ? { runs: page2, nextCursor: null }
+        : { runs: page1, nextCursor: "p2" }),
+    };
+    let unbind = () => undefined as void;
+    const exact = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(paginated); });
+    await waitFor(() => expect(exact.result.current.ready).toBe(true));
+    expect(exact.result.current.truncated).toBe(false);
+    expect(exact.result.current.total).toBe(allRuns.length);
+    expect(exact.result.current.active).toBe(allRuns.filter((r) => !["done", "failed", "stopped", "expired"].includes(r.state)).length);
+    act(() => unbind());
+    exact.unmount();
+
+    // Still has nextCursor at the page cap: never claim ready: true on a truncated count.
+    let pageCalls = 0;
+    const endless = {
+      ...baseClient,
+      list: async () => {
+        pageCalls += 1;
+        return { runs: page1.slice(0, 1), nextCursor: `cursor-${pageCalls}` };
+      },
+    };
+    const capped = renderHook(() => useBrowserRunsCount({ refreshMs: 0 }));
+    act(() => { unbind = bindBrowserRunsClient(endless); });
+    await waitFor(() => expect(capped.result.current.truncated).toBe(true));
+    expect(capped.result.current.ready).toBe(false);
+    expect(capped.result.current.total).toBeGreaterThan(0);
+    act(() => unbind());
+    capped.unmount();
   });
 });
