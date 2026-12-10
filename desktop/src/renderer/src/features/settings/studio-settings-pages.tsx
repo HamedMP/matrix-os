@@ -72,7 +72,7 @@ const PAGES: SettingsPage[] = [
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: icon(Blocks), keywords: ["services"],
     load: async () => {
       const { default: ConnectAppsSection } = await import("../integrations/ConnectAppsSection");
-      return function ConnectPage({ context }) { return <ConnectAppsSection active={ctx(context).active} />; };
+      return function ConnectPage({ context }) { return <ConnectAppsSection studio active={ctx(context).active} />; };
     },
   },
   { id: "messaging", group: "connect", order: 1, label: "Messaging", icon: icon(Blocks), load: async () => (await import("./sections/MessagingSection")).default },

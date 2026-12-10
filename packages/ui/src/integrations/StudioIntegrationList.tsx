@@ -5,18 +5,17 @@ import { buildIntegrationSections, integrationDescription, type IntegrationCatal
 import { Button } from "../Button.js";
 import { AlertCircle } from "lucide-react";
 import { Pill } from "../studio/primitives/Pill.js";
-import { Menu } from "../studio/shell/Menu.js";
+import { Menu, type MenuEntry } from "../studio/shell/Menu.js";
 import type { IntegrationRowPresentation } from "./IntegrationMarketplace.js";
 
 const SHOWN_PER_SECTION = 5;
 
 /**
- * Studio Settings › Connect apps (Figma 3g.4 `3048:12110`): one flat search, a Connected card first, then one card
- * of one-line rows per category with its Connect action. Same catalog, sections and actions as the window marketplace.
+ * Studio Settings › Connect apps (Figma 3g.4 `3048:12110`): search, connected apps, then the catalog in compact rows.
  */
 export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   services, connectedIds, connectingId, onConnect, rowPresentation, failedIds, lockWhileConnecting = true, addAccounts = true,
-  preselectId = null, onPreselectShown, expiredIds = [],
+  preselectId = null, onPreselectShown, expiredIds = [], manageActions, canConnect,
 }: {
   services: readonly T[];
   connectedIds: readonly string[];
@@ -29,6 +28,8 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   preselectId?: string | null;
   onPreselectShown?: (id: string) => void;
   expiredIds?: readonly string[];
+  manageActions?: (service: T) => readonly MenuEntry[];
+  canConnect?: (service: T) => boolean;
 }) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -56,15 +57,17 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   }, [preselected, onPreselectShown]);
 
   const expired = services.filter((service) => expiredIds.includes(service.id) && connectedIds.includes(service.id));
+  const firstExpired = expired[0];
   const locked = lockWhileConnecting && Boolean(connectingId);
   return (
     <div className="mx-connect" data-testid="integrations-grid" ref={listRef}>
-      {expired[0] ? (
+      {firstExpired ? (
         // Figma 3g.20: the first expired app leads the page until it is reconnected.
         <div className="mx-connect__banner" role="alert">
           <AlertCircle className="mx-connect__banner-icon" aria-hidden size={14} strokeWidth={2} />
-          <span>{expired[0].name} expired{expired.length > 1 ? ` (and ${expired.length - 1} more)` : ""}. Reconnect to keep it working.</span>
-          <Button tone="studio" size="sm" variant="outline" disabled={locked} onClick={() => onConnect(expired[0]!.id)}>Reconnect</Button>
+          <span>{firstExpired.name} expired{expired.length > 1 ? ` (and ${expired.length - 1} more)` : ""}. Reconnect to keep it working.</span>
+          <Button tone="studio" size="sm" variant="outline" disabled={locked || canConnect?.(firstExpired) === false}
+            onClick={() => onConnect(firstExpired.id)}>Reconnect</Button>
         </div>
       ) : null}
       <input type="search" className="mx-connect__search" aria-label="Search apps" placeholder={services.length > 1 ? `Search ${services.length} apps` : "Search apps"}
@@ -88,13 +91,19 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
                 const lapsed = connected && expiredIds.includes(service.id);
                 const presentation = rowPresentation?.(service);
                 const connecting = connectingId === service.id;
-                const action = lapsed ? { label: `Reconnect ${service.name}`, text: connecting ? "Connecting…" : "Reconnect", disabled: locked, onClick: () => onConnect(service.id) }
+                const connectDisabled = locked || canConnect?.(service) === false;
+                const action = lapsed ? { label: `Reconnect ${service.name}`, text: connecting ? "Connecting…" : "Reconnect", disabled: connectDisabled, onClick: () => onConnect(service.id) }
                   : presentation ? presentation.action : connected && !addAccounts ? undefined : {
                   label: connected ? `Add another ${service.name} account` : failed.has(service.id) ? `Try connecting ${service.name} again` : `Connect ${service.name}`,
                   text: connecting ? "Connecting…" : connected ? "Add account" : failed.has(service.id) ? "Try again" : "Connect",
-                  disabled: lockWhileConnecting && Boolean(connectingId),
+                  disabled: connectDisabled,
                   onClick: () => onConnect(service.id),
                 };
+                const addViaMenu = action && connected && !lapsed && !presentation ? action : undefined;
+                const accountActions = manageActions?.(service) ?? [];
+                const management = addViaMenu
+                  ? [{ id: "add", label: "Add another account", disabled: addViaMenu.disabled, onSelect: addViaMenu.onClick }, ...accountActions]
+                  : accountActions;
                 const detail = presentation?.detail ?? integrationDescription(service);
                 return (
                   <div key={service.id} className="mx-connect__row" data-integration-id={service.id} data-testid={`integration-card-${service.id}`} data-expired={lapsed ? "" : undefined}
@@ -113,12 +122,12 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
                         <Button tone="studio" size="sm" variant="ghost" aria-label={presentation.accountAction.label}
                           disabled={presentation.accountAction.disabled} onClick={presentation.accountAction.onClick}>{presentation.accountAction.text}</Button>
                       ) : null}
-                      {action && connected && !lapsed && !presentation ? (
-                        // Figma 3g.4: a connected app offers Manage; adding another account lives in its menu.
+                      {management.length > 0 ? (
                         <Menu label={`Manage ${service.name}`} align="end" trigger={
-                          <Button tone="studio" size="sm" variant="ghost" aria-label={`Manage ${service.name}`} disabled={action.disabled}>Manage</Button>
-                        } sections={[{ id: "manage", items: [{ id: "add", label: "Add another account", onSelect: action.onClick }] }]} />
-                      ) : action ? (
+                          <Button tone="studio" size="sm" variant="ghost" aria-label={`Manage ${service.name}`} disabled={locked}>Manage</Button>
+                        } sections={[{ id: "manage", items: management }]} />
+                      ) : null}
+                      {action && !addViaMenu ? (
                         <Button tone="studio" size="sm" variant={lapsed ? "primary" : connected ? "ghost" : "outline"} aria-label={action.label}
                           disabled={action.disabled} onClick={action.onClick}>{action.text}</Button>
                       ) : null}

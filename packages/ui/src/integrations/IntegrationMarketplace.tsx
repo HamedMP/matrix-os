@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { buildIntegrationSections, integrationAuthType, integrationDescription, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
 import { StudioIntegrationList } from "./StudioIntegrationList.js";
+import type { MenuEntry } from "../studio/shell/Menu.js";
 
 const muted = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const pill = { background: "var(--bg-surface-hover, var(--muted))" };
@@ -34,6 +35,9 @@ type MarketplaceProps<T extends IntegrationCatalogItem> = {
   variant?: "default" | "studio";
   /** Studio only (Figma 3g.20): connected apps whose sign-in expired. */
   expiredIds?: readonly string[];
+  /** Studio only: existing accounts can be managed even if the app left the catalog. */
+  manageActions?: (service: T) => readonly MenuEntry[];
+  canConnect?: (service: T) => boolean;
   services: readonly T[];
   connectedIds: readonly string[];
   connectingId?: string | null;

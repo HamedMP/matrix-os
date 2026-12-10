@@ -8,6 +8,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settingsPages } from "@matrix-os/ui/settings";
 import {
   IntegrationsSettingsSection,
   useIntegrations,
@@ -17,6 +18,7 @@ import { useConnection } from "../../desktop/src/renderer/src/stores/connection"
 import * as providerActions from "../../desktop/src/renderer/src/features/settings/provider-settings-desktop-adapter";
 import { advanceRuntimeGeneration } from "../../desktop/src/renderer/src/stores/runtime-generation";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { ensureDesktopSettingsPages } from "../../desktop/src/renderer/src/features/settings/studio-settings-pages";
 
 const CONN_ID = "7d3f6f1e-2b3c-4a5d-8e9f-0a1b2c3d4e5f";
 const NEW_CONN_ID = "8e4a7a2f-3c4d-5b6e-9f0a-1b2c3d4e5f60";
@@ -115,6 +117,27 @@ describe("desktop integrations settings section", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("shows Studio rows and an expired connection while keeping account management", async () => {
+    const api = makeApi({ connections: [{ ...GMAIL_CONNECTION, status: "expired" }, { ...NEW_GMAIL_CONNECTION, service: "github" }] });
+    useConnection.setState({ api });
+    ensureDesktopSettingsPages();
+    const ConnectAppsPage = await settingsPages.get("integrations")!.load();
+    render(<ConnectAppsPage context={{ active: true }} />);
+
+    expect(await screen.findByRole("searchbox", { name: "Search apps" })).toBeTruthy();
+    expect(screen.queryByTestId("settings-section-header-title")).toBeNull();
+    expect(screen.getByText(/^Gmail expired/).closest('[role="alert"]')).toBeTruthy();
+    const connected = screen.getByRole("region", { name: "Connected" });
+    expect(within(connected).getByRole("button", { name: "Reconnect Gmail" })).toBeTruthy();
+    expect(within(connected).getByText("Reconnect needed")).toBeTruthy();
+    fireEvent.keyDown(within(connected).getByRole("button", { name: "Manage GitHub" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect Personal" }));
+    expect(screen.getByText(/Disconnect Personal\?/)).toBeTruthy();
+    expect(api.delete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${NEW_CONN_ID}`));
   });
 
   it("keeps the catalog entry usable when legacy GitHub is unavailable and scopes setup to the selected computer", async () => {
