@@ -13,6 +13,7 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@matrix-os/ui/mission-control", () => ({
   MISSION_CONTROL_FLAG: "agents_mission_control",
   useMissionBoardCount: () => 0,
+  MissionRunningPanel: () => null,
   MissionBoardPanel: ({ onNewChat, onNewTerminal }: { onNewChat?: () => void; onNewTerminal?: () => void }) => <div>
     {onNewChat ? <button type="button" onClick={onNewChat}>New chat</button> : null}
     {onNewTerminal ? <button type="button" onClick={onNewTerminal}>New terminal</button> : null}
