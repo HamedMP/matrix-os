@@ -8,6 +8,7 @@ import { MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
+import { FIRST_RUN_FLAGS_MARKER, FIRST_RUN_FLAGS_PATH } from "../../shared/first-run-flags";
 
 interface WebRequestLike {
   onBeforeSendHeaders(
@@ -207,6 +208,15 @@ function deleteOrigin(headers: Record<string, string>): void {
   }
 }
 
+function isAnonymousFirstRunRequest(url: string, method: string | undefined, gatewayOrigin: string | null): boolean {
+  if (!shouldInjectAuth(url, gatewayOrigin) || !["POST", "OPTIONS"].includes((method ?? "GET").toUpperCase())) return false;
+  const request = new URL(url); // shouldInjectAuth already parsed both origins.
+  const markers = request.searchParams.getAll(FIRST_RUN_FLAGS_MARKER);
+  const versions = request.searchParams.getAll("v");
+  return ["http:", "https:"].includes(request.protocol) && request.pathname === FIRST_RUN_FLAGS_PATH
+    && markers.length === 1 && markers[0] === "1" && versions.length === 1 && versions[0] === "2";
+}
+
 export function installHeaderInjection(
   rendererSession: SessionLike,
   getToken: () => string | null,
@@ -226,7 +236,15 @@ export function installHeaderInjection(
         return;
       }
     }
-    const token = getToken();
+    // Device approval can install a bearer before the renderer receives the auth change. This
+    // marked public read remains anonymous across that interval, including Chromium preflights.
+    const anonymous = isAnonymousFirstRunRequest(details.url, details.method, gatewayOrigin);
+    if (anonymous) {
+      for (const name of Object.keys(details.requestHeaders)) {
+        if (["authorization", "cookie"].includes(name.toLowerCase())) delete details.requestHeaders[name];
+      }
+    }
+    const token = anonymous ? null : getToken();
     if (token && shouldInjectAuth(details.url, gatewayOrigin)) {
       details.requestHeaders["Authorization"] = `Bearer ${token}`;
     }
