@@ -120,7 +120,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
   // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
   // (no re-render), so an effect would leave the first open with an empty menu.
-  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh), [liveSessions, terminals.refresh]);
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh, (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null), [liveSessions, terminals.refresh, eventTabs]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
