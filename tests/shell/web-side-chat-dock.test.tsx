@@ -60,6 +60,12 @@ describe("Web Studio Chat side chat dock (Figma 5.12)", () => {
     const dock = panel.closest('[data-slot="side-chat-dock"]');
     expect(dock).not.toBeNull();
     expect(panel).toHaveAttribute("data-placement", "docked-right");
+    // Fault (QA 512c): the dock shrank to ~160 px, so the header wrapped and the composer read "Ask on". Figma's side
+    // chat is a 360 px panel; the transcript column shrinks instead, and the header stays on one line.
+    expect(panel.style.width).toBe("360px");
+    expect(panel.style.minWidth).toBe("320px");
+    expect(panel.className).not.toMatch(/max-w-\[/);
+    expect(within(panel).getByTestId("side-chat-head").className).toContain("whitespace-nowrap");
     // A sibling of the transcript column, not inside it (so it never overlays the conversation).
     expect(dock!.contains(screen.getByText("Plan the sprint"))).toBe(false);
     expect(screen.getByRole("log").contains(panel)).toBe(false);

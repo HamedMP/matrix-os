@@ -60,6 +60,12 @@ describe("Electron Studio Chat side chat dock (Figma 5.12)", () => {
     const root = document.querySelector('[data-slot="canonical-chat-workspace"]')!;
     expect(panel.parentElement).toBe(root);
     expect(panel).toHaveAttribute("data-placement", "docked-right");
+    // Fault (QA 512c): the dock shrank below the header's width. Figma's side chat is a 360 px panel that the chat
+    // surface makes room for, with a one-line header.
+    expect(panel.style.width).toBe("360px");
+    expect(panel.style.minWidth).toBe("320px");
+    expect(panel.className).not.toMatch(/max-w-\[/);
+    expect(within(panel).getByTestId("side-chat-head").className).toContain("whitespace-nowrap");
     expect(panel.closest('[data-slot="shared-chat-composer"]')).toBeNull();
     const header = within(panel).getByTestId("side-chat-head");
     await waitFor(() => expect(within(header).getByText("forked from turn 1")).toBeInTheDocument());

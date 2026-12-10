@@ -91,7 +91,7 @@ export function SideChatPanel({ chatId, client, onSendToMain, onClose, notice }:
   return <section aria-label="Side chat" className="desktop-chat-design side-chat-panel" data-docked={onClose ? "" : undefined}>
     {/* Figma 5.12: one fork line (the header; none for the whole-chat /btw thread), then what the side chat may do. A
         host's own tab already names "Side chat", so without a close action the head is just the fork meta. */}
-    {onClose ? <div className="side-chat-header" data-testid="side-chat-head">
+    {onClose ? <div className="side-chat-header whitespace-nowrap" data-testid="side-chat-head">
       <GitBranch size={16} aria-hidden className="side-chat-header-icon"/>
       <h2 className="side-chat-title">Side chat</h2>
       {forkMeta}
