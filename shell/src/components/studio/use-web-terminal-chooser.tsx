@@ -52,7 +52,8 @@ function WebTerminalChooserPanel({ onManage, onPlainShell }: { onManage(): void;
   const state = useComputerBinding();
   if (state.status === "bound") return <BoundWebTerminalChooser key={state.binding.generation} binding={state.binding} onManage={onManage} />;
   const connecting = state.status === "connecting";
-  return <TerminalAgentChooser computer={{ id: state.computerId, name: "This computer", kind: "matrix", connection: connecting ? "reconnecting" : "offline" }} agents={[]}
+  // While connecting, Web's binding id is the gateway address, so this falls back to 'This computer' until it binds.
+  return <TerminalAgentChooser computer={{ id: state.computerId, name: computerIdentityStore.nameOf(state.computerId, "This computer"), kind: "matrix", connection: connecting ? "reconnecting" : "offline" }} agents={[]}
     note={connecting ? "Connecting to this computer… agents appear when it's ready." : "Couldn't reach this computer. Shell still opens a terminal."}
     shellAvailable shellShortcut="Alt+Shift+T" onShell={onPlainShell} onStart={() => undefined} onManage={onManage} />;
 }
