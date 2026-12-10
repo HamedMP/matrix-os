@@ -167,7 +167,8 @@ describe("web getting started status", () => {
       function StudioChecklistForSession() {
         return <SetupChecklist facts={useWebFirstRun(state => state.facts)} />;
       }
-      render(<><GettingStartedPopover onOpenSettings={vi.fn()} onOpenFirstWork={vi.fn()} /><StudioChecklistForSession /></>);
+      const openSettings = vi.fn();
+      render(<><GettingStartedPopover onOpenSettings={openSettings} onOpenFirstWork={vi.fn()} /><StudioChecklistForSession /></>);
       expect(within(screen.getByRole("region", { name: "Set up Matrix" })).getAllByLabelText("Done")).toHaveLength(2);
       expect((await screen.findByRole("button", { name: /Getting started|Setup/i })).textContent).toBe("Setup 2 of 5");
       fireEvent.click(await screen.findByRole("button", { name: /Getting started —/ }));
@@ -175,6 +176,9 @@ describe("web getting started status", () => {
       const setup = within(popup).getByRole("region", { name: "Set up Matrix" });
       expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
       expect(within(popup).getByTestId("getting-started-app-gallery")).toBeTruthy();
+      const subscriptions = within(setup).getByText("Subscriptions").closest("li")!;
+      fireEvent.click(within(subscriptions).getByRole("button", { name: /Connect|Manage/ }));
+      expect(openSettings).toHaveBeenCalledWith("agents-providers");
     } finally {
       cleanup();
       useWebFirstRun.setState({ facts: previousFacts });

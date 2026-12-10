@@ -304,8 +304,7 @@ function GettingStartedPopoverContent({
   );
   const studioEnabled = useWebStudioShell((s) => s.available);
   const facts = useWebFirstRun((s) => s.facts);
-  const { rows } = guided;
-  const { completedCount, total, next } = useMemo(
+  const { rows, completedCount, total, next, subscription } = useMemo(
     () => gettingStartedSummary(guided, studioEnabled ? facts : null),
     [guided, studioEnabled, facts],
   );
@@ -488,7 +487,13 @@ function GettingStartedPopoverContent({
             fontFamily: onboardingChecklist.fontFamily,
           }}
         >
-          {studioEnabled && completedCount < total ? <SetupChecklist facts={facts} shortcuts={{ "terminal-opened": "Alt+Shift+T" }} /> : <>
+          {studioEnabled && completedCount < total ? (
+            <SetupChecklist facts={facts} shortcuts={{ "terminal-opened": "Alt+Shift+T" }}
+              actions={subscription ? { "agent-started": {
+                label: subscription.status === "complete" ? "Manage" : "Connect",
+                onClick: () => activateRow(subscription),
+              } } : undefined} />
+          ) : <>
             <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
               <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
                 Getting started
@@ -509,7 +514,7 @@ function GettingStartedPopoverContent({
               </div>
             </div>
           </>}
-          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium">More setup options</h3>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium" style={{ color: BRAND_COLORS.subtleText }}>More setup options</h3>}
           <div className="pb-1">
             <a
               href={downloadSuggestion.href}

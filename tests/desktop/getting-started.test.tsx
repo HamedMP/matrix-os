@@ -208,6 +208,9 @@ describe("GettingStartedPopover", () => {
       const setup = within(popup).getByRole("region", { name: "Set up Matrix" });
       expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
       expect(within(popup).getByTestId("getting-started-app-gallery")).toBeTruthy();
+      const subscriptions = within(setup).getByText("Subscriptions").closest("li")!;
+      fireEvent.click(within(subscriptions).getByRole("button", { name: /Connect|Manage/ }));
+      expect(useUi.getState().requestedSettingsSection).toBe("agents-providers");
     } finally {
       cleanup();
       useFirstRun.setState(previousFirstRun, true);
