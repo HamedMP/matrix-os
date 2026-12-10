@@ -83,10 +83,12 @@ export const SpawnResponseSchema = z.object({
 export type SpawnResponse = z.infer<typeof SpawnResponseSchema>;
 
 export const NodeChildrenQuerySchema = z.object({ tree: z.enum(["0", "1"]).optional() }).strict();
+export const MAX_NODE_CHILDREN = 1_000;
 export const NodeChildrenResponseSchema = z.object({
   node: AgentNodeSchema,
-  children: z.array(AgentNodeSchema).max(1_000),
+  children: z.array(AgentNodeSchema).max(MAX_NODE_CHILDREN),
 }).strict();
+export type NodeChildrenResponse = z.infer<typeof NodeChildrenResponseSchema>;
 
 export const ArchivedSessionsResponseSchema = z.object({ nodes: z.array(AgentNodeSchema).max(50), nextBefore: z.string().nullable() }).strict();
 export const NodesListResponseSchema = z.object({ nodes: z.array(AgentNodeSchema).max(1_000) }).strict();

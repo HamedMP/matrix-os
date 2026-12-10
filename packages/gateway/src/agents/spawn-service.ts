@@ -1,6 +1,6 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  AgentNodeSchema, MAX_SPAWN_DEPTH, spawnedNodeId, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
+  AgentNodeSchema, MAX_NODE_CHILDREN, MAX_SPAWN_DEPTH, spawnedNodeId, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentNodesTable, AgentsDatabase } from "./database.js";
 import { AGENT_EVENT_PAYLOAD_MAX_BYTES, appendAgentEvent } from "./events.js";
@@ -354,15 +354,15 @@ export function createSpawnService(options: {
       await this.get(ownerId, nodeId);
       if (!tree) {
         const rows = await db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("parent_node_id", "=", nodeId)
-          .where("deleted_at", "is", null).orderBy("created_at", "asc").limit(1_000).execute();
+          .where("deleted_at", "is", null).orderBy("created_at", "asc").limit(MAX_NODE_CHILDREN).execute();
         return rows.map(nodeFromRow);
       }
       // The whole subtree, breadth first; depth is capped at 4, so this is at most 4 rounds.
       const result: AgentNode[] = [];
       let frontier = [nodeId];
-      for (let level = 0; level < MAX_SPAWN_DEPTH && frontier.length > 0 && result.length < 1_000; level += 1) {
+      for (let level = 0; level < MAX_SPAWN_DEPTH && frontier.length > 0 && result.length < MAX_NODE_CHILDREN; level += 1) {
         const rows = await db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("parent_node_id", "in", frontier)
-          .where("deleted_at", "is", null).orderBy("created_at", "asc").limit(1_000 - result.length).execute();
+          .where("deleted_at", "is", null).orderBy("created_at", "asc").limit(MAX_NODE_CHILDREN - result.length).execute();
         result.push(...rows.map(nodeFromRow));
         frontier = rows.map((row) => row.id);
       }
