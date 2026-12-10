@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Hono } from 'hono';
 import { Kysely } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -138,13 +139,13 @@ describe('run share gateway routes', () => {
     const publish = () => hono.request(reviewPath + '/publish', {
       method: 'POST', body: JSON.stringify({ removeSteps: [], showName: false }), headers: { 'content-type': 'application/json' },
     });
-    let duplicateStatus: number | undefined;
-    storeRunShare.mockImplementationOnce(async () => {
-      duplicateStatus = (await publish()).status;
+    storeRunShare.mockImplementationOnce(async (share) => {
+      await delay(250);
+      stored.push(share);
       return { id: ownerLink.id, url: 'https://matrix.page/s/' + ownerLink.id };
     });
-    expect((await publish()).status).toBe(201);
-    expect(duplicateStatus).toBe(409);
+    const responses = await Promise.all([publish(), publish()]);
+    expect(responses.map(response => response.status).sort()).toEqual([201, 409]);
     expect(storeRunShare).toHaveBeenCalledTimes(1);
   });
 
