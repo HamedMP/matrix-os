@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
 import { Switch } from "../studio/primitives/Switch.js";
@@ -29,14 +30,25 @@ export function ComputerDefaultsCard(props: {
   /** The owner's Main computer couldn't be resolved: say so, never read another runtime. */
   unavailable?: boolean;
 }) {
-  if (props.unavailable) {
-    return (
-      <SettingsCard title="Defaults">
-        <SettingsRow label="Defaults are unavailable" description="Your Main computer couldn't be reached. Try again later." />
-      </SettingsCard>
-    );
-  }
-  return <ComputerDefaultsContent {...props} />;
+  return (
+    <div className="mx-computer-defaults">
+      {props.unavailable ? <UnavailableDefaults /> : <ComputerDefaultsContent {...props} />}
+    </div>
+  );
+}
+
+function UnavailableDefaults() {
+  return (
+    <SettingsCard title="Defaults">
+      <SettingsRow label="Defaults are unavailable" description="Your Main computer couldn't be reached. Try again later." />
+    </SettingsCard>
+  );
+}
+
+function statusOf(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const { status, httpStatus } = error as { status?: unknown; httpStatus?: unknown };
+  return typeof status === "number" ? status : typeof httpStatus === "number" ? httpStatus : undefined;
 }
 
 function ComputerDefaultsContent({ computers, load, save }: {
@@ -45,7 +57,8 @@ function ComputerDefaultsContent({ computers, load, save }: {
   save(body: ComputerDefaultsWrite): Promise<ComputerDefaults>;
 }) {
   const [state, setState] = useState<ComputerDefaults | null>(null);
-  const [failed, setFailed] = useState(false);
+  // "refused": the gateway won't serve this session (401/403); retrying can't help, so it reads as unavailable.
+  const [failed, setFailed] = useState<false | "failed" | "refused">(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -58,7 +71,8 @@ function ComputerDefaultsContent({ computers, load, save }: {
     } catch (error: unknown) {
       if (signal?.aborted) return;
       console.warn("[computer-defaults] load failed", error instanceof Error ? error.name : typeof error);
-      setFailed(true);
+      const status = statusOf(error);
+      setFailed(status === 401 || status === 403 ? "refused" : "failed");
     }
   }, [load]);
 
@@ -88,11 +102,12 @@ function ComputerDefaultsContent({ computers, load, save }: {
     }
   };
 
+  if (failed === "refused") return <UnavailableDefaults />;
   if (failed) {
     return (
       <SettingsCard title="Defaults">
         <SettingsRow label="Defaults didn't load" control={
-          <button type="button" className="matrix-ap-button" onClick={() => void read()}>Retry</button>} />
+          <Button tone="studio" variant="outline" size="sm" onClick={() => void read()}>Retry</Button>} />
       </SettingsCard>
     );
   }
