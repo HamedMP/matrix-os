@@ -71,6 +71,13 @@ export function createSdkUiConfigSource(client: UiConfigSdkClient, options: {
   };
 }
 
+/**
+ * A patch, or a function computing one from the latest config. A function is recomputed on the
+ * fresh config when a write loses a race, so list edits (add or remove a pin) never drop another
+ * device's change. Returning null writes nothing.
+ */
+export type UiConfigPatch<S extends UiConfigSurface> = Record<string, unknown> | ((current: UiConfig<S>) => Record<string, unknown> | null);
+
 export interface UiConfigSnapshot<S extends UiConfigSurface> {
   config: UiConfig<S>;
   ready: boolean;
@@ -92,8 +99,10 @@ export function createUiConfigStore<S extends UiConfigSurface>(source: UiConfigS
       console.warn("[studio] ui config read failed", errorCode(err) ?? "unknown");
     }
   };
-  const write = async (action: "patch" | "undo" | "reset", patch?: Record<string, unknown>): Promise<UiConfigWriteResult> => {
+  const write = async (action: "patch" | "undo" | "reset", input?: UiConfigPatch<S>): Promise<UiConfigWriteResult> => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      const patch = typeof input === "function" ? input(snapshot.config) : input;
+      if (action === "patch" && patch === null) return { ok: true };
       const result = await source.write(surface, action, { baseRevision: snapshot.config.revision, ...(patch ? { patch } : {}) });
       if (result.ok) {
         emit({ config: result.config, ready: true });
@@ -111,7 +120,7 @@ export function createUiConfigStore<S extends UiConfigSurface>(source: UiConfigS
       return () => { listeners.delete(listener); };
     },
     start: () => source.subscribe(() => { void refresh(); }),
-    patch: (patch: Record<string, unknown>) => write("patch", patch),
+    patch: (patch: UiConfigPatch<S>) => write("patch", patch),
     undo: () => write("undo"),
     reset: () => write("reset"),
   };
@@ -189,5 +198,5 @@ export function useAccountUiConfigSource(
 }
 
 const noopSubscribe = () => () => undefined;
-const notWired = async (_patch: Record<string, unknown>): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
+const notWired = async (_patch: UiConfigPatch<UiConfigSurface>): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
 const notWiredAction = async (): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
