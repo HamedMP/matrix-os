@@ -481,7 +481,9 @@ function VerifiedAgentsProvidersView({
                   entry={catalog ?? { harness: harness.harness as "pi" | "opencode" | "hermes" | "openclaw", displayName: harness.displayName, installState: "missing", available: false, runnable: false, setupAction: "none", safeReason: "runtime_unavailable" }}
                   disabled={mutationsDisabled} onSetupHarness={onSetupHarness} onRefresh={refreshSettings} /> : null}
                 {!guided ? <>{connected || legacyNative || (undiscoveredFree && !enablement.error) ? connectionCard() : <ConnectionFallback harness={harness} source={source} workflowPermission={workflowPermission} disabled={mutationsDisabled} onRefresh={refreshSettings} onSetupHarness={onSetupHarness} />}</> : null}
-                {!guided && allowedSavedConnection && (!workflowClient || workflowPermission === "available")
+                {/* Turn on for an undiscovered free route only sends set_harness_enabled: it needs no workflow, so an
+                    unreadable capabilities list (Electron on QA Laptop, #14d) doesn't hide it; only forbidden does. */}
+                {!guided && allowedSavedConnection && (!workflowClient || workflowPermission === "available" || (undiscoveredFree && workflowPermission !== "forbidden"))
                   && supports("set_harness_enabled") && (harness.configuredEnabled ?? harness.enabled) === false
                   && (hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) || undiscoveredFree) ?
                   <button type="button" className="matrix-ap-button"

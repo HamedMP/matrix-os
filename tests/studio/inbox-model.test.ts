@@ -103,13 +103,21 @@ describe("buildInboxModel", () => {
     expect(laptop.sections["needs-you"].items).toEqual([]);
   });
 
-  it("shows computer chips only when the items span 2+ computers", () => {
+  it("shows computer chips when the items span 2+ computers, none with one computer", () => {
     const all = buildInboxModel(SOURCES).sections["needs-you"].items;
     expect(all.find((item) => item.title === "api-soak")?.computerChip).toBe("build-server");
     expect(all.find((item) => item.title === "fix-flaky")?.computerChip).toBe("Main");
     const one = buildInboxModel({ computers: [MAIN], now: NOW }).sections["needs-you"].items;
     expect(one.length).toBeGreaterThan(0);
     expect(one.every((item) => item.computerChip === undefined)).toBe(true);
+  });
+
+  // Lead (97.9 on QA): with 2+ computers in the account (the filter shows), every row names its computer (Figma
+  // 'build-server', 'Main'), even when everything waiting is on one of them. One computer: no chips.
+  it("shows chips when the account has 2+ computers, even if every waiting item is on one", () => {
+    const items = buildInboxModel({ computers: [MAIN], now: NOW }, { accountComputers: [{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }] }).sections["needs-you"].items;
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => item.computerChip === "Main")).toBe(true);
   });
 
   it("a split lists its waiting pane once, not the split container too", () => {
