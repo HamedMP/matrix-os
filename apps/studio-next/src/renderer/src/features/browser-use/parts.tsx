@@ -116,9 +116,20 @@ function LiveFrame({ src, owner, send, large }: { src: string; owner: boolean; s
   );
 }
 
-/** One step row (84.1 steps column): thumbnail, verb, mono target, time, state mark. */
+/** One step row (84.1 steps column): thumbnail, verb, mono target, time, state mark. No thumbnail: 20.3's 32px row with a globe. */
 export function StepRow({ step }: { step: BrowserRunStep }) {
   const hidden = step.state === "hidden";
+  if (!step.thumbRef) {
+    return (
+      <li className="flex h-8 items-center gap-2.5">
+        <Icon icon={hidden ? Lock : Globe} size={14} className="shrink-0 text-text-muted" />
+        <span className="type-body-medium shrink-0 text-text-primary">{step.verb}</span>
+        <span className="type-mono min-w-0 flex-1 truncate text-text-muted">{step.targetLabel}</span>
+        <span className="type-caption shrink-0 text-text-faint">{stepTime(step)}</span>
+        <StepMark state={step.state} />
+      </li>
+    );
+  }
   return (
     <li className="flex items-center gap-3 py-1">
       <span aria-hidden className={cx("flex h-9 w-14 shrink-0 items-center justify-center rounded-md border border-border-default", hidden ? "bg-surface-hover" : "bg-surface-base")}>

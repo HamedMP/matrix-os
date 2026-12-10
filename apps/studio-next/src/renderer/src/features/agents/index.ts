@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Bell, Bot, LayoutGrid, Plus, Target } from "lucide-react";
+import { Activity, Bell, Bot, LayoutGrid, Plus, Send, Target } from "lucide-react";
 import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
@@ -61,6 +61,8 @@ export default defineFeature({
     { id: "agents.activity", title: "Agents activity", group: "Go to", icon: Bell, run: goTo("activity") },
     { id: "swarm.open", title: "Swarm overview", group: "Go to", icon: LayoutGrid, run: openSwarm },
     { id: "agents.new", title: "New agent…", group: "Agents", icon: Bot, run: () => useAgentsView.getState().openNewAgent() },
+    // 3c.6: Running with checkboxes and one message box for every picked agent.
+    { id: "agents.broadcast", title: "Send to several agents…", group: "Agents", icon: Send, run: (ctx) => { goTo("running")(ctx); useAgentsView.getState().setSelecting(true); } },
     { id: "agents.goal.new", title: "New goal…", group: "Agents", icon: Plus, run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
   ],
   newTab: [

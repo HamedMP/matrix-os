@@ -10,6 +10,8 @@ export type RunningStatus = Extract<AgentStatus, "needs-you" | "working" | "fail
 /** Card view of one agent (Figma 3c.1 `3039:4549`, Studio/Terminal card 3031:478). */
 export interface RunningCard {
   id: string;
+  /** The node on its own computer (`slot`), for sends. */
+  nodeId: string;
   slot: string;
   status: RunningStatus;
   title: string;
@@ -71,6 +73,7 @@ export function cardOf(entry: NodeEntry, computerLabel: string, now: Date): Runn
   const message = node.statusMessage?.trim() || (status === "failed" && node.exitCode !== null ? `exit ${node.exitCode}` : "");
   return {
     id: `${entry.slot}:${node.id}`,
+    nodeId: node.id,
     slot: entry.slot,
     status,
     title: node.name,

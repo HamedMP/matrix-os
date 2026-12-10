@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { toggleSelected } from "./broadcast";
 import type { GroupBy } from "./running-model";
 
 export type AgentsTab = "running" | "board" | "rabbits" | "activity";
@@ -10,12 +11,17 @@ interface AgentsView {
   computer: string;
   newAgent: { open: boolean; computer: string | null; task: string };
   newGoal: boolean;
+  /** 3c.6 Send to several: Running shows checkboxes; `selected` holds card ids (`slot:nodeId`). */
+  selecting: boolean;
+  selected: string[];
   setTab(tab: AgentsTab): void;
   setGroupBy(groupBy: GroupBy): void;
   setComputer(computer: string): void;
   openNewAgent(computer?: string | null, task?: string): void;
   closeNewAgent(): void;
   setNewGoal(open: boolean): void;
+  setSelecting(on: boolean): void;
+  toggle(id: string): void;
 }
 
 const TABS: readonly AgentsTab[] = ["running", "board", "rabbits", "activity"];
@@ -31,10 +37,14 @@ export const useAgentsView = create<AgentsView>((set) => ({
   computer: "all",
   newAgent: { open: false, computer: null, task: "" },
   newGoal: false,
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => set({ tab, selecting: false, selected: [] }),
   setGroupBy: (groupBy) => set({ groupBy }),
   setComputer: (computer) => set({ computer }),
   openNewAgent: (computer = null, task = "") => set({ newAgent: { open: true, computer, task } }),
   closeNewAgent: () => set((state) => ({ newAgent: { ...state.newAgent, open: false } })),
   setNewGoal: (newGoal) => set({ newGoal }),
+  selecting: false,
+  selected: [],
+  setSelecting: (selecting) => set({ selecting, selected: [] }),
+  toggle: (id) => set((state) => ({ selected: toggleSelected(state.selected, id) })),
 }));
