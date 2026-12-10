@@ -1,12 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadAppMeta, type AppMeta } from "@matrix-os/kernel";
-import { listUniqueAppManifests } from "./app-runtime/app-index.js";
+import { listUniqueAppManifests, type AppManifestIndexEntry } from "./app-runtime/app-index.js";
 import { computeRuntimeState, type RuntimeState } from "./app-runtime/runtime-state.js";
 import { DesignIdEnum, type AppManifest, type DesignId } from "./app-runtime/manifest-schema.js";
 import { resolveSystemIconMetadata, type SystemIconMetadata } from "./icon-metadata.js";
 import { isUnmodifiedBundledIcon } from "./bundled-icon-ownership.js";
 import { AppGalleryCatalogSchema } from "@matrix-os/contracts/app-gallery";
+import type { AppOrigin } from "@matrix-os/contracts/store";
+import { appOrigin } from "./store/app-origin.js";
 
 export interface AppEntry extends AppMeta {
   slug?: string;
@@ -16,6 +18,11 @@ export interface AppEntry extends AppMeta {
   file: string;
   path: string;
   iconUrl?: string;
+  /**
+   * Where the app came from: shipped by Matrix, installed by the Matrix Store, or the owner's own.
+   * The catalog sets it on every row it could decide; absent only when the Store's records could not be read.
+   */
+  origin?: AppOrigin;
 }
 
 export interface ListAppsOptions {
@@ -47,6 +54,7 @@ export async function listAppCatalog(
 
   await scanAppsDir(appsDir, "", result, seen);
   await scanRuntimeApps(
+    homePath,
     appsDir,
     result,
     seen,
@@ -200,6 +208,8 @@ function scanAppsDir(
             ...meta,
             file: entry.name,
             path: `/files/apps/${entry.name}`,
+            // The Store installs folders with a manifest, never a single page.
+            origin: meta.author === "system" ? "system" : "owner",
           });
         }
       }
@@ -214,6 +224,7 @@ function scanAppsDir(
 }
 
 async function scanRuntimeApps(
+  homePath: string,
   appsDir: string,
   result: AppEntry[],
   seen: Set<string>,
@@ -252,10 +263,21 @@ async function scanRuntimeApps(
         launchUrl: `/apps/${app.slug}/`,
         file: `${app.relativePath}/index.html`,
         path: `/files/apps/${app.relativePath}/index.html`,
+        origin: await safeAppOrigin(homePath, app),
       });
     }
   } catch (err: unknown) {
     logAppScanSkip(".", err);
+  }
+}
+
+/** undefined when the Store's records could not be read: the row then says nothing, never a guess. */
+async function safeAppOrigin(homePath: string, app: AppManifestIndexEntry): Promise<AppOrigin | undefined> {
+  try {
+    return await appOrigin(homePath, app);
+  } catch (err: unknown) {
+    logAppScanSkip(app.relativePath, err);
+    return undefined;
   }
 }
 
