@@ -7,8 +7,9 @@
 import { useAuth, useOrganization } from "@clerk/nextjs";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
 import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
+import { registerSettingsPage } from "@matrix-os/ui/settings";
 import type { StudioHost } from "@matrix-os/ui/studio";
-import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
+import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, sharedLinksSettingsPage, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
 import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
@@ -16,6 +17,7 @@ import { withWebSharedPresentationMembers } from "@/lib/studio-shared-presentati
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 import { isLocalOrganizationPreview, useDirectoryWithLocalPreview } from "./local-preview-directory";
 import { openTeamShared, useWebTeamSharedDirectory } from "./team-shared-directory";
+import { useRabbitTemplateLinksSource } from "./use-rabbit-template-links-source";
 
 // 100.6: roster pages also feed the offline shared view's verified owner names (no request of their own).
 const client = withWebSharedPresentationMembers(createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin })));
@@ -52,9 +54,10 @@ function focusEvents(organizationId: string): OrgMembershipEventSource {
 }
 
 export function registerTeamStudio(host: StudioHost): () => void {
-  return registerTeamStudioWith(host, {
+  const disposeTeam = registerTeamStudioWith(host, {
     developmentPreviews: process.env.NODE_ENV === "development",
     client,
+    useOwnerShareLinkSource: useRabbitTemplateLinksSource,
     useActiveOrganization: useTeamActiveOrganization,
     useEmployeeRecordComputer(organizationId) {
       const { userId, sessionId, orgId } = useAuth();
@@ -74,6 +77,11 @@ export function registerTeamStudio(host: StudioHost): () => void {
       });
     },
   });
+  const disposePage = registerSettingsPage(sharedLinksSettingsPage(client, useRabbitTemplateLinksSource));
+  return () => {
+    disposePage();
+    disposeTeam();
+  };
 }
 
 /** The one-audience share dialog (spec 2789 B1, L9.1) replaces the tabbed panel behind studio_v2 + studio_v2_team_org. */

@@ -5,25 +5,41 @@
 // dev-owner marker) reading the platform org list or switching org source.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import { settingsPages } from "@matrix-os/ui/settings";
+import { studioHost } from "@matrix-os/ui/studio";
 
-const clerk = vi.hoisted(() => ({ userId: null as string | null, organization: null as { id: string; name: string } | null }));
-const listing = vi.hoisted(() => ({ scopes: [] as Array<string | null>, value: { state: "loading" } as unknown }));
-vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ isLoaded: true, userId: clerk.userId, sessionId: null, orgId: clerk.organization?.id ?? null }),
-  useOrganization: () => ({ organization: clerk.organization }),
+const clerk = vi.hoisted(() => ({
+  userId: null as string | null,
+  session: null as { id: string; getToken(): Promise<string> } | null,
+  organization: null as { id: string; name: string } | null,
 }));
+const listing = vi.hoisted(() => ({ scopes: [] as Array<string | null>, value: { state: "loading" } as unknown }));
+vi.mock("@clerk/nextjs", () => {
+  const instance = {
+    get user() { return clerk.userId ? { id: clerk.userId } : null; },
+    get session() { return clerk.session; },
+  };
+  return {
+    useAuth: () => ({ isLoaded: true, userId: clerk.userId, sessionId: clerk.session?.id ?? null, orgId: clerk.organization?.id ?? null }),
+    useOrganization: () => ({ organization: clerk.organization }),
+    useClerk: () => instance,
+  };
+});
 vi.mock("../../shell/src/components/organization/useShellOrganizations", () => ({
   useShellOrganizationsFor: (scope: string | null) => { listing.scopes.push(scope); return listing.value; },
 }));
 vi.mock("../../shell/src/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
-import { useTeamActiveOrganization } from "../../shell/src/components/organization/team-studio";
+import { registerTeamStudio, useTeamActiveOrganization } from "../../shell/src/components/organization/team-studio";
 
 const org = (organizationId: string, name: string) => ({ organizationId, name, slug: name.toLowerCase(), role: "org:admin", memberCount: 1, aiSubmission: "members", membershipEpoch: 1 });
 
 afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
   clerk.userId = null;
+  clerk.session = null;
   clerk.organization = null;
   listing.scopes = [];
   listing.value = { state: "loading" };
@@ -60,6 +76,38 @@ describe("Team's active organization", () => {
     listing.value = { state: "loaded", complete: true, organizations: [org("org_MatrixDev", "Matrix (dev)")] };
     expect(renderHook(() => useTeamActiveOrganization()).result.current).toBeNull();
     expect(listing.scopes.every((scope) => scope === null)).toBe(true);
+  });
+});
+
+describe("Web Studio Shared links registration", () => {
+  it("loads personal Rabbit template links only after a Clerk owner session is present", async () => {
+    const path = "/api/store/v2/rabbit-templates/links?limit=25";
+    const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).endsWith(path)) {
+        expect(init?.headers).toMatchObject({ authorization: "Bearer owner-session" });
+        return Response.json({ links: [{ kind: "rabbit_template", id: "help-desk", title: "Help desk", access: "Team", expiresAt: null, views: null }] });
+      }
+      return Response.json({ expiry: "24h", requireSignIn: true, revision: 0 });
+    });
+    vi.stubGlobal("fetch", request);
+    const dispose = registerTeamStudio(studioHost.host);
+    try {
+      const page = settingsPages.get("shared-links");
+      expect(page).toBeDefined();
+      const Page = await page!.load();
+      const view = render(<Page context={{}} />);
+      expect(await screen.findByText("No shared links yet")).toBeTruthy();
+      expect(request.mock.calls.some(([url]) => String(url).endsWith(path))).toBe(false);
+
+      clerk.userId = "user_1";
+      clerk.session = { id: "session_1", getToken: async () => "owner-session" };
+      view.rerender(<Page context={{}} />);
+      expect(await screen.findByText("Help desk")).toBeTruthy();
+      expect(request).toHaveBeenLastCalledWith(`${window.location.origin}${path}`, expect.objectContaining({ method: "GET" }));
+      view.unmount();
+    } finally {
+      dispose();
+    }
   });
 });
 

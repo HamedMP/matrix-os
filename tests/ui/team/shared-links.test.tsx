@@ -2,8 +2,9 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRabbitTemplateLinks } from "../../../packages/client/src/account/rabbit-template-links.js";
 import type { ShareLink } from "../../../packages/contracts/src/team-org.js";
-import { registerShareLinkSource, shareLinkSources } from "../../../packages/ui/src/share/share-link-sources.js";
+import { registerShareLinkSource, shareLinkSources, type ShareLinkSource } from "../../../packages/ui/src/share/share-link-sources.js";
 import { deriveSharedLinks } from "../../../packages/ui/src/share/shared-links-model.js";
 import { createTeamClient } from "../../../packages/ui/src/team/team-client.js";
 import { createInviteLinkShareSource } from "../../../packages/ui/src/team/invite-link-source.js";
@@ -121,6 +122,78 @@ describe("Settings › Shared links page", () => {
     expect(screen.queryByText(/Couldn't revoke that link/)).toBeNull();
     expect(screen.getByText("Replacement link")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+  });
+
+  it("opens the next Store page and revokes a Rabbit template past the first page", async () => {
+    const path = "https://app.example.test/api/store/v2/rabbit-templates/links";
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (init?.method === "DELETE" && url === `${path}/second`) return new Response(null, { status: 204 });
+      if (url === `${path}?limit=25&cursor=first`) {
+        return Response.json({ links: [{ ...link("second", null, "rabbit_template"), access: "Team", views: null }] });
+      }
+      if (url === `${path}?limit=25`) {
+        return Response.json({ links: [{ ...link("first", null, "rabbit_template"), access: "Public", views: null }], nextCursor: "first" });
+      }
+      throw new Error("Unexpected request");
+    });
+    const ownerSource: ShareLinkSource = {
+      id: "rabbit-templates", label: "Rabbit templates", kind: "rabbit_template",
+      ...createRabbitTemplateLinks({
+        origin: "https://app.example.test", fetchImpl,
+        session: { isCurrent: () => true, token: async () => "clerk-session" },
+      }),
+    };
+    render(<SharedLinksSettings client={defaultsClient} ownerSource={ownerSource} />);
+    expect(await screen.findByText("Link first")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.queryByText("Link first")).toBeNull();
+    expect(await screen.findByText("Link second")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(fetchImpl).toHaveBeenLastCalledWith(`${path}/second`, expect.objectContaining({ method: "DELETE" })));
+    fireEvent.click(screen.getByRole("button", { name: "First page" }));
+    expect(await screen.findByText("Link first")).toBeTruthy();
+  });
+
+  it("keeps a failed revoke visible when the owner tries to leave its page while pending", async () => {
+    const revokeResult = Promise.withResolvers<void>();
+    const ownerSource: ShareLinkSource = {
+      id: "rabbit-templates", label: "Rabbit templates", kind: "rabbit_template",
+      list: async ({ cursor }) => cursor
+        ? { links: [link("second", null, "rabbit_template")] }
+        : { links: [link("first", null, "rabbit_template")], nextCursor: "first" },
+      revoke: () => revokeResult.promise,
+    };
+    render(<SharedLinksSettings client={defaultsClient} ownerSource={ownerSource} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    const firstPage = screen.getByRole<HTMLButtonElement>("button", { name: "First page" });
+    expect(firstPage.disabled).toBe(true);
+    fireEvent.click(firstPage);
+    expect(screen.queryByText("Link first")).toBeNull();
+
+    await act(async () => { revokeResult.reject(new Error("The owner runtime refused revoke")); });
+    expect(screen.getByText(/Couldn't revoke that link/)).toBeTruthy();
+    expect(screen.getByText("Link second")).toBeTruthy();
+    expect(firstPage.disabled).toBe(false);
+  });
+
+  it("displays and revokes an owner-local source, clearing its rows immediately on session change", async () => {
+    const oldRevoke = vi.fn(async () => undefined);
+    const newRevoke = vi.fn(async () => undefined);
+    const source = (name: string, revoke: ShareLinkSource["revoke"]): ShareLinkSource => ({
+      id: "rabbit-templates", label: "Rabbit templates", kind: "rabbit_template",
+      list: async () => ({ links: [link(name, null, "rabbit_template")] }), revoke,
+    });
+    const view = render(<SharedLinksSettings client={defaultsClient} ownerSource={source("private-first", oldRevoke)} />);
+    expect(await screen.findByText("Link private-first")).toBeTruthy();
+    expect(shareLinkSources.get("rabbit-templates")).toBeUndefined();
+
+    view.rerender(<SharedLinksSettings client={defaultsClient} ownerSource={source("private-second", newRevoke)} />);
+    expect(screen.queryByText("Link private-first")).toBeNull();
+    expect(await screen.findByText("Link private-second")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(newRevoke).toHaveBeenCalledWith("private-second");
+    expect(oldRevoke).not.toHaveBeenCalled();
   });
 
   it("ignores a failed list after its source is removed", async () => {

@@ -12,7 +12,7 @@ import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { ChartNoAxesColumnIncreasing, LayoutGrid, Link2, Server, UserPlus, Users } from "lucide-react";
 import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
-import { registerShareLinkSource } from "../share/share-link-sources.js";
+import { registerShareLinkSource, type ShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
 import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
@@ -39,12 +39,13 @@ export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
 const TEAM_BOARD_PREVIEW_PATH = "__team-board-preview__";
 const TEAM_ANALYTICS_PREVIEW_PATH = "__team-analytics-preview__";
 
-/**
- * Settings › Shared links (18.14) as a WS-15 settings page.
- * swarm-stub: registerSettingsPage from WS-15 (`packages/ui/src/settings/registry.ts`); the
- * integrator registers this descriptor; until then Shared links opens as a Studio tab.
- */
-export function sharedLinksSettingsPage(client: TeamClient) {
+const useNoOwnerShareLinkSource = (): ShareLinkSource | null => null;
+
+/** Settings › Shared links (18.14). The host supplies the owner session when available. */
+export function sharedLinksSettingsPage(client: TeamClient, useOwnerShareLinkSource = useNoOwnerShareLinkSource) {
+  function SharedLinksPage() {
+    return <SharedLinksSettings client={client} ownerSource={useOwnerShareLinkSource()} />;
+  }
   return {
     id: "shared-links",
     group: "workspace" as const,
@@ -52,7 +53,7 @@ export function sharedLinksSettingsPage(client: TeamClient) {
     icon: Link2,
     flag: TEAM_STUDIO_FLAG,
     keywords: ["links", "share", "revoke", "expire"],
-    load: async () => () => <SharedLinksSettings client={client} />,
+    load: async () => SharedLinksPage,
   };
 }
 
@@ -64,6 +65,7 @@ export interface ActiveOrganization {
 export interface TeamStudioEnvironment {
   developmentPreviews?: boolean;
   client: TeamClient;
+  useOwnerShareLinkSource?(): ShareLinkSource | null;
   /** Hook: the organization the Team pane shows (null without one). */
   useActiveOrganization(): ActiveOrganization | null;
   /** Same value outside React, for rail and command handlers. */
@@ -148,7 +150,8 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     );
   };
 
-  const SharedLinksTab: ComponentType<TabSurfaceProps> = () => <SharedLinksSettings client={environment.client} />;
+  const useOwnerShareLinkSource = environment.useOwnerShareLinkSource ?? useNoOwnerShareLinkSource;
+  const SharedLinksTab: ComponentType<TabSurfaceProps> = () => <SharedLinksSettings client={environment.client} ownerSource={useOwnerShareLinkSource()} />;
   const FleetTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
     const active = environment.useActiveOrganization();
     const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
