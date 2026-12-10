@@ -57,7 +57,7 @@ function RunningTab({ client, fleet, queue, moves, now, onMove, onChanged }: {
   return (
     <>
       {saturated.map((computer) => (
-        <HeavyQueuePanel key={computer.computerId} client={client} computer={computer} now={now} onChanged={onChanged}
+        <HeavyQueuePanel key={computer.computerId} computer={computer} now={now} actions={{ queue: client.heavyQueue, onChanged }}
           items={queue.data ? queue.data.filter((item) => item.computerId === computer.computerId) : null}
           onRetry={queue.status === "error" && !queue.data ? queue.reload : undefined} />
       ))}

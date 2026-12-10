@@ -16,7 +16,7 @@ afterEach(() => {
   store.stop();
 });
 
-it("shows the heavy-job queue on Agents Running and opens Fleet without leaving the page", async () => {
+it("shows queued jobs and Fleet on Agents Running without offering undispatched actions", async () => {
   const mission = createMissionFixtureClient({ now, story: "saturated" });
   unbind = setMissionClientResolver(() => mission);
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} runningMission={<MissionRunningPanel />} />);
@@ -25,16 +25,18 @@ it("shows the heavy-job queue on Agents Running and opens Fleet without leaving 
   const queue = await within(page).findByRole("region", { name: "build-server queue" });
   expect(within(queue).getByText("build-server saturated · 3 queued")).toBeTruthy();
   expect(await within(queue).findByText("est. start 2 min")).toBeTruthy();
-  expect(within(queue).getByRole("button", { name: "Run on Main computer" })).toBeTruthy();
-  expect(within(queue).getAllByRole("button", { name: "Start anyway" })).toHaveLength(3);
+  expect(within(queue).getByText("New agent · codex")).toBeTruthy();
+  expect(within(queue).queryByRole("button", { name: "Run on Main computer" })).toBeNull();
+  expect(within(queue).queryAllByRole("button", { name: "Start anyway" })).toHaveLength(0);
+  expect(within(page).queryByRole("button", { name: /Move .*agents/ })).toBeNull();
 
   fireEvent.click(within(page).getByRole("button", { name: "Open fleet" }));
   const fleet = await within(page).findByRole("dialog", { name: "Fleet" });
+  expect(await within(fleet).findByText("Claude Max runs out in ~40m")).toBeTruthy();
+  expect(within(fleet).queryByRole("button", { name: /Move .*agents/ })).toBeNull();
   fireEvent.click(within(fleet).getByRole("button", { name: "Close" }));
   expect(within(page).queryByRole("dialog", { name: "Fleet" })).toBeNull();
-  fireEvent.click(within(queue).getByRole("button", { name: "Run on Main computer" }));
-  expect(await within(queue).findByText("build-server saturated · 2 queued")).toBeTruthy();
-  expect(within(queue).queryByText("New agent · codex")).toBeNull();
+  expect(within(page).getByTestId("heavy-queue")).toBe(queue);
   fireEvent.click(within(page).getByRole("tab", { name: /Activity/ }));
   expect(within(page).queryByTestId("heavy-queue")).toBeNull();
 });

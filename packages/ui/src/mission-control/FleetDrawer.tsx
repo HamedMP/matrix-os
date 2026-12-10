@@ -86,20 +86,20 @@ function AgentShareTable({ agents }: { agents: readonly FleetAgentShare[] }) {
   );
 }
 
-function LimitCallout({ limit, onMove }: { limit: FleetLimit; onMove: (nodeIds: string[]) => void }) {
+function LimitCallout({ limit, onMove }: { limit: FleetLimit; onMove?: (nodeIds: string[]) => void }) {
   return (
     <div className="mc-callout" role="status">
       <span className="mc-callout-title">{limit.title}</span>
       <span>Policy: {POLICY_TEXT[limit.policy]}</span>
       <div className="sx-row-actions">
-        {limit.nodeIds.length > 0 ? <Button tone="studio" size="sm" onClick={() => onMove(limit.nodeIds)}>Move {plural(limit.nodeIds.length, "agent")}</Button> : null}
+        {onMove && limit.nodeIds.length > 0 ? <Button tone="studio" size="sm" onClick={() => onMove(limit.nodeIds)}>Move {plural(limit.nodeIds.length, "agent")}</Button> : null}
         <InfoTip label="Change the pool policy in Settings › Agents & providers." />
       </div>
     </div>
   );
 }
 
-function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; onMove: (nodeIds: string[]) => void }) {
+function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; onMove?: (nodeIds: string[]) => void }) {
   return (
     <>
       <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
@@ -121,9 +121,9 @@ function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; on
 }
 
 export interface FleetDrawerProps {
-  client: AgentsMissionClient;
+  client: Pick<AgentsMissionClient, "fleet">;
   onClose: () => void;
-  onMove: (nodeIds: string[]) => void;
+  onMove?: (nodeIds: string[]) => void;
   now?: Date;
 }
 
