@@ -97,12 +97,28 @@ export interface LinuxProcReader {
   pids(): Promise<string[]>;
   ownerUid(pid: string): Promise<number>;
   socketInodes(pid: string): Promise<number[]>;
+  /** The process's working folder, to name the project it runs in. */
+  cwd?(pid: string): Promise<string>;
+}
+
+/** A registered project and its folder, for "vite · kiki" labels. */
+export interface PortsProject { name: string; path: string }
+
+/** The project whose folder is `cwd` or a parent of it (deepest wins); never a sibling that shares a prefix. */
+export function projectForFolder(cwd: string, projects: readonly PortsProject[]): string | null {
+  let best: PortsProject | null = null;
+  for (const project of projects) {
+    const inside = cwd === project.path || cwd.startsWith(`${project.path}/`);
+    if (inside && (!best || project.path.length > best.path.length)) best = project;
+  }
+  return best?.name ?? null;
 }
 
 export const linuxProc: LinuxProcReader = {
   async read(path) { return (await readFile(path, "utf8")).slice(0, MAX_PROC_FILE); },
   async pids() { return (await readdir("/proc")).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PIDS); },
   async ownerUid(pid) { return (await stat(`/proc/${pid}`)).uid; },
+  async cwd(pid) { return readlink(`/proc/${pid}/cwd`); },
   async socketInodes(pid) {
     const fds = (await readdir(`/proc/${pid}/fd`)).slice(0, MAX_FDS_PER_PID);
     const inodes: number[] = [];
@@ -120,11 +136,12 @@ export const linuxProc: LinuxProcReader = {
 
 const toStudioPort = (port: number, label: string): StudioPort => ({ port, label, url: `http://localhost:${port}` });
 
-export async function listLinuxListeningPorts({ proc, uid, selfPid, now = () => Date.now() }: {
+export async function listLinuxListeningPorts({ proc, uid, selfPid, now = () => Date.now(), projects = [] }: {
   proc: LinuxProcReader;
   uid: number;
   selfPid: number;
   now?: () => number;
+  projects?: readonly PortsProject[];
 }): Promise<StudioPort[]> {
   const readOptional = (path: string) => proc.read(path).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
@@ -150,7 +167,11 @@ export async function listLinuxListeningPorts({ proc, uid, selfPid, now = () => 
     if (ports.length === 0) continue;
     const comm = await readOptional(`/proc/${pid}/comm`);
     const cmdline = (await readOptional(`/proc/${pid}/cmdline`)).slice(0, 4_096);
-    const label = devServerLabel(comm, cmdline);
+    const program = devServerLabel(comm, cmdline);
+    // Only the owner's own processes reach here, so reading their working folder exposes nothing new.
+    const cwd = proc.cwd && projects.length > 0 ? await proc.cwd(pid).catch((error: unknown) => processGone(error, "")) : "";
+    const project = cwd ? projectForFolder(cwd, projects) : null;
+    const label = project ? `${program} · ${project}`.slice(0, 40) : program;
     for (const port of ports) if (found.size < STUDIO_PORTS_MAX) found.set(port, toStudioPort(port, label));
   }
   return [...found.values()].sort((a, b) => a.port - b.port);
@@ -190,15 +211,28 @@ export async function listDarwinListeningPorts({ uid, selfPid }: { uid: number; 
 }
 
 /** This computer's lister, cached for 2 s so a status bar polling from several tabs reads /proc once. */
-export function createListeningPortsLister(options: { platform?: NodeJS.Platform; uid?: number; selfPid?: number; now?: () => number } = {}) {
+export function createListeningPortsLister(options: {
+  platform?: NodeJS.Platform; uid?: number; selfPid?: number; now?: () => number;
+  /** The owner's registered projects; a failure only drops the project names. */
+  projects?: () => Promise<PortsProject[]>;
+} = {}) {
   const platform = options.platform ?? process.platform;
   const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : -1);
   const selfPid = options.selfPid ?? process.pid;
   const now = options.now ?? (() => Date.now());
   let cached: { at: number; value: Promise<StudioPort[]> } | null = null;
+  const loadProjects = async (): Promise<PortsProject[]> => {
+    if (!options.projects) return [];
+    try {
+      return (await options.projects()).slice(0, 500);
+    } catch (error: unknown) {
+      console.warn("[studio-ports] projects unavailable", errorLabel(error));
+      return [];
+    }
+  };
   return async (): Promise<StudioPort[]> => {
     if (cached && now() - cached.at < CACHE_MS) return cached.value;
-    const value = platform === "linux" ? listLinuxListeningPorts({ proc: linuxProc, uid, selfPid })
+    const value = platform === "linux" ? loadProjects().then((projects) => listLinuxListeningPorts({ proc: linuxProc, uid, selfPid, projects }))
       : platform === "darwin" ? listDarwinListeningPorts({ uid, selfPid })
       : Promise.resolve([]);
     cached = { at: now(), value };

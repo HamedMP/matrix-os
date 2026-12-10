@@ -151,3 +151,29 @@ describe("GET /api/studio/ports", () => {
     expect(await response.text()).not.toMatch(/EACCES|proc/);
   });
 });
+
+// Figma 17.3 ("vite · kiki dev server"): a port names the project it runs in, when its folder is a registered project.
+describe("listLinuxListeningPorts with projects", () => {
+  it("adds the project name when the process runs inside a registered project, and stays within 40 characters", async () => {
+    const proc = fakeProc();
+    const cwds: Record<string, string> = { "100": "/home/u/projects/kiki/repo/web", "101": "/home/u/elsewhere", "104": "/home/u/projects/a-very-long-project-name-that-keeps-going/repo" };
+    const withCwd = { ...proc, cwd: async (pid: string) => cwds[pid] ?? "" };
+    const projects = [
+      { name: "kiki", path: "/home/u/projects/kiki/repo" },
+      { name: "a-very-long-project-name-that-keeps-going", path: "/home/u/projects/a-very-long-project-name-that-keeps-going/repo" },
+    ];
+    const ports = await listLinuxListeningPorts({ proc: withCwd, uid: 1000, selfPid: 103, projects });
+    const byPort = Object.fromEntries(ports.map((port) => [port.port, port.label]));
+    expect(byPort[5173]).toBe("vite · kiki");
+    expect(Object.values(byPort)).toContain("next");
+    expect(byPort[6667]!.startsWith("python http.server · a-very")).toBe(true);
+    expect(ports.every((port) => port.label.length <= 40)).toBe(true);
+  });
+
+  // Fault: a sibling folder that merely starts with the project's path ("kiki-old") is named as that project.
+  it("matches a project folder exactly or as a parent, never by prefix alone", async () => {
+    const proc = { ...fakeProc(), cwd: async (pid: string) => (pid === "100" ? "/home/u/projects/kiki/repo-old" : "") };
+    const ports = await listLinuxListeningPorts({ proc, uid: 1000, selfPid: 103, projects: [{ name: "kiki", path: "/home/u/projects/kiki/repo" }] });
+    expect(ports.find((port) => port.port === 5173)!.label).toBe("vite");
+  });
+});
