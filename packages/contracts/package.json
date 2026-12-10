@@ -83,6 +83,7 @@
     "./tasks": "./src/tasks.ts",
     "./agents-orchestration": "./src/agents-orchestration/index.ts",
     "./mission-placements": "./src/mission-placements.ts",
+    "./mission-goal-workers": "./src/mission-goal-workers.ts",
     "./agents-mission": "./src/agents-orchestration/mission/index.ts",
     "./browser-runs": "./src/browser-runs/index.ts",
     "./academy": "./src/academy/index.ts",
