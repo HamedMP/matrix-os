@@ -220,4 +220,29 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Settings" })).toBeNull();
   });
+
+  it("lets a hosted Settings page return to the existing Web Studio app", { timeout: 60_000 }, async () => {
+    const { registerSettingsPage } = await import("@matrix-os/ui/settings");
+    const { Download } = await import("lucide-react");
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const unregister = registerSettingsPage({
+      id: "return-to-app-probe", label: "Import completion", group: "workspace", icon: Download,
+      load: async () => ({ onReturnToApp }) => <button onClick={onReturnToApp}>Finish import</button>,
+    });
+    const sidebar = document.createElement("div");
+    const main = document.createElement("div");
+    document.body.append(sidebar, main);
+    const onOpenChange = vi.fn();
+    const view = render(<Settings open defaultSection={"return-to-app-probe" as never}
+      studioSlots={{ sidebar, main }} onOpenChange={onOpenChange} />);
+    try {
+      fireEvent.click(await within(main).findByRole("button", { name: "Finish import" }));
+      expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    } finally {
+      view.unmount();
+      sidebar.remove();
+      main.remove();
+      unregister();
+    }
+  });
 });
