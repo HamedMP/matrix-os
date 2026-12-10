@@ -453,7 +453,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     openFolder: openFolderTab, openScope,
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
     canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
-    newTerminal: ({ computerId: id, folder }) => { if (folder !== undefined) void folderHost.openTerminal(id, folder); else void openNewStudioTerminal(id); },
+    newTerminal: ({ computerId: id, folder }) => {
+      if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
+      else void openNewStudioTerminal(id);
+    },
   };
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.

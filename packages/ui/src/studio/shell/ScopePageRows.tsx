@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { KeyboardEvent, ReactElement, ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
 import type { AttentionAction, AttentionItemRef } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
@@ -16,12 +16,14 @@ import { StudioAttentionActions } from "./StudioInbox.js";
  */
 
 export type ScopeItemRow = Extract<SidebarRow, { type: "session" | "chat" }>;
+/** A row element a context menu can wrap (the sidebar's RegistryRowMenu adds its key handler). */
+export type ScopeRowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 
 export interface ScopeRowsActions {
   /** The host's sidebar row opener (settle-on-visit included). */
   onOpen: (row: SidebarRow) => void;
   /** The host's row context menu (the sidebar's), so right-click offers the same entries. */
-  wrapRow?: (row: SidebarRow, element: ReactElement) => ReactNode;
+  wrapRow?: (row: SidebarRow, element: ScopeRowElement) => ReactNode;
   /** Snooze / Archive on a row's attention item; absent while the attention source is not live. */
   onAttention?: (ref: AttentionItemRef, action: AttentionAction) => void;
   /** A capped shelf's "Show more" / "Show less" (its row key). */
@@ -57,35 +59,52 @@ function subline(row: ScopeItemRow): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** What an item row shows, from its sidebar row (chat or session). */
+function rowFacts(row: ScopeItemRow) {
+  if (row.type === "chat") return { title: row.chat.title, status: row.chat.status, inert: false, offline: false, extraSpaces: undefined };
+  return { title: row.session.title, status: row.session.status, inert: Boolean(row.inert), offline: Boolean(row.offline), extraSpaces: row.extraSpaces };
+}
+
+/** "api-soak, failed, build-server": the row's accessible name. */
+const rowName = (row: ScopeItemRow, title: string, offline: boolean) => [title, row.failed ? "failed" : "", row.computerChip ?? "", offline ? "offline" : ""].filter(Boolean).join(", ");
+
 function ItemRow({ row, indent, attentionRef, actions, extra }: { row: ScopeItemRow; indent: number; attentionRef?: AttentionItemRef; actions: ScopeRowsActions; extra?: ReactNode }) {
-  const title = row.type === "chat" ? row.chat.title : row.session.title;
-  const status = row.type === "chat" ? row.chat.status : row.session.status;
-  const inert = row.type === "session" && row.inert;
-  const chip = row.computerChip;
-  const offline = row.type === "session" && row.offline;
-  const extraSpaces = row.type === "session" ? row.extraSpaces : undefined;
-  const name = [title, row.failed ? "failed" : "", chip ?? "", offline ? "offline" : ""].filter(Boolean).join(", ");
-  const sub = subline(row);
-  const { onAttention } = actions;
+  const { title, status, inert, offline, extraSpaces } = rowFacts(row);
+  const open = inert ? undefined : () => actions.onOpen(row);
   const element = (
-    <li className="st-scope-item" aria-label={name} data-failed={row.failed ? "true" : undefined} data-dim={offline ? "true" : undefined}
+    <li className="st-scope-item" aria-label={rowName(row, title, offline)} data-failed={row.failed ? "true" : undefined} data-dim={offline ? "true" : undefined}
       style={indent > 0 ? { paddingLeft: `calc(12px + ${indent} * 20px)` } : undefined}>
       <ItemIcon row={row} />
-      <div className="st-scope-item-body">
-        {inert ? <span className="st-scope-item-title">{title}</span>
-          : <button type="button" className="st-scope-item-title" onClick={() => actions.onOpen(row)}>{title}</button>}
-        {sub || extra ? <span className="st-scope-item-sub" data-tone={row.failed ? "failed" : undefined}>{sub}{extra}</span> : null}
-      </div>
-      {extraSpaces ? <span className="st-scope-item-tag">+{extraSpaces} {extraSpaces === 1 ? "space" : "spaces"}</span> : null}
-      {chip ? <span className="st-scope-item-chip">{chip}</span> : null}
-      <div className="st-scope-item-actions">
-        {inert ? null : <Button tone="studio" size="sm" variant="outline" onClick={() => actions.onOpen(row)}>Open</Button>}
-        {attentionRef && onAttention ? <StudioAttentionActions place="waiting" onAction={(action) => onAttention(attentionRef, action)} /> : null}
-      </div>
+      <ItemBody title={title} sub={subline(row)} extra={extra} failed={Boolean(row.failed)} onOpen={open} />
+      <ItemTail extraSpaces={extraSpaces} chip={row.computerChip} onOpen={open} attentionRef={attentionRef} onAttention={actions.onAttention} />
       {row.review ? <GitPullRequest className="st-scope-item-pr" role="img" aria-label="Open pull request" strokeWidth={1.75} /> : <Status status={status} />}
     </li>
   );
   return <>{actions.wrapRow ? actions.wrapRow(row, element) : element}</>;
+}
+
+function ItemTail({ extraSpaces, chip, onOpen, attentionRef, onAttention }: {
+  extraSpaces?: number; chip?: string; onOpen?: () => void; attentionRef?: AttentionItemRef; onAttention?: ScopeRowsActions["onAttention"];
+}) {
+  return (
+    <>
+      {extraSpaces ? <span className="st-scope-item-tag">+{extraSpaces} {extraSpaces === 1 ? "space" : "spaces"}</span> : null}
+      {chip ? <span className="st-scope-item-chip">{chip}</span> : null}
+      <div className="st-scope-item-actions">
+        {onOpen ? <Button tone="studio" size="sm" variant="outline" onClick={onOpen}>Open</Button> : null}
+        {attentionRef && onAttention ? <StudioAttentionActions place="waiting" onAction={(action) => onAttention(attentionRef, action)} /> : null}
+      </div>
+    </>
+  );
+}
+
+function ItemBody({ title, sub, extra, failed, onOpen }: { title: string; sub: string; extra?: ReactNode; failed: boolean; onOpen?: () => void }) {
+  return (
+    <div className="st-scope-item-body">
+      {onOpen ? <button type="button" className="st-scope-item-title" onClick={onOpen}>{title}</button> : <span className="st-scope-item-title">{title}</span>}
+      {sub || extra ? <span className="st-scope-item-sub" data-tone={failed ? "failed" : undefined}>{sub}{extra}</span> : null}
+    </div>
+  );
 }
 
 /** The list (one `ul`): subheaders for shelves and sub-groups, item rows indented by nesting, and Show more. */

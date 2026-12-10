@@ -460,7 +460,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openFolder: openFolderPage,
     // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
     canStartTerminal: (computerId) => computerId === COMPUTER_ID,
-    newTerminal: ({ computerId, folder }) => { if (folder !== undefined) folderHost.openTerminal(computerId, folder); else newTerminal(); },
+    newTerminal: ({ computerId, folder }) => {
+      if (folder !== undefined && folderHost.openTerminal) folderHost.openTerminal(computerId, folder);
+      else newTerminal();
+    },
     openScope: scopeOpener.open,
   };
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
