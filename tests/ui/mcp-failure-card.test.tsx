@@ -17,9 +17,31 @@ describe("MCP status and failure card (A5)", () => {
     expect(screen.getByText("31 tools")).toBeTruthy();
     expect(screen.getByText("4 tools")).toBeTruthy();
     const card = screen.getByTestId("mcp-server-srv_2");
-    expect(card.textContent).toContain("Unavailable");
+    expect(card.textContent).toContain("Failed");
     expect(card.textContent).not.toMatch(/\b0 tools\b/);
     expect(card.textContent).toContain("couldn't reach it");
+  });
+
+  // Lead 3g.19 (gallery c9de78e566): a failed server is its own card (title, Failed pill, reason, log with the error
+  // line in red, Retry filled, Copy log), outside the Matrix MCP list. Edit config / Turn off show only when the host
+  // can do them. Fault: the failure buried as a row inside the built-in card.
+  it("draws a failed server as its own card with its log and actions", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const onTurnOff = vi.fn();
+    render(<McpServerStatus coreToolCount={19} onTurnOff={onTurnOff}
+      servers={[server(), server({ id: "pg", name: "postgres", host: null, status: "unavailable", toolCount: null, reason: "unreachable" })]}
+      logs={{ pg: ["14:02:11 starting mcp-postgres (stdio)", "14:02:12 connect ECONNREFUSED 127.0.0.1:5432"] }} onRetry={vi.fn()} />);
+    const failure = screen.getByRole("region", { name: "postgres stopped" });
+    expect(screen.getByRole("region", { name: "Matrix MCP" }).contains(failure)).toBe(false);
+    expect(failure.querySelector(".st-pill")?.textContent).toBe("Failed");
+    expect(failure.querySelector(".mx-mcp-failure__log-error")?.textContent).toContain("ECONNREFUSED");
+    expect(screen.getByRole("button", { name: "Retry" }).closest(".st-btn")?.getAttribute("data-variant")).toBe("primary");
+    fireEvent.click(screen.getByRole("button", { name: "Copy log" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("ECONNREFUSED")));
+    expect(screen.queryByRole("button", { name: "Edit config" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect(onTurnOff).toHaveBeenCalledWith("pg");
   });
 
   // Fault: a key or a home path from a server log reaches the screen.
@@ -61,7 +83,7 @@ describe("MCP status list refresh", () => {
     await waitFor(() => expect(screen.getByText("7 tools")).toBeTruthy());
     rerender(<McpServerStatus coreToolCount={31} servers={[{ ...failed }]} onRetry={onRetry} />);
     expect(screen.queryByText("7 tools")).toBeNull();
-    expect(screen.getByTestId("mcp-server-srv_1").textContent).toContain("Unavailable");
+    expect(screen.getByTestId("mcp-server-srv_1").textContent).toContain("Failed");
   });
 });
 

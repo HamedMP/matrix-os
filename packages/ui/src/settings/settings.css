@@ -116,6 +116,26 @@
 .mx-mcp__label { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-mcp__server[data-failed] .mx-mcp__label { color: var(--destructive, #b42318); }
 .mx-mcp__note { margin: 0; padding: 10px 16px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-mcp__dot { flex: none; width: 8px; height: 8px; border-radius: 999px; margin-left: 12px; background: var(--studio-text-muted); }
+.mx-mcp__dot[data-tone="ok"] { background: var(--studio-status-done); }
+/* Figma 3g.19 failed server: its own red-bordered card under the Matrix MCP card. */
+.mx-mcp-failure {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: var(--studio-radius-lg, 10px);
+  border: 1px solid var(--studio-status-failed); background: var(--studio-surface-raised);
+}
+.mx-mcp-failure__head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.mx-mcp-failure__head strong { flex: 1; min-width: 0; font-weight: 500; }
+.mx-mcp-failure__icon { flex: none; color: var(--studio-status-failed); }
+.mx-mcp-failure__reason { margin: 0; font-size: 12px; color: var(--studio-text-muted); }
+.mx-mcp-failure__log {
+  margin: 0; padding: 10px 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; line-height: 1.6;
+  font-family: var(--font-mono, ui-monospace, monospace); color: var(--studio-text-muted);
+  background: var(--studio-surface-sunken, var(--studio-surface-base)); border: 1px solid var(--studio-border-default); border-radius: 6px;
+}
+.mx-mcp-failure__log-error { color: var(--studio-status-failed); }
+.mx-mcp-failure__error { margin: 0; font-size: 12px; color: var(--studio-status-failed); }
+.mx-mcp-failure__actions { display: flex; align-items: center; gap: 8px; }
+.mx-mcp-failure__off { margin-left: auto; }
 /* Settings · Computers · Your computers (Figma 3g.8 3049:12637) */
 .mx-computers { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .mx-computers__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
