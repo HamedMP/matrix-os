@@ -42,6 +42,7 @@ type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<Stud
 
 export interface PlatformPublicApiDeps {
   appOrigin?: string;
+  computerHealth?: ReturnType<typeof import('./computer-health.js').createComputerHealthReader>;
   ownedSlotActions?: import('../owned-machines/runtime.js').OwnedMachinesRuntime['slotActions'];
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
@@ -70,6 +71,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
 
   const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
+    'computers.health': async (owner, input, _flags, slots) => deps.computerHealth
+      ? deps.computerHealth(owner, APP_OS_OPERATIONS['computers.health'].input.parse(input).runtimeSlot, slots) : appOsFailure('unavailable'),
     'computers.update': async (owner, input) => deps.ownedSlotActions
       ? deps.ownedSlotActions(owner, APP_OS_OPERATIONS['computers.update'].input.parse(input)) : appOsFailure('unavailable'),
     'computers.remove': async (owner, input) => deps.ownedSlotActions
