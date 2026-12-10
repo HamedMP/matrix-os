@@ -6,8 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
 const openTab = vi.fn();
+const requestTerminalSession = vi.fn();
+const activateSurface = vi.fn();
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground: openTab }) } }));
+vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground: openTab, requestTerminalSession }) } }));
+vi.mock("@desktop/renderer/src/stores/desktop-surfaces", () => ({ useDesktopSurfaces: { getState: () => ({ activateSurface }) } }));
+vi.mock("@desktop/renderer/src/stores/connection", () => ({ useConnection: { getState: () => ({
+  status: "signed-in", userId: "user_owner", runtimeSlot: "primary",
+}) } }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 const openNewStudioTerminal = vi.fn();
 vi.mock("@desktop/renderer/src/features/studio/studio-actions", () => ({ openNewStudioTerminal: (...args: unknown[]) => openNewStudioTerminal(...args) }));
@@ -16,8 +22,8 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
-import { Menu } from "@matrix-os/ui/studio";
-import { localTerminalChooserSource, useDesktopTerminalChooser } from "@desktop/renderer/src/features/studio/desktop-terminal-chooser";
+import { Menu, SourcedTerminalChooserMenu } from "@matrix-os/ui/studio";
+import { localTerminalChooserSource, useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "@desktop/renderer/src/features/studio/desktop-terminal-chooser";
 import { openLocalTerminalTab } from "@desktop/renderer/src/features/terminal/open-single-terminal-tab";
 
 afterEach(() => { cleanup(); invoke.mockReset(); openTab.mockReset(); openNewStudioTerminal.mockReset(); });
@@ -74,5 +80,40 @@ describe("Electron chooser while the Matrix computer's binding is pending", () =
     expect(screen.getByText(/Connecting to this computer/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
     expect(openNewStudioTerminal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(["tab bar", "computer row"] as const)("hosted chooser from the %s", (source) => {
+  function Harness() {
+    const computerId = "computer:primary";
+    const tabBar = useDesktopTerminalChooser({ target: { kind: "matrix" }, computerId, onManage: vi.fn() });
+    const row = useDesktopRowTerminalChooser({ onManage: vi.fn() })(computerId);
+    const trigger = <button type="button">New…</button>;
+    if (source === "computer row" && row) return <SourcedTerminalChooserMenu trigger={trigger} {...row} />;
+    return <Menu sections={[{ id: "start", items: [{
+      id: "new-terminal", label: "New terminal", onSelect: vi.fn(), panel: tabBar,
+    }] }]} label="New" trigger={trigger} />;
+  }
+
+  it("opens the returned canonical terminal in a single Studio pane", async () => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const request = vi.fn(async (path: string) => {
+      if (path === "/api/agents") return Response.json({ agents: [] });
+      if (path === "/api/terminal/workspaces/ensure") return Response.json({ workspace: { id: workspaceId } });
+      if (path === `/api/terminal/workspaces/${workspaceId}/tabs`) return Response.json({ tab: { id: tabId } }, { status: 201 });
+      throw new Error("Unplanned terminal request");
+    });
+    const store = createComputerBindingStore({ status: "bound", binding: {
+      computerId: "computer:primary", kind: "hosted", generation: 1, signal: new AbortController().signal,
+      target: { ownerId: "user_owner", runtimeSlot: "primary", machineId: "machine" },
+      request,
+    } });
+    render(<ComputerBindingContext.Provider value={store}><Harness /></ComputerBindingContext.Provider>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "New…" }), { key: "ArrowDown" });
+    if (source === "tab bar") fireEvent.click(await screen.findByRole("menuitem", { name: "New terminal" }));
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: /^Shell/ })); });
+    expect(request.mock.calls.filter(([path]) => path.endsWith("/tabs"))).toHaveLength(1);
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "terminal", sessionName: `${workspaceId}:${tabId}` }));
   });
 });

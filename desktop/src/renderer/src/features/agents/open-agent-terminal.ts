@@ -14,14 +14,18 @@ const CURRENT = new Set(["this", "current"]);
  * signed in when it was clicked: if the account changes at any point during the switch (another user, or a
  * sign-out and back), nothing opens. A failed or unverified switch leaves the current computer as it was.
  */
-export async function openAgentTerminal(target: Extract<InboxTarget, { workspaceId: string; tabId: string }>, computerId: string | undefined): Promise<void> {
+export async function openAgentTerminal(
+  target: Extract<InboxTarget, { workspaceId: string; tabId: string }>,
+  computerId: string | undefined,
+  open: (sessionName: string) => void = openTerminalSession,
+): Promise<void> {
   const ref = TerminalRefSchema.safeParse({ workspaceId: target.workspaceId, tabId: target.tabId });
   if (!ref.success) {
     toast.error("Couldn't open that terminal.");
     return;
   }
   const sessionName = `${ref.data.workspaceId}:${ref.data.tabId}`;
-  return onAgentComputer(computerId, "terminal", () => openTerminalSession(sessionName));
+  return onAgentComputer(computerId, "terminal", () => open(sessionName));
 }
 
 export function openAgentChat(id: string, computerId: string, open: (chatId: string) => void): Promise<void> {
