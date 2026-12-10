@@ -311,13 +311,45 @@ describe("5.5 mid-task switch consent", () => {
     expect(on.updates[0]!.midTaskAutoSwitch).not.toBe(true);
   });
 
-  it("saves explicit consent from a switching choice once the host makes it available", async () => {
+  // t14m/t1jb (WS-5 4a589325ac): both choices are enabled, still opt-in, per harness. Claude's accounts share one
+  // instance, so its same-model switch reads 'Not available yet' until per-account Claude instances land.
+  // Faults: Claude offered a same-model switch that can't run; handoff left disabled after it shipped.
+  it("enables handoff for Claude and marks its same-model switch Not available yet", async () => {
     const api = consented("ask", false);
     render(<AccountPoolCard client={api} midTaskSwitchAvailable />);
     const choices = await group();
     expect(screen.queryAllByRole("button", { name: /\(coming soon\)/ })).toHaveLength(0);
-    fireEvent.click(within(choices).getByRole("radio", { name: "Switch account, same model" }));
-    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "switch", midTaskAutoSwitch: true }));
+    expect(within(choices).getByRole("radio", { name: "Switch account, same model" }).hasAttribute("disabled")).toBe(true);
+    expect(choices.textContent).toContain("Not available yet");
+    fireEvent.focus(within(choices).getByRole("button", { name: "About Switch account, same model" }));
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/Claude Code accounts share one instance/);
+    fireEvent.click(within(choices).getByRole("radio", { name: "Switch agent with a handoff" }));
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "handoff", midTaskAutoSwitch: true }));
+  });
+
+  it("offers the same-model switch on a harness with separate instances, and says team seats aren't eligible", async () => {
+    const api = client({ get: vi.fn(async (harness) => ({ ...pool(3, ["key-a"]), harness, onLimit: "ask" as const, midTaskAutoSwitch: false })) });
+    render(<AccountPoolCard client={api} midTaskSwitchAvailable />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Harness: Claude Code" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+    await screen.findByRole("button", { name: "Harness: Codex" });
+    const choices = await group();
+    const same = within(choices).getByRole("radio", { name: "Switch account, same model" });
+    await vi.waitFor(() => expect(same.hasAttribute("disabled")).toBe(false));
+    fireEvent.focus(within(choices).getByRole("button", { name: "About Switch account, same model" }));
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/Team seats aren't eligible/);
+    fireEvent.click(same);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "codex", onLimit: "switch", midTaskAutoSwitch: true }));
+  });
+
+  it("says OpenCode and Pi limits aren't detected yet", async () => {
+    const api = client({ get: vi.fn(async (harness) => ({ ...pool(3, ["key-a"]), harness, onLimit: "ask" as const, midTaskAutoSwitch: false })) });
+    render(<AccountPoolCard client={api} midTaskSwitchAvailable />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Harness: Claude Code" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Pi" }));
+    await screen.findByRole("button", { name: "Harness: Pi" });
+    fireEvent.focus(within(await group()).getByRole("button", { name: "About Switch agent with a handoff" }));
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/can't detect Pi limits yet/);
   });
 
   it("keeps the switching choices coming soon on a gateway without the consent, and writes no consent there", async () => {
