@@ -32,7 +32,7 @@ export function enterStage(stage: string): () => void {
 
 /** Small gateway state files. All IO uses pinned directories and one crash-recoverable temp name. */
 export function createStoreStateFile<T>(
-  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json", schema: z.ZodType<T>, maxBytes: number,
+  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json" | "checkpoint-scan.json", schema: z.ZodType<T>, maxBytes: number,
 ) {
   async function access<R>(create: boolean, operation: (directory: PinnedDirectory) => Promise<R>): Promise<R | undefined> {
     const directories: PinnedDirectory[] = [];
@@ -331,18 +331,40 @@ export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boo
  * together, fifty of them that sort ahead would fill every pass and a checkpoint that can be
  * decided would never be read. Bounded all the same: at most 500 checkpoint names are looked at
  * (a crash's temporary files do not use them up), each file is read alone and is at most 5 MiB.
+ * A folder that holds more than one pass looks at is covered over several starts (`advance`).
  */
-export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
+export async function readInstallCheckpoints(
+  homePath: string,
+  /**
+   * `advance`: this pass starts where the last advancing pass stopped in the folder's listing,
+   * and saves where it stopped itself (data/store-staging/checkpoint-scan.json), so a folder with
+   * more checkpoints than one pass looks at is covered over the next starts, around and around.
+   * Only the start-up recovery advances. Every other reader looks at the names that pass looked at.
+   */
+  options: { advance?: boolean } = {},
+): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
   // A checkpoint past the names looked at stays on disk, and its app stays undecided (every
   // reader of one app's checkpoint still finds it) until a later start reaches it.
-  const names = await inCheckpointFolder(homePath, "checkpoints", false,
-    directory => firstNames(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name))) ?? [];
+  const scan = await readCheckpointScan(homePath);
+  const skip = options.advance ? scan.next : scan.from;
+  const found = await inCheckpointFolder(homePath, "checkpoints", false,
+    directory => namesFrom(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name), skip));
+  if (options.advance && found) await saveCheckpointScan(homePath, scan, { from: skip, next: found.next > MAX_SCAN_SKIP ? 0 : found.next });
+  const names = found?.names ?? [];
   const readable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   const unreadable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
     if (readable.length >= MAX_CHECKPOINTS) break;
     const slug = CHECKPOINT_FILE.exec(name)![1]!;
-    const saved = await readCheckpointFile(homePath, slug);
+    let saved: SavedInstallCheckpoint | undefined;
+    try { saved = await readCheckpointFile(homePath, slug); }
+    catch (error) {
+      // A file that cannot be opened (EACCES on a restored home, an I/O error) is one checkpoint
+      // nobody can decide, not the end of the pass: it is kept and counted with the journals
+      // this build cannot read, and the checkpoints after it are still read.
+      console.warn("[store] install checkpoint not opened", error instanceof Error && "code" in error ? String(error.code) : "UnknownError");
+      saved = { checkpoint: null, unknownFormat: true };
+    }
     if (saved === undefined) continue;
     if (saved.checkpoint) readable.push({ slug, ...saved });
     else if (unreadable.length < MAX_CHECKPOINTS) unreadable.push({ slug, ...saved });
@@ -391,6 +413,67 @@ async function firstNames(dir: string, max: number, wanted?: (name: string) => b
     if (names.length >= max || (seen += 1) >= max * NAME_SCAN_FACTOR) break;
   }
   return names;
+}
+
+/**
+ * Up to `max` names `wanted` accepts, starting `skip` entries into the folder's listing and going
+ * around to its start when the listing ends, so a pass never covers an entry twice. `next` is
+ * where a following pass goes on: the entry after the last one looked at, or 0 once the whole
+ * listing was covered. Bounded like firstNames: `max` names and NAME_SCAN_FACTOR times `max`
+ * entries looked at, one entry at a time (the entries skipped are only passed over).
+ *
+ * The listing's order is the filesystem's and can shift when entries come and go between passes:
+ * an entry can then be missed by one round and is reached by a later one.
+ */
+async function namesFrom(dir: string, max: number, wanted: (name: string) => boolean, skip: number): Promise<{ names: string[]; next: number }> {
+  const names: string[] = [];
+  let seen = 0;
+  /** Entries `first` up to `end` of the listing. Where it stopped for the bounds, or null at the end of that range. */
+  const walk = async (first: number, end: number): Promise<number | null> => {
+    let entries: Awaited<ReturnType<typeof opendir>>;
+    try { entries = await opendir(dir); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+    let index = 0;
+    // Leaving the loop closes the folder.
+    for await (const entry of entries) {
+      if (index >= end) break;
+      index += 1;
+      if (index <= first) continue;
+      if (wanted(entry.name)) names.push(entry.name);
+      seen += 1;
+      if (names.length >= max || seen >= max * NAME_SCAN_FACTOR) return index;
+    }
+    return null;
+  };
+  let stopped = await walk(skip, Number.POSITIVE_INFINITY);
+  if (stopped === null && skip > 0) stopped = await walk(0, skip);
+  return { names, next: stopped ?? 0 };
+}
+
+/** A pass never starts further into the listing than this; past it, the next one starts over. */
+const MAX_SCAN_SKIP = 1_000_000;
+const CheckpointScanSchema = z.strictObject({
+  /** Where the last advancing pass started, and where the next one starts. */
+  from: z.number().int().min(0).max(MAX_SCAN_SKIP),
+  next: z.number().int().min(0).max(MAX_SCAN_SKIP),
+});
+type CheckpointScan = z.infer<typeof CheckpointScanSchema>;
+const checkpointScanFile = (homePath: string) => createStoreStateFile(homePath, null, "checkpoint-scan.json", CheckpointScanSchema, 256);
+
+/** Where the passes are. One that cannot be read starts over from the beginning of the listing. */
+async function readCheckpointScan(homePath: string): Promise<CheckpointScan> {
+  try { return await checkpointScanFile(homePath).read() ?? { from: 0, next: 0 }; }
+  catch (error) {
+    console.warn("[store] checkpoint scan position not read", error instanceof Error ? error.name : "UnknownError");
+    return { from: 0, next: 0 };
+  }
+}
+
+/** Saved only when it moved. A position that cannot be saved costs a repeated pass, nothing else. */
+async function saveCheckpointScan(homePath: string, before: CheckpointScan, after: CheckpointScan): Promise<void> {
+  if (before.from === after.from && before.next === after.next) return;
+  try { await checkpointScanFile(homePath).write(after); }
+  catch (error) { console.warn("[store] checkpoint scan position not saved", error instanceof Error ? error.name : "UnknownError"); }
 }
 
 async function entryExists(path: string): Promise<boolean> {

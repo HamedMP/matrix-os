@@ -909,7 +909,8 @@ export async function reconcileInterruptedInstalls(
   } else {
     // A start: no install is running yet, so a temporary file here is a crash's leftover.
     await withOwnerFileMutation(homePath, () => sweepInstallCheckpointTemporaries(homePath));
-    saved = await readInstallCheckpoints(homePath);
+    // The pass that moves on through a folder with more checkpoints than one pass looks at.
+    saved = await readInstallCheckpoints(homePath, { advance: true });
   }
   for (const { slug, checkpoint, unknownFormat } of saved) {
     try {
