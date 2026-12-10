@@ -753,7 +753,9 @@ async function createPreparedGatewayCollaboration(options: {
             sharedAiRuntime?.available ? sharedAiRuntime.sandboxRuntimes.stopForActor(scopeId, actorId) : Promise.resolve(0),
         },
       });
-      teamTerminalInputModes = new TeamTerminalInputModes();
+      teamTerminalInputModes = new TeamTerminalInputModes({
+        onRequestExpired: (scopeId) => teamTerminals?.inputModeChanged(scopeId),
+      });
       terminalDispatcher = new CollaborationTerminalDispatcher({
         authority,
         terminal: terminalAdapter,
