@@ -1,4 +1,4 @@
-import { OrganizationManagementListSchema, OrganizationManagementMembersPageSchema } from "@matrix-os/contracts";
+import { readTeamShareOrganization, type TeamShareOrganizationDirectory } from "@matrix-os/client";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../Button.js";
@@ -20,7 +20,7 @@ export function StudioTerminalShareButton(props: Props) {
 
 function ShareButton({ api, actorId, organizationId, resource }: Props) {
   const [open, setOpen] = useState(false);
-  const [directory, setDirectory] = useState<{ name: string; members: { actorId: string; displayName: string }[]; incomplete: boolean }>();
+  const [directory, setDirectory] = useState<TeamShareOrganizationDirectory>();
   const [failed, setFailed] = useState(false);
   const loadVersion = useRef(0);
   useEffect(() => () => { loadVersion.current += 1; }, []);
@@ -30,21 +30,9 @@ function ShareButton({ api, actorId, organizationId, resource }: Props) {
     setFailed(false);
     setDirectory(undefined);
     try {
-      const { organizations } = OrganizationManagementListSchema.parse(await api.get("/api/organizations"));
-      const org = organizations.find(({ organizationId: id }) => id === organizationId);
-      if (!org) throw new Error("Organization unavailable");
-      const members: { actorId: string; displayName: string }[] = [];
-      let cursor: string | undefined;
-      // The organization directory is bounded and scoped to the current membership.
-      for (let count = 0; count < 20; count += 1) {
-        const path = `/api/organizations/${encodeURIComponent(organizationId)}/members`;
-        const page = OrganizationManagementMembersPageSchema.parse(await api.get(cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path));
-        if (version !== loadVersion.current) return;
-        members.push(...page.members.filter((member) => member.actorId !== actorId).map(({ actorId, displayName }) => ({ actorId, displayName })));
-        cursor = page.nextCursor;
-        if (!cursor) break;
-      }
-      if (version === loadVersion.current) setDirectory({ name: org.name, members, incomplete: Boolean(cursor) });
+      const current = () => version === loadVersion.current;
+      const next = await readTeamShareOrganization(api, organizationId, actorId, current);
+      if (next && current()) setDirectory(next);
     } catch (error: unknown) {
       console.warn("[terminal-share] organization directory unavailable", error instanceof Error ? error.name : "UnknownError");
       if (version === loadVersion.current) setFailed(true);

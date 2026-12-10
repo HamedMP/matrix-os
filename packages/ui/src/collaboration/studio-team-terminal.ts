@@ -1,8 +1,7 @@
+import { createTeamTerminalRequests } from "@matrix-os/client";
 import {
   CollaborationIdSchema,
   CollaborationTeamTerminalInputActionSchema,
-  CollaborationTeamTerminalInputModeResultSchema,
-  TeamTerminalProjectionSchema,
   type CollaborationTeamTerminalInputMode,
   type CollaborationTeamTerminalPresenceFrame,
   type TeamTerminalProjection,
@@ -46,7 +45,8 @@ export function connectStudioTeamTerminal(
   const abort = new AbortController();
   const expectedSession = { actorId, runtimeId: target.runtimeId, organizationId: target.organizationId };
   const scope = CollaborationIdSchema.safeParse(target.scopeId);
-  const path = `/api/collaboration/scopes/${target.scopeId}/terminal`;
+  const requests = createTeamTerminalRequests(target.scopeId, (method, path, body) =>
+    client.request(target.scopeId, method, path, body, undefined, abort.signal, expectedSession));
   let state: StudioTeamTerminalState = { status: "connecting", canType: false };
   let incarnation = target.incarnation;
   let sender: ((action: unknown) => boolean) | null = null;
@@ -78,8 +78,7 @@ export function connectStudioTeamTerminal(
       error: undefined, unavailableCode: code });
   };
   const read = async () => {
-    const value = await client.request(target.scopeId, "GET", `${path}/team`, undefined, undefined, abort.signal, expectedSession);
-    const projection = TeamTerminalProjectionSchema.parse(value);
+    const projection = await requests.read();
     if (projection.scopeId !== target.scopeId || projection.owner.actorId !== target.ownerId
       || (incarnation !== undefined && projection.incarnation !== incarnation)) {
       throw new CollaborationDirectError("denied");
@@ -165,9 +164,7 @@ export function connectStudioTeamTerminal(
         || state.projection?.role !== "owner" || state.controlPending || !incarnation) return;
       sendState({ controlPending: true, error: undefined });
       try {
-        const result = CollaborationTeamTerminalInputModeResultSchema.parse(await client.request(target.scopeId, "POST", `${path}/actions`, {
-          type: "input_mode", mode, incarnation, clientRequestId: crypto.randomUUID(),
-        }, undefined, abort.signal, expectedSession));
+        const result = await requests.setInputMode({ mode, incarnation, clientRequestId: crypto.randomUUID() });
         if (abort.signal.aborted) return;
         if (result.scopeId !== target.scopeId || result.incarnation !== incarnation) {
           unavailable("unavailable");
