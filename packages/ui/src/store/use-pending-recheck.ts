@@ -8,8 +8,12 @@ import type { Loadable } from "./use-store-data.js";
  * the owner asks again with `checkAgain`. A different set of unsettled items starts over.
  */
 export function usePendingRecheck<T>(state: Loadable<T>, pendingKey: (value: T) => string, reload: () => void): { stalled: boolean; checkAgain(): void } {
-  const key = state.status === "ready" ? pendingKey(state.value) : "";
+  const read = state.status === "ready" ? pendingKey(state.value) : null;
   const [tries, setTries] = useState({ key: "", count: 0 });
+  // Seen settled: a later unsettled period starts its checks over (Codex r12 P3-1).
+  if (read === "" && tries.key !== "") setTries({ key: "", count: 0 });
+  // A failed read is no answer: the last unsettled set keeps its checks going (Codex r12 P2-2).
+  const key = read ?? (state.status === "error" ? tries.key : "");
   const count = tries.key === key ? tries.count : 0;
   const delay = key ? STORE_PENDING_RECHECK_DELAYS_MS[count] : undefined;
   useEffect(() => {

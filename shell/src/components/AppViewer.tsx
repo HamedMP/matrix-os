@@ -458,9 +458,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const baseHref = documentBaseHref;
     fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
       .then((response) => {
-        // Any other answer settles it: a runnable page, or a failure (the install was taken back).
+        // A page, or the app gone (taken back), settles it; a passing failure such as a 503 is no
+        // answer and keeps the window finishing and checking (Codex r12 P2-1).
         const pending = isPublicationPendingAnswer(source, response);
-        if (!cancelled) setPendingUrl(pending ? documentUrl : null);
+        const settled = response.ok || response.status === 404 || response.status === 410;
+        if (!cancelled) setPendingUrl(current => (pending ? documentUrl : settled ? null : current));
         if (pending) throw new Error("Publication pending");
         // A file page runs only when the gateway marks it as the owner's own: Matrix
         // Store code read from a file route stays text and is never put in the frame.

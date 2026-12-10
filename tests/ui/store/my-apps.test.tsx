@@ -482,6 +482,56 @@ describe("My apps (79.11)", () => {
     expect(await screen.findByText("Finishing the last install or update")).toBeTruthy();
     expect(await screen.findByText("Finishing the install · Opens once Maya's Matrix confirms it")).toBeTruthy();
   });
+
+  // Fault (Codex r12 P2-2): one failed refresh replaced the last good list, so nothing looked
+  // unsettled any more and the later checks never ran.
+  it("keeps checking an unsettled install after one refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const answers: (() => Promise<unknown>)[] = [
+        async () => ({ items: [{ ...folio, pendingPublication: true as const }], nextCursor: null, computer: { name: "Maya's Matrix" } }),
+        async () => { throw new StoreRequestError("unavailable"); },
+      ];
+      const installed = vi.fn(() => (answers.shift() ?? (async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } })))());
+      const port = { installed, iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }) } as unknown as StorePort;
+      render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+      await screen.findByText(/Finishing the install/);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(await screen.findByRole("button", { name: "Open Folio" })).toBeTruthy();
+      expect(installed).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Fault (Codex r12 P3-1): an app that settled and then went unsettled again (a second update)
+  // kept the used-up count of its first period and showed Check again at once.
+  it("a second unsettled period for the same app starts its checks over", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let pending = true;
+      const installed = vi.fn(async () => ({ items: [{ ...folio, ...(pending ? { pendingPublication: true as const } : {}) }], nextCursor: null, computer: { name: "Maya's Matrix" } }));
+      const port = { installed, iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }) } as unknown as StorePort;
+      const view = render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} refresh={0} onBrowse={() => undefined} onChanged={() => undefined} />);
+      await screen.findByText(/Finishing the install/);
+      for (let i = 0; i < 6; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(screen.getByText("Still finishing. Check again later.")).toBeTruthy();
+      // Settled, seen through an ordinary reload (an install finishing elsewhere), not Check again.
+      pending = false;
+      view.rerender(<MyApps client={createStoreClient(port)} port={port} inventory={[]} refresh={1} onBrowse={() => undefined} onChanged={() => undefined} />);
+      expect(await screen.findByRole("button", { name: "Open Folio" })).toBeTruthy();
+      pending = true;
+      view.rerender(<MyApps client={createStoreClient(port)} port={port} inventory={[]} refresh={2} onBrowse={() => undefined} onChanged={() => undefined} />);
+      await screen.findByText(/Finishing the install/);
+      expect(screen.queryByText("Still finishing. Check again later.")).toBeNull();
+      const before = installed.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await waitFor(() => expect(installed.mock.calls.length).toBe(before + 1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,

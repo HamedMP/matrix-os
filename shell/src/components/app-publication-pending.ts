@@ -28,6 +28,8 @@ export function useRetryWhilePublicationPending(
 ): { stalled: boolean; checkAgain(): void } {
   const key = slug && pendingUrl ? pendingUrl : "";
   const [tries, setTries] = useState({ key: "", count: 0 });
+  // Settled: the same document going pending again later starts its checks over (Codex r12 P3-1).
+  if (!key && tries.key) setTries({ key: "", count: 0 });
   const count = tries.key === key ? tries.count : 0;
   const delay = key ? STORE_PENDING_RECHECK_DELAYS_MS[count] : undefined;
   useEffect(() => {

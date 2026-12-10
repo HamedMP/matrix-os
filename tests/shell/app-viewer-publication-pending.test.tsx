@@ -25,15 +25,19 @@ const PENDING = "<!doctype html><title>Still installing</title><p>This app is st
 let settled = false;
 /** After a rollback the app is gone: its document answers 404. */
 let rolledBack = false;
+/** The next document answers left: a 503 is a passing gateway failure, not an answer. */
+let failNext = 0;
 
 beforeEach(() => {
   settled = false;
   rolledBack = false;
+  failNext = 0;
   vi.mocked(openAppSession).mockClear();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes("/api/collaboration/")) return Response.json(null);
+    if (url.endsWith("/apps/folio/") && failNext > 0) { failNext -= 1; return new Response("Unavailable", { status: 503 }); }
     if (url.endsWith("/apps/folio/") && rolledBack) return new Response("Not found", { status: 404 });
     if (url.endsWith("/apps/folio/")) return settled ? new Response(APP, { headers: { "content-type": "text/html" } }) : new Response(PENDING, { status: 409, headers: { "content-type": "text/html" } });
     return new Response(null, { status: 404 });
@@ -91,5 +95,19 @@ describe("AppViewer with a Store app that is still finishing", () => {
     const after = asked();
     for (let i = 0; i < 4; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(asked()).toBe(after);
+  });
+
+  // Fault (Codex r12 P2-1): a 503 on a recheck cleared the pending state and cancelled the
+  // remaining checks, so the window stayed blank after the app settled.
+  it("keeps finishing through a passing gateway failure and opens the app once it settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { container } = render(<AppViewer path="apps/folio" />);
+    await screen.findByText("Finishing the install");
+    failNext = 1;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText("Finishing the install")).toBeTruthy();
+    settled = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("window.ran = true"));
   });
 });
