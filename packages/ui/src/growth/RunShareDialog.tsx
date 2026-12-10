@@ -5,6 +5,7 @@ import { MatrixClientError, type MatrixClient } from "@matrix-os/client";
 import { summarizeRemovals, type RunShareReview, type RunSharePublished } from "@matrix-os/contracts/growth";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
+import { Switch } from "../studio/primitives/Switch.js";
 
 /**
  * Share review (spec 2793 R-SHR-2; L9.1 dialog pattern until the review frame
@@ -27,14 +28,14 @@ type Phase =
 
 const styles = {
   title: { margin: 0, fontSize: "1rem", fontWeight: 600 },
-  summary: { margin: "6px 0 12px", fontSize: "0.8125rem", opacity: 0.75 },
+  summary: { margin: "6px 0 12px", fontSize: "0.8125rem", color: "var(--studio-text-muted)" },
   steps: { margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto" },
   step: { display: "flex", alignItems: "flex-start", gap: 8, fontSize: "0.8125rem" },
   removed: { textDecoration: "line-through", opacity: 0.45 },
-  remove: { marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "inherit", opacity: 0.6, font: "inherit" },
+  remove: { marginLeft: "auto", flexShrink: 0 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 14, fontSize: "0.8125rem" },
-  link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all", userSelect: "all" },
-  error: { margin: "8px 0 0", fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
+  link: { fontFamily: "var(--studio-font-mono)", fontSize: "0.8125rem", wordBreak: "break-all", userSelect: "all" },
+  error: { margin: "8px 0 12px", fontSize: "0.8125rem", color: "var(--studio-tint-text-failed)" },
 } satisfies Record<string, CSSProperties>;
 
 /** Stable keys for a fixed preview: the text plus its occurrence number among equal steps. */
@@ -111,9 +112,9 @@ function PublishedRunShare({ url, revoking, onRevoke }: { url: string; revoking:
       <p style={styles.summary}>Anyone with the link can see it. It is not indexed by search engines.</p>
       <p style={styles.link}>{url}</p>
       <div style={{ ...styles.row, flexWrap: "wrap" }}>
-        <Button variant="secondary" disabled={revoking || sharing} onClick={onRevoke}>Remove page</Button>
-        {canShare && <Button variant="secondary" disabled={revoking || sharing} onClick={() => { void shareLink(); }}>Share link</Button>}
-        <Button onClick={() => { void copyLink(); }}>{copied ? "Copied" : "Copy link"}</Button>
+        <Button tone="studio" variant="secondary" disabled={revoking || sharing} onClick={onRevoke}>Remove page</Button>
+        {canShare && <Button tone="studio" variant="secondary" disabled={revoking || sharing} onClick={() => { void shareLink(); }}>Share link</Button>}
+        <Button tone="studio" onClick={() => { void copyLink(); }}>{copied ? "Copied" : "Copy link"}</Button>
       </div>
       {shareNotice && <p role="status" style={styles.summary}>{shareNotice}</p>}
     </>
@@ -171,14 +172,14 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
   }
 
   return (
-    <Dialog open onClose={onClose} aria-label="Share what it did">
+    <Dialog tone="studio" open onClose={onClose} aria-label="Share what it did">
       <div data-testid="growth-run-share-dialog">
         <h2 style={styles.title}>Share what it did</h2>
         {phase.kind === "loading" ? <p style={styles.summary}>Removing private details…</p> : null}
         {phase.kind === "error" ? (
           <>
             <p role="alert" style={styles.error}>{phase.message}</p>
-            {phase.reviewAgain ? <Button variant="secondary" onClick={reviewAgain}>Review again</Button> : null}
+            {phase.reviewAgain ? <Button tone="studio" variant="secondary" onClick={reviewAgain}>Review again</Button> : null}
           </>
         ) : null}
         {phase.kind === "review" ? (
@@ -190,8 +191,10 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
                 return (
                   <li key={key} style={styles.step}>
                     <span style={isRemoved ? styles.removed : undefined}>{step}</span>
-                    <button
-                      type="button"
+                    <Button
+                      tone="studio"
+                      variant="ghost"
+                      size="sm"
                       style={styles.remove}
                       aria-label={isRemoved ? `Keep step ${index + 1}` : `Remove step ${index + 1}`}
                       onClick={() => setRemoved((current) => {
@@ -201,18 +204,19 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
                       })}
                     >
                       {isRemoved ? "Undo" : "×"}
-                    </button>
+                    </Button>
                   </li>
                 );
               })}
             </ol>
-            <label style={styles.row}>
-              <span>Show my name</span>
-              <input type="checkbox" role="switch" checked={showName} onChange={(event) => setShowName(event.target.checked)} />
-            </label>
             <div style={styles.row}>
-              <Button variant="ghost" onClick={onClose}>Cancel</Button>
+              <span>Show my name</span>
+              <Switch checked={showName} onCheckedChange={setShowName} label="Show my name" />
+            </div>
+            <div style={styles.row}>
+              <Button tone="studio" variant="ghost" onClick={onClose}>Cancel</Button>
               <Button
+                tone="studio"
                 onClick={() => { void publish(); }}
                 disabled={pending || removed.size >= phase.preview.snapshot.steps.length}
                 aria-busy={pending}
