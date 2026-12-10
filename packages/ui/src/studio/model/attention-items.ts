@@ -34,6 +34,7 @@ export interface StudioAttentionEntry {
   status: StudioStatusKind;
   /** Last activity the client saw (ISO), sent with settles. */
   activityAt: string | null;
+  lastReplyAt?: string | null;
   /** Agents: the terminal they run in (`<computerId>|<workspaceId:tabId>`) and its incarnation, so its row resolves to the agent. */
   agentTerminal?: string;
   agentIncarnation?: string;
@@ -70,7 +71,7 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
       const ref = terminalAttentionRef(computer.id, terminal.id, terminal.incarnation);
       if (!ref) continue;
       const space = terminal.spaceIds?.[0] ?? terminal.spaceId ?? null;
-      out.push({ sidebarKey, ref, key: attentionItemKey(ref), scopes: scopeTags(computer.id, terminal.projectId, space), status: terminal.status, activityAt: terminal.updatedAt ?? null });
+      out.push({ sidebarKey, ref, key: attentionItemKey(ref), scopes: scopeTags(computer.id, terminal.projectId, space), status: terminal.status, activityAt: terminal.updatedAt ?? null, lastReplyAt: terminal.lifecycle?.lastReplyAt });
     }
   }
   for (const agent of sources.agents ?? []) {
@@ -79,7 +80,7 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     if (!ref) continue;
     const projectId = agent.terminalId ? projectOfTerminal.get(sidebarTerminalKey(agent.computerId, agent.terminalId)) ?? null : null;
     out.push({
-      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null,
+      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null, lastReplyAt: agent.lifecycle?.lastReplyAt ?? null,
       ...(agent.terminalId ? { agentTerminal: `${agent.computerId}|${agent.terminalId}` } : {}), ...(agent.incarnation ? { agentIncarnation: agent.incarnation } : {}),
     });
   }
@@ -89,7 +90,7 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     if (!computerId) continue;
     const ref = parseRef({ kind: "chat", computerId, chatId: chat.id });
     if (!ref) continue;
-    out.push({ sidebarKey: sidebarChatKey(chat.id), ref, key: attentionItemKey(ref), scopes: scopeTags(computerId, chat.projectId), status: chat.status, activityAt: chat.updatedAt ?? null });
+    out.push({ sidebarKey: sidebarChatKey(chat.id), ref, key: attentionItemKey(ref), scopes: scopeTags(computerId, chat.projectId), status: chat.status, activityAt: chat.updatedAt ?? null, lastReplyAt: chat.lifecycle?.lastReplyAt });
   }
   return out;
 }
@@ -97,12 +98,16 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
 /** A turn ending, a question or a failure is a reply: it wakes an until-reply snooze once it is newer than the snooze. */
 const REPLY_STATUSES: ReadonlySet<StudioStatusKind> = new Set(["needs-you", "done", "failed"]);
 
+export function attentionReplyAt(entry: StudioAttentionEntry): string | null {
+  if (entry.lastReplyAt !== undefined) return entry.lastReplyAt;
+  return REPLY_STATUSES.has(entry.status) ? entry.activityAt : null;
+}
+
 function lifecycleFor(entry: StudioAttentionEntry, own: SidebarLifecycleFacts | null | undefined, state: AttentionState | undefined): SidebarLifecycleFacts {
-  const lastReplyAt = own?.lastReplyAt ?? (REPLY_STATUSES.has(entry.status) ? entry.activityAt : null);
   return {
     ...own,
     item: entry.ref,
-    ...(lastReplyAt ? { lastReplyAt } : {}),
+    lastReplyAt: attentionReplyAt(entry),
     ...(state ? {
       snoozedAt: state.snoozedAt, snoozedUntil: state.snoozedUntil, snooze: state.snooze,
       settledAt: state.settledAt, settleReason: state.settleReason, archivedAt: state.archivedAt,

@@ -12,6 +12,7 @@ import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig } from "../../packages/ui/sr
 import { buildSidebarModel, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import { buildInboxModel, inboxHistoryItems } from "../../packages/ui/src/studio/model/inbox-model";
 import { attentionEntries, withAttention, ATTENTION_ITEMS_CAP } from "../../packages/ui/src/studio/model/attention-items";
+import { sidebarAgentsFromNodes } from "../../packages/ui/src/studio/model/sidebar-sources";
 import { snoozePresets } from "../../packages/ui/src/studio/model/attention-snooze";
 import type { SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
 
@@ -105,6 +106,25 @@ describe("sidebar model with real attention state", () => {
     expect(liveTitles(withAttention(SOURCES, entries, quiet))).not.toContain("alpha");
     const replied = statesOf(state(refOf("alpha"), { snoozedAt: ago(20), snooze: "until-reply" }));
     expect(liveTitles(withAttention(SOURCES, entries, replied))).toContain("alpha");
+  });
+
+  it("keeps a spawned agent snoozed through activity and wakes it only on a timed newer reply", () => {
+    const id = `main:${tid("a")}:${inc("a")}`;
+    const ref = { kind: "agent", computerId: "computer:main", nodeId: id } as const;
+    const states = statesOf(state(ref, { snoozedAt: ago(10), snooze: "until-reply" }));
+    const rows = (lastReplyAt: string | null) => {
+      const node = {
+        id, computerId: "main", workspaceId: ws("a"), tabId: tab("a"), parentNodeId: null,
+        state: "live", name: "alpha", harness: "claude", exitCode: null, archived: false,
+        agentStatus: "blocked", lastProgressAt: ago(1), lastReplyAt,
+      };
+      const agents = sidebarAgentsFromNodes("computer:main", "main", [node], NOW);
+      const sources = { computers: [MAIN], agents, now: NOW };
+      return buildInboxModel(withAttention(sources, attentionEntries(sources), states), { now: NOW });
+    };
+    expect(rows(null).sections.snoozed.items.map(item => item.title)).toContain("alpha");
+    expect(rows(ago(11)).sections.snoozed.items.map(item => item.title)).toContain("alpha");
+    expect(rows(ago(5)).sections["needs-you"].items.map(item => item.title)).toContain("alpha");
   });
 
   it("a stored settle hides a done item until newer activity brings it back", () => {

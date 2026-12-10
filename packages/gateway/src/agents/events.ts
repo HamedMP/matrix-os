@@ -15,6 +15,7 @@ export interface AppendAgentEvent {
   at?: Date;
   /** Kept outside the JSON payload so an older gateway can still replay it after rollback. */
   inboxNextRepingAt?: Date | null;
+  nodeLastReplyAt?: Date | null;
 }
 
 /**
@@ -35,6 +36,7 @@ export async function appendAgentEvent(trx: Transaction<AgentsDatabase>, event: 
     revision: event.revision,
     payload,
     inbox_next_reping_at: event.inboxNextRepingAt,
+    node_last_reply_at: event.nodeLastReplyAt,
     ...(event.at ? { created_at: event.at } : {}),
   }).returning("seq").executeTakeFirstOrThrow();
   return Number(row.seq);
