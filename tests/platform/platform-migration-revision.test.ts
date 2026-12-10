@@ -59,3 +59,9 @@ it('binds the Store migration to its independent revision', async () => {
   const source = await readFile('packages/platform/src/store/migration.ts');
   expect(MATRIX_STORE_SCHEMA_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
 });
+
+it('binds Rabbit template links to their independent revision', async () => {
+  const { RABBIT_TEMPLATE_SCHEMA_REVISION } = await import('../../packages/platform/src/store/rabbit-template-migration-revision.js');
+  const source = await readFile('packages/platform/src/store/rabbit-template-migration.ts');
+  expect(RABBIT_TEMPLATE_SCHEMA_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
+});

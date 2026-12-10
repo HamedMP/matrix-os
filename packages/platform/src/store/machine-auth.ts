@@ -7,7 +7,7 @@ import { buildPlatformSyncVerificationToken, timingSafeTokenEquals } from '../pl
 const HandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const SlotSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).default('primary');
 
-export interface StoreMachine { ownerId: string; machineId: string; handle: string }
+export interface StoreMachine { ownerId: string; machineId: string; handle: string; runtimeSlot: string }
 
 /**
  * Machine-bound auth for `/internal/containers/:handle/store/*` (spec 2786 auth matrix): the
@@ -26,5 +26,5 @@ export async function authenticateStoreMachine(c: Context, db: PlatformDB | null
     || !timingSafeTokenEquals(bearer, buildPlatformSyncVerificationToken({ handle: machine.handle, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot }, platformSecret, machine.runtimeTokenEpoch))) {
     throw new StoreError('forbidden');
   }
-  return { ownerId: machine.clerkUserId, machineId: machine.machineId, handle: machine.handle };
+  return { ownerId: machine.clerkUserId, machineId: machine.machineId, handle: machine.handle, runtimeSlot: machine.runtimeSlot };
 }

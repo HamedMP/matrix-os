@@ -1,0 +1,272 @@
+import { createHash } from 'node:crypto';
+import { Hono } from 'hono';
+import { type Kysely } from 'kysely';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ShareLinkSchema } from '@matrix-os/contracts';
+import {
+  canonicalRabbitTemplateJson, RabbitTemplatePublishResponseSchema, RabbitTemplateResolveResponseSchema, RabbitTemplateV1Schema,
+} from '@matrix-os/contracts/rabbits';
+import { insertUserMachine, type PlatformDatabase, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
+import { mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
+import { runPlatformStartupMigrations } from '../../../packages/platform/src/database/run-migrations.js';
+import { wrapPlatformDb } from '../../../packages/platform/src/database/transaction-scope.js';
+import { bootstrapPlatformOrganizationDatabase, type OrganizationPlatformDatabase } from '../../../packages/platform/src/organizations/database.js';
+import { createOrganizationMembershipProjection } from '../../../packages/platform/src/organizations/projection.js';
+import { PlatformOrganizationRepository } from '../../../packages/platform/src/organizations/repository.js';
+import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from '../../../packages/platform/src/team/database.js';
+import { readShareLinkDefaults, writeShareLinkDefaults } from '../../../packages/platform/src/team/share-link-defaults.js';
+import { createRealPlatformCollaborationTestDatabase } from '../collaboration-test-support.js';
+import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
+
+const secret = 'fixture-only-rabbit-template-platform-secret';
+const source = { handle: 'template-source', machineId: '8b97cfc9-94c5-4581-9ae8-21b48ea8ec93', runtimeSlot: 'source', clerkUserId: 'user_source' };
+const recipient = { handle: 'template-recipient', machineId: 'aa70a7c7-a1ba-41d7-88ef-0c1b2ceec6bc', runtimeSlot: 'selected', clerkUserId: 'user_recipient' };
+const wrongSlot = { ...recipient, machineId: 'e0f3cb4d-a1de-44c8-ba63-7d833df4e82f', runtimeSlot: 'other' };
+const thirdParty = { handle: 'template-third-party', machineId: 'f5372bc4-dc8f-45bf-bc34-5f8ccdce2530', runtimeSlot: 'selected', clerkUserId: 'user_third_party' };
+const template = RabbitTemplateV1Schema.parse({
+  schemaVersion: 1,
+  character: {
+    name: 'Pixel', career: 'Engineer', purpose: 'Check CI', aspirations: ['Keep CI green'],
+    look: { colour: 'sky', ears: 'up', eyes: 'pill', accessory: 'headphones' },
+    traitChips: ['Tidy'], sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 },
+  },
+  autonomyPreference: 'ask_risky', approvalRules: { merge_pr: 'ask' }, triggers: [],
+});
+const version = { template, sha256: createHash('sha256').update(canonicalRabbitTemplateJson(template)).digest('hex') };
+const inventory = '/api/store/v2/rabbit-templates/links';
+const team = { kind: 'team', organizationId: 'org_exact' };
+const publicAudience = { kind: 'public' };
+const expiry = '2026-12-11T00:00:00.000Z';
+const asClerk = (ownerId: string) => ({ authorization: `Bearer fixture-session-${ownerId}` });
+
+describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL'] : [])])(
+'Store Rabbit template links through the platform mount (%s)', engine => {
+  const app = new Hono();
+  let db: PlatformDB;
+  let stop: () => Promise<void>;
+  let clock = new Date('2026-12-10T23:00:00.000Z');
+  let projection: ReturnType<typeof createOrganizationMembershipProjection>;
+  let orgRepository: PlatformOrganizationRepository;
+  let membershipBarrier: (() => Promise<void>) | undefined;
+
+  function reconcileTeam(organizationId: string, members: readonly string[], sourceRevision: number) {
+    return orgRepository.reconcileOrganization({
+      organization: { organizationId, name: 'Template team', slug: organizationId, aiSubmission: 'members',
+        sourceUpdatedAt: new Date(sourceRevision) },
+      members: members.map(actorId => ({ actorId, membershipId: `orgmem_${actorId}`, role: 'org:member',
+        sourceUpdatedAt: new Date(sourceRevision) })),
+    }, clock);
+  }
+
+  beforeAll(async () => {
+    if (engine === 'PostgreSQL') {
+      const fixture = await createRealPlatformCollaborationTestDatabase();
+      const executor = fixture.collaborationDb as unknown as Kysely<PlatformDatabase>;
+      db = wrapPlatformDb(executor, executor, runPlatformStartupMigrations(executor), fixture.destroy);
+      await db.ready;
+    } else {
+      ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
+    }
+    const organizationDb = db.kysely as unknown as Kysely<OrganizationPlatformDatabase>;
+    await bootstrapPlatformOrganizationDatabase(organizationDb);
+    await bootstrapTeamOrgDatabase(db.kysely as unknown as Kysely<TeamOrgDatabase>);
+    orgRepository = new PlatformOrganizationRepository(organizationDb, { now: () => clock });
+    projection = createOrganizationMembershipProjection({ repository: orgRepository, now: () => clock });
+    await reconcileTeam(team.organizationId, [source.clerkUserId, recipient.clerkUserId], 1_000);
+    await reconcileTeam('org_other', [thirdParty.clerkUserId], 1_000);
+    for (const machine of [source, recipient, wrongSlot, thirdParty]) {
+      await insertUserMachine(db, { ...machine, status: 'running', provisionedAt: clock.toISOString() });
+    }
+    stop = mountMatrixStore(app, {
+      db, platformSecret: secret, env: {}, signer: null, seedDrainMs: 10,
+      rabbitTemplates: {
+        clerkAuth: {
+          extractToken: (header) => header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : null,
+          verify: async (token) => {
+            if (token === 'fixture-clerk-service') return { authenticated: true, userId: source.clerkUserId };
+            const id = token.slice('fixture-session-'.length);
+            if (!token.startsWith('fixture-session-') || ![source, recipient, thirdParty].some(machine => machine.clerkUserId === id)) {
+              return { authenticated: false };
+            }
+            return { authenticated: true, userId: id, sessionId: `sess_fixture_${id}`, tokenExpiresAt: Math.floor(clock.getTime() / 1000) + 60 };
+          },
+        },
+        isCurrentMember: async (input) => {
+          const member = await projection.isCurrentMember(input);
+          if (input.actorId === recipient.clerkUserId) await membershipBarrier?.();
+          return member;
+        },
+        readDefaults: (trx, owner) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, owner),
+        now: () => clock,
+      },
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await stop?.();
+    await projection?.shutdown();
+    if (db) await destroyTestPlatformDb(db);
+  });
+
+  function machineRequest(machine: typeof source, action: 'publish' | 'resolve', body: object, {
+    slot = machine.runtimeSlot, token = buildPlatformSyncVerificationToken(machine, secret, 1),
+  } = {}) {
+    const prefix = `/internal/containers/${machine.handle}/store/rabbit-templates/${action}`;
+    return app.request(slot ? `${prefix}?runtimeSlot=${slot}` : prefix, {
+      method: 'POST', body: JSON.stringify({ runtimeSlot: machine.runtimeSlot, ...body }),
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    });
+  }
+
+  function publish(clientRequestId: string, settings: object = {}) {
+    return machineRequest(source, 'publish', { clientRequestId, version, audience: publicAudience, ...settings });
+  }
+
+  async function expectUnavailable(response: Response) {
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ error: 'not_found' });
+  }
+
+  async function readLink(response: Response) {
+    expect([200, 201]).toContain(response.status);
+    return RabbitTemplatePublishResponseSchema.parse(await response.json()).link;
+  }
+
+  it('pins the exact contract version and default audience settings, with concurrent idempotent retry', async () => {
+    const responses = await Promise.all([publish('req_same_version'), publish('req_same_version')]);
+    expect(responses.map(res => res.status).sort()).toEqual([200, 201]);
+    const [first, retry] = await Promise.all(responses.map(readLink));
+    expect(retry).toEqual(first);
+    expect(first).toMatchObject({ version, audience: publicAudience, requireSignIn: true, expiresAt: '2026-12-11T23:00:00.000Z' });
+    expect((await publish('req_same_version', { requireSignIn: false })).status).toBe(409);
+    expect((await publish('req_bad_digest', { version: { ...version, sha256: 'a'.repeat(64) } })).status).toBe(400);
+    expect((await publish('req_spoofed_owner', { ownerId: thirdParty.clerkUserId })).status).toBe(400);
+
+    const opened = await readLink(await publish('req_unsigned_public', { requireSignIn: false, expiresAt: null }));
+    expect(opened).toMatchObject({ requireSignIn: false, expiresAt: null });
+    for (const slug of [first.slug, opened.slug]) {
+      const resolved = await machineRequest(recipient, 'resolve', { slug });
+      expect(resolved.status).toBe(200);
+      expect(resolved.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(RabbitTemplateResolveResponseSchema.parse(await resolved.json())).toEqual({ version });
+    }
+  });
+
+  it('fails closed if stored template bytes and the immutable digest disagree', async () => {
+    const { slug } = await readLink(await publish('req_store_digest_check'));
+    const changed = canonicalRabbitTemplateJson({ ...template, character: { ...template.character, purpose: 'Different CI instructions' } });
+    await db.kysely.updateTable('store_rabbit_template_links').set({ template_json: changed }).where('slug', '=', slug).execute();
+    const response = await machineRequest(recipient, 'resolve', { slug });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'unavailable' });
+  });
+
+  it('binds deployment bearer, epoch, query and body to the selected recipient slot', async () => {
+    const { slug } = await readLink(await publish('req_bound_slot'));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug }, { token: '' }));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug }, {
+      token: buildPlatformSyncVerificationToken(recipient, secret, 2),
+    }));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug }, {
+      token: buildPlatformSyncVerificationToken(wrongSlot, secret, 1),
+    }));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug }, { slot: '' }));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug, runtimeSlot: wrongSlot.runtimeSlot }));
+    expect((await machineRequest(recipient, 'resolve', { slug, actorId: source.clerkUserId })).status).toBe(400);
+  });
+
+  it('checks the exact current team on publish and on every resolve', async () => {
+    await expectUnavailable(await publish('req_unknown_team', { audience: { ...team, organizationId: 'org_other' } }));
+    expect((await publish('req_team_unsigned', { audience: team, requireSignIn: false })).status).toBe(400);
+    const link = await readLink(await publish('req_team_current', { audience: team, expiresAt: null }));
+    expect(link).toMatchObject({ audience: team, requireSignIn: true });
+    expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
+    await expectUnavailable(await machineRequest(thirdParty, 'resolve', { slug: link.slug }));
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }, { token: '' }));
+    await reconcileTeam(team.organizationId, [source.clerkUserId], 2_000);
+    try {
+      await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }));
+    } finally {
+      await reconcileTeam(team.organizationId, [source.clerkUserId, recipient.clerkUserId], 3_000);
+    }
+  });
+
+  it('returns a generic denial when creator revokes while recipient membership resolves', async () => {
+    const link = await readLink(await publish('req_revoke_in_flight', { audience: team }));
+    const checked = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    membershipBarrier = async () => {
+      checked.resolve();
+      await unblock.promise;
+    };
+    const resolution = machineRequest(recipient, 'resolve', { slug: link.slug });
+    try {
+      await checked.promise;
+      const revoked = await app.request(`${inventory}/${link.slug}`, { method: 'DELETE', headers: asClerk(source.clerkUserId) });
+      expect(revoked.status).toBe(204);
+    } finally {
+      membershipBarrier = undefined;
+      unblock.resolve();
+    }
+    await expectUnavailable(await resolution);
+  });
+
+  it('rejects a Clerk-authenticated caller whose proof carries no human session', async () => {
+    const headers = { authorization: 'Bearer fixture-clerk-service' };
+    const link = await readLink(await publish('req_session_only'));
+    expect((await app.request(inventory, { headers })).status).toBe(401);
+    expect((await app.request(`${inventory}/${link.slug}`, { method: 'DELETE', headers })).status).toBe(401);
+    expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
+  });
+
+  it('applies the expiry cutoff and revokes only for the verified interactive creator', async () => {
+    const link = await readLink(await publish('req_revoke_me', { expiresAt: expiry }));
+    const expiring = await readLink(await publish('req_expiring', { expiresAt: expiry }));
+    await readLink(await publish('req_inventory_third_link'));
+    const list = await app.request(`${inventory}?limit=2`, { headers: asClerk(source.clerkUserId) });
+    expect(list.status).toBe(200);
+    expect(list.headers.get('CDN-Cache-Control')).toBe('no-store');
+    const page = await list.json();
+    expect(page.links.map((row: unknown) => ShareLinkSchema.parse(row))).toHaveLength(2);
+    expect(page.links.every((row: { kind: string; title: string }) => row.kind === 'rabbit_template' && row.title === 'Pixel')).toBe(true);
+    expect(page.nextCursor).toBeTypeOf('string');
+    const next = await app.request(`${inventory}?limit=2&cursor=${page.nextCursor}`, { headers: asClerk(source.clerkUserId) });
+    const firstPageIds = page.links.map((row: { id: string }) => row.id);
+    expect((await next.json()).links.every((row: { id: string }) => !firstPageIds.includes(row.id))).toBe(true);
+    const otherOwner = await app.request(inventory, { headers: asClerk(recipient.clerkUserId) });
+    expect(await otherOwner.json()).toEqual({ links: [] });
+    expect((await app.request(inventory, { headers: { authorization: `Bearer ${buildPlatformSyncVerificationToken(source, secret, 1)}` } })).status).toBe(401);
+
+    const revoke = (owner: string) => app.request(`${inventory}/${link.slug}`, { method: 'DELETE', headers: asClerk(owner) });
+    await expectUnavailable(await revoke(recipient.clerkUserId));
+    expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
+    expect((await revoke(source.clerkUserId)).status).toBe(204);
+    expect((await revoke(source.clerkUserId)).status).toBe(204);
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }));
+    const previousClock = clock;
+    clock = new Date(expiry);
+    try {
+      await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: expiring.slug }));
+      const afterExpiry = await app.request(inventory, { headers: asClerk(source.clerkUserId) });
+      const { links } = await afterExpiry.json();
+      expect(links).toContainEqual(expect.objectContaining({ id: expiring.slug, expiresAt: expiry }));
+      expect(links).not.toContainEqual(expect.objectContaining({ id: link.slug }));
+    } finally {
+      clock = previousClock;
+    }
+  });
+
+  it('applies Settings defaults only to new links and keeps the original retry', async () => {
+    const saved = await readLink(await publish('req_original_defaults'));
+    const settings = db.kysely as unknown as Kysely<TeamOrgDatabase>;
+    await writeShareLinkDefaults(settings, source.clerkUserId, { expiry: '7d', requireSignIn: false, revision: 0 });
+    const retry = await readLink(await publish('req_original_defaults'));
+    const newLink = await readLink(await publish('req_new_defaults'));
+    const teamLink = await readLink(await publish('req_team_defaults', { audience: team }));
+    expect(retry).toEqual(saved);
+    expect(newLink).toMatchObject({ requireSignIn: false, expiresAt: '2026-12-17T23:00:00.000Z' });
+    expect(teamLink).toMatchObject({ requireSignIn: true, expiresAt: newLink.expiresAt });
+  });
+});

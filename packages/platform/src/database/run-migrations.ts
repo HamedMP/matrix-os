@@ -28,6 +28,8 @@ import { migrateAcademy } from '../academy/migration.js';
 import { ACADEMY_SCHEMA_REVISION } from '../academy/migration-revision.js';
 import { migrateStoreSchema } from '../store/migration.js';
 import { MATRIX_STORE_SCHEMA_REVISION } from '../store/migration-revision.js';
+import { migrateStoreRabbitTemplates, RABBIT_TEMPLATE_SCHEMA_SCOPE } from '../store/rabbit-template-migration.js';
+import { RABBIT_TEMPLATE_SCHEMA_REVISION } from '../store/rabbit-template-migration-revision.js';
 
 import { migratePlatformExternalActions } from '../public-api/external-action-log.js';
 import { migrateApiTokenRevocations } from '../api-tokens/revocation-queue.js';
@@ -38,6 +40,9 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   });
   await runPlatformMigration(db, migrateStoreSchema, {
     scope: 'matrix-store', revision: MATRIX_STORE_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
+  await runPlatformMigration(db, migrateStoreRabbitTemplates, {
+    scope: RABBIT_TEMPLATE_SCHEMA_SCOPE, revision: RABBIT_TEMPLATE_SCHEMA_REVISION, deadlockAttempts: 12,
   });
   // Spec 2707: owned machines widen user_machines checks, so they follow core.
   await runPlatformMigration(db, migrateOwnedMachines, {

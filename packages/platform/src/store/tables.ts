@@ -134,7 +134,28 @@ export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: str
 /** Quarantined listings (kill list); `seq` is the published list's sequence when this row last changed. */
 export interface StoreKillListTable { listing_id: string; quarantined: boolean; reason: Generated<string>; seq: string | number; actor: string; updated_at: string }
 
+type TemplateTimestamp = ColumnType<Date | string, string, string>;
+type NullableTemplateTimestamp = ColumnType<Date | string | null, string | null, string | null>;
+
+export interface StoreRabbitTemplateLinksTable {
+  slug: string;
+  creator_id: string;
+  source_machine_id: string;
+  source_slot: string;
+  client_request_id: string;
+  request_fingerprint: string;
+  version_sha256: string;
+  template_json: string;
+  title: string;
+  team_id: string | null;
+  require_sign_in: boolean;
+  created_at: TemplateTimestamp;
+  expires_at: NullableTemplateTimestamp;
+  revoked_at: NullableTemplateTimestamp;
+}
+
 export interface StoreTables {
+  store_rabbit_template_links: StoreRabbitTemplateLinksTable;
   store_kill_list: StoreKillListTable;
   org_store_policies: OrgStorePoliciesTable;
   org_store_requests: OrgStoreRequestsTable;

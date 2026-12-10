@@ -1,4 +1,8 @@
 import type { Env, Hono, MiddlewareHandler } from 'hono';
+import type { Kysely } from 'kysely';
+import type { PlatformCollaborationComposition } from '../collaboration/wiring.js';
+import type { TeamOrgDatabase } from '../team/database.js';
+import { readShareLinkDefaults } from '../team/share-link-defaults.js';
 import type { PlatformDB } from '../db.js';
 import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
@@ -8,6 +12,7 @@ import { STORE_PERMALINK_PATH } from './catalog-repository.js';
 import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from './routes.js';
 import type { StoreSigner } from './signing.js';
 import { seedStoreFromBundledGallery } from './startup.js';
+import { createRabbitTemplateRoutes, type StoreRabbitTemplateOptions } from './rabbit-template-routes.js';
 
 /**
  * The Matrix Store rollout switch (spec 2786), evaluated for the platform, never per owner.
@@ -62,6 +67,21 @@ function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): Middlewa
   };
 }
 
+export function storeRabbitTemplatePolicy(
+  clerkAuth: StoreRabbitTemplateOptions['clerkAuth'],
+  collaboration: PlatformCollaborationComposition | undefined,
+  shareDefaultsAvailable: boolean,
+): StoreRabbitTemplateOptions {
+  const organizations = collaboration && 'organizations' in collaboration ? collaboration.organizations : undefined;
+  return {
+    clerkAuth,
+    isCurrentMember: organizations ? (input) => organizations.projection.isCurrentMember(input) : undefined,
+    readDefaults: shareDefaultsAvailable
+      ? (trx, actorId) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, actorId)
+      : undefined,
+  };
+}
+
 const SEED_DRAIN_MS = 10_000;
 
 /**
@@ -74,6 +94,7 @@ const SEED_DRAIN_MS = 10_000;
 export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;
   env: NodeJS.ProcessEnv; signer: StoreSigner | null; featureFlags?: ServerFeatureFlags;
+  rabbitTemplates?: StoreRabbitTemplateOptions;
   /** How long shutdown waits for an unfinished seed (a database that never becomes ready). */
   seedDrainMs?: number;
 }): () => Promise<void> {
@@ -81,10 +102,18 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   const { signer } = deps;
   const keyring = signer ? [{ id: signer.keyId, publicKeyPem: signer.publicKeyPem }] : [];
   const artifacts = resolveStoreArtifacts(deps.sitesObjectStore, deps.env);
+  const switches = createStoreMutationSwitches(deps.featureFlags, open);
+  const templates = createRabbitTemplateRoutes({
+    db: deps.db, platformSecret: deps.platformSecret, edgeSecret: deps.edgeSecret, env: deps.env,
+    policy: deps.rabbitTemplates ?? {}, open, publishEnabled: switches.publish,
+  });
+  // These private routes need their own auth, cache headers and body limits.
+  app.route('/api/store/v2', templates.creatorRoutes);
+  app.route('/internal/containers/:handle/store', templates.machineRoutes);
   app.use('/api/store/v2/*', pausedWhenClosed<E>(open));
   app.use('/internal/containers/:handle/store/*', pausedWhenClosed<E>(open));
   app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring, killSigner: signer }));
-  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer, switches: createStoreMutationSwitches(deps.featureFlags, open) }));
+  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer, switches }));
   // Listing permalinks (`<app origin>/store/listing/<id>`): what Share copies resolves here.
   app.use(`${STORE_PERMALINK_PATH}/*`, pausedWhenClosed<E>(open));
   app.route('/store', createStorePermalinkRoutes({ db: deps.db, edgeSecret: deps.edgeSecret }));
