@@ -9,6 +9,7 @@ import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "@desktop/renderer/src/features/studio/terminal-row-menu";
 import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
+import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 
 const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
 const labels = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => [section.group, section.items.map((item) => item.label)]);
@@ -26,14 +27,29 @@ describe("terminal row menu (L10.2)", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
     // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
     expect(labels()).toEqual([
-      ["open", ["Open in new tab", "Rename", "Copy resume command"]],
+      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy resume command"]],
       ["destructive", ["Stop agent", "Delete"]],
     ]);
   });
 
+  // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
+  it("Stop agent is not red; Delete is", () => {
+    expect(sidebarRowMenus.get("session.stop")!.destructive).toBe(false);
+    expect(sidebarRowMenus.get("session.delete")!.destructive ?? true).toBe(true);
+  });
+
+  // Lead (L10.2): Open to the side shows the terminal beside the focused pane of the active Studio terminal tab.
+  it("Open to the side asks the active terminal tab to show it beside the focused pane", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
+    useStudioPaneTrees.setState({ besideRequest: null });
+    useTabs.setState({ tabs: [{ id: "tab-9", kind: "terminal", title: "main", sessionName: "tws_a:tt_2" } as never], activeTabId: "tab-9" });
+    sidebarRowMenus.get("session.open-side")!.run(ctx);
+    expect(useStudioPaneTrees.getState().besideRequest).toEqual({ tabId: "tab-9", terminal: "tws_a:tt_1" });
+  });
+
   it("a plain idle shell has no Stop agent or resume command; another computer's row only opens", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
-    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Rename", "Delete"]);
+    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
     expect(buildRowMenu({ ...ctx, computerId: "computer:other" }, sidebarRowMenus.list(), () => true).flatMap((s) => s.items.map((i) => i.label))).toEqual(["Open in new tab"]);
   });
 

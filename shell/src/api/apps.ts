@@ -12,6 +12,8 @@ export interface ApiAppEntry {
   ownerPath?: string;
   icon?: string;
   iconUrl?: string;
+  /** Manifest author: "system" for the apps Matrix ships. */
+  author?: string;
 }
 
 interface AppIconSnapshot {

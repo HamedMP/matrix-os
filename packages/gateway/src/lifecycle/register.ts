@@ -1,3 +1,5 @@
+import { createComputerDefaultsRoutes } from "./computer-defaults.js";
+import { createStudioPreferencesRoutes } from "./studio-preferences.js";
 import { isInteractiveOwnerPrincipal } from "../request-principal.js";
 import type { Context, Hono } from "hono";
 import type { StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
@@ -51,6 +53,8 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   /** Product analytics (LC-23): enums, counts and booleans only. */
   capture?: (event: string, properties: Record<string, string | number | boolean>) => void;
 }): { close(): void; switcher: AccountSwitchPort } {
+  app.route("/", createComputerDefaultsRoutes(options));
+  app.route("/", createStudioPreferencesRoutes(options));
   const usageSummary = createUsageSummaryRoutes(options);
   app.route("/", usageSummary.routes);
   app.route("/", createSignOutReadinessRoutes({

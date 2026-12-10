@@ -30,15 +30,19 @@ function createIdentityAuthority() {
   return { isCurrent: () => active, activate: () => { active = true; }, revoke: () => { active = false; } };
 }
 
-export function WebChatUsageSettings() {
+/**
+ * `hideWhenUnavailable`: Studio's AI usage page (Figma 3g.2 has no Chat usage block) shows the panel only when it can
+ * work, like Electron; the classic Agents section keeps its explanation.
+ */
+export function WebChatUsageSettings({ hideWhenUnavailable = false }: { hideWhenUnavailable?: boolean } = {}) {
   // Self-hosted documents have no ClerkProvider. Their authority does not satisfy this owner-only API.
   const runtime = useSyncExternalStore(subscribeRuntime, currentRuntime, serverRuntime);
-  if (runtime === null) return <Unavailable />;
-  return <ClerkChatUsageSettings runtime={runtime} />;
+  if (runtime === null) return hideWhenUnavailable ? null : <Unavailable />;
+  return <ClerkChatUsageSettings runtime={runtime} hideWhenUnavailable={hideWhenUnavailable} />;
 }
-function ClerkChatUsageSettings({ runtime }: { runtime: string }) {
+function ClerkChatUsageSettings({ runtime, hideWhenUnavailable }: { runtime: string; hideWhenUnavailable: boolean }) {
   const { isLoaded, userId, sessionId } = useAuth();
-  if (!isLoaded || !userId || !sessionId) return <Unavailable />;
+  if (!isLoaded || !userId || !sessionId) return hideWhenUnavailable ? null : <Unavailable />;
   const identityKey = JSON.stringify([userId, sessionId, runtime]);
   return <AuthenticatedChatUsageSettings key={identityKey} identityKey={identityKey} runtime={runtime} />;
 }

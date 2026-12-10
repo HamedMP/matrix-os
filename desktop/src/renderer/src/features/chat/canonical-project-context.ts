@@ -12,7 +12,8 @@ export function projectContext(
   ));
   return {
     projectId,
-    projectName: project?.name ?? fallbackLabel ?? projectId,
+    // Never the raw id (proj_…): a generic label until the list has the name, or once it lost the project.
+    projectName: project?.name ?? fallbackLabel ?? "Project",
     projectKind: project?.kind ?? "folder",
     ...(project?.repository ? { repositoryLabel: project.repository } : {}),
     status: project || fallbackLabel ? "ready" : "unavailable",

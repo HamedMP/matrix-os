@@ -58,11 +58,11 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
         </button>
         <div className="sx-meta mc-truncate mc-goal-sub">{goal.subtitle}</div>
       </td>
-      <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
+      <td><span className="mc-inline sx-meta mc-spec-cell" title={goal.specPath ?? SPEC_TEXT[goal.specState]}><FileText aria-hidden /><span className="mc-truncate">{SPEC_TEXT[goal.specState]}</span></span></td>
       <td><LayersCell goal={goal} /></td>
       {/* Figma 85.13: stale GitHub data is one muted line with its time, never a passing CI. */}
       <td className={stale ? "mc-stale-cell" : undefined} title={stale ? `GitHub · ${ago(goal.stamp.observedAt, now)}` : undefined}>
-        <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}{stale ? ` · as of ${clockTime(goal.stamp.observedAt)}` : ""}</span>
+        <span className="mc-inline mc-spec-cell" title={stale ? undefined : goal.prLine ?? undefined}><GitPullRequest aria-hidden /><span className="mc-truncate">{goal.prLine ?? "—"}{stale ? ` · as of ${clockTime(goal.stamp.observedAt)}` : ""}</span></span>
       </td>
       <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
       <td><Pill tone={QA_TONE[goal.qa]}>{QA_TEXT[goal.qa]}</Pill></td>
@@ -155,7 +155,7 @@ export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, onRetry, 
       <div className="mc-table-wrap">
         <table className="sx-table mc-board-table" aria-label="Goals">
           {/* Column widths from Figma 85.1 (Goal 266 · Spec 112 · Layers 166 · PR 266 · Findings 146 · QA 72 · Last activity · chevron). */}
-          <colgroup><col style={{ width: "20%" }} /><col style={{ width: "8%" }} /><col style={{ width: "11%" }} /><col style={{ width: "22%" }} /><col style={{ width: "8%" }} /><col style={{ width: "8%" }} /><col /><col style={{ width: "32px" }} /></colgroup>
+          <colgroup><col style={{ width: "20%" }} /><col style={{ width: "9%" }} /><col style={{ width: "11%" }} /><col style={{ width: "21%" }} /><col style={{ width: "8%" }} /><col style={{ width: "8%" }} /><col /><col style={{ width: "32px" }} /></colgroup>
           <thead>
             <tr>
               <th>Goal</th><th>Spec</th><th>Layers</th>

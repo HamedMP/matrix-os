@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Download, Github, Plus } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
@@ -6,6 +6,7 @@ import type { StudioComputerIconKind } from "../icon-map.js";
 import { MachineChip } from "../primitives/MachineChip.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import { PageTabs } from "../primitives/PageTab.js";
+import { Switch } from "../primitives/Switch.js";
 
 export type NewProjectResult = { ok: true } | { ok: false; message: string };
 
@@ -24,8 +25,10 @@ export interface NewProjectDialogProps {
   /** Preselected target: the computer whose "+" opened the dialog. Unknown ids fall back to the first available one. */
   computerId?: string;
   /** `url` is always `https://github.com/<owner>/<repo>`. The host clones, opens the project, and returns bounded copy on failure. */
-  onClone(input: { url: string; computerId: string }): Promise<NewProjectResult>;
-  onCreate(input: { name: string; computerId: string }): Promise<NewProjectResult>;
+  /** `worktreePerTask` (ENG-760): each task gets its own branch and folder; Figma L5.1 has it on, so it defaults to true. */
+  onClone(input: { url: string; computerId: string; worktreePerTask: boolean }): Promise<NewProjectResult>;
+  /** `folder` is the parent folder relative to home ("" = the default ~/projects); the project folder is its slug inside. */
+  onCreate(input: { name: string; computerId: string; folder: string; worktreePerTask: boolean }): Promise<NewProjectResult>;
   onClose(): void;
 }
 
@@ -38,6 +41,39 @@ export function normalizeGitHubRepo(input: string): string | null {
   const match = OWNER_REPO.exec(trimmed);
   if (!match || match[2] === "." || match[2] === "..") return null;
   return `https://github.com/${match[1]}/${match[2]}`;
+}
+
+/** The folder a project name gets on disk: lowercase letters, digits and dashes, at most 63 (the gateway's slug rule). */
+export function projectFolderName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+}
+
+/** "~/code/", "code" → "code"; "" or "~" → "" (default ~/projects); absolute paths, "..", "." or empty segments → null. */
+export function normalizeProjectFolder(input: string): string | null {
+  const trimmed = input.trim();
+  if (trimmed === "" || trimmed === "~" || trimmed === "~/") return "";
+  const relative = (trimmed.startsWith("~/") ? trimmed.slice(2) : trimmed).replace(/\/+$/, "");
+  if (relative.length > 1024 || relative.startsWith("/") || relative.startsWith("~")) return null;
+  return relative.split("/").every((part) => part !== "" && part !== "." && part !== "..") ? relative : null;
+}
+
+const MAX_REQUEST_IDS = 32;
+
+/**
+ * Hosts' idempotency ids: one per distinct submit `key` (computer + input) for the dialog's lifetime, so a retry
+ * replays the gateway's result and changed input gets a new id instead of a request_conflict. Capped, oldest out.
+ */
+export function useNewProjectRequestIds(): (prefix: string, key: string) => string {
+  const ids = useRef(new Map<string, string>());
+  return (prefix, key) => {
+    const slot = `${prefix}\n${key}`;
+    const known = ids.current.get(slot);
+    if (known) return known;
+    const id = `${prefix}${crypto.randomUUID().replaceAll("-", "")}`;
+    if (ids.current.size >= MAX_REQUEST_IDS) ids.current.delete(ids.current.keys().next().value!);
+    ids.current.set(slot, id);
+    return id;
+  };
 }
 
 /** Host copy is shown only when it is short; anything else falls back (the host logs the real error). */
@@ -65,25 +101,36 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
   const blocked = !targetComputer || Boolean(targetComputer.unavailable);
   const [repo, setRepo] = useState("");
   const [name, setName] = useState("");
+  const [folderInput, setFolderInput] = useState("");
+  const [worktreePerTask, setWorktreePerTask] = useState(true);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const repoField = useRef<HTMLInputElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  // The field is active on open and on each tab (Figma L5.1/L5.2). This runs after the Dialog's own effect, so it
+  // wins over showModal()'s default of focusing the first tab.
+  useEffect(() => {
+    (mode === "repo" ? repoField : nameField).current?.focus();
+  }, [mode]);
 
   const url = normalizeGitHubRepo(repo);
   const repoInvalid = attempted && mode === "repo" && !url;
   const nameInvalid = attempted && mode === "scratch" && name.trim().length === 0;
+  const folder = normalizeProjectFolder(folderInput);
+  const folderInvalid = attempted && mode === "scratch" && folder === null;
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (inFlight.current || blocked) return;
     setAttempted(true);
-    if (mode === "repo" ? !url : name.trim().length === 0) return;
+    if (mode === "repo" ? !url : name.trim().length === 0 || folder === null) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      const result = mode === "repo" ? await onClone({ url: url!, computerId: target }) : await onCreate({ name: name.trim(), computerId: target });
+      const result = mode === "repo" ? await onClone({ url: url!, computerId: target, worktreePerTask }) : await onCreate({ name: name.trim(), computerId: target, folder: folder ?? "", worktreePerTask });
       if (result.ok) onClose();
       else setError(safeMessage(result.message));
     } catch (failure: unknown) {
@@ -106,7 +153,7 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
             <label className="st-new-project-label" htmlFor="st-new-project-repo">Repository</label>
             <div className="st-new-project-repo">
               <Github aria-hidden />
-              <input id="st-new-project-repo" className="st-input" autoComplete="off" spellCheck={false} placeholder="github.com/owner/repo"
+              <input ref={repoField} id="st-new-project-repo" className="st-input" autoComplete="off" spellCheck={false} placeholder="github.com/owner/repo"
                 value={repo} aria-invalid={repoInvalid || undefined} aria-describedby="st-new-project-repo-hint" disabled={busy}
                 onChange={(event) => setRepo(event.target.value)} />
             </div>
@@ -117,10 +164,21 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
         ) : (
           <div className="st-new-project-field">
             <label className="st-new-project-label" htmlFor="st-new-project-name">Name</label>
-            <input id="st-new-project-name" className="st-input" autoComplete="off" spellCheck={false} placeholder="pricing-site" maxLength={128}
+            <input ref={nameField} id="st-new-project-name" className="st-input" autoComplete="off" spellCheck={false} placeholder="pricing-site" maxLength={128}
               value={name} aria-invalid={nameInvalid || undefined} disabled={busy} onChange={(event) => setName(event.target.value)} />
           </div>
         )}
+        {mode === "scratch" ? (
+          <div className="st-new-project-field">
+            <label className="st-new-project-label" htmlFor="st-new-project-folder">Folder</label>
+            <input id="st-new-project-folder" className="st-input" autoComplete="off" spellCheck={false} placeholder="~/projects" maxLength={1030}
+              value={folderInput} aria-invalid={folderInvalid || undefined} aria-describedby="st-new-project-folder-hint" disabled={busy}
+              onChange={(event) => setFolderInput(event.target.value)} />
+            <p id="st-new-project-folder-hint" className="st-new-project-hint" data-invalid={folderInvalid || undefined}>
+              {folderInvalid ? "Use a folder in your home, like ~/code." : folder === null ? "Use a folder in your home." : `Creates ~/${folder || "projects"}/${projectFolderName(name) || "name"}.`}
+            </p>
+          </div>
+        ) : null}
         <div className="st-new-project-field">
           <span className="st-new-project-label" id="st-new-project-computer">Computer</span>
           <div className="st-new-project-computers" role="group" aria-labelledby="st-new-project-computer">
@@ -132,6 +190,13 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
             ))}
           </div>
           {targetComputer?.unavailable ? <p className="st-new-project-hint">{targetComputer.unavailable}</p> : null}
+        </div>
+        <div className="st-new-project-toggle">
+          <div>
+            <p className="st-new-project-toggle-title">Worktree per task</p>
+            <p className="st-new-project-hint">Isolated branch and folder per session.</p>
+          </div>
+          <Switch checked={worktreePerTask} onCheckedChange={setWorktreePerTask} label="Worktree per task" disabled={busy} />
         </div>
         {error ? <p className="st-new-project-error" role="alert">{error}</p> : null}
         <div className="st-dialog-footer">

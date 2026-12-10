@@ -1,21 +1,29 @@
-// Outcome: the owner's master chats (5.1 `3060:17209`, WS-5 useMasterChats) appear first in the sidebar's Pinned
-// section, above Chats, each opening its own chat.
-// Faults detected: master chats missing from the sidebar (built but not mounted), a master chat listed among
-// ordinary chats, a row that loses its chat id or title.
+// Outcome (5.1 `3060:17209`, t1jb call: no Pinned section): the owner reaches the master chat as a tab, never as a
+// sidebar row, and that tab reads "Matrix · <scope>" with the globe glyph.
+// Faults detected (fid-chat 25): the master chat listed under Chats as "Master chat" next to its own tab, and its
+// tab labelled with the generic "Chat" title and glyph.
 import { describe, expect, it } from "vitest";
-import { buildSessionTree, masterChatTreeRows } from "@matrix-os/ui/studio";
+import { Globe } from "lucide-react";
+import { masterChatTabViews, withoutMasterChats } from "@matrix-os/ui/studio";
 
 const masters = [
   { chatId: "chat_global", scope: "global", title: "Matrix · global", scopeLabel: "Master chat · sees every computer and project" },
   { chatId: "chat_main", scope: "computer:primary", title: "Matrix · Main computer", scopeLabel: "Master chat · Main computer" },
 ];
 
-describe("master chat rows", () => {
-  it("become pinned rows above Chats, in the hook's order, keeping id and title", () => {
-    const pinned = masterChatTreeRows(masters);
-    expect(pinned.map((chat) => [chat.id, chat.title])).toEqual([["chat_global", "Matrix · global"], ["chat_main", "Matrix · Main computer"]]);
-    const rows = buildSessionTree({ computers: [], selection: "all", pinned, chats: [{ id: "c1", title: "Plan my week", status: "idle" }] });
-    expect(rows.map((row) => (row.type === "section" ? `section:${row.section}` : row.type === "chat" ? `${row.pinned ? "pin" : "chat"}:${row.chat.id}` : row.type)))
-      .toEqual(["section:pinned", "pin:chat_global", "pin:chat_main", "section:chats", "chat:c1"]);
+describe("master chats", () => {
+  it("never list under Chats", () => {
+    const chats = [{ id: "chat_global", title: "Master chat", status: "idle" as const }, { id: "c1", title: "Plan my week", status: "idle" as const }];
+    expect(withoutMasterChats(chats, masters).map((chat) => chat.id)).toEqual(["c1"]);
+    expect(withoutMasterChats(chats, [])).toBe(chats);
+  });
+
+  it("a tab showing a master chat takes its title and the globe; other tabs are unchanged", () => {
+    const views = [{ id: "t1", title: "Chat", icon: null }, { id: "t2", title: "fix-ci", icon: null }];
+    const chatIdOf = (id: string) => (id === "t1" ? "chat_global" : undefined);
+    const [master, other] = masterChatTabViews(views, chatIdOf, masters);
+    expect(master).toMatchObject({ id: "t1", title: "Matrix · global" });
+    expect(master!.icon).toBe(Globe);
+    expect(other).toBe(views[1]);
   });
 });

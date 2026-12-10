@@ -1,9 +1,10 @@
 "use client";
 
-import { Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
+import { Columns2, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
 import { registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
-import { openWebTerminalRef } from "./use-web-studio-terminals";
+import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
+import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
 
 /** Raised by the row menu's Rename; Web Studio opens the terminal's header field (same path as F2). */
 export const WEB_TERMINAL_RENAME_EVENT = "matrix:studio-terminal-rename";
@@ -38,18 +39,29 @@ async function tabRequest(terminalRef: string, suffix: string, method: "POST" | 
 }
 
 /**
- * Figma L10.2 on Web: Open in new tab, Rename, Stop agent (while an agent works or waits), Delete (an idle
- * terminal only, since Web has no in-pane "End?" yet; a running one is stopped first). No dead items.
+ * Figma L10.2 on Web: Open in new tab, Open to the side (a split beside the focused pane), Rename, Stop agent (while an agent works or waits), Delete (a running
+ * terminal asks "End X?" in its own pane first). No dead items.
  */
 export function registerWebTerminalRowMenu(): void {
   if (sidebarRowMenus.get("web.session.open")) return;
   registerSidebarRowMenu({ id: "web.session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalRef(ctx.id) });
+  registerSidebarRowMenu({ id: "web.session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalBeside(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { openWebTerminalRef(ctx.id); window.setTimeout(() => window.dispatchEvent(new CustomEvent(WEB_TERMINAL_RENAME_EVENT, { detail: { terminalRef: ctx.id } })), 250); } });
-  registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
+  registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
     run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(() => onChanged()); } });
-  registerSidebarRowMenu({ id: "web.session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)) && !running(sessionOf(ctx)),
-    run: (ctx) => { void tabRequest(ctx.id, "", "DELETE").then(() => onChanged()); } });
+  // A running terminal opens and asks "End X?" in its own pane (parity with Electron); an idle one goes at once.
+  registerSidebarRowMenu({ id: "web.session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)),
+    run: (ctx) => {
+      const session = sessionOf(ctx);
+      if (!session) return;
+      if (running(session)) {
+        openWebTerminalRef(ctx.id);
+        useWebEndTerminalRequest.getState().request({ terminalRef: ctx.id, title: session.title || session.name, program: session.agent ?? null });
+        return;
+      }
+      void deleteWebTerminal(ctx.id).then(() => onChanged());
+    } });
 }
 
 // Registered when Web Studio loads this module, so the first right-click already has its items.

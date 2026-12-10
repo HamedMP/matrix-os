@@ -4,7 +4,7 @@
 // Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
 // a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
 import React, { useContext } from "react";
-import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
@@ -40,12 +40,15 @@ import { useWebTerminalControls } from "../../shell/src/components/terminal/useW
 import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
+import { WebEndTerminalConfirm, useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
+import { dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
 
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
 const TAB_ID = "tt_00000000000000000000000000000001";
 const NEW_TAB_ID = "tt_00000000000000000000000000000002";
 const REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
 const NEW_REF_KEY = `${WORKSPACE_ID}:${NEW_TAB_ID}`;
+const OTHER_REF_KEY = `${WORKSPACE_ID}:tt_00000000000000000000000000000003`;
 
 const chrome = { computer: { name: "Main computer", kind: "matrix" as const, connection: "connected" as const }, titleOf: () => null };
 
@@ -80,7 +83,7 @@ beforeEach(() => {
     return json({});
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); useWebEndTerminalRequest.getState().clear(); vi.unstubAllGlobals(); });
 
 async function renderStudioTerminal() {
   render(<StudioPaneChromeContext.Provider value={chrome}><TerminalApp launchTargetId="studio-terminal" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
@@ -102,6 +105,28 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     expect(serverPaneCalls()).toEqual([]);
   });
 
+  // Lead (L10.2 on QA): a terminal row's "Open to the side" shows that terminal beside the focused pane (Figma
+  // L10.2; Studio splits are client-side views). Faults detected: it starting a new terminal, opening a new tab, or
+  // splitting again when the terminal is already on screen.
+  it("Open to the side splits the focused pane with that terminal; a second request only focuses it", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "studio-terminal"));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "split", direction: "horizontal", children: [{ id: paneId, sessionId: REF_KEY }, { type: "pane", sessionId: OTHER_REF_KEY }] });
+    const beside = ((lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string }).id;
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(beside);
+    expect(tabPosts()).toEqual([]);
+    act(() => lastRun()!(beside, { type: "focus", direction: "left" }));
+    await settle();
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "studio-terminal"));
+    await settle();
+    expect((lastTree() as { children: unknown[] }).children).toHaveLength(2);
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(beside);
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "another-terminal-tab"));
+    await settle();
+    expect((lastTree() as { children: unknown[] }).children).toHaveLength(2);
+  });
+
   it("Split down puts the new pane below", async () => {
     const paneId = await renderStudioTerminal();
     act(() => lastRun()!(paneId, { type: "split", direction: "down" }));
@@ -121,6 +146,56 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     act(() => lastRun()!(paneId, { type: "close" }));
     await settle();
     expect(lastTree()).toMatchObject({ type: "pane", id: paneId });
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  });
+
+  it.each([false, true])("closes only the focused split pane (program running = %s)", async (running) => {
+    const targetId = "studio-terminal";
+    const chromeWithPresence = { ...chrome, presenceOf: () => ({ status: "idle" as const, activity: null, agent: null, program: running ? { name: "vim" } : null }) };
+    render(<StudioPaneChromeContext.Provider value={chromeWithPresence}><TerminalApp launchTargetId={targetId} embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
+    await settle();
+    const first = (lastTree() as { id: string }).id;
+    act(() => lastRun()!(first, { type: "split", direction: "right" }));
+    await settle();
+    const split = lastTree();
+    const focused = grid.props.at(-1)!.focusedPaneId!;
+    render(<WebEndTerminalConfirm terminalRef={NEW_REF_KEY} paneId={focused} windowId={targetId} />);
+    const request = (id: string) => act(() => { window.dispatchEvent(new CustomEvent("matrix:studio-close-focused-pane", { detail: id })); });
+    request("background-window");
+    expect(lastTree()).toEqual(split);
+    request(targetId);
+    if (running) {
+      expect(screen.getByText("vim is still running.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+      expect(lastTree()).toEqual(split);
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+      request(targetId);
+      vi.mocked(fetch).mockResolvedValueOnce(json({}, 503));
+      fireEvent.click(screen.getByRole("button", { name: "End" }));
+      await screen.findByText("It could not be ended. Try again.");
+      expect(lastTree()).toEqual(split);
+      fireEvent.click(screen.getByRole("button", { name: "End" }));
+      await settle();
+    }
+    expect(lastTree()).toMatchObject({ type: "pane", id: first, sessionId: REF_KEY });
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(first);
+    const deletes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(deletes).toHaveLength(running ? 2 : 0);
+    for (const [url] of deletes) expect(String(url)).toMatch(`/workspaces/${WORKSPACE_ID}/tabs/${NEW_TAB_ID}`);
+  });
+
+  it("closing the last idle setup pane keeps its terminal after the window unmounts", async () => {
+    const id = "setup-terminal";
+    useWindowManager.setState({ windows: [{ id, title: "Setup", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }], focusedWindowId: id });
+    const mounted = render(<StudioPaneChromeContext.Provider value={chrome}><TerminalApp launchTargetId={id} persistence="ephemeral" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
+    await settle();
+    // Ephemeral setup starts with an empty pane until a launch arrives.
+    await act(async () => { enqueueTerminalLaunch("shell", id); });
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "pane", sessionId: NEW_REF_KEY });
+    act(() => { window.dispatchEvent(new CustomEvent("matrix:studio-close-focused-pane", { detail: id })); });
+    expect(useWindowManager.getState().windows.some((w) => w.id === id)).toBe(false);
+    mounted.unmount();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
   });
 

@@ -44,7 +44,7 @@ describe("Electron Studio New project", () => {
     render(<StudioNewProject onClose={onClose} />);
     await clone("github.com/northwind/Billing-API");
     expect(submit.clone).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      url: "https://github.com/northwind/Billing-API", name: "billing-api", displayName: "Billing-API", clientRequestId: expect.stringMatching(/^req_/),
+      url: "https://github.com/northwind/Billing-API", name: "billing-api", displayName: "Billing-API", clientRequestId: expect.stringMatching(/^req_/), worktreePerTask: true,
     }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -54,7 +54,24 @@ describe("Electron Studio New project", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Pricing site" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(submit.folder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "Pricing site", parentPath: "" }));
+    expect(submit.folder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "Pricing site", parentPath: "", worktreePerTask: true }));
+  });
+
+  // Figma L5.2 Folder (t14m: From scratch only).
+  it("a Folder goes through the custom-folder path; a retry with changed input gets a new request id", async () => {
+    submit.folder.mockImplementationOnce(async (ctx: { close: () => void }) => { (ctx as unknown as { setError: (m: string) => void }).setError("A folder with that name already exists there."); });
+    render(<StudioNewProject onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder" }), { target: { value: "~/code" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+    expect(submit.folder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ name: "notes", parentPath: "code" }));
+    const first = (submit.folder.mock.calls[0]![1] as { clientRequestId: string }).clientRequestId;
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes-2" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+    const second = (submit.folder.mock.calls[1]![1] as { clientRequestId: string }).clientRequestId;
+    expect(second).toMatch(/^req_/);
+    expect(second).not.toBe(first);
   });
 
   it("a submit error stays in the dialog", async () => {
@@ -106,11 +123,27 @@ describe("Electron Studio New project", () => {
       fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
       expect(forRuntime).toHaveBeenCalledWith("owned-kiki1");
-      expect(post).toHaveBeenCalledWith("/api/projects", expect.objectContaining({ name: "notes", mode: "scratch", clientRequestId: expect.stringMatching(/^req_/) }), expect.anything());
+      expect(post).toHaveBeenCalledWith("/api/projects", expect.objectContaining({ name: "notes", mode: "scratch", clientRequestId: expect.stringMatching(/^req_/), worktreePerTask: true }), expect.anything());
       expect(submit.folder).not.toHaveBeenCalled();
       expect(fleet.refreshComputer).toHaveBeenCalledWith("computer:owned-kiki1");
       expect(toast.success).toHaveBeenCalledWith("Created notes on kiki-staging.");
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("a Folder on another computer is made there with mkdir, then bound as a folder project", async () => {
+      useRuntimeComputers.setState({ computers: [computer("primary", "Main computer"), computer("owned-kiki1", "kiki-staging", "owned")] } as never);
+      const post = vi.fn(async (path: string) => (path === "/api/projects/mkdir" ? { path: "code/notes" } : { project: { slug: "notes", name: "notes" } }));
+      otherComputerApi(post);
+      render(<StudioNewProject onClose={vi.fn()} target={{ id: "computer:owned-kiki1", name: "kiki-staging", kind: "owned" }} />);
+      fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Folder" }), { target: { value: "~/code" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+      expect(post.mock.calls.map((call) => call[0])).toEqual(["/api/projects/mkdir", "/api/projects"]);
+      expect(post.mock.calls[0]![1]).toMatchObject({ name: "notes", parent: "code" });
+      expect(post.mock.calls[0]![1]).not.toHaveProperty("worktreePerTask");
+      expect(post.mock.calls[1]![1]).toMatchObject({ name: "notes", mode: "folder", path: "code/notes", worktreePerTask: true });
+      expect(toast.success).toHaveBeenCalledWith("Created notes on kiki-staging.");
     });
 
     it("clones on another computer through its clone route", async () => {
@@ -119,7 +152,7 @@ describe("Electron Studio New project", () => {
       otherComputerApi(post);
       render(<StudioNewProject onClose={vi.fn()} target={{ id: "computer:owned-kiki1", name: "kiki-staging", kind: "owned" }} />);
       await clone("northwind/billing-api");
-      expect(post).toHaveBeenCalledWith("/api/projects/clone", expect.objectContaining({ url: "https://github.com/northwind/billing-api", name: "billing-api" }), expect.anything());
+      expect(post).toHaveBeenCalledWith("/api/projects/clone", expect.objectContaining({ url: "https://github.com/northwind/billing-api", name: "billing-api", worktreePerTask: true }), expect.anything());
       expect(submit.clone).not.toHaveBeenCalled();
     });
 

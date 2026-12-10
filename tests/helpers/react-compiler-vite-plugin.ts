@@ -5,7 +5,7 @@
 // Scope: modules under shell/src and packages/ui/src (what Next compiles). The plugin runs before esbuild, parses
 // TypeScript and JSX, adds only babel-plugin-react-compiler, and leaves types and JSX for esbuild as Next does.
 // The compiler package and @babel/core resolve from shell/ so tests use the exact versions Next uses.
-// Run with MATRIX_TEST_REACT_COMPILER=1 (opt-in for now, see the gate below). Cost: about +22% test time.
+// On by default; MATRIX_TEST_REACT_COMPILER=0 opts one run out. Cost: about +22% cold, less with the disk cache.
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -90,9 +90,9 @@ export function reactCompilerForTests(repoRoot: string): Plugin {
     name: "matrix-react-compiler-for-tests",
     enforce: "pre",
     async transform(code, id) {
-      // Opt-in until the compiler-only failures listed in the 2026-12-09 findings are fixed by their owners;
-      // then this becomes opt-out (`=== "0"`) so every component run compiles like the Next build.
-      if (process.env.MATRIX_TEST_REACT_COMPILER !== "1") return null;
+      // On by default (2026-12-10, after every 2026-12-09 finding was fixed or triaged). MATRIX_TEST_REACT_COMPILER=0
+      // turns it off for one run, e.g. to A/B a compiler-only failure: red compiled + green uncompiled = a Web-only bug.
+      if (process.env.MATRIX_TEST_REACT_COMPILER === "0") return null;
       const file = id.split("?", 1)[0]!;
       if (file.includes(`${path.sep}node_modules${path.sep}`) || !roots.some((root) => file.startsWith(root))) return null;
       // Server components (app router files without "use client") render once per request, so memoizing them

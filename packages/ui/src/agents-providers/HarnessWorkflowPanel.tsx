@@ -43,7 +43,9 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
     ? capability.connectionOptions.some(option => option.availability === "available" && (option.authKind === "api_key" ? Boolean(client.submitConnectionKey) : Boolean(client.startConnection)))
     : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey)));
   // A free OpenCode route has no account to change; it only turns off.
-  const keyless = isKeylessNativeHarnessRoute(harness, source);
+  // The panel's harness may omit its route; without one it is not a free route.
+  const keyless = harness.route !== undefined && harness.accessSourceId !== undefined
+    && isKeylessNativeHarnessRoute({ harness: harness.harness, route: harness.route, accessSourceId: harness.accessSourceId }, source);
   const changeAccountAction =
     harness.harness !== "codex" && connected && !keyless &&
     canChangeAccount ? (
@@ -67,7 +69,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
     disabled={disabled || connectSavedDisabled || pending || connecting || reconciling || (harness.harness === "codex" && operationId !== null && operation?.id !== operationId)}
     onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect"
       // A free OpenCode route has nothing to connect: the action only switches it on.
-      : isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null;
+      : keyless ? "Turn on" : "Connect saved connection"}</button> : null;
   const refreshExistingCodexAccount = !onConnectSaved ? <button type="button" className="matrix-ap-button"
     disabled={disabled || pending} onClick={onRefresh}>Check again</button> : null;
 

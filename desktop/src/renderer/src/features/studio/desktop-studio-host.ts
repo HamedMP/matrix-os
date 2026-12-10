@@ -16,7 +16,9 @@ export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());
       const previous = useTabs.getState().activeTabId;
-      useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
+      // A chat ref (e.g. WS-5's "Open Matrix chat") opens that conversation in the Chat surface, not a studio tab.
+      if (ref.kind === "chat") useTabs.getState().openTab({ kind: "chat", title: options?.title ?? "Chat", chatId: ref.chatId, chatView: "conversation", closable: false });
+      else useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
       // focus:false opens in the background. Electron has no split view yet: split placements open a tab.
       if (options?.focus === false && previous) useTabs.getState().focusTab(previous);
     },

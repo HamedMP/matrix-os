@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { dispatchStudioOpenBeside } from "@/components/terminal/studio-client-panes";
 import { useCallback } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -79,6 +80,17 @@ export async function openWebTerminalInProject(project: { slug: string; id?: str
   const ref = await createProjectTerminal(project);
   if (ref) openWebTerminalRef(ref);
   return ref;
+}
+
+/**
+ * L10.2 "Open to the side": shows a terminal beside the focused pane of the Studio Terminal tab (a client split).
+ * With no Terminal tab open yet, it simply opens the terminal there.
+ */
+export function openWebTerminalBeside(terminalRef: string): void {
+  const existing = hostTerminalWindow();
+  if (!existing) { openWebTerminalRef(terminalRef); return; }
+  useWindowManager.getState().restoreAndFocusWindow(existing.id);
+  requestAnimationFrame(() => dispatchStudioOpenBeside(terminalRef, existing.id));
 }
 
 /** Opens a sidebar terminal (`workspaceId:tabId`): focuses the Terminal tab and attaches it there. */

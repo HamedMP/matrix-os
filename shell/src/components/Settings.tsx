@@ -69,6 +69,7 @@ import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
 import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
 import { CliSettings, ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
 import { useStudioFlag } from "@/lib/matrix-client";
+import { studioPageForSection } from "./settings/settings-page-ids";
 
 
 const sections = [
@@ -99,6 +100,9 @@ type SectionId = SettingsSectionId | "default-installs";
 type LegacySettingsSectionId = "agent" | "providers";
 type SettingsSectionInputId = SectionId | LegacySettingsSectionId;
 type SettingsSection = { id: SectionId; label: string; icon: typeof PaletteIcon };
+
+/** For the drift check against settings-page-ids.ts' WEB_SETTINGS_SECTION_IDS (hosts resolve ids there). */
+export const SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = sections.map((section) => section.id);
 
 function normalizeSettingsSectionId(section: SettingsSectionInputId): SectionId {
   return section === "agent" || section === "providers" ? "agents-providers" : section;
@@ -302,7 +306,9 @@ function SettingsFrame({
   // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
   const hostFlags = useMemo(() => ({ [HOSTED_ONLY_FLAG]: showBillingSection }), [showBillingSection]);
   const settingsFlagOn = useSettingsFlagReader({ source: shellSettingsFlagSource(), raw: process.env.NEXT_PUBLIC_MATRIX_FLAGS, local: hostFlags });
-  const [studioSection, setStudioSection] = useState<string>(openingSection);
+  // Studio's registry names two pages differently from the classic sections (computers → runtime, ai-usage → usage).
+  const openingStudioPage = studioPageForSection(openingSection);
+  const [studioSection, setStudioSection] = useState<string>(openingStudioPage);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
   // prop in state" pattern (state, not a ref): reading/writing a ref during
@@ -360,7 +366,7 @@ function SettingsFrame({
   } else if (open && (justOpened || sectionRequested)) {
     setMobileDetail(openingSection !== "appearance");
     if (activeSection !== openingSection) setActiveSection(openingSection);
-    if (studioSection !== openingSection) setStudioSection(openingSection);
+    if (studioSection !== openingStudioPage) setStudioSection(openingStudioPage);
   } else if (!open) {
     if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
   }
@@ -389,7 +395,7 @@ function SettingsFrame({
           studioSlots.sidebar,
         )}
         {createPortal(
-          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} />,
+          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} onNavigate={setStudioSection} />,
           studioSlots.main,
         )}
       </>

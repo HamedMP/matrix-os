@@ -1,4 +1,4 @@
-import { PROJECT_CI_MAX_CHECKS, type CiCheck, type ProjectCi } from "@matrix-os/contracts/agents-orchestration";
+import { PROJECT_CI_MAX_CHECKS, PROJECT_CI_MAX_RERUNS, type CiCheck, type ProjectCi } from "@matrix-os/contracts/agents-orchestration";
 
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
 
@@ -71,4 +71,33 @@ export function readPrView(result: GhResult): ProjectCi {
     if (error instanceof SyntaxError) return { state: "unavailable", reason: "error" };
     throw error;
   }
+}
+
+const ACTIONS_RUN = /^\/[^/]+\/[^/]+\/actions\/runs\/(\d{1,20})(?:\/|$)/;
+
+/**
+ * The GitHub Actions run ids behind the failed checks, once each, at most PROJECT_CI_MAX_RERUNS.
+ * Only github.com Actions URLs count: other providers' statuses can't be rerun through gh.
+ */
+export function failedRunIds(checks: readonly CiCheck[]): string[] {
+  const ids: string[] = [];
+  for (const check of checks) {
+    if (check.state !== "failed" || !check.url) continue;
+    let url: URL;
+    try {
+      url = new URL(check.url);
+    } catch (error: unknown) {
+      if (error instanceof TypeError) continue;
+      throw error;
+    }
+    const id = url.hostname === "github.com" ? ACTIONS_RUN.exec(url.pathname)?.[1] : undefined;
+    if (id && !ids.includes(id)) ids.push(id);
+    if (ids.length >= PROJECT_CI_MAX_RERUNS) break;
+  }
+  return ids;
+}
+
+/** A failed `gh run rerun` as a generic reason (no raw gh text reaches clients). */
+export function rerunFailure(result: GhResult): "gh_unauthenticated" | "error" {
+  return /gh auth login|not logged in|authentication/i.test(result.stderr) ? "gh_unauthenticated" : "error";
 }

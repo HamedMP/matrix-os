@@ -127,7 +127,8 @@ import { createCronChannelTrigger } from "./cron/channel-trigger.js";
 import { createCronService, type CronService } from "./cron/service.js";
 import { createCronStore } from "./cron/store.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
-import { createFundedAiServices } from "./server/funded-ai-services.js";
+import { bindFleetAccounts } from "./ai-accounts/fleet-inventory.js";
+import { bindFleetCredit, createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "./funded-ai-readiness.js";
 import { initializeJevRuntime } from "./jev/runtime.js";
@@ -351,7 +352,7 @@ export async function createGateway(config: GatewayConfig) {
   const nativeProviderProfileGuard = createNativeProviderProfileGuard({ homePath, registry: providerLoginTerminalRegistry });
   const workspaceSessionRuntimeBridge = createSessionRuntimeBridge();
   const shellPreferencesStore = new ShellPreferencesStore({ homePath });
-  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath });
+  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath, listCanonicalWorkspaces: () => terminalWorkspaceRuntime.listWorkspaces() });
   const forwardTunnelHub = createForwardTunnelHub();
   // One distinct id for every gateway telemetry event so all events on a
   // dev gateway without owner env vars land under the same person.
@@ -1797,12 +1798,14 @@ export async function createGateway(config: GatewayConfig) {
       onChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
     } : null,
   });
-  // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
   const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
     appAiRoutes: appAiRuntime.routeRuntime,
+    readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
+      providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),
+    managedCredit: bindFleetCredit(fundedAiRuntimeConfig, process.env.MATRIX_RUNTIME_SLOT ?? "primary", providerSettingsStore),
     organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));

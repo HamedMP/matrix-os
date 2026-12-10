@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { normalizeTerminalShortcut, terminalBindings, type TerminalKeyboardPreferences } from "#terminal-keyboard";
+import { normalizeTerminalShortcut, terminalCommandChords, type TerminalKeyboardPlatform, type TerminalKeyboardPreferences } from "#terminal-keyboard";
 
 // Pure registry shared by the Electron main process and the renderers.
 // No DOM, React or Node imports.
@@ -372,13 +372,12 @@ export function bindingFromTerminalShortcut(value: string, platform: ShortcutPla
 }
 
 /** The registry bindings a focused Terminal with these preferences handles itself. */
-export function terminalShortcutClaims(preferences: TerminalKeyboardPreferences, isMac: boolean): string[] {
+export function terminalShortcutClaims(preferences: TerminalKeyboardPreferences, host: TerminalKeyboardPlatform | boolean): string[] {
   // resolveTerminalShortcut ignores every binding, overrides included, here.
   if (preferences.profile === "passthrough") return [];
-  const platform: ShortcutPlatform = isMac ? "mac" : "other";
+  const platform: ShortcutPlatform = host === true || host === "mac" ? "mac" : "other";
   const claims = new Set<string>();
-  for (const bound of Object.values(terminalBindings(preferences, isMac))) {
-    if (typeof bound !== "string") continue;
+  for (const bound of terminalCommandChords(preferences, host).keys()) {
     const binding = bindingFromTerminalShortcut(bound, platform);
     if (binding !== null) claims.add(binding);
   }

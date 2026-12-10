@@ -62,21 +62,26 @@ export class AccountPoolRepository {
     });
   }
 
+  async listMembers(harness?: PoolHarness, at = new Date()): Promise<AccountPool["members"]> {
+    let query = this.db.selectFrom("ai_account_pool_members").selectAll();
+    if (harness) query = query.where("harness", "=", harness);
+    const rows = await query.orderBy("harness").orderBy("position").execute() as MemberRow[];
+    return rows.map(row => ({
+      id: row.id, harness: row.harness as PoolHarness, accountRef: row.account_ref, label: row.label, provider: row.provider,
+      kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
+      ...(row.observation_id && row.observed_at && (!row.cooldown_until || new Date(row.cooldown_until) > at) ? {
+        observedLimit: { id: row.observation_id, observedAt: new Date(row.observed_at).toISOString(),
+          cooldownUntil: row.cooldown_until ? new Date(row.cooldown_until).toISOString() : null },
+      } : {}),
+      autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
+    }));
+  }
+
   async get(harness: PoolHarness, at = new Date()): Promise<AccountPool> {
     const policy = await this.db.selectFrom("ai_account_pool_policy").selectAll().where("harness", "=", harness).executeTakeFirst();
-    const members = await this.db.selectFrom("ai_account_pool_members").selectAll()
-      .where("harness", "=", harness).orderBy("position").execute() as MemberRow[];
     return {
       harness,
-      members: members.map((row) => ({
-        id: row.id, harness, accountRef: row.account_ref, label: row.label, provider: row.provider,
-        kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
-        ...(row.observation_id && row.observed_at && (!row.cooldown_until || new Date(row.cooldown_until) > at) ? {
-          observedLimit: { id: row.observation_id, observedAt: new Date(row.observed_at).toISOString(),
-            cooldownUntil: row.cooldown_until ? new Date(row.cooldown_until).toISOString() : null },
-        } : {}),
-        autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
-      })),
+      members: await this.listMembers(harness, at),
       onLimit: (policy?.on_limit as PoolLimitPolicy | undefined) ?? "ask",
       autoContinue: policy?.auto_continue ?? false,
       offerResumeOnAnotherAccount: policy?.offer_resume ?? true,

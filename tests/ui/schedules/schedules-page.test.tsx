@@ -181,3 +181,25 @@ describe("empty runs (3e.4)", () => {
     expect(await screen.findByText("No runs yet. Runs show here after a schedule fires.")).toBeInTheDocument();
   });
 });
+
+describe("the At field (3e.3)", () => {
+  it("is the Studio text input, takes 24-hour time, and blocks Create until it is valid", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "New schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Evening check" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "What to do" }), { target: { value: "Check the build." } });
+    const at = within(dialog).getByRole("textbox", { name: "At" });
+    expect(at).toHaveAttribute("type", "text");
+    fireEvent.change(at, { target: { value: "18:30" } });
+    expect(within(dialog).getByText("Next: Wed, Thu, Fri 18:30 · runs offline")).toBeInTheDocument();
+    fireEvent.change(at, { target: { value: "25:00" } });
+    expect(at).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByText("Use 24-hour time, like 09:00.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Create schedule" })).toBeDisabled();
+    fireEvent.change(at, { target: { value: "7:05" } });
+    expect(at).not.toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByText("Next: Thu, Fri, Mon 07:05 · runs offline")).toBeInTheDocument();
+  });
+});
+

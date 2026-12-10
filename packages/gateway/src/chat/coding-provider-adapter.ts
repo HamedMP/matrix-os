@@ -88,10 +88,10 @@ function permissions(
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
     }
-    // Pi can enforce only read-only. OpenCode asks the owner before shell, edit and
-    // web fetch (opencode-permissions.ts); Plan mode still changes nothing.
-    if (providerId === "opencode" && mode !== "review") return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
-    return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    // Supervised OpenCode and Pi ask the owner before shell and file changes
+    // (opencode-permissions.ts, pi-permissions.ts); Plan mode still changes nothing.
+    if (mode === "review") return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
   }
   if (!["full_access", "auto", "auto_accept_edits", "supervised"].includes(permissionMode)) {
     throw new Error("Unsupported canonical coding Provider permission mode");
@@ -175,6 +175,9 @@ function normalizeEvent(
       status: status === "waiting" ? "running" : status === "unknown" ? "partial" : status,
     })];
   }
+  // OpenCode reports finished tools, start and end together: its own times date the steps (bounded to the run
+  // by the orchestrator). Live-streaming providers keep receipt time.
+  const observed = providerId === "opencode" ? { observedAt: event.occurredAt } : {};
   if (event.type === "tool.started") {
     const toolActivity = {
       ...projectCodingActivity(event),
@@ -194,11 +197,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity.label,
       status: "running",
+      ...observed,
     })];
   }
   if (event.type === "tool.output") {
@@ -228,11 +233,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity?.label ?? "Tool",
       status: event.outcome === "success" ? "completed" : event.outcome,
+      ...observed,
     })];
   }
   if (event.type === "terminal.bound") {

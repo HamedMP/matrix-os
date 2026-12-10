@@ -24,6 +24,8 @@ export const SOURCE_CONTROL_COPY = {
   loadError: "Couldn't load changes. Try again.",
   loadErrorTitle: "Couldn't load changes",
   loadErrorDescription: "Check that this computer is online.",
+  notRepositoryTitle: "This project isn't a Git repository",
+  notRepositoryDescription: "Run git init in its folder to see its changes here.",
   diffError: "Couldn't load this diff.",
   commitError: "Couldn't commit. Try again.",
   actionError: "That didn't work. Try again.",

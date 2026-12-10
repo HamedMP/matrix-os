@@ -55,6 +55,8 @@ export function createLiveTaskClient(options: LiveTaskClientOptions): TaskClient
   const projectOf = new Map<string, { slug: string; name: string }>();
   const pendingStarts = new Map<string, string>();
   let lastSources: TaskSource[] = [];
+  /** The latest load; sources() waits for it, because the page asks for sources and tasks at the same time. */
+  let loading: Promise<Task[]> | null = null;
 
   const { gateway } = options;
 
@@ -75,8 +77,7 @@ export function createLiveTaskClient(options: LiveTaskClientOptions): TaskClient
     return tasks.filter((t) => t.assignee === me.actor && !CLOSED.has(t.status) && t.archivedAt === null).map((t) => ({ task: t, slug, name }));
   }
 
-  return {
-    async list(signal) {
+  async function load(signal?: AbortSignal): Promise<Task[]> {
       let projects: { slug: string; name: string }[];
       let handle: string | undefined;
       try {
@@ -107,9 +108,17 @@ export function createLiveTaskClient(options: LiveTaskClientOptions): TaskClient
       }
       if (projects.length > 0 && results.every((r) => r.status === "rejected")) throw new Error(UNAVAILABLE);
       lastSources = [...sources.values()];
-      return TaskListSchema.parse({ items: rows });
+      return rows;
+  }
+
+  return {
+    async list(signal) {
+      const current = load(signal);
+      loading = current;
+      return TaskListSchema.parse({ items: await current });
     },
     async sources() {
+      await (loading ?? (loading = load()));
       return TaskSourceListSchema.parse({ items: lastSources });
     },
     async startAgent(taskId) {
@@ -119,7 +128,7 @@ export function createLiveTaskClient(options: LiveTaskClientOptions): TaskClient
       // A start that timed out after the gateway began keeps its id, so a retry resumes it.
       const clientRequestId = pendingStarts.get(taskId) ?? requestId();
       pendingStarts.set(taskId, clientRequestId);
-      const started = StartTaskResponseSchema.parse(await gateway.startTask(slug, taskId, { kind: "chat", worktree: "new", clientRequestId }));
+      const started = StartTaskResponseSchema.parse(await gateway.startTask(slug, taskId, { kind: "chat", clientRequestId }));
       pendingStarts.delete(taskId);
       const mapped = toTask(started.task, name);
       if (!mapped) throw new Error(UNAVAILABLE);

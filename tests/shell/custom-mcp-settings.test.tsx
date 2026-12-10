@@ -25,7 +25,8 @@ describe("Canvas Custom MCP management", () => {
     render(<CustomMcpServersPanel />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://example.com/mcp" } });
-    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are currently unavailable.");
+    // Lead 3g.19: one outage reads one way across the MCP page ("… are unavailable right now." + Retry).
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are unavailable right now.");
     expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

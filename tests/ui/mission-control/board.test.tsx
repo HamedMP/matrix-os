@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionBoard, MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -174,6 +175,13 @@ describe("85.5 Fleet · usage left per provider, account and agent", () => {
       const drawer = await screen.findByTestId("fleet-drawer");
       expect(await within(drawer).findByText(new RegExp(`^${text}`))).toBeTruthy();
       expect(within(drawer).queryByText(new RegExp(`^${absent}`))).toBeNull();
+      // An empty inventory links to where accounts are connected (review nit).
+      if (source === "ok") {
+        const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+        fireEvent.click(within(drawer).getByRole("button", { name: "Agents & providers" }));
+        expect(openSettings).toHaveBeenCalledWith("agents-providers");
+        openSettings.mockRestore();
+      }
       cleanup();
     }
   });
@@ -333,6 +341,26 @@ it("shows the plan only while it needs the owner, and writes 'No spec linked' in
   expect(screen.queryByText("1 × Codex")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
   await waitFor(() => expect(pauseAll).toHaveBeenCalledWith({ paused: true }));
+});
+
+// 85.2: the Spec row opens the file on the computer the plan recorded; a goal without a plan can't prove where it is.
+it("opens the linked spec on its plan's computer, and offers no Open without a plan", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Spec linked", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    specPath: "specs/2787-desktop-files-browser/spec.md", specComputerId: "computer:build-server",
+    clientRequestId: "5e2c7a1b-8d4f-4b3a-9c6e-1f2a3b4c5d6e" });
+  const openFile = vi.spyOn(studioHost.host, "openFile").mockImplementation(() => undefined);
+  render(<GoalDrawer client={api} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open spec" }));
+  expect(openFile).toHaveBeenCalledWith("computer:build-server", "specs/2787-desktop-files-browser/spec.md");
+  cleanup();
+  const imported = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({ ...await api.goals.get(...args), plan: null }) } };
+  render(<GoalDrawer client={imported} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("specs/2787-desktop-files-browser/spec.md")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open spec" })).toBeNull();
+  openFile.mockRestore();
 });
 
 it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {

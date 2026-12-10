@@ -4,6 +4,8 @@
 // tab; openTabInstance() is the explicit user gesture for a separate top-level
 // app tab with independent mounted UI state.
 import { create } from "zustand";
+import { leaves } from "@matrix-os/ui/terminal-pane-tree";
+import { useStudioPaneTrees } from "./studio/studio-pane-trees";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../shared/local-terminals";
@@ -381,6 +383,9 @@ export const useTabs = create<TabsState>()((set, get) => ({
     const removedIds: Record<string, true> = {};
     for (const tab of state.tabs) {
       if (tab.kind === "terminal" && !tab.sharedScopeId && missingFromGateway(tab.sessionName)) {
+        // The gateway can observe a confirmed End before its reply reaches the pane.
+        const tree = useStudioPaneTrees.getState().trees[tab.id];
+        if (tree && tree.origin === tab.sessionName && leaves(tree.tab.root).some((leaf) => !missingFromGateway(leaf.terminal))) continue;
         removedIds[tab.id] = true;
       }
     }
