@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
-import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListingView } from "@matrix-os/contracts/store";
+import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, firstPartyListingFromGalleryApp, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListing, type StoreListingView } from "@matrix-os/contracts/store";
+import type { GalleryAppListing } from "@matrix-os/contracts/app-gallery";
 import type { AppGalleryService } from "../app-gallery/service.js";
+import { starterRelease } from "./scope-digest.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
@@ -100,6 +102,19 @@ function sameChoices(inputs: NonNullable<JobEntry["inputs"]>, skipped: readonly 
 /** The downloaded version and its declared access must be the ones the owner saw in the plan. */
 function matchesPlan(signed: StoreSignedArtifact, listing: JobListing): boolean {
   return signed.version === listing.version && actionSet(signed.capabilities) === actionSet(listing.worksWith);
+}
+
+/** The bundled starter is not the release this job's plan was made for: the owner reviews again. */
+class StarterChangedError extends StoreError {
+  constructor() { super("conflict"); }
+}
+
+/** The Store listing of a starter as the gallery's bundle defines it now; null when it has none, or not one the Store can list. */
+function bundledStarterListing(app: GalleryAppListing | undefined): StoreListing | null {
+  if (!app) return null;
+  // The date is not compared: only the release and the access it declares are.
+  try { return firstPartyListingFromGalleryApp(app, new Date(0).toISOString()); }
+  catch (error) { if (error instanceof z.ZodError) return null; throw error; }
 }
 
 export interface CommunityInstallDeps {
@@ -491,9 +506,20 @@ export function createStoreInstallJobs(options: {
       const launchPath = `apps/${slug}`;
       const target = resolveWithinHome(homePath, launchPath);
       if (!target) throw new StoreError("invalid_request");
-      // The job may have waited in the queue (or through a restart) since it was accepted.
-      const authorize = options.authorizeStarter ? () => options.authorizeStarter!(listing) : undefined;
-      await authorize?.();
+      // The job may have waited in the queue (or through a restart) since it was accepted: Matrix
+      // may have been updated meanwhile. The gallery copies what the bundle holds under this name
+      // now, while the grant and the org's answer are for the release saved with the plan. They
+      // must be the same release with the same declared access, or the owner reviews again
+      // (`changed`). Asked with every authorization, the last one included.
+      const sameBundle = async () => {
+        const bundled = bundledStarterListing((await options.gallery.list()).find(app => app.id === slug));
+        const planned = starterRelease(listing);
+        const current = bundled && starterRelease(bundled);
+        if (current?.versionId !== planned.versionId || current.scopesDigest !== planned.scopesDigest) throw new StarterChangedError();
+      };
+      const allowed = options.authorizeStarter;
+      const authorize = async () => { await allowed?.(listing); await sameBundle(); };
+      await authorize();
       signal.throwIfAborted();
       // A journal for this app that waits for its commit result, or that this build cannot read
       // (a later build's, after a rollback), is the only record of an install nobody has decided.
@@ -577,9 +603,9 @@ export function createStoreInstallJobs(options: {
       await transition(id, { state: "publishing", stepsDone: 3 });
       signal.throwIfAborted();
       // Known before the wait for the lock, and asked a last time with the lock held.
-      await authorize?.();
+      await authorize();
       signal.throwIfAborted();
-      const result = await options.gallery.install(slug, authorize ? { authorize: () => authorizePublication(authorize, options.timing?.authorizeMs) } : undefined);
+      const result = await options.gallery.install(slug, { authorize: () => authorizePublication(authorize, options.timing?.authorizeMs) });
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") {
@@ -595,7 +621,8 @@ export function createStoreInstallJobs(options: {
       if (signal.aborted) return;
       console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");
       const current = jobs.get(id)!.job;
-      await transition(id, { state: "failed", errorCode: tablesFailed ? "tables_failed" : failureCode(error), failedStep: Math.min(current.stepsDone, 3) });
+      const errorCode = error instanceof StarterChangedError ? "changed" : tablesFailed ? "tables_failed" : failureCode(error);
+      await transition(id, { state: "failed", errorCode, failedStep: Math.min(current.stepsDone, 3) });
     }
   }
 
