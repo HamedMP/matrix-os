@@ -3,7 +3,7 @@ import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
 import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
-import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
+import { createApprovalDecisionPort, type ApprovalDecisionTransactionPort } from "./approvals/decision-port.js";
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
@@ -31,7 +31,7 @@ export interface AgentOrchestrationServices {
   inbox: InboxService;
   approvals: ApprovalsService;
   /** For WS-13 C5, WS-14 B4, WS-17 B1: the one way to decide an approval. */
-  approvalDecisions: ApprovalDecisionPort;
+  approvalDecisions: ApprovalDecisionTransactionPort;
   spawn: SpawnService;
   nodes: NodesService;
   waitGraph: WaitGraphService;
