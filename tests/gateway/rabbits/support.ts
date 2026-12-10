@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { createAppOsDispatch } from "../../../packages/gateway/src/app-os/dispatch.js";
 import { createGatewayHostFeatureGate } from "../../../packages/gateway/src/public-api/feature-gate.js";
 import { createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
@@ -10,7 +10,7 @@ import { createBotInstantiation, ensureBotWorkspace } from "../../../packages/ga
 import { createBotRecipeCatalog } from "../../../packages/gateway/src/bots/recipe-catalog.js";
 import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
-import { MissingRequestPrincipalError } from "../../../packages/gateway/src/request-principal.js";
+import { MissingRequestPrincipalError, type RequestPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { EmployeeMailboxes } from "../../../packages/gateway/src/rabbits/mailboxes.js";
 import type { MailClient } from "../../../packages/gateway/src/rabbits/mailbox-provider.js";
 import { createRabbitHatcher, startRabbits } from "../../../packages/gateway/src/startup/rabbits.js";
@@ -25,6 +25,8 @@ export const FLAGS_ON = { MATRIX_FLAGS: "studio_v2,studio_v2_rabbits" };
 export async function createRabbitHarness(options: {
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
+  templateStoreFetch?: typeof fetch;
+  getPrincipal?: (context: Context) => RequestPrincipal;
   mailClient?: MailClient;
   /** Wraps the hatcher, e.g. to inject a crash after the bot is created. */
   wrapHatcher?: (hatcher: RabbitHatcher) => RabbitHatcher;
@@ -46,6 +48,8 @@ export async function createRabbitHarness(options: {
   const hatcher = createRabbitHatcher(instantiation);
   const rabbits = await startRabbits({
     ownerDb: database.db as never,
+    homePath: home,
+    ...(options.templateStoreFetch ? { templateStoreFetch: options.templateStoreFetch } : {}),
     agents,
     ...(options.mailClient ? { bots: { mailboxes: new EmployeeMailboxes(database.db as never, options.mailClient, async () => true) } } : {}),
     hatcher: options.wrapHatcher ? options.wrapHatcher(hatcher) : hatcher,
@@ -53,12 +57,12 @@ export async function createRabbitHarness(options: {
     ...(options.featureGate ? { featureGate: options.featureGate } : {}),
     ...(options.migrate ? { migrate: options.migrate } : {}),
     // Session principal from a test header; `x-test-scopes` simulates a WS-2 scoped token.
-    getPrincipal: (context) => {
+    getPrincipal: options.getPrincipal ?? ((context) => {
       const userId = context.req.header("x-test-user");
       if (!userId) throw new MissingRequestPrincipalError();
       const scopes = context.req.header("x-test-scopes");
       return { userId, source: context.req.header("x-test-source") ?? "jwt", ...(scopes !== undefined ? { scopes: scopes.split(",").filter(Boolean) } : {}) } as never;
-    },
+    }),
   });
   const app = new Hono();
   app.route("/", rabbits.routes);
