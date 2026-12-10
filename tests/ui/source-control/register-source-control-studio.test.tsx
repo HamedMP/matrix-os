@@ -13,25 +13,21 @@ afterEach(() => { cleanup(); rightPanelTabs.clear(); tabSurfaces.clear(); studio
 const context = { computerId: "local", projectPath: null, activeTab: null, openFile: vi.fn() };
 const ref = { kind: "builtin" as const, computerId: "local", path: "__source-control__" };
 
-// Fault: a host misses the Changes panel or Source control tab, registers twice, or shows them with studio_v2_chat off.
+// Fault (P1 honesty, QA 3835b447f6): both hosts registered Source control with the FIXTURE port, so every owner's
+// right panel opened on "Changes 3" with made-up files and live-looking Commit / Push / Open PR. Until a real
+// gateway-backed port exists, neither host registers the Changes tab, the Source control tab or its ⌘K command.
 it.each([
   ["Web", registerWebSourceControlStudio],
   ["Electron", registerDesktopSourceControlStudio],
-] as const)("registers Changes, the Source control tab and ⌘K once on %s, behind studio_v2_chat", async (_host, register) => {
+] as const)("registers no Source control surfaces on %s while only the fixture port exists", (_host, register) => {
   const host = { openTab: vi.fn(), openSettings: vi.fn() };
   register(host);
-  register(host);
-  expect(resolveTabSurface(ref)?.id).toBe("builtin:__source-control__");
-  const command = studioCommands.list().filter((entry) => entry.id === "source-control.open");
-  expect(command).toHaveLength(1);
-  command[0]!.run();
-  expect(host.openTab).toHaveBeenCalledWith(ref, { title: "Source control" });
-  expect(visibleEntries(command, () => false)).toEqual([]);
-  expect(visibleEntries(rightPanelTabs.list(), () => false)).toEqual([]);
-
-  render(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={(flag) => flag === "studio_v2_chat"} context={context} />);
-  expect(screen.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
-  expect(await screen.findByText("fix-ci · 2 ahead of main")).toBeTruthy();
+  expect(resolveTabSurface(ref)).toBeNull();
+  expect(studioCommands.list().filter((entry) => entry.id === "source-control.open")).toEqual([]);
+  expect(rightPanelTabs.list().filter((entry) => entry.id === "changes")).toEqual([]);
+  render(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={context} />);
+  expect(screen.queryByRole("tab", { name: /Changes/ })).toBeNull();
+  expect(screen.queryByText("fix-ci · 2 ahead of main")).toBeNull();
 });
 
 // Fault: the host's Agents inbox never reaches the Source control tab, so 3h.4 line comments can't be made;
