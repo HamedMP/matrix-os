@@ -13,6 +13,7 @@ import { cycleTerminal } from "./nav";
 import { useTerminals } from "./store";
 import { TerminalKeys } from "./TerminalKeys";
 import { TerminalSurface } from "./TerminalSurface";
+import { SpawnDialogHost, useSpawnDialog } from "./SpawnDialog";
 
 /**
  * Terminals (spec 2706, Figma 3b.1 / 4.1 / 6.7): every computer's real terminals in the
@@ -37,6 +38,16 @@ const commands: CommandDefinition[] = [
   {
     id: "terminal.new-agent", title: "New agent terminal…", group: "Terminals",
     run: (ctx) => useTerminals.setState({ agentMenu: preferredComputer(ctx, useComputerFilter.getState().slot) }),
+  },
+  {
+    // Figma 80.1: spawn an agent beside the focused pane (or in a tab), with its labels and lifetime.
+    id: "terminal.spawn", title: "Open new… (split, tab, space or computer)", group: "Terminals",
+    run: (ctx) => {
+      const tab = ctx.activeTab;
+      const layout = isTerminalTab(tab) ? layoutOf(tab) : null;
+      const leaf = layout ? focusedLeaf(layout) : null;
+      useSpawnDialog.getState().show(tab && leaf ? { tabId: tab.id, leafId: leaf.id, target: leaf.target } : null);
+    },
   },
   { id: "terminal.find-any", title: "Find a terminal", keys: TERMINAL_KEYS.picker, group: "Terminals", run: () => useTerminals.setState({ pickerOpen: true }) },
   { id: "terminal.find-any-alt", title: "Find a terminal", keys: TERMINAL_KEYS.pickerAlt, group: "Terminals", hidden: true, run: () => useTerminals.setState({ pickerOpen: true }) },
@@ -89,7 +100,7 @@ export default defineFeature({
   },
   commands,
   sessions: { id: "terminals", useRows: useTerminalRows },
-  overlays: [TerminalPicker, AgentMenu, TerminalKeys],
+  overlays: [TerminalPicker, AgentMenu, TerminalKeys, SpawnDialogHost],
   newTab: [
     { id: "terminals.new", label: "Terminal", icon: Terminal, order: 10, hint: hintKeys(TERMINAL_KEYS.newTerminal), run: (ctx, computer) => { void newTerminal(ctx, computer); } },
     { id: "terminals.agent", label: "Agent in a terminal…", icon: Bot, order: 11, run: (_ctx, computer) => { useTerminals.setState({ agentMenu: computer }); } },

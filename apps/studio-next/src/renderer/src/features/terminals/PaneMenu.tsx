@@ -1,4 +1,6 @@
-import { ClipboardPaste, Columns2, Copy, EyeOff, Maximize2, Pencil, Rows2, Search, X } from "lucide-react";
+import { Bot, ClipboardPaste, Columns2, Copy, EyeOff, Maximize2, Pencil, Rows2, Search, X } from "lucide-react";
+import { findLeaf } from "./layout";
+import { useSpawnDialog } from "./SpawnDialog";
 import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { useClient } from "@/platform/client";
@@ -34,6 +36,10 @@ export function PaneMenu({ tabId, leafId, at, onClose }: { tabId: string; leafId
         <MenuItem icon={Columns2} shortcut={hintKeys(TERMINAL_KEYS.splitRight)} onSelect={run(() => void splitPane(ctx(), tabId, "right", leafId))}>Split right</MenuItem>
         <MenuItem icon={Rows2} shortcut={hintKeys(TERMINAL_KEYS.splitDown)} onSelect={run(() => void splitPane(ctx(), tabId, "down", leafId))}>Split down</MenuItem>
         <MenuItem icon={Maximize2} shortcut={hintKeys(TERMINAL_KEYS.zoom)} onSelect={run(() => paneActions.zoom(tabId))}>Zoom pane</MenuItem>
+        <MenuItem icon={Bot} onSelect={run(() => {
+          const leaf = useTerminals.getState().layouts[tabId] ? findLeaf(useTerminals.getState().layouts[tabId]!, leafId) : undefined;
+          if (leaf) useSpawnDialog.getState().show({ tabId, leafId, target: leaf.target });
+        })}>Open new agent…</MenuItem>
         <MenuSeparator />
         <MenuItem icon={Pencil} shortcut="F2" onSelect={run(() => useTerminals.setState({ renaming: leafId }))}>Rename</MenuItem>
         <MenuItem icon={Search} shortcut={hintKeys(TERMINAL_KEYS.find)} onSelect={run(() => useTerminals.setState({ findTab: tabId }))}>Find</MenuItem>
