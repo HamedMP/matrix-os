@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { Kysely } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunSharePreviewSchema, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
-import { registerGrowth, type GatewayGrowth } from '../../../packages/gateway/src/growth/register.js';
+import { registerGrowth, type GatewayGrowth, type RegisterGrowthOptions } from '../../../packages/gateway/src/growth/register.js';
 import type { GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
 import { createAppOsDispatch } from '../../../packages/gateway/src/app-os/dispatch.js';
 import { createAppOsOwnerResolver } from '../../../packages/gateway/src/app-os/owner.js';
@@ -60,7 +60,7 @@ describe('run share gateway routes', () => {
   afterEach(async () => {
     analytics.capture.mockClear(); await growth?.close(); await db.destroy(); await rm(home, { recursive: true, force: true }); });
 
-  async function app() {
+  async function app(featureGate?: RegisterGrowthOptions['featureGate']) {
     const hono = new Hono();
     hono.use('*', async (c, next) => {
       c.set(AUTH_CONTEXT_READY_CONTEXT_KEY as never, true as never);
@@ -71,11 +71,24 @@ describe('run share gateway routes', () => {
     const verbs = { read: vi.fn(async () => ({ screen: '', history, lines: 5 })) };
     growth = await registerGrowth({
       app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, ownerIds: ['user_ava'], homePath: home, log: () => {}, analytics: () => analytics,
+      featureGate,
       terminals: { events: { subscribe: () => ({ touch() {}, close() {}, markSeen: () => false }) }, status: {}, inputActivity: { lastInputAt: () => undefined }, verbs } as never,
     });
     await growth.milestones!.enqueue({ milestone: 'agent_task_completed', runRef: 'main_tab-1-t1', harness: 'opencode',
       occurredAt: new Date().toISOString(), durationSeconds: 240 }, { workspaceId: 'main', tabId: 'tab-1' });
     return hono;
+  }
+
+  function mountPublicApi(hono: Hono) {
+    const env = { NODE_ENV: 'test', MATRIX_FLAGS: 'all', MATRIX_USER_ID: 'user_ava' };
+    const gate = createGatewayHostFeatureGate(env);
+    const handlers = createOperationHandlerLookup({ isEnabled: flag => gate.isEnabled(flag) });
+    const api = createPublicApiRoutes({
+      dispatch: createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: handlers }),
+      gate, ownerIds: ['user_ava'], resolveOwner: createAppOsOwnerResolver(env),
+    });
+    hono.route('/api/v1', api.routes);
+    return { api, handlers };
   }
 
   it('previews a scrubbed snapshot and publishes exactly the reviewed one minus removed steps', async () => {
@@ -117,14 +130,7 @@ describe('run share gateway routes', () => {
 
   it('lists and revokes through the mounted SDK route for an owner session only', async () => {
     const hono = await app();
-    const env = { NODE_ENV: 'test', MATRIX_FLAGS: 'all', MATRIX_USER_ID: 'user_ava' };
-    const gate = createGatewayHostFeatureGate(env);
-    const handlers = createOperationHandlerLookup({ isEnabled: flag => gate.isEnabled(flag) });
-    const api = createPublicApiRoutes({
-      dispatch: createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: handlers }),
-      gate, ownerIds: ['user_ava'], resolveOwner: createAppOsOwnerResolver(env),
-    });
-    hono.route('/api/v1', api.routes);
+    const { api, handlers } = mountPublicApi(hono);
     try {
       const call = (action: string, input: unknown, headers: Record<string, string> = {}) => hono.request('/api/v1/growth.runShares.' + action, {
         method: 'POST', body: JSON.stringify(input), headers: { 'content-type': 'application/json', ...headers },
@@ -146,6 +152,28 @@ describe('run share gateway routes', () => {
         binding: 'view', identity: 'fixture',
       })).toMatchObject({ ok: false, error: { code: 'denied' } });
       expect(listRunShares).toHaveBeenCalledTimes(1);
+    } finally {
+      api.closeStreams();
+    }
+  });
+
+  it('lets only the selected runtime owner probe the live growth gate through the SDK route', async () => {
+    let enabled = false;
+    const hono = await app(() => ({ isEnabled: async flag => flag === 'studio_v2_growth' && enabled }));
+    const { api } = mountPublicApi(hono);
+    const read = (headers: Record<string, string> = {}) => hono.request('/api/v1/growth.availability.get', {
+      method: 'POST', body: '{}', headers: { 'content-type': 'application/json', ...headers },
+    });
+    try {
+      expect((await read()).status).toBe(503);
+      enabled = true;
+      const owner = await read();
+      expect(owner.status).toBe(200);
+      expect(await owner.json()).toEqual({ ok: true, result: { enabled: true, exportImports: false } });
+      expect((await read({ 'x-fixture-delegated': '1' })).status).toBe(403);
+      expect((await read({ 'x-fixture-owner': 'user_other' })).status).toBe(403);
+      await growth.close();
+      expect((await read()).status).toBe(503);
     } finally {
       api.closeStreams();
     }
