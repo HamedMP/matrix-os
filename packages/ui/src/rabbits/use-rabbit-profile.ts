@@ -13,7 +13,16 @@ const ACTION_CONFLICT = "That changed somewhere else first. Check it and try aga
 
 function autonomyTargetUnchanged(change: RabbitAutonomyChange, before: RabbitProfile, after: RabbitProfile): boolean {
   if (change.kind === "level") return before.autonomy === after.autonomy;
-  if (change.rule === null && before.autonomy !== after.autonomy) return false;
+  if (change.rule === null) {
+    if (before.autonomy !== after.autonomy) return false;
+    if (change.action.startsWith("edit_path:")) {
+      // Other file globs can cover the same paths. Review the current rules before accepting inherited access.
+      const oldPaths = Object.keys(before.actionOverrides).filter((action) => action.startsWith("edit_path:"));
+      const newPaths = Object.keys(after.actionOverrides).filter((action) => action.startsWith("edit_path:"));
+      if (oldPaths.length !== newPaths.length || oldPaths.some((action) =>
+        before.actionOverrides[action]?.rule !== after.actionOverrides[action]?.rule)) return false;
+    }
+  }
   const previous = before.actionOverrides[change.action];
   const current = after.actionOverrides[change.action];
   return previous?.rule === current?.rule && previous?.thresholdMicroUsd === current?.thresholdMicroUsd;
