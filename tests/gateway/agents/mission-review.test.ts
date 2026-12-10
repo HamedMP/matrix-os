@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPROVAL_OPTIONS } from "@matrix-os/contracts/agents-orchestration";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
@@ -12,11 +13,12 @@ import { localFleetSource, registerMissionOperations, type MissionServices } fro
 import { createPagesService } from "../../../packages/gateway/src/agents/mission/pages-service.js";
 import { createRulesService } from "../../../packages/gateway/src/agents/mission/rules-service.js";
 import { clearOperationHandlers, createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { createAgentsTestDb, createTestApprovalDecisions, OWNER } from "./support.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 let db: Kysely<MissionDatabase>;
 let close: () => Promise<void>;
+let approvalDecisions: ReturnType<typeof createTestApprovalDecisions>;
 
 beforeEach(async () => {
   const test = await createAgentsTestDb();
@@ -24,9 +26,11 @@ beforeEach(async () => {
   close = test.close;
   await bootstrapAgentsDatabase(test.db);
   await bootstrapMissionDatabase(db);
+  approvalDecisions = createTestApprovalDecisions(test.db);
 });
 afterEach(async () => {
   clearOperationHandlers();
+  approvalDecisions.close();
   await close();
 });
 
@@ -40,11 +44,12 @@ async function addNode(id: string, name: string, extra: { deleted?: boolean } = 
 
 async function addApproval(nodeId: string, summary: string) {
   const id = randomUUID();
+  const deadline = new Date(Date.now() + 60_000);
   await db.insertInto("agent_approvals").values({
     id, owner_id: OWNER, node_id: nodeId, workspace_id: "matrix-os", tab_id: `tab-${nodeId}`, harness: "claude", request_id: randomUUID(), session_generation: "g1",
-    action_summary: summary, action_digest: "a".repeat(64), options: JSON.stringify(["allow_once", "deny"]), state: "pending", decision: null, decided_via: null,
-    client_request_id: null, revision: 1, hold_until: new Date(NOW.getTime() + 60_000), expires_at: new Date(NOW.getTime() + 102_000), created_at: NOW, decided_at: null, applied_at: null,
-  } as never).execute();
+    action_summary: summary, action_digest: "a".repeat(64), options: JSON.stringify(DEFAULT_APPROVAL_OPTIONS), state: "pending", decision: null, decided_via: null,
+    client_request_id: null, revision: 1, hold_until: deadline, hook_lease_until: deadline, expires_at: deadline, created_at: NOW, decided_at: null, applied_at: null,
+  }).execute();
   return id;
 }
 
@@ -60,7 +65,7 @@ describe("Greptile #4264: approval summaries are display text", () => {
   it("makes a rule from a real bridge summary and refuses a session-wide yes for a summarized push", async () => {
     await addNode("node-ux", "ux-pass");
     const decide = vi.fn().mockResolvedValue({});
-    const rules = createRulesService({ db, decisions: { decide }, now: () => NOW });
+    const rules = createRulesService({ db, decisions: approvalDecisions.decisions, now: () => NOW });
     expect((await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm test tests/ui"), scope: "agent" }, "studio")).commandKind).toBe("run_tests");
     const pages = createPagesService({ db, decisions: { decide }, send: vi.fn(), now: () => NOW });
     const push = await addApproval("node-ux", "Bash: git push origin main");
@@ -72,9 +77,9 @@ describe("Greptile #4264: approval summaries are display text", () => {
 describe("Greptile #4264: rules expire, results of deleted agents disappear", () => {
   it("leaves expired rules out of the list and the cap", async () => {
     await addNode("node-ux", "ux-pass");
-    const rules = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now: () => NOW });
+    const rules = createRulesService({ db, decisions: approvalDecisions.decisions, now: () => NOW });
     await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm lint"), scope: "agent" }, "studio");
-    const later = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
+    const later = createRulesService({ db, decisions: approvalDecisions.decisions, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
     expect((await later.list(OWNER)).rules).toHaveLength(0);
   });
 
@@ -145,7 +150,7 @@ describe("Greptile #4264: human-only acts need a browser session", () => {
     const decisions = { decide: vi.fn().mockResolvedValue({}) };
     return {
       ownerId: OWNER, board: createBoardService({ db, fleet: localFleetSource("primary") }),
-      rules: createRulesService({ db, decisions }), pages: createPagesService({ db, decisions, send: vi.fn() }),
+      rules: createRulesService({ db, decisions: approvalDecisions.decisions }), pages: createPagesService({ db, decisions, send: vi.fn() }),
     };
   }
 

@@ -334,6 +334,38 @@ describe("useShellSessions workspace/tab contract", () => {
     });
     expect(useShellSessions.getState().sessions[0]?.placement).toBe("active");
   });
+
+  it("loads an override on one pane and clears it optimistically with the pane revision", async () => {
+    const right = { ...tab(TAB_ONE, "docs"), uiState: { ...tab(TAB_ONE, "docs").uiState, themeOverrideId: "paper" } };
+    const left = tab(TAB_TWO, "build");
+    const pending = deferred<{ tab: unknown }>();
+    const patch = vi.fn().mockReturnValue(pending.promise);
+    const api = makeApi({ get: vi.fn().mockResolvedValue(workspaces([left, right])), patch });
+    await useShellSessions.getState().load(api);
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId)).toEqual([undefined, "paper"]);
+    const reset = useShellSessions.getState().patchUiState(api, REF_ONE, { themeOverrideId: null });
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId ?? null)).toEqual([null, null]);
+    expect(patch).toHaveBeenCalledWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${TAB_ONE}/ui-state`, {
+      baseRevision: 3, themeOverrideId: null,
+    });
+    pending.resolve({ tab: tab(TAB_ONE, "docs", 4) });
+    expect(await reset).toBe(true);
+    expect(useShellSessions.getState().sessions.map(session => session.themeOverrideId)).toEqual([undefined, undefined]);
+  });
+
+  it("keeps a replacement pane's current look when an earlier write finishes", async () => {
+    const pending = deferred<{ tab: unknown }>();
+    const get = vi.fn().mockResolvedValue(workspaces());
+    const api = makeApi({ get, patch: vi.fn().mockReturnValue(pending.promise) });
+    await useShellSessions.getState().load(api);
+    const update = useShellSessions.getState().patchUiState(api, REF_ONE, { themeOverrideId: "paper" });
+    get.mockResolvedValue(workspaces([{ ...tab(TAB_ONE, "replacement"), incarnation: `ti_${"d".repeat(32)}` }], 8));
+    await useShellSessions.getState().load(api);
+    pending.resolve({ tab: { ...tab(TAB_ONE, "build", 4), uiState: { ...tab(TAB_ONE, "build").uiState, themeOverrideId: "paper" } } });
+    expect(await update).toBe(true);
+    expect(useShellSessions.getState().sessions[0]).toMatchObject({ subtitle: "replacement", incarnation: `ti_${"d".repeat(32)}` });
+    expect(useShellSessions.getState().sessions[0]?.themeOverrideId).toBeUndefined();
+  });
 });
 
 it.each(["claude", "codex", "hermes", "opencode", "pi"] as const)("Electron explicit %s selection sends only the shared managed selector", async agent => {

@@ -6,6 +6,8 @@ import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
+import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
+import { webStudioConnectorsSource } from "./web-studio-connectors";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
@@ -19,16 +21,21 @@ import {
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
-import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
+import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
+import { openWebSharedWindow } from "./web-shared-window";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { closeStudioFocusedPane } from "@/components/terminal/studio-client-panes";
+import { StudioWebTerminalSharing } from "@/components/terminal/TerminalSharing";
+import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { WebEndTerminalConfirm } from "./web-end-terminal";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
@@ -164,13 +171,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     runtimeSlotOf: (computerId: string) => (computerId === COMPUTER_ID ? webDocumentSlot() : computerId.startsWith("computer:") ? computerId.slice("computer:".length) : null),
   } : null), [agentsInbox]);
   // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
-  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Web Studio has no
-  // connectors source, so that chip is left out.
-  const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: webWs5ChatClient(), enabled: useWebStudioV2Chat() === true,
+  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents, then the signed-in
+  // owner's connectors by name (WS-2 source; not read before sign-in or while master chats are off).
+  const masterChatOn = useWebStudioV2Chat() === true;
+  const connectors = useStudioConnectors(masterChatOn ? webStudioConnectorsSource() : null, startup.cacheScope?.userId ?? null);
+  const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: webWs5ChatClient(), enabled: masterChatOn,
     computer: { id: COMPUTER_ID, label: COMPUTER_LABEL },
     projectLabel: (projectId) => terminals.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
     openChat: (chatId) => studioHost.host.openTab({ kind: "chat", computerId: COMPUTER_ID, chatId }),
-    sees: { computers: computers.length, projects: terminals.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) } });
+    sees: { computers: computers.length, projects: terminals.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) }, connectors });
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
@@ -207,6 +216,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  const documentComputerId = StudioComputerIdSchema.safeParse(`computer:${webDocumentSlot()}`).data ?? COMPUTER_ID;
+  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id === COMPUTER_ID ? documentComputerId : id), [sidebarTreeComputers, documentComputerId]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert with no owner).
   const attention = useStudioAttention(startup.cacheScope?.userId ?? null, webAttentionClient, sidebarSources, { defaultComputerId: COMPUTER_ID, notify: attentionNotify });
   const placedSources = attention.sources;
@@ -227,6 +238,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return () => window.removeEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
   }, []);
   const refreshTerminals = terminals.refresh;
+  const { savePaneTheme } = terminals;
+  const paneThemesEnabled = shellFlagLookup("studio_v2_terminals");
+  const shareRuntimeId = useWebCollaborationRuntimeId(shellFlagLookup("studio_v2_team_org") && shellFlagLookup("studio_v2_team_sharing"));
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
     const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
@@ -249,6 +263,26 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       findRequest,
       // L10.2 Delete on a running terminal asks "End X?" in its own pane.
       paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
+      shareControl: shareRuntimeId ? (sessionId) => {
+        const session = byName.get(sessionId);
+        return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
+          version={session.incarnation} runtimeId={shareRuntimeId} name={session.title ?? "Terminal"} computerName={COMPUTER_LABEL} /> : null;
+      } : undefined,
+      themeOf: paneThemesEnabled ? (sessionId) => {
+        const session = sessionId ? byName.get(sessionId) : undefined;
+        const ref = sessionId;
+        const incarnation = session?.incarnation;
+        const revision = session?.revision;
+        if (!ref || !incarnation || revision === undefined) return undefined;
+        const overrideId = session?.themeOverrideId ?? null;
+        return {
+          overrideId,
+          onSelect: (id) => {
+            if (id !== overrideId) void savePaneTheme(ref, incarnation, revision, id);
+          },
+          onEdit: () => openSettings("appearance"),
+        };
+      } : undefined,
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
@@ -259,7 +293,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
@@ -392,6 +426,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
+      // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
+      else if (ref.kind === "shared") openWebSharedWindow(ref, options?.title ?? "Shared item", open);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
     },
@@ -505,12 +541,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
+  // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
+  const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
+  const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
-    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     openFolder: openFolderPage,
+    ...(shareFolder ? { shareFolder } : {}),
     // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
     canStartTerminal: (computerId) => computerId === COMPUTER_ID,
     newTerminal: ({ computerId, folder }) => {
@@ -520,7 +560,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openScope: scopeOpener.open,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, folderHost, newTerminal, scopeOpener, inboxHost]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
@@ -592,6 +632,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
+        computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
@@ -634,7 +675,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedSidebarKey}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
             onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
           />}
           </div>
@@ -651,6 +692,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
+            <WebStudioSharedProvider close={close}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -663,6 +705,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </WebStudioSharedProvider>
             </StudioScopePageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>

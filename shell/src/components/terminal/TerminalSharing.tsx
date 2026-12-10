@@ -1,12 +1,30 @@
 "use client";
 
-import { LegacyTerminalAccessButton } from "@matrix-os/ui";
+import { LegacyTerminalAccessButton, StudioTerminalShareButton } from "@matrix-os/ui";
 import { useEffect, useState } from "react";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { useShellAuthIdentity } from "@/lib/shell-auth-identity";
 import { getGatewayUrl } from "@/lib/gateway";
 import { collaborationRuntimeFromSystemInfo } from "@/lib/collaboration";
 import { CollaborationOrganization, useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
+
+export function StudioWebTerminalSharing({ terminalId, version, runtimeId, name, computerName }: {
+  terminalId: string;
+  version: string;
+  runtimeId: string;
+  name: string;
+  computerName: string;
+}) {
+  const origin = useBrowserOrigin();
+  const { userId } = useShellAuthIdentity();
+  const { status, organizationId } = useCollaborationOrganization();
+  const api = useShellCollaborationApi(origin, status === "member" && Boolean(userId && organizationId),
+    JSON.stringify([origin, userId, organizationId]));
+  if (!api || !userId || status !== "member" || !organizationId) return null;
+  return <StudioTerminalShareButton api={api} actorId={userId} organizationId={organizationId}
+    resource={{ kind: "terminal", id: terminalId, version, runtimeId, name, computerName }} />;
+}
 
 export function TerminalSharing({ terminalId }: { terminalId: string }) {
   const platformHost = useBrowserOrigin();

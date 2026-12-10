@@ -138,6 +138,8 @@ export interface CanonicalChatStartupInput {
   readonly canonicalExecutableDriverKinds: ReturnType<typeof executableChatDrivers>;
   readonly supervisedBrowserRuntime: ReturnType<typeof createSupervisedBrowserRuntime>;
   readonly providerSettingsStore: ProviderSettingsStore | undefined;
+  /** 3h.1 commit drafts on the owner's native Codex default; absent when Codex is not installed. */
+  readonly commitMessageDraftCodex?: NonNullable<NonNullable<Parameters<typeof createCanonicalChatRuntime>[0]["commitMessageDraft"]>["codex"]>;
   readonly chatSeams: ReturnType<typeof createChatSeams> | null;
   readonly chatDriveContext: Awaited<ReturnType<typeof registerGatewayProjectDriveRoutes>>;
   readonly canonicalChatCollaborationGuard: ReturnType<typeof createDiscussionOnlyChatExecutionGuard> | null;
@@ -169,6 +171,7 @@ export async function startCanonicalChat(input: CanonicalChatStartupInput, slots
     canonicalExecutableDriverKinds, supervisedBrowserRuntime, providerSettingsStore, chatSeams, chatDriveContext,
     canonicalChatCollaborationGuard, recordAiGeneration, previewDriveWiring, backgroundChatProjection,
     codingAgentProviderRegistry, codingAgentOwnerIds, codexEventBridge, terminalWorkspaceRuntime, backgroundAgentRuntime,
+    commitMessageDraftCodex,
   } = input;
   // The host starts before the adapters so the bot adapter can bind to it; shared AI
   // registers on it after the orchestrator exists (below).
@@ -264,6 +267,8 @@ export async function startCanonicalChat(input: CanonicalChatStartupInput, slots
   slots.canonicalChatRuntime = await createCanonicalChatRuntime({
     homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: slots.botServices?.routineCli,
     beforeRoutineCreationAdmission: slots.botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore,
+    commitMessageDraft: { providers: aiProviderService, fundedCredentialProvider, ...(fundedAdmission ? { fundedAdmission } : {}),
+      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch }, ...(commitMessageDraftCodex ? { codex: commitMessageDraftCodex } : {}) },
     executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
     ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
     assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,

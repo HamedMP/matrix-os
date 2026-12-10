@@ -63,4 +63,29 @@ describe("right-click in a terminal", () => {
     expect(screen.getByRole("menuitem", { name: "Paste" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Split right/ })).toBeNull();
   });
+
+  it("renders a pane's saved look and resets it via the hosted menu without closing its attachment", async () => {
+    const onSelect = vi.fn();
+    const mount = (overrideId: string | null) => (
+      <StudioPaneChromeContext.Provider value={{
+        ...chrome,
+        themeOf: (sessionId?: string) => sessionId === REF_KEY ? { overrideId, onSelect } : undefined,
+      }}>
+        <PaneGrid paneTree={tree} theme={theme} focusedPaneId="p1" />
+      </StudioPaneChromeContext.Provider>
+    );
+    const { container, rerender } = render(mount("paper"));
+    const viewport = container.querySelector<HTMLElement>("[data-terminal-viewport]")!;
+    expect(viewport.style.backgroundColor).toBe("rgb(244, 239, 228)");
+    await waitFor(() => expect(stubTerminal.attachCustomKeyEventHandler).toHaveBeenCalled());
+    const closed = stubWs.close.mock.calls.length;
+    fireEvent.contextMenu(viewport, { clientX: 120, clientY: 80 });
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Theme" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Use default/ }));
+    expect(onSelect).toHaveBeenCalledWith(null);
+    rerender(mount(null));
+    expect(container.querySelector("[data-terminal-viewport]")).toBe(viewport);
+    expect(viewport.style.backgroundColor).not.toBe("rgb(244, 239, 228)");
+    expect(stubWs.close.mock.calls).toHaveLength(closed);
+  });
 });

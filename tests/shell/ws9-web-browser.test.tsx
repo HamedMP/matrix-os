@@ -10,6 +10,8 @@ import { DesktopWindow } from "../../shell/src/components/desktop/DesktopWindow"
 import { resetWindowManagerLayoutPersistenceForTests, useWindowManager, type AppWindow } from "../../shell/src/hooks/useWindowManager";
 import { resetCanvasTransformAnimation, useCanvasTransform } from "../../shell/src/hooks/useCanvasTransform";
 import { useDesktopMode } from "../../shell/src/stores/desktop-mode";
+import { bindBrowserRunsClient, createBrowserRunsFixtureClient } from "../../packages/ui/src/browser-runs/index.js";
+import { focusBrowserRun } from "../../packages/ui/src/browser-runs/run-focus.js";
 
 const socket = vi.hoisted(() => ({ connected: true, send: vi.fn(), subscribe: vi.fn(() => () => undefined) }));
 vi.mock("../../shell/src/hooks/useSocket", () => ({ useSocket: () => socket }));
@@ -96,5 +98,24 @@ describe("WS-9 C1 Browser app on the web", () => {
     await waitFor(() => expect(requested).toContain("/api/ws9/flags"));
     expect(document.querySelector("[data-remote-browser='browser']")).toBeTruthy();
     expect(document.querySelector("[data-browser-app]")).toBeNull();
+  });
+
+  // #28e 84.4 on QA: a run card's Open window (and Take control) names the run and opens __browser__. Electron's
+  // Browser shows that run's window (FollowedRunGate); the Web Browser ignored it and showed its streamed view.
+  it("shows the run a card's Open window names, on Web Desktop and Web Canvas (84.4)", async () => {
+    serveFlags("all");
+    const unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z") }));
+    try {
+      focusBrowserRun("run-flights");
+      renderDesktop();
+      await waitFor(() => expect(document.querySelector("[data-followed-run='run-flights']")).toBeTruthy(), { timeout: 3000 });
+      expect(screen.getByRole("button", { name: "Back to your tabs" })).toBeTruthy();
+      cleanup();
+      useDesktopMode.setState({ mode: "canvas" });
+      render(<CanvasWindow win={browserWindow} />);
+      await waitFor(() => expect(document.querySelector("[data-followed-run='run-flights']")).toBeTruthy(), { timeout: 3000 });
+    } finally {
+      unbind();
+    }
   });
 });

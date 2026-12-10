@@ -8,6 +8,7 @@ import {
   normalizeClientViewMode,
   parseMatrixFlagsList,
   lookupMatrixFlag,
+  STUDIO_V2_FOLDER_SHARE_FLAG,
   parseStudioTabsPrefs,
   StudioComputerIdSchema,
   StudioLayoutPrefsV1Schema,
@@ -111,5 +112,13 @@ describe("studio flags", () => {
     expect(lookupMatrixFlag(new Map(), "studio_v2_agents", false)).toBe(false);
     expect(lookupMatrixFlag(all, "ws9_routed_browser_kill", false)).toBe(false);
     expect(lookupMatrixFlag(parseMatrixFlagsList("all,ws9_routed_browser_kill"), "ws9_routed_browser_kill", false)).toBe(true);
+  });
+
+  // ENG-767 blocker (t14m, WS-11): folder Share opens the legacy org-wide grant until the common picker and exact-root
+  // grant authority are proven. Fault: a dev or QA door's MATRIX_FLAGS=all turning it on.
+  it("studio_v2_folder_share turns on only when named, never through all", () => {
+    expect(STUDIO_V2_FOLDER_SHARE_FLAG).toBe("studio_v2_folder_share");
+    expect(lookupMatrixFlag(parseMatrixFlagsList("all"), STUDIO_V2_FOLDER_SHARE_FLAG, false)).toBe(false);
+    expect(lookupMatrixFlag(parseMatrixFlagsList("all,studio_v2_folder_share"), STUDIO_V2_FOLDER_SHARE_FLAG, false)).toBe(true);
   });
 });

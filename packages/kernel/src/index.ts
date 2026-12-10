@@ -90,3 +90,4 @@ export type { AuditLogger, AuditEntry, AuditLogEntry } from "./audit.js";
 export { detectAppType, createReactScaffold, registerModule } from "./build-pipeline.js";
 export type { ModuleEntry } from "./build-pipeline.js";
 export { generateAppText } from "./app-ai.js";
+export { generateToolFreeText, ToolUseRefusedError, CLAUDE_BUILT_IN_TOOLS } from "./tool-free-text.js";

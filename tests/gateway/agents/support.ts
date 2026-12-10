@@ -1,6 +1,9 @@
 import { Kysely } from "kysely";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import type { AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { createApprovalsService } from "../../../packages/gateway/src/agents/approvals-service.js";
+import { createApprovalDecisionPort } from "../../../packages/gateway/src/agents/approvals/decision-port.js";
+import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
 import type { MiddlewareHandler } from "hono";
 import { isLocalTerminalAgentRoute, markVerifiedLocalTerminal } from "../../../packages/gateway/src/terminal-agent/local-token.js";
 
@@ -23,6 +26,11 @@ export async function createAgentsTestDb(): Promise<{ db: Kysely<AgentsDatabase>
 }
 
 export const OWNER = "owner_agents";
+
+export function createTestApprovalDecisions(db: Kysely<AgentsDatabase>) {
+  const approvals = createApprovalsService({ db, inbox: createInboxService({ db }), computerId: "primary" });
+  return { decisions: createApprovalDecisionPort(approvals, OWNER), close: () => approvals.close() };
+}
 
 export function terminalItem(ref: string, overrides: Record<string, unknown> = {}) {
   const [workspaceId, tabId] = ref.split(":");

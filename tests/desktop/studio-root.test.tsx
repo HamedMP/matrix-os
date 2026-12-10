@@ -15,7 +15,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface } = await import("@matrix-os/ui/studio");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
@@ -32,6 +32,8 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
+    // The real shared-item surface (spec 2789 §19), so the host's StudioSharedContext is exercised.
+    if (tab.studioRef && isStudioSharedRef(tab.studioRef)) return <StudioSharedSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
       return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
@@ -309,6 +311,43 @@ describe("Electron Studio root", () => {
       expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
     } finally {
       cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
+  // Spec 2789 §19 (ENG-767). Fault: a restored shared-item tab leaving the Computers pane instead of Team (where Shared
+  // with me lives), the tab getting no shared host (it would say "Open … in Studio"), or a reopen adding a second tab.
+  it("a restored shared tab selects the Team rail and re-authorizes; reopening the item focuses its one tab, a newer generation updates it in place", async () => {
+    const { openStudioShared, registerRailItem, registerSidebarPane, registerStudioBuiltins, studioSharedRef } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { Users } = await import("lucide-react");
+    registerStudioBuiltins();
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    const unbind = bindDesktopStudioHost();
+    const locator = { scopeId: "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a", runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_Owner", kind: "chat" as const, authorityGeneration: 3 };
+    try {
+      useTabs.getState().openTab({ kind: "studio", title: "Shared item", studioRef: studioSharedRef(locator)! });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("region", { name: "Open this shared item in Studio" })).toBeNull();
+      // The restored tab keeps its exact locator and waits on the host's check (the organization is still loading here).
+      expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
+      act(() => { openStudioShared(locator); openStudioShared({ ...locator }); });
+      const shared = () => useTabs.getState().tabs.filter((tab) => tab.kind === "studio" && tab.studioRef?.kind === "shared");
+      expect(shared()).toHaveLength(1);
+      const id = shared()[0]!.id;
+      act(() => { openStudioShared({ ...locator, authorityGeneration: 5, runtimeId: "owned-new" }); });
+      expect(shared()).toHaveLength(1);
+      expect(shared()[0]).toMatchObject({ id, studioRef: { kind: "shared", authorityGeneration: 5, runtimeId: "owned-new" } });
+      // An older generation never rolls the tab back.
+      act(() => { openStudioShared(locator); });
+      expect(shared()[0]!.studioRef).toMatchObject({ authorityGeneration: 5 });
+    } finally {
+      cleanup();
+      unbind();
       undoPane();
       undoRail();
     }

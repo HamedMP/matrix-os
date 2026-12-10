@@ -6,7 +6,7 @@ import {
   AcademyHomeSchema, AcademyIdSchema, AcademyProfileSchema, AcademySettingsPutSchema, AcademySettingsSchema, AcademySlugSchema, CertificateSchema,
   CheckResultSchema, ExerciseRunSchema, HistorySourceSchema, HistoryUploadRequestSchema, HistoryUploadSchema, LessonStartRequestSchema,
   TrackDetailSchema, TrackSummarySchema, AcademyPeriodSchema, AssignmentCreateRequestSchema, AssignmentSummarySchema, EducationPlanSchema, TeamOverviewSchema,
-} from "../../academy/index.js";
+} from "@matrix-os/contracts/academy";
 
 /**
  * WS-18 Matrix Academy (spec 2796 §8) as App OS operations, served by the owner's gateway
