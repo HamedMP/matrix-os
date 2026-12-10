@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import type { TerminalThemeColors } from "@matrix-os/brand/themes";
 import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { StudioTeamTerminalInputControl, StudioTeamTerminalPresence } from "./StudioTeamTerminalPresence.js";
 import "./studio-team-terminal.css";
 import type { CollaborationDirectClient } from "./direct-client.js";
@@ -131,9 +132,9 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
     {state.error && <p role="status" className="px-4 py-2">{state.error === "control" ? "Couldn’t change control." : "Input wasn’t sent."}</p>}
     <div ref={viewportHost} onPasteCapture={paste} className="st-team-terminal-output min-h-0 flex-1 overflow-auto p-2" aria-label="Shared terminal output"
       style={{ backgroundColor: appearance.theme.background }} />
-    {lastActor ? <p className="st-team-terminal-attribution st-pill" data-tone="info" aria-label="Last terminal submission">
-      {lastActor} pressed Enter
-    </p> : null}
+    {lastActor ? <div className="st-team-terminal-attribution" aria-label="Last terminal submission">
+      <Pill tone="info">{lastActor} pressed Enter</Pill>
+    </div> : null}
     {projection ? <StudioTeamTerminalInputControl watching={watching} isOwner={isOwner} canControl={state.status === "connected"}
       paused={mode === "owner"} pending={state.controlPending === true}
       onHandBack={() => void controller.current?.setInputMode("shared")} /> : null}

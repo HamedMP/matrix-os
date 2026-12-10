@@ -40,6 +40,6 @@ export {
 } from "./studio/source-control-gateway.js";
 export { createTeamTerminalRequests, readTeamShareOrganization, type TeamShareOrganizationDirectory } from "./collaboration/team-terminal.js";
 export {
-  prepareStudioTeamTerminalShare, prepareTeamTerminal, publishStudioTeamTerminalShare, TeamShareError,
+  prepareStudioTeamTerminalShare, prepareTeamTerminal, publishStudioTeamTerminalShare, readTeamTerminalSharePreflight, TeamShareError,
   type TeamTerminalPreparationApi, type TeamTerminalShareResource, type TeamTerminalShareSelection,
 } from "./collaboration/team-terminal-share.js";

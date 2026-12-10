@@ -21,28 +21,36 @@ export class TeamShareError extends Error {
   }
 }
 
-/** Prepare a scope without adding an audience. The owner chooses and grants access separately. */
-export async function prepareTeamTerminal(api: TeamTerminalPreparationApi, input: {
+type TeamTerminalPreparation = {
   runtimeId: string;
   organizationId: string;
   terminalId: string;
-  computerLabel: string;
   expectedTerminalIncarnation?: string;
-}, requestId: () => string) {
-  if (!api.put) throw new TeamShareError("unavailable");
+};
+
+const terminalRuntimeScopes = (runtimeId: string) => `/api/collaboration/runtimes/${encodeURIComponent(runtimeId)}/scopes`;
+
+/** Re-check the canonical tab binding without creating a scope or writing its label. */
+export async function readTeamTerminalSharePreflight(api: Pick<TeamTerminalPreparationApi, "post">, input: TeamTerminalPreparation) {
   if (input.expectedTerminalIncarnation !== undefined
     && !CollaborationCanonicalTerminalIncarnationSchema.safeParse(input.expectedTerminalIncarnation).success) {
     throw new TeamShareError("not_shareable");
   }
-  const runtime = `/api/collaboration/runtimes/${encodeURIComponent(input.runtimeId)}`;
-  const preflight = CollaborationScopePreflightResponseSchema.parse(await api.post(`${runtime}/scopes/preflight`, {
+  return CollaborationScopePreflightResponseSchema.parse(await api.post(`${terminalRuntimeScopes(input.runtimeId)}/preflight`, {
     kind: "terminal", resourceId: input.terminalId, organizationId: input.organizationId,
     ...(input.expectedTerminalIncarnation ? { expectedTerminalIncarnation: input.expectedTerminalIncarnation } : {}),
   }));
+}
+
+/** Prepare a scope without adding an audience. The owner chooses and grants access separately. */
+export async function prepareTeamTerminal(api: TeamTerminalPreparationApi, input: TeamTerminalPreparation & { computerLabel: string },
+  requestId: () => string) {
+  if (!api.put) throw new TeamShareError("unavailable");
+  const preflight = await readTeamTerminalSharePreflight(api, input);
   if (!preflight.eligible && !preflight.existingScopeId) throw new TeamShareError("not_shareable");
   const scope = CollaborationScopeSchema.parse(preflight.existingScopeId
     ? await api.get(`/api/collaboration/scopes/${encodeURIComponent(preflight.existingScopeId)}`)
-    : await api.post(`${runtime}/scopes`, {
+    : await api.post(terminalRuntimeScopes(input.runtimeId), {
       kind: "terminal",
       resourceId: input.terminalId,
       organizationId: input.organizationId,

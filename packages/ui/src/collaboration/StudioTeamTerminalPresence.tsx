@@ -27,7 +27,7 @@ function Participants({ participants, actorId }: { participants: readonly Collab
   </ul>;
 }
 
-function PresenceControls({ participants, actorId, control }: {
+export function StudioTeamTerminalPeople({ participants, actorId, control }: {
   participants: readonly CollaborationTeamTerminalParticipant[];
   actorId: string;
   control: ReactNode;
@@ -77,7 +77,7 @@ export function StudioTeamTerminalPresence({ projection, presence, actorId, isOw
         <p>{[projection.owner.displayName, projection.computerLabel, activity].filter(Boolean).join(" · ")}</p>
       </div>
       <div className="st-team-terminal-actions">
-        {participants.length > 0 ? <PresenceControls participants={participants} actorId={actorId} control={control} /> : control}
+        {participants.length > 0 ? <StudioTeamTerminalPeople participants={participants} actorId={actorId} control={control} /> : control}
       </div>
     </div>
     {participants.length > 0 ? <Participants participants={participants.slice(0, VISIBLE_PARTICIPANTS)} actorId={actorId} /> : null}
