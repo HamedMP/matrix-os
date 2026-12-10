@@ -166,6 +166,30 @@ describe("computer names", () => {
 
 // WS-15 P1 on 9124350042: released clients parse computers.identity.list/.set strictly, so the new platform answers
 // them in their released shapes (no name) and names travel only on computers.identity.named.*.
+// Hamed 16:2x: the owner picks the theme for default computer names in Settings › Computers; stored once per owner.
+describe("computer name theme", () => {
+  it("defaults to plants at revision 0, saves against the revision read, and keeps owners apart", async () => {
+    const r = repo();
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+    expect(await r.setTheme(alice, { theme: "sky", baseRevision: 0 })).toEqual({ status: "committed", state: { theme: "sky", revision: 1 } });
+    expect(await r.setTheme(alice, { theme: "places", baseRevision: 0 })).toEqual({ status: "conflict" });
+    expect(await r.setTheme(alice, { theme: "places", baseRevision: 1 })).toEqual({ status: "committed", state: { theme: "places", revision: 2 } });
+    expect(await r.getTheme(bob)).toEqual({ theme: "plants", revision: 0 });
+    expect(APP_OS_OPERATIONS["computers.identity.theme.set"].input.safeParse({ theme: "cars", baseRevision: 0 }).success).toBe(false);
+    expect(PUBLIC_API_BINDINGS["computers.identity.theme.set"].grantableTo).toEqual([]);
+    await eraseComputerIdentitiesOwner(db.kysely as never, alice);
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+  });
+
+  it("is served to the session owner through the operations", async () => {
+    registerComputerIdentityOperations(repo());
+    const owner = { clerkUserId: alice, flags: {} as never };
+    expect(await platformOperationHandlerFor("computers.identity.theme.set")!(owner, { theme: "sky", baseRevision: 0 })).toEqual({ ok: true, result: { theme: "sky", revision: 1 } });
+    expect(await platformOperationHandlerFor("computers.identity.theme.get")!(owner, {})).toEqual({ ok: true, result: { theme: "sky", revision: 1 } });
+    expect(await platformOperationHandlerFor("computers.identity.theme.set")!(owner, { theme: "places", baseRevision: 0 })).toMatchObject({ ok: false, error: { code: "conflict" } });
+  });
+});
+
 describe("mixed releases", () => {
   it("answers released clients in the released shapes and leaves a stored name as it is", async () => {
     const r = repo();

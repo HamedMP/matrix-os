@@ -1,7 +1,8 @@
 import { sql, type Kysely } from 'kysely';
 import {
-  ComputerIdentityNamedRecordSchema, MAX_COMPUTER_IDENTITIES,
+  ComputerIdentityNamedRecordSchema, ComputerNameThemeSchema, DEFAULT_COMPUTER_NAME_THEME, MAX_COMPUTER_IDENTITIES,
   type ComputerIdentityChoice, type ComputerIdentityNamedRecord, type ComputerIdentityNamedSetInput,
+  type ComputerNameThemeSetInput, type ComputerNameThemeState,
 } from '@matrix-os/contracts/studio';
 
 type ComputerIdentityRecord = ComputerIdentityNamedRecord;
@@ -17,7 +18,15 @@ export interface ComputerIdentitiesTable {
   updated_at: Date;
   name: string | null;
 }
-export interface ComputerIdentityDatabase { computer_identities: ComputerIdentitiesTable }
+export interface ComputerIdentitySettingsTable { owner: string; name_theme: string; revision: number; updated_at: Date }
+export interface ComputerIdentityDatabase { computer_identities: ComputerIdentitiesTable; computer_identity_settings: ComputerIdentitySettingsTable }
+export type ComputerNameThemeWrite = { status: 'committed'; state: ComputerNameThemeState } | { status: 'conflict' };
+
+/** A stored theme row, or the default when there is none or it no longer validates. */
+function toThemeState(row: { name_theme: string; revision: number } | undefined): ComputerNameThemeState {
+  const theme = ComputerNameThemeSchema.safeParse(row?.name_theme);
+  return row && theme.success ? { theme: theme.data, revision: row.revision } : { theme: DEFAULT_COMPUTER_NAME_THEME, revision: row?.revision ?? 0 };
+}
 
 export type ComputerIdentityWrite =
   | { status: 'committed'; state: ComputerIdentityRecord | { computerId: string; identity: null; name: null; revision: 0 } }
@@ -105,6 +114,20 @@ export function createComputerIdentityRepository(db: Kysely<ComputerIdentityData
     return updated ? committed(updated) : { status: 'conflict' };
   }
 
-  return { list, set };
+  async function getTheme(owner: string): Promise<ComputerNameThemeState> {
+    return toThemeState(await db.selectFrom('computer_identity_settings').select(['name_theme', 'revision']).where('owner', '=', owner).executeTakeFirst());
+  }
+
+  /** Same revision rule as identities: first pick inserts revision 1 (ON CONFLICT DO NOTHING), later ones compare. */
+  async function setTheme(owner: string, input: ComputerNameThemeSetInput): Promise<ComputerNameThemeWrite> {
+    const written = input.baseRevision === 0
+      ? await db.insertInto('computer_identity_settings').values({ owner, name_theme: input.theme, revision: 1, updated_at: now() })
+        .onConflict((oc) => oc.column('owner').doNothing()).returning(['name_theme', 'revision']).executeTakeFirst()
+      : await db.updateTable('computer_identity_settings').set({ name_theme: input.theme, revision: sql<number>`revision + 1`, updated_at: now() })
+        .where('owner', '=', owner).where('revision', '=', input.baseRevision).returning(['name_theme', 'revision']).executeTakeFirst();
+    return written ? { status: 'committed', state: toThemeState(written) } : { status: 'conflict' };
+  }
+
+  return { list, set, getTheme, setTheme };
 }
 export type ComputerIdentityRepository = ReturnType<typeof createComputerIdentityRepository>;

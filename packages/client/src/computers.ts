@@ -22,6 +22,11 @@ export interface ComputersNamespace {
       list(input?: AppOsInput<"computers.identity.named.list">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.named.list">>;
       set(input: AppOsInput<"computers.identity.named.set">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.named.set">>;
     };
+    /** The owner's theme for default computer names. */
+    theme: {
+      get(input?: AppOsInput<"computers.identity.theme.get">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.theme.get">>;
+      set(input: AppOsInput<"computers.identity.theme.set">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.theme.set">>;
+    };
   };
 }
 
@@ -37,6 +42,10 @@ export function createComputersNamespace(platform: ClientTransport): ComputersNa
       named: {
         list: (input = {}, options) => callOperation(platform, "computers.identity.named.list", input, options),
         set: (input, options) => callOperation(platform, "computers.identity.named.set", input, options),
+      },
+      theme: {
+        get: (input = {}, options) => callOperation(platform, "computers.identity.theme.get", input, options),
+        set: (input, options) => callOperation(platform, "computers.identity.theme.set", input, options),
       },
     },
     async get(computer, options) {
