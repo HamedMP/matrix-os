@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { cx, EmptyState, IconButton } from "@matrix-os/studio-ui";
+import { Button, cx, EmptyState, IconButton } from "@matrix-os/studio-ui";
+import { useWorkspace } from "@/platform/workspace";
 import { pageById, type NavPage, type PageId } from "./nav";
 import { AiUsagePage } from "./pages/AiUsage";
 import { ComputerDetail } from "./pages/ComputerDetail";
@@ -83,11 +84,28 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <CliPage />;
     case "mcp":
       return <McpPage />;
+    case "schedules":
+      return <Elsewhere page={page} body="Schedules have their own page: what runs when, the last runs and what fires next." open="Open Schedules" rail="schedules" />;
+    case "installed-apps":
+      return <Elsewhere page={page} body="Your apps, the Store and app updates live in Apps." open="Open Apps" rail="apps" />;
     case "computers":
       return harness ? <ComputerDetail cardId={harness} /> : <ComputersPage />;
     default:
       return <NotBuilt page={page} />;
   }
+}
+
+/** A setting whose real home is a page of its own: one line and the way there. */
+function Elsewhere({ page, body, open, rail }: { page: NavPage; body: string; open: string; rail: string }) {
+  return (
+    <EmptyState
+      icon={page.icon}
+      title={page.label}
+      description={body}
+      actions={<Button variant="outline" onClick={() => useWorkspace.getState().showRailHome(rail)}>{open}</Button>}
+      className="mt-16 self-center"
+    />
+  );
 }
 
 function NotBuilt({ page }: { page: NavPage }) {
