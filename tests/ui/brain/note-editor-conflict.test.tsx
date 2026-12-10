@@ -148,8 +148,11 @@ describe("Brain note editor conflicts", () => {
       const rail = within(screen.getByTestId("studio-sidebar"));
       const main = within(screen.getByTestId("main-pane"));
       fireEvent.click(await rail.findByRole("treeitem", { name: /Inbox/ }));
-      fireEvent.click(await rail.findByRole("treeitem", { name: /Idea/ }));
-      expect(await main.findByText("first draft")).toBeInTheDocument();
+      const leaf = await rail.findByRole("treeitem", { name: /Idea/ });
+      fireEvent.click(leaf);
+      const note = await main.findByText("first draft");
+      expect.soft(leaf.closest(".ph-no-capture")).not.toBeNull();
+      expect.soft(note.closest(".ph-no-capture")).not.toBeNull();
       expect(main.queryByRole("navigation", { name: "Brain views" })).not.toBeInTheDocument();
       fireEvent.click(rail.getByRole("button", { name: "Memory" }));
       expect(openMemory).toHaveBeenCalledOnce();
@@ -166,6 +169,7 @@ describe("Brain note editor conflicts", () => {
 
       rerender(view(false));
       expect(main.getByRole("navigation", { name: "Brain views" })).toBeInTheDocument();
+      expect.soft(main.getByText("first draft").closest(".ph-no-capture")).not.toBeNull();
     } finally {
       removeMemory();
       remove();
