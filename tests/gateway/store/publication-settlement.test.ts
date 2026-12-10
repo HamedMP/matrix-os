@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppCapabilityRoutes } from "../../../packages/gateway/src/app-capabilities/routes.js";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index.js";
-import { createBotIntegrationClient } from "../../../packages/gateway/src/bots/integration-client.js";
+import { createBotIntegrationClient, createPlatformIntegrationTransport } from "../../../packages/gateway/src/bots/integration-client.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 
 /**
@@ -143,6 +143,40 @@ describe("an app whose publication is not settled", () => {
 
     expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: "This app is still being installed or updated", code: "publication_pending" } });
     expect(transport.mock.calls.map(([, request]) => request.path)).toEqual(["/agent-catalog", "/"]);
+  });
+
+  // Outcome: the same, for an action that had passed every check and was waiting its turn to be
+  // sent: it does not reach the owner's account, and the app is told the update is going on (not
+  // that the result is uncertain: nothing was sent).
+  // Fault (Codex r12, round-11 P1-2 partial): the platform transport spaces requests out, so an
+  // action can wait in its queue after the route's last check. An update that began during that
+  // wait did not stop it.
+  it("stops an action that was waiting to be sent when the update began", async () => {
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services: { google_calendar: ["create_event"] } } } }));
+    const sent: string[] = [];
+    // The real platform transport, with its queue; only the network is scripted.
+    const platform = createPlatformIntegrationTransport({
+      baseUrl: "http://platform.test/internal/integrations", machineToken: "machine-token",
+      fetchImpl: (async (url: string) => {
+        const path = new URL(url).pathname.replace("/internal/integrations", "") || "/";
+        sent.push(path);
+        if (path === "/agent-catalog") return Response.json([{ id: "google_calendar", actions: { create_event: { description: "Create an event", risk: "write", params: {} } } }]);
+        if (path === "/") {
+          // The update begins once the account lookup has answered and the route has asked its
+          // last question: the action is in the transport's queue by then (requests start 600 ms apart).
+          setTimeout(() => { void pending(); }, 100);
+          return Response.json([{ id: "conn", service: "google_calendar", account_label: "Home", status: "active" }]);
+        }
+        return Response.json({ data: { created: true } });
+      }) as never,
+    });
+    const host = new Hono();
+    host.route("/", createAppCapabilityRoutes({ homePath, ownerIds: ["owner"], resolveOwner: () => "owner", integrations: createBotIntegrationClient(platform), aiAllowed: async () => true }));
+
+    const response = await host.request("/", { method: "POST", body: JSON.stringify({ app: "garden", input: { kind: "integrations.call", service: "google_calendar", action: "create_event", params: {} } }) });
+
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: "This app is still being installed or updated", code: "publication_pending" } });
+    expect(sent).toEqual(["/agent-catalog", "/"]);
   });
 
   it("stays closed while its checkpoint is one this build cannot read", async () => {
