@@ -1,4 +1,4 @@
-import { estimateUsageUsd, shiftUsageDay, usageDayFormatter } from "./summary.js";
+import { estimateUsageUsd, recordUsageSpeed, shiftUsageDay, usageDayFormatter } from "./summary.js";
 import type {
   UsageAgent,
   UsageEvent,
@@ -70,6 +70,7 @@ function add(t: UsageTotals, e: UsageEvent) {
   const p = estimateUsageUsd(e);
   if (p === null) t.unpriced++;
   else t.estimatedUsd = (t.estimatedUsd ?? 0) + p;
+  return p;
 }
 /** Receives canonical events grouped by agent/session. Memory scales with reporting days/models, never event count. */
 export function createHistoryReports(
@@ -149,7 +150,8 @@ export function createHistoryReports(
           continue;
         const bucket = state.byDay.get(day);
         if (!bucket) continue;
-        add(report.summary, e);
+        const price = add(report.summary, e);
+        recordUsageSpeed(report.summary, e, price);
         add(bucket, e);
         const key = `${e.agent}:${e.model}`;
         let model = state.models.get(key);

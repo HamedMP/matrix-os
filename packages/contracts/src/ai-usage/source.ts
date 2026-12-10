@@ -15,6 +15,7 @@ export const usageEventSchema = z.object({
   cachedInput: count,
   cacheWrite: count,
   output: count,
+  observedSpeed: z.enum(["standard", "fast", "other"]).optional(),
   cacheWrite5m: count.optional(),
   cacheWrite1h: count.optional(),
   sourceKind: z.enum(["response", "cumulative"]).optional(),
@@ -44,6 +45,7 @@ export const historySchema = z.object({
         endDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         days: z.number().int().min(1).max(20000),
         summary: totalsSchema.extend({
+          bySpeed: z.array(z.object({ speed: z.enum(["standard", "fast"]), requests: count, estimatedUsd: sum.nullable(), unpriced: count })).max(2).optional(),
           sessions: sum,
           activeDays: sum,
           daily: z

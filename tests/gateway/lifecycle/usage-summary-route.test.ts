@@ -84,6 +84,8 @@ describe("GET /api/ai-usage/summary", () => {
       oldest: events[0]!.timestamp, newest: at.toISOString(), issues: 0, failedRoots: 0, indexedAt: at.toISOString() } };
     const raw = await setup(events, { now: () => at }).summary.readMonthDaily(zone);
     const indexed = await setup([], { now: () => at, history: { read: async () => ({ version: 1, events: [], history }) } }).summary.readMonthDaily(zone);
+    expect(indexed.hasUnpriced).toBe(true);
+    expect(raw.hasUnpriced).toBe(true);
     expect(indexed.daily).toEqual(raw.daily);
     expect(indexed.daily[0]).toEqual({ day: "2026-12-01", microUsd: 500_000 });
     expect(indexed.agentSpend).toEqual(new Map([["claude", 500_000]]));
