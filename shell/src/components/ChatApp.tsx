@@ -660,7 +660,8 @@ function ChatAppContent({
   const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
     setup: setupAnswer && (!sessionId || !activeConversationTitle), editing: editingChat?.source === "header" && editingChat.id === sessionId,
     renamePending, canRename: Boolean(onRenameConversation), connected, inspector: Boolean(!mobile && !collaborationView && sessionId && sideChatClient),
-    inspectorOpen, sharedView: Boolean(collaborationView), sharedTitle: activeSharedMetadata?.title, sharedRole: activeSharedMetadata?.role };
+    inspectorOpen, sharedView: Boolean(collaborationView), sharedTitle: activeSharedMetadata?.title, sharedRole: activeSharedMetadata?.role,
+    projectId: chatProject?.id ?? chatProjectId, projectName: chatProject?.name, computerLabel: studioTab?.computerLabel };
   const sessionHeaderActions: WebChatSessionHeaderActions = {
     startRename: () => { if (sessionId && activeConversationTitle) setEditingChat({ id: sessionId, source: "header" }); },
     cancelRename: () => setEditingChat(null),
@@ -818,7 +819,8 @@ function ChatAppContent({
         <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
           headerLeading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}
           headerActions={<>
-            {sessionId ? <ChatSharing key={sessionId} chatId={sessionId} /> : null}
+            {sessionId ? <ChatSharing key={sessionId} chatId={sessionId}
+              chat={{ title: activeConversationTitle, projectId: chatProject?.id ?? chatProjectId, projectName: chatProject?.name }} computerName={studioTab?.computerLabel} /> : null}
             {!mobile && sessionId && sideChatClient ? <Button type="button" variant="ghost" size="sm" aria-label="Toggle chat inspector" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(value => !value)}><PanelLeftCloseIcon className="size-4 rotate-180"/></Button> : null}
             <Button aria-label="Open Agents & providers settings" title="Agents & providers" variant="ghost" size="icon" className="size-8 shrink-0" onClick={() => openProviderSettings()}><Settings2Icon className="size-3.5" aria-hidden="true" /></Button>
             {!connected ? <span className="text-[10px] text-destructive font-medium">Offline</span> : null}

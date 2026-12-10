@@ -4,6 +4,7 @@ import { ChatShareDialog } from "./ChatShareDialog.js";
 import { useChatActionRequest } from "./chat-action-request.js";
 import type { CollaborationApi } from "../collaboration/ChatCollaboratorsDialog.js";
 import { LegacyLiveAccessButton } from "../collaboration/LegacyLiveAccessButton.js";
+import { useTeamChatShare, type TeamChatShareHost } from "../collaboration/useTeamChatShare.js";
 
 const PreviewSchema = z.object({
   title: z.string().max(240), revision: z.number().int().nonnegative(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -13,11 +14,12 @@ const SharesSchema = z.object({ shares: z.array(z.object({ id: z.uuid(), expires
 const CreatedSchema = z.object({ id: z.uuid(), token: z.string().regex(/^[a-f0-9]{64}$/) });
 
 /**
- * Publishes a frozen, read-only snapshot of one Chat. Live collaboration is offered
- * only through projects; an existing standalone share receives a management-only
- * transition control and can never be created from this surface.
+ * Publishes a frozen, read-only snapshot of one Chat. An existing legacy standalone share
+ * receives a management-only transition control. With `teamShare` enabled (spec 2789 §19,
+ * ENG-767), Share… first offers the team share: WS-11's picker for a standalone Chat, or the
+ * project's access for a project Chat, and keeps the snapshot when neither is available.
  */
-export function ChatSharingButton({ api, chatId, copyText, handle, runtimeSlot, platformHost, legacyCollaboration }: {
+export function ChatSharingButton({ api, chatId, copyText, handle, runtimeSlot, platformHost, legacyCollaboration, teamShare }: {
   api: { baseUrl: string; get(path: string): Promise<unknown>; post(path: string, body: unknown): Promise<unknown>; delete(path: string): Promise<unknown> };
   handle: string | null;
   runtimeSlot: string;
@@ -29,6 +31,7 @@ export function ChatSharingButton({ api, chatId, copyText, handle, runtimeSlot, 
     runtimeId: string | null;
     organizationId: string | null;
   };
+  teamShare?: TeamChatShareHost;
 }) {
   const [preview, setPreview] = useState<z.infer<typeof PreviewSchema> | null>(null);
   const [existing, setExisting] = useState<z.infer<typeof SharesSchema>["shares"]>([]);
@@ -51,12 +54,16 @@ export function ChatSharingButton({ api, chatId, copyText, handle, runtimeSlot, 
     } finally { if (alive.current) setPending(false); }
   };
   const close = () => { setPreview(null); };
-  // Studio row menu Share… (L10.1) opens this chat and asks for its snapshot preview.
-  useChatActionRequest(chatId, "share", () => { if (!preview && !pending) void openSnapshot(); });
+  const team = useTeamChatShare(teamShare, chatId, () => { void openSnapshot(); });
+  const busy = pending || team.pending;
+  // Studio row menu Share… (L10.1) opens this chat and starts the same Share… as the button.
+  useChatActionRequest(chatId, "share", () => { if (!preview && !busy && !team.open) team.start(); });
   return <div className="relative inline-flex shrink-0 items-center gap-2 text-xs">
     {error ? <span role="alert" className="absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border bg-[var(--bg-surface,var(--background))] p-3 shadow-lg">Sharing unavailable. Try again.</span> : null}
-    <button type="button" disabled={pending} aria-expanded={preview !== null} onClick={() => preview ? close() : void openSnapshot()}
-      className="rounded-lg px-3 py-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-50">{pending ? "Loading share…" : "Share"}</button>
+    <button type="button" disabled={busy} aria-expanded={preview !== null || team.open}
+      onClick={() => preview ? close() : team.open ? team.close() : team.start()}
+      className="rounded-lg px-3 py-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-50">{busy ? "Loading share…" : "Share"}</button>
+    {team.element}
     {legacyCollaboration ? <LegacyLiveAccessButton api={legacyCollaboration.api}
       runtimeId={legacyCollaboration.runtimeId} organizationId={legacyCollaboration.organizationId}
       kind="chat" resourceId={chatId} resourceLabel="Chat" /> : null}

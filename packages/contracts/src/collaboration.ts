@@ -128,7 +128,8 @@ export const CollaborationScopePreflightRequestSchema = z.object({
 
 export const CollaborationScopePreflightResponseSchema = z.object({
   eligible: z.boolean(),
-  reason: z.enum(["active_work", "unsupported", "unavailable", "organization_mismatch"]).optional(),
+  /** `project_access`: the resource belongs to a project; manage it through that project's access (spec 2789 §19 TS-03). */
+  reason: z.enum(["active_work", "unsupported", "unavailable", "organization_mismatch", "project_access"]).optional(),
   resourceRevision: CollaborationRevisionSchema,
   confirmationToken: z.string().min(64).max(4_096).regex(/^[A-Za-z0-9_.-]+$/).optional(),
   existingScopeId: CollaborationIdSchema.optional(),

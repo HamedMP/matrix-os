@@ -195,6 +195,84 @@ describe("CollaborationChatScopeService", () => {
     })).rejects.toMatchObject({ code: "conflict" });
   });
 
+  describe("standalone org-bound Chat guards (spec 2789 §19 TS-03)", () => {
+    const owner = collaborationActors.owner;
+    const projectScopeId = "10000000-0000-4000-8000-000000000501";
+    const inheritedScopeId = "10000000-0000-4000-8000-000000000502";
+    const share = (confirmationToken: string, clientRequestId = "50000000-0000-4000-8000-000000000040") =>
+      service.shareChat({ ownerId: owner, organizationId: "org_matrix_team", chatId: collaborationIds.chat,
+        clientRequestId, payloadHash: "a".repeat(64), expectedChatRevision: 0, confirmationToken });
+    const preflight = () => service.preflight({ ownerId: owner, organizationId: "org_matrix_team", chatId: collaborationIds.chat });
+    const scopes = () => fixture.db.selectFrom("collaboration_scopes")
+      .select(["id", "membership_mode", "parent_scope_id", "lifecycle", "revision"]).orderBy("id").execute();
+
+    async function seedInheritedChatScope(lifecycle: "private" | "shared"): Promise<void> {
+      await insertScope(fixture, { id: projectScopeId, kind: "project", resourceId: "project_team", lifecycle: "shared" });
+      // A private inherited binding starts at revision 0, the exact state shareChat would otherwise activate.
+      await insertScope(fixture, { id: inheritedScopeId, kind: "chat", resourceId: collaborationIds.chat,
+        parentScopeId: projectScopeId, lifecycle, revision: lifecycle === "private" ? 0 : 1 });
+    }
+
+    it("points a project-owned Chat to project access at preflight", async () => {
+      await fixture.db.updateTable("chats").set({ project_id: "project_team" }).where("id", "=", collaborationIds.chat).execute();
+      const result = await preflight();
+      expect(result).toMatchObject({ eligible: false, reason: "project_access" });
+      expect(result.confirmationToken).toBeUndefined();
+    });
+
+    it("refuses a Chat that joined a project after preflight, under the Chat row lock", async () => {
+      const token = (await preflight()).confirmationToken!;
+      // The Chat revision is unchanged, so only the locked project check can refuse it.
+      await fixture.db.updateTable("chats").set({ project_id: "project_team" }).where("id", "=", collaborationIds.chat).execute();
+      await expect(share(token)).rejects.toMatchObject({ code: "project_access" });
+      expect(await scopes()).toEqual([]);
+      const chat = await fixture.db.selectFrom("chats").select("collaboration").where("id", "=", collaborationIds.chat).executeTakeFirstOrThrow();
+      expect(chat.collaboration).toBeNull();
+    });
+
+    it("refuses a Chat that already has an inherited scope at preflight", async () => {
+      await seedInheritedChatScope("shared");
+      const result = await preflight();
+      expect(result).toMatchObject({ eligible: false, reason: "project_access" });
+      expect(result.confirmationToken).toBeUndefined();
+      expect(result.existingScopeId).toBeUndefined();
+    });
+
+    it("never returns an inherited scope as a standalone share after the insert conflicts", async () => {
+      const token = (await preflight()).confirmationToken!;
+      await seedInheritedChatScope("shared");
+      await expect(share(token)).rejects.toMatchObject({ code: "project_access" });
+      expect(await scopes()).toEqual([
+        { id: projectScopeId, membership_mode: "direct", parent_scope_id: null, lifecycle: "shared", revision: 1 },
+        { id: inheritedScopeId, membership_mode: "inherited", parent_scope_id: projectScopeId, lifecycle: "shared", revision: 1 },
+      ]);
+      expect(await fixture.db.selectFrom("collaboration_members").select("actor_id").execute()).toEqual([]);
+      expect(await fixture.db.selectFrom("collaboration_operations").select("scope_id").execute()).toEqual([]);
+      const chat = await fixture.db.selectFrom("chats").select("collaboration").where("id", "=", collaborationIds.chat).executeTakeFirstOrThrow();
+      expect(chat.collaboration).toBeNull();
+    });
+
+    it("refuses to activate a private inherited scope as a standalone share", async () => {
+      const token = (await preflight()).confirmationToken!;
+      await seedInheritedChatScope("private");
+      await expect(share(token)).rejects.toMatchObject({ code: "project_access" });
+      expect((await scopes()).find((scope) => scope.id === inheritedScopeId))
+        .toMatchObject({ membership_mode: "inherited", lifecycle: "private", revision: 0 });
+      expect(await fixture.db.selectFrom("collaboration_members").select("actor_id").execute()).toEqual([]);
+    });
+
+    it("never replays a bound scope that has since become inherited", async () => {
+      const token = (await preflight()).confirmationToken!;
+      const shared = await share(token);
+      await insertScope(fixture, { id: projectScopeId, kind: "project", resourceId: "project_team", lifecycle: "shared" });
+      await fixture.db.updateTable("collaboration_scopes").set({ membership_mode: "inherited", parent_scope_id: projectScopeId })
+        .where("id", "=", shared.id).execute();
+      await expect(share("expired-or-already-consumed-confirmation")).rejects.toMatchObject({ code: "project_access" });
+      await expect(share("expired-or-already-consumed-confirmation", "50000000-0000-4000-8000-000000000041"))
+        .rejects.toMatchObject({ code: "project_access" });
+    });
+  });
+
   it("never reuses a Chat scope that is shared inside another organization", async () => {
     const preflight = await service.preflight({ ownerId: collaborationActors.owner, organizationId: "org_matrix_team", chatId: collaborationIds.chat });
     await service.shareChat({
@@ -386,13 +464,44 @@ describe("CollaborationChatScopeService", () => {
   });
 });
 
+async function insertScope(fixture: CollaborationTestDatabase, input: {
+  id: string;
+  kind: "chat" | "project";
+  resourceId: string;
+  parentScopeId?: string;
+  lifecycle: "private" | "shared";
+  revision?: number;
+}): Promise<void> {
+  await fixture.db.insertInto("collaboration_scopes").values({
+    id: input.id,
+    owner_type: "personal",
+    owner_id: collaborationActors.owner,
+    organization_id: "org_matrix_team",
+    kind: input.kind,
+    resource_id: input.resourceId,
+    parent_scope_id: input.parentScopeId ?? null,
+    membership_mode: input.parentScopeId ? "inherited" : "direct",
+    lifecycle: input.lifecycle,
+    revision: input.revision ?? 1,
+    auth_epoch: input.revision === 0 ? 0 : 1,
+    authority_runtime_id: collaborationIds.runtime,
+    authority_generation: 1,
+    execution_generation: null,
+    execution_eligibility: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  }).execute();
+}
+
+/** A standalone Chat: only a Chat outside any project may take a direct scope (spec 2789 §19 TS-03). */
 async function seedChat(fixture: CollaborationTestDatabase): Promise<void> {
   await fixture.db.insertInto("chats").values({
     id: collaborationIds.chat,
     owner_type: "personal",
     owner_id: collaborationActors.owner,
     create_request_id: "req_collaboration_chat",
-    project_id: "project_private",
+    project_id: null,
     title: "Release discussion",
     lifecycle: "active",
     attention: "none",

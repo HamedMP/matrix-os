@@ -1219,7 +1219,8 @@ function CanonicalChatWorkspaceContent({
 
   const sharingChatId = controller.detail?.record.chat.id;
   const chatSharingAction = api && !chromeHost && sharingChatId ? <ChatSharingButton key={sharingChatId} api={api}
-    chatId={sharingChatId} copyText={copyText} /> : null;
+    chatId={sharingChatId} copyText={copyText}
+    chat={{ title: controller.detail?.record.chat.title, projectId: controller.detail?.record.projectId ?? null }} /> : null;
 
   return (
     <BotModelRecoveryProvider agentId={directBotId} client={client.agents} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh}><div

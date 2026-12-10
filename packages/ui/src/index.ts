@@ -182,6 +182,14 @@ export { ChatContextMenu } from "./chat/ChatContextMenu.js";
 export { chatStartTitle, compactChatStartLabel } from "./chat/chat-start-label.js";
 export { useMinuteClock } from "./chat/use-minute-clock.js";
 export { ChatSharingButton } from "./chat/ChatSharingButton.js";
+export {
+  chatShareEligibility,
+  publishStandaloneChatShare,
+  TEAM_CHAT_SHARES_FLAG,
+  type ChatShareEligibility,
+  type ChatShareUnavailableReason,
+} from "./collaboration/chat-share-eligibility.js";
+export { useTeamChatShare, type TeamChatShareHost } from "./collaboration/useTeamChatShare.js";
 export { ChatAttachments, AttachmentImage, type ChatMessageAttachment } from "./chat/ChatAttachments.js";
 export { ChatCollaboratorsDialog, type CollaborationApi } from "./collaboration/ChatCollaboratorsDialog.js";
 export {

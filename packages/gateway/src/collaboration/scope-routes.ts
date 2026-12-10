@@ -75,9 +75,10 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
             projectId: input.resourceId,
           }) : options.standaloneScope ? await options.standaloneScope.preflight({ ownerId: proof.ownerId,
             organizationId: input.organizationId, kind: input.kind, resourceId: input.resourceId }) : unsupported;
-    // Projects and, as the spec 2710 exception, team terminals may be newly shared;
-    // other standalone kinds stay compatibility-only (spec 124).
-    const creatable = input.kind === "project" || input.kind === "terminal";
+    // Projects, team terminals (the spec 2710 exception) and, while `team_chat_shares` is on, standalone
+    // org-bound Chats may be newly shared; other standalone kinds stay compatibility-only (spec 124).
+    const creatable = input.kind === "project" || input.kind === "terminal"
+      || (input.kind === "chat" && await teamChatSharesEnabled(options));
     return c.json(CollaborationScopePreflightResponseSchema.parse({
       eligible: creatable && result.eligible,
       ...(!creatable ? { reason: "unsupported" as const }
@@ -85,7 +86,8 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
       resourceRevision: String("chatRevision" in result
         ? result.chatRevision
         : "projectRevision" in result ? result.projectRevision : result.resourceRevision),
-      ...(creatable && result.confirmationToken ? { confirmationToken: result.confirmationToken } : {}),
+      ...(creatable && (input.kind !== "chat" || result.eligible) && result.confirmationToken
+        ? { confirmationToken: result.confirmationToken } : {}),
       ...("existingScopeId" in result && result.existingScopeId
         ? { existingScopeId: result.existingScopeId, existingLifecycle: result.existingLifecycle }
         : {}),
@@ -114,10 +116,21 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
       await notifyScope(options, scope.id);
       return c.json(await scopeProjection(scope, context, options.authority, options.chatScope), 201);
     }
-    if (input.kind !== "project") {
+    const standaloneChat = input.kind === "chat" && await teamChatSharesEnabled(options);
+    if (input.kind !== "project" && !standaloneChat) {
       throw new CollaborationAuthorizationError("forbidden", "New standalone collaboration scopes are unavailable");
     }
-    const scope = await requireProjectScope(options.projectScope).prepare({
+    // Spec 2789 §19 TS-03: one org-bound standalone Chat. The service refuses project Chats and inherited
+    // scopes under the Chat row lock; the new scope admits only its owner until explicit grants follow.
+    const scope = standaloneChat ? await options.chatScope.shareChat({
+      ownerId: proof.ownerId,
+      organizationId: input.organizationId,
+      chatId: input.resourceId,
+      clientRequestId: input.clientRequestId,
+      payloadHash: digest(bytes),
+      expectedChatRevision: Number(input.expectedRevision),
+      confirmationToken: input.confirmationToken,
+    }) : await requireProjectScope(options.projectScope).prepare({
       ownerId: proof.ownerId,
       organizationId: input.organizationId,
       projectId: input.resourceId,
@@ -290,4 +303,15 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
     await notifyScope(options, scopeId);
     return c.json(result);
   }));
+}
+
+/** Fails closed: an absent reader, an unknown flag or a failed read leaves new Chat scopes unavailable. */
+async function teamChatSharesEnabled(options: Pick<CollaborationRouteOptions, "teamChatSharesEnabled">): Promise<boolean> {
+  if (!options.teamChatSharesEnabled) return false;
+  try {
+    return await options.teamChatSharesEnabled() === true;
+  } catch (error: unknown) {
+    console.warn("[collaboration-routes] team_chat_shares unavailable", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
 }
