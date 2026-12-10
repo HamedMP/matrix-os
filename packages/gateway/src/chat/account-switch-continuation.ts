@@ -17,6 +17,7 @@ export interface AccountSwitchContinuationGrant {
   clientRequestId: string;
   /** The account the destination route must still prove when the turn is admitted. */
   accountRef: string;
+  claudeProfileGeneration?: number;
   interactionMode: string;
   permissionMode: string;
 }
@@ -28,7 +29,8 @@ export function accountSwitchPrincipal(owner: ChatOwner): RequestPrincipal {
 
 /** Refuses (before any write) a continuation turn that leaves its grant's bounds. */
 export function assertAccountSwitchContinuation(grant: AccountSwitchContinuationGrant, admission: {
-  principal: RequestPrincipal; owner: ChatOwner; chatId: string; input: CanonicalCreateChatTurnRequest; accountRef: string | null;
+  principal: RequestPrincipal; owner: ChatOwner; chatId: string; input: CanonicalCreateChatTurnRequest;
+  accountRef: string | null; claudeProfileGeneration: number | null;
 }): void {
   const { principal, owner, chatId, input } = admission;
   if (owner.type !== "personal" || owner.ownerId !== grant.ownerId || principal.userId !== grant.ownerId
@@ -38,7 +40,8 @@ export function assertAccountSwitchContinuation(grant: AccountSwitchContinuation
     throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "This continuation is unavailable."), 400);
   }
   // The owner may have changed the route since the executor checked it: never run on another account.
-  if (admission.accountRef !== grant.accountRef) {
+  if (admission.accountRef !== grant.accountRef
+    || (grant.claudeProfileGeneration !== undefined && admission.claudeProfileGeneration !== grant.claudeProfileGeneration)) {
     throw new CanonicalChatOrchestrationError(
       safeError("provider_unavailable", "The selected account is no longer available for this continuation."), 409);
   }

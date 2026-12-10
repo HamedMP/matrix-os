@@ -42,10 +42,15 @@ export interface RunAccountView {
   kindOf(accountRef: string): Exclude<PoolAccountKind, "team_seat"> | null;
 }
 
+export interface RunAccountSnapshot {
+  accountRef: string | null;
+  claudeProfileGeneration: number | null;
+}
+
 export interface ChatRunAccountProof {
   read(): Promise<RunAccountView>;
   /** Admission proof for one instance, for a source that proves accounts per instance (per-account Claude profiles). */
-  proveInstance?(instance: { driverKind: string; id: string }): Promise<string | null>;
+  proveInstance?(instance: { driverKind: string; id: string }): Promise<RunAccountSnapshot>;
 }
 
 /** Pure projection of one Settings snapshot (a V3 projection: its account ids are V3 account ids). */
@@ -89,14 +94,18 @@ export function createChatRunAccountProof(settings: HarnessSettingsSnapshotReade
 
 /** Admission-time proof. A failed read leaves the run unverified (no automatic switch), never blocks the turn. */
 export async function proveRunAccount(proof: ChatRunAccountProof | undefined,
-  instance: { driverKind: string; id: string }): Promise<string | null> {
-  if (!proof || !poolHarnessForDriver(instance.driverKind)) return null;
-  if (instance.driverKind === "matrix_pi") return runAccountView(null).accountFor(instance);
+  instance: { driverKind: string; id: string }): Promise<RunAccountSnapshot> {
+  const unverified = { accountRef: null, claudeProfileGeneration: null };
+  if (!proof || !poolHarnessForDriver(instance.driverKind)) return unverified;
+  if (instance.driverKind === "matrix_pi") {
+    return { accountRef: runAccountView(null).accountFor(instance), claudeProfileGeneration: null };
+  }
   try {
-    return proof.proveInstance ? await proof.proveInstance(instance) : (await proof.read()).accountFor(instance);
+    return proof.proveInstance ? await proof.proveInstance(instance)
+      : { accountRef: (await proof.read()).accountFor(instance), claudeProfileGeneration: null };
   } catch (error: unknown) {
     console.warn("[chat/run-account] Account proof unavailable; recording the run as unverified:",
       error instanceof Error ? error.name : "UnknownError");
-    return null;
+    return unverified;
   }
 }

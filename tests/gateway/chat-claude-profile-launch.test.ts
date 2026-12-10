@@ -38,7 +38,8 @@ const input = (instanceId = member.instanceId, runId = "run_work"): CanonicalPro
 
 function consumer(overrides: Partial<ClaudeProfileConsumerOptions> = {}, accountRef = member.accountRef) {
   return createClaudeProfileConsumer({ enabled: true, runtime: profileRuntime, resolver: world.resolver, readBinding: world.readBinding,
-    readRunAdmission: async (_owner, _chatId, runId) => runId === "run_work" ? { instanceId: member.instanceId, accountRef } : null,
+    readRunAdmission: async (_owner, _chatId, runId) => runId === "run_work"
+      ? { instanceId: member.instanceId, accountRef, claudeProfileGeneration: 1 } : null,
     ...overrides });
 }
 
@@ -106,7 +107,9 @@ describe("per-account Claude launch", () => {
   it.each([
     ["a run admitted on another account", () => consumer({}, "account_other")],
     ["a run with no admission record", () => consumer({ readRunAdmission: async () => null })],
-    ["an admission record for another instance", () => consumer({ readRunAdmission: async () => ({ instanceId: "claude_code_other", accountRef: member.accountRef }) })],
+    ["an admission record for another instance", () => consumer({ readRunAdmission: async () => ({
+      instanceId: "claude_code_other", accountRef: member.accountRef, claudeProfileGeneration: 1,
+    }) })],
     ["a binding read that fails", () => consumer({ readBinding: async () => { throw new Error("connection refused at /var/run/db"); } })],
   ])("refuses %s before any process starts", async (_case, claudeProfiles) => {
     const spawnFn = fakeClaudeDriver();
@@ -116,6 +119,18 @@ describe("per-account Claude launch", () => {
     expect(spawnFn).not.toHaveBeenCalled();
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: expect.objectContaining({ code: "provider_unavailable" }) }]);
     expect(JSON.stringify(events)).not.toMatch(/var\/run|connection refused/);
+  });
+
+  it("refuses a run admitted before the account was reauthorized", async () => {
+    world.bindings.get(member.instanceId)!.generation = 2;
+    await expect(consumer()!.admitLaunch({ ...input(), instanceId: member.instanceId })).rejects.toMatchObject({ reason: "stale" });
+  });
+
+  it("refuses a historical run with no recorded profile generation", async () => {
+    const profiles = consumer({ readRunAdmission: async () => ({
+      instanceId: member.instanceId, accountRef: member.accountRef, claudeProfileGeneration: null,
+    }) });
+    await expect(profiles!.admitLaunch({ ...input(), instanceId: member.instanceId })).rejects.toMatchObject({ reason: "stale" });
   });
 
   it("never falls back to the shared login for a pool instance without a binding", async () => {
@@ -159,6 +174,16 @@ describe("per-account Claude launch", () => {
       .start(input("claude_code_default")));
     expect(withConsumer.mock.calls).toEqual(without.mock.calls);
     expect(world.readBinding).not.toHaveBeenCalled();
+  });
+
+  it("never launches a persisted isolated instance on the shared login while profile switching is disabled", async () => {
+    const spawnFn = fakeClaudeDriver();
+    const resolveCredentialLaunch = vi.fn(ownerCredential);
+    const adapter = createClaudeChatProviderAdapter({ homePath: home, spawnFn, resolveCredentialLaunch });
+    const events = await collect(adapter.start(input("claude_code_pool_" + workId.replaceAll("-", ""))));
+    expect(events.at(-1)).toMatchObject({ outcome: "failed", error: { code: "provider_unavailable" } });
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(resolveCredentialLaunch).not.toHaveBeenCalled();
   });
 });
 

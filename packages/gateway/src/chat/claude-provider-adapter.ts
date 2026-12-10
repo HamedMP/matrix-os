@@ -30,7 +30,7 @@ import {
 } from "./claude-chat-launch.js";
 import type { MatrixMcpCapabilityIssuer } from "./matrix-mcp-launch.js";
 import {
-  CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused, SHARED_CLAUDE_INSTANCES, applyClaudeProfileEnvironment,
+  CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused, applyClaudeProfileEnvironment, requiresClaudePoolProfile,
   claudeProfileHostEnvironment, confirmBeforeClaudeSpawn, sameClaudeProfile, type ClaudeProfileConsumer, type ClaudeProfileLaunch,
 } from "./claude-profile-launch.js";
 import {
@@ -159,6 +159,9 @@ export function createClaudeChatProviderAdapter(options: {
     try {
       profile = await options.claudeProfiles?.admitLaunch({ owner: parsedInput.owner, chatId: parsedInput.chatId, runId: parsedInput.runId,
         instanceId: parsedInput.selection.instanceId }) ?? null;
+      if (!profile && requiresClaudePoolProfile(parsedInput.selection.instanceId, Boolean(options.claudeProfiles))) {
+        throw new ClaudeProfileLaunchRefused("stale");
+      }
     } catch (error: unknown) {
       if (!(error instanceof ClaudeProfileLaunchRefused)) throw error;
       yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE);
@@ -993,7 +996,10 @@ export function createClaudeChatProviderAdapter(options: {
       if (input.context?.projectSetupDraft?.mode === "interview") {
         if (resume) throw new Error("Project setup interview cannot resume a native session");
         // The interview launches with the shared login only: a pool instance never falls back to it.
-        if (options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.selection.instanceId)) { yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE); return; }
+        if (requiresClaudePoolProfile(input.selection.instanceId, Boolean(options.claudeProfiles))) {
+          yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE);
+          return;
+        }
         yield* runClaudeProjectSetupInterview(input, { homePath: options.homePath, spawnFn: options.spawnFn,
           resolveCredentials: () => resolveCredentialLaunch(input) });
         return;
@@ -1011,7 +1017,7 @@ export function createClaudeChatProviderAdapter(options: {
     bindNativeScheduledHandler: handler => { options.nativeSessions?.setScheduledHandler(handler); },
     closeNativeSessions: () => options.nativeSessions?.close() ?? Promise.resolve(),
     // Protected recovery cannot carry a per-account profile: a pool instance's recovery is refused.
-    prepareNativeRecovery: input => options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.run.instanceId) ? Promise.resolve(null) : prepareClaudeNativeRecovery({
+    prepareNativeRecovery: input => requiresClaudePoolProfile(input.run.instanceId, Boolean(options.claudeProfiles)) ? Promise.resolve(null) : prepareClaudeNativeRecovery({
       homePath: options.homePath, resolveCredentialLaunch: options.resolveCredentialLaunch,
       resolveNativeProtocol: options.resolveNativeProtocol ?? resolveClaudeNativeProtocol,
       resolveSessionSource: options.resolveSessionSource ?? resolveClaudeSessionSource,

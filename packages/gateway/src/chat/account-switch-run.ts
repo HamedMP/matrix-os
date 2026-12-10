@@ -20,6 +20,7 @@ export interface ChatSwitchSourceRun {
   permissionMode: string;
   executionRoot: CanonicalChatExecutionRootRef | null;
   accountRef: string | null;
+  claudeProfileGeneration: number | null;
   projectId: string | null;
   runtimeSlot: string | null;
 }
@@ -30,7 +31,8 @@ export async function readChatSwitchSourceRun(db: Kysely<ChatDatabase>, owner: C
   const row = await db.selectFrom("chat_runs").innerJoin("chats", "chats.id", "chat_runs.chat_id")
     .select(["chat_runs.id", "chat_runs.chat_id", "chat_runs.turn_id", "chat_runs.status", "chat_runs.driver_kind",
       "chat_runs.instance_id", "chat_runs.selection", "chat_runs.interaction_mode", "chat_runs.permission_mode",
-      "chat_runs.execution_root", "chat_runs.account_ref", "chat_runs.project_id", "chat_runs.runtime_slot"])
+      "chat_runs.execution_root", "chat_runs.account_ref", "chat_runs.project_id", "chat_runs.runtime_slot",
+      "chat_runs.claude_profile_generation"])
     .where("chats.owner_type", "=", owner.type).where("chats.owner_id", "=", owner.ownerId)
     .where("chat_runs.chat_id", "=", chatId).where("chat_runs.id", "=", runId)
     .executeTakeFirst();
@@ -41,6 +43,7 @@ export async function readChatSwitchSourceRun(db: Kysely<ChatDatabase>, owner: C
     interactionMode: row.interaction_mode, permissionMode: row.permission_mode,
     executionRoot: row.execution_root === null ? null : CanonicalChatExecutionRootRefSchema.parse(parseJson(row.execution_root)),
     accountRef: row.account_ref, projectId: row.project_id, runtimeSlot: row.runtime_slot,
+    claudeProfileGeneration: row.claude_profile_generation,
   };
 }
 

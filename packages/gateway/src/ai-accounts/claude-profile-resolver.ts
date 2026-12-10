@@ -3,6 +3,7 @@ import { verifyNativeAccountMetadata } from "../ai-providers/native-account-meta
 import { inspectClaudePoolProfile, ProfilePathRefused, type ExistingClaudePoolProfile } from "./profile-dirs.js";
 
 type RuntimeIdentity = Readonly<{ ownerId: string; machineId: string; runtimeSlot: string }>;
+export const CLAUDE_POOL_INSTANCE_PREFIX = "claude_code_pool_";
 export type ClaudePoolProfileRequest = RuntimeIdentity & Readonly<{
   instanceId: string;
   accountRef: string;

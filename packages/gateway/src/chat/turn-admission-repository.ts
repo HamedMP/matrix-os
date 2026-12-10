@@ -181,6 +181,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         capability_snapshot: jsonb(run.capabilitySnapshot),
         // Read under the Chat lock: a later project move never rewrites where this run executed.
         account_ref: input.runSnapshot?.accountRef ?? null,
+        claude_profile_generation: input.runSnapshot?.claudeProfileGeneration ?? null,
         project_id: current.project_id ?? null,
         runtime_slot: input.runSnapshot?.runtimeSlot ?? null,
         created_at: run.createdAt,

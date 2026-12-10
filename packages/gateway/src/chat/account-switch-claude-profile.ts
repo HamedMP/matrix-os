@@ -4,7 +4,8 @@ import type { ChatSwitchSourceRun } from "./account-switch-run.js";
 import { SHARED_CLAUDE_INSTANCES, type ClaudeProfileConsumer } from "./claude-profile-launch.js";
 import type { ChatRunAccountProof } from "./run-account-proof.js";
 
-export type ClaudeProfileSwitchPlan = { ok: true; selection: CanonicalChatModelSelection } | { ok: false; reason: string };
+export type ClaudeProfileSwitchPlan = { ok: true; selection: CanonicalChatModelSelection; claudeProfileGeneration: number }
+  | { ok: false; reason: string };
 const refuse = (reason: string): ClaudeProfileSwitchPlan => ({ ok: false, reason });
 
 /**
@@ -20,7 +21,8 @@ export async function planClaudeProfileSwitch(profiles: ClaudeProfileConsumer, r
   if (request.model !== source.selection.model) return refuse("model_unavailable");
   // The shared login proves no account isolation: it is never a source or destination here.
   const sourceBinding = await profiles.binding(source.instanceId);
-  if (!sourceBinding || sourceBinding.accountRef !== source.accountRef) return refuse("source_unverified");
+  if (!sourceBinding || sourceBinding.accountRef !== source.accountRef
+    || sourceBinding.generation !== source.claudeProfileGeneration) return refuse("source_unverified");
 
   const instances = catalog.instances.filter((instance) => instance.driverKind === "claude_code"
     && instance.availability === "available" && !SHARED_CLAUDE_INSTANCES.has(instance.id));
@@ -44,7 +46,8 @@ export async function planClaudeProfileSwitch(profiles: ClaudeProfileConsumer, r
     expectedMemberId: request.memberId });
   if (!proof.ok) return refuse(`profile_${proof.reason}`);
   const options = destination.defaultSelection?.options;
-  return { ok: true, selection: { instanceId: destination.id, model: model.id, ...(options?.length ? { options } : {}) } };
+  return { ok: true, claudeProfileGeneration: binding.generation,
+    selection: { instanceId: destination.id, model: model.id, ...(options?.length ? { options } : {}) } };
 }
 
 /** Run admission proves a pool instance's account from its server-issued binding; others keep the Settings proof. */
@@ -53,9 +56,10 @@ export function withClaudeProfileAccounts(proof: ChatRunAccountProof, profiles: 
     read: () => proof.read(),
     async proveInstance(instance) {
       if (instance.driverKind === "claude_code" && !SHARED_CLAUDE_INSTANCES.has(instance.id)) {
-        return (await profiles.binding(instance.id))?.accountRef ?? null;
+        const binding = await profiles.binding(instance.id);
+        return { accountRef: binding?.accountRef ?? null, claudeProfileGeneration: binding?.generation ?? null };
       }
-      return (await proof.read()).accountFor(instance);
+      return { accountRef: (await proof.read()).accountFor(instance), claudeProfileGeneration: null };
     },
   };
 }

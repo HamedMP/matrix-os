@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import { claudePoolMemberEvidence, type ClaudeNativeAccountMetadata } from "../ai-providers/claude-native-account-metadata.js";
 import { verifyNativeAccountMetadata } from "../ai-providers/native-account-metadata-binding.js";
-import type { ClaudePoolBinding } from "./claude-profile-resolver.js";
+import { CLAUDE_POOL_INSTANCE_PREFIX, type ClaudePoolBinding } from "./claude-profile-resolver.js";
 
 type Runtime = Readonly<Pick<ClaudePoolBinding, "ownerId" | "machineId" | "runtimeSlot">>;
 type BindingResult = { status: "bound"; binding: ClaudePoolBinding }
@@ -14,7 +14,7 @@ const fields = sql`owner_id AS "ownerId", machine_id AS "machineId", runtime_slo
 
 /** Server-issued instance id. The pool member gives it a stable identity across generations. */
 export function claudePoolInstanceId(memberId: string): string {
-  return "claude_code_pool_" + MemberId.parse(memberId).replaceAll("-", "");
+  return CLAUDE_POOL_INSTANCE_PREFIX + MemberId.parse(memberId).replaceAll("-", "");
 }
 
 /** Private owner-computer storage. Never project these rows (in particular the fingerprint) to a host. */

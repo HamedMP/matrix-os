@@ -40,7 +40,8 @@ export function continuationRequestIds(eventId: string): { fork: string; turn: s
   return { fork: `req_${uuidV5("fork", eventId)}`, turn: `req_${uuidV5("turn", eventId)}` };
 }
 
-type Plan = { ok: true; selection: CanonicalChatModelSelection; source: ChatSwitchSourceRun } | { ok: false; reason: string };
+type Plan = { ok: true; selection: CanonicalChatModelSelection; source: ChatSwitchSourceRun; claudeProfileGeneration?: number }
+  | { ok: false; reason: string };
 
 const refuse = (reason: string): Plan => ({ ok: false, reason });
 
@@ -75,7 +76,7 @@ export function createChatAccountSwitchExecutor(deps: ChatAccountSwitchExecutorD
     if (request.accountRef === source.accountRef) return refuse("same_account");
     if (deps.claudeProfiles && request.fromHarness === "claude" && request.targetHarness === "claude") {
       const profile = await planClaudeProfileSwitch(deps.claudeProfiles, request, source, await deps.catalog.getCatalog(principal));
-      return profile.ok ? { ok: true, source, selection: profile.selection } : profile;
+      return profile.ok ? { ...profile, source } : profile;
     }
     if (request.accountKind === "team_seat") return refuse("team_seat_unverifiable");
     const accounts = await deps.accounts.read();
@@ -144,6 +145,7 @@ export function createChatAccountSwitchExecutor(deps: ChatAccountSwitchExecutorD
     }));
     const grant: AccountSwitchContinuationGrant = {
       ownerId: owner.ownerId, chatId: forkChatId, clientRequestId: ids.turn, accountRef: request.accountRef,
+      claudeProfileGeneration: planned.claudeProfileGeneration,
       interactionMode: source.interactionMode, permissionMode: source.permissionMode,
     };
     try {

@@ -242,9 +242,9 @@ async function admitTimedTurn(
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const accountRef = await proveRunAccount(deps.runAccounts, validated.instance);
+    const account = await proveRunAccount(deps.runAccounts, validated.instance);
     const continuation = provenance?.[ACCOUNT_SWITCH_CONTINUATION];
-    if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, accountRef });
+    if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, ...account });
     const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
@@ -348,7 +348,7 @@ async function admitTimedTurn(
         turn,
         run,
         ...(adapterState ? { adapterState } : {}),
-        runSnapshot: { accountRef, runtimeSlot: deps.runtimeSlot ?? null },
+        runSnapshot: { ...account, runtimeSlot: deps.runtimeSlot ?? null },
       });
       timer?.mark("repository_admission", repositoryStartedAt);
       timer?.linkRun(admitted.run.id, admitted.run.driverKind);

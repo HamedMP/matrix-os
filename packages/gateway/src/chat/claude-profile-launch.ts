@@ -1,6 +1,7 @@
 import type { CanonicalChatSafeError, CanonicalOwnerScope } from "@matrix-os/contracts";
-import type {
-  ClaudePoolBinding, ClaudePoolProfileHandle, ClaudePoolProfileRequest, ClaudePoolProfileResolver,
+import {
+  CLAUDE_POOL_INSTANCE_PREFIX, type ClaudePoolBinding, type ClaudePoolProfileHandle,
+  type ClaudePoolProfileRequest, type ClaudePoolProfileResolver,
 } from "../ai-accounts/claude-profile-resolver.js";
 
 /**
@@ -14,6 +15,10 @@ import type {
 export const SHARED_CLAUDE_INSTANCES: ReadonlySet<string> = new Set([
   "claude_code_default", "claude_code_matrix_included", "claude_code_owner_profile",
 ]);
+
+export function requiresClaudePoolProfile(instanceId: string, consumerConfigured: boolean): boolean {
+  return instanceId.startsWith(CLAUDE_POOL_INSTANCE_PREFIX) || (consumerConfigured && !SHARED_CLAUDE_INSTANCES.has(instanceId));
+}
 
 /** A native Claude session belongs to one instance and profile generation. */
 export type ClaudeProfileIdentity = Readonly<{ instanceId: string; generation: number }>;
@@ -51,9 +56,9 @@ export interface ClaudeProfileConsumerOptions {
   resolver?: Pick<ClaudePoolProfileResolver, "resolve" | "recheck">;
   /** The same server-issued binding read the resolver uses. */
   readBinding?: (instanceId: string) => Promise<ClaudePoolBinding | null>;
-  /** The run's admission record: its instance and the account it proved when admitted. */
+  /** The run's admission record: its instance, account and profile generation. */
   readRunAdmission?: (owner: CanonicalOwnerScope, chatId: string, runId: string) =>
-    Promise<{ instanceId: string; accountRef: string | null } | null>;
+    Promise<{ instanceId: string; accountRef: string | null; claudeProfileGeneration: number | null } | null>;
 }
 
 export interface ClaudeProfileLaunch {
@@ -122,13 +127,17 @@ export function createClaudeProfileConsumer(options?: ClaudeProfileConsumerOptio
       let request: Omit<ClaudePoolProfileRequest, keyof Runtime>;
       try {
         const admission = await readRunAdmission(run.owner, run.chatId, run.runId);
-        if (!admission?.accountRef || admission.instanceId !== run.instanceId) throw new ClaudeProfileLaunchRefused("stale");
+        if (!admission?.accountRef || admission.instanceId !== run.instanceId || admission.claudeProfileGeneration === null) {
+          throw new ClaudeProfileLaunchRefused("stale");
+        }
         // A non-shared Claude instance never falls back to the shared login: no binding, no launch.
         const current = await readBinding(run.instanceId);
-        if (!current || current.instanceId !== run.instanceId) throw new ClaudeProfileLaunchRefused("stale");
+        if (!current || current.instanceId !== run.instanceId || current.generation !== admission.claudeProfileGeneration) {
+          throw new ClaudeProfileLaunchRefused("stale");
+        }
         if (!sameRuntime(current, runtime)) throw new ClaudeProfileLaunchRefused("not_owner");
         if (current.revoked) throw new ClaudeProfileLaunchRefused("revoked");
-        request = { instanceId: run.instanceId, accountRef: admission.accountRef, generation: current.generation,
+        request = { instanceId: run.instanceId, accountRef: admission.accountRef, generation: admission.claudeProfileGeneration,
           expectedMemberId: current.memberId };
       } catch (error: unknown) {
         if (error instanceof ClaudeProfileLaunchRefused) throw error;

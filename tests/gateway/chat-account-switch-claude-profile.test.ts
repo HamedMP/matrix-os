@@ -90,14 +90,16 @@ const runsOf = (chatId: string) => world.repository.kysely.selectFrom("chat_runs
 describe("same-model Claude switch between per-account instances", () => {
   it("records the source on its own account and continues once on the verified work instance with the same model", async () => {
     const source = await limitedMaxRun();
-    expect((await runsOf("chat_source"))[0]).toMatchObject({ instance_id: max.instanceId, account_ref: max.accountRef, status: "failed" });
+    expect((await runsOf("chat_source"))[0]).toMatchObject({
+      instance_id: max.instanceId, account_ref: max.accountRef, claude_profile_generation: 1, status: "failed",
+    });
     const execute = createChatAccountSwitchExecutor(deps(), world.owner, { chatId: "chat_source", runId: source.id });
 
     expect(await execute(request(source.id))).toBe(true);
     // The destination instance and run receipt are durable before the switch is reported.
     const [fork] = await forks();
     expect(await runsOf(fork!.id)).toEqual([expect.objectContaining({ instance_id: work.instanceId, account_ref: work.accountRef,
-      interaction_mode: "plan", permission_mode: "full_access", runtime_slot: "primary" })]);
+      claude_profile_generation: 1, interaction_mode: "plan", permission_mode: "full_access", runtime_slot: "primary" })]);
     await world.settle();
 
     const input = world.adapters.claude_code!.inputs.at(-1)!;
@@ -111,6 +113,7 @@ describe("same-model Claude switch between per-account instances", () => {
 
   it.each([
     ["the source ran on the shared login", "source_unverified", { source: "claude_code_default" }],
+    ["the source account was reauthorized after its run", "source_unverified", { staleSource: true }],
     ["the destination's generation changed after the pool chose it", "profile_stale", { stale: true }],
     ["one native sign-in bound to both accounts", "duplicate_identity", { duplicate: true }],
     ["a work seat that is only labelled as one", "profile_ambiguous", { labelled: true }],
@@ -123,6 +126,7 @@ describe("same-model Claude switch between per-account instances", () => {
     const warn = vi.spyOn(console, "warn");
     const source = await limitedMaxRun((setup.source as string | undefined) ?? max.instanceId);
     const workBinding = profiles.bindings.get(work.instanceId)!;
+    if (setup.staleSource) profiles.bindings.get(max.instanceId)!.generation = 2;
     if (setup.duplicate) workBinding.principalFingerprint = profiles.bindings.get(max.instanceId)!.principalFingerprint;
     if (setup.revoked) workBinding.revoked = true;
     if (setup.labelled) profiles.statusByDirectory.get(profiles.directories[work.instanceId]!)!.subscriptionType = "max";

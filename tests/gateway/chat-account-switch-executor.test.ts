@@ -201,7 +201,8 @@ describe("continuation authority", () => {
   const input = { clientRequestId: "req_turn", baseRevision: 1, parts: [{ type: "text" as const, text: "x" }],
     selection: { instanceId: "pi_default", model: "m" }, interactionMode: "plan", permissionMode: "supervised" };
   const admit = (overrides: Record<string, unknown> = {}) => () => assertAccountSwitchContinuation(grant, {
-    principal: accountSwitchPrincipal(owner), owner, chatId: "chat_fork", input, accountRef: "owner_anthropic", ...overrides });
+    principal: accountSwitchPrincipal(owner), owner, chatId: "chat_fork", input, accountRef: "owner_anthropic",
+    claudeProfileGeneration: null, ...overrides });
 
   it("admits exactly the granted turn and is never an interactive principal", () => {
     expect(admit()).not.toThrow();
