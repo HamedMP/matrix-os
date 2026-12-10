@@ -18,12 +18,21 @@ const LEGACY_SUMMARY_PATH = '/api/growth/referral';
 
 describe('platform referral summary SDK', () => {
   let db: PlatformDB;
+  let fixtureApp: ReturnType<typeof createApp> | undefined;
 
   beforeEach(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); });
-  afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
+  afterEach(async () => {
+    try {
+      await fixtureApp?.shutdownStore?.();
+    } finally {
+      fixtureApp = undefined;
+      setFreeAiPolicyGate(null);
+      await destroyTestPlatformDb(db);
+    }
+  });
 
   function app(flags = 'all') {
-    return createApp({
+    fixtureApp = createApp({
       db, orchestrator: stubOrchestrator(), platformSecret: SECRET,
       env: { NODE_ENV: 'test', MATRIX_FLAGS: flags, PLATFORM_SECRET: SECRET, PLATFORM_JWT_SECRET: SECRET },
       clerkAuth: createClerkAuth({ verifyToken: async (token) => {
@@ -31,6 +40,7 @@ describe('platform referral summary SDK', () => {
         return { sub: token };
       } }),
     });
+    return fixtureApp;
   }
 
   function call(target: ReturnType<typeof app>, path: string, token?: string, body?: unknown) {
