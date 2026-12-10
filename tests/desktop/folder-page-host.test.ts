@@ -16,6 +16,7 @@ vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await i
 import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
 import { AppError } from "@desktop/shared/app-error";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { readShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 afterEach(() => {
@@ -51,9 +52,51 @@ describe("desktopFolderLive", () => {
     expect(desktopFolderLive(sessions as never, "computer:primary", "computer:primary", "code/kiki-tools").map((item) => [item.id, item.title])).toEqual([["s1", "kiki-tools"]]);
     expect(desktopFolderLive(sessions as never, "computer:primary", "local", "code/kiki-tools")).toEqual([]);
   });
+
+  it("counts the exact live cwd returned by the gateway instead of grouping a moved tab by its launch cwd", async () => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const incarnation = `ti_${"3".repeat(32)}`;
+    const tab = { id: tabId, incarnation, name: "noble-harbor", cwd: "", status: "running" };
+    const home = "projects/fid-j5/repo";
+    const get = vi.fn(async (url: string) => ({ workspaces: [{ id: workspaceId, tabs: [{ ...tab,
+      ...(url === "/api/terminal/workspaces?cwd=live" ? { currentFolder: { cwd: home, incarnation, updatedAt: "2026-12-10T21:47:01.822Z" } } : {}),
+    }] }] }));
+    const sessions = await readShellSessions({ get } as never);
+    expect(desktopFolderLive(sessions, "computer:primary", "computer:primary", home).map(({ id, title }) => [id, title])).toEqual([[`${workspaceId}:${tabId}`, "noble-harbor"]]);
+
+    get.mockResolvedValueOnce({ workspaces: [{ id: workspaceId, tabs: [{ ...tab,
+      currentFolder: { cwd: home, incarnation: `ti_${"4".repeat(32)}`, updatedAt: "2026-12-10T21:47:01.822Z" },
+    }] }] });
+    const replaced = await readShellSessions({ get } as never);
+    expect(desktopFolderLive(replaced, "computer:primary", "computer:primary", home)).toEqual([]);
+  });
 });
 
 describe("createDesktopFolderPageHost", () => {
+  it("binds Source control to the folder's runtime and rejects calls after a computer switch", async () => {
+    const post = vi.fn(async () => ({ path: "code/kiki-tools", projectId: "p1", projectSlug: "folder-ab" }));
+    const get = vi.fn(async (url: string) => url.includes("/pull-request")
+      ? { pullRequest: null, canOpen: false }
+      : { branch: "main", base: null, ahead: 0, behind: 0, hasRemote: false, truncated: false, files: [] });
+    const forRuntime = vi.fn(() => ({ post, get }));
+    useConnection.setState({ api: { forRuntime } as never, runtimeSlot: "primary" } as never);
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    const signal = new AbortController().signal;
+    const port = await host.openSourceControl!("computer:primary", "code/kiki-tools", signal);
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/projects/folder-target", { path: "code/kiki-tools" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(await port.getStatus()).toMatchObject({ branch: "main" });
+    expect(get).toHaveBeenCalledWith("/api/studio/source-control/status?slug=folder-ab", expect.anything());
+    expect(forRuntime.mock.calls).toEqual([["primary"]]);
+    useConnection.setState({ api: { forRuntime } as never });
+    expect(await port.getStatus()).toMatchObject({ branch: "main" });
+    useConnection.setState({ runtimeSlot: "owned-1a2b3c4d" } as never);
+    await expect(port.commit("Fix")).rejects.toThrow();
+    expect(post).toHaveBeenCalledTimes(1);
+    post.mockRejectedValueOnce(new AppError("server", { detail: "folder_project_limit", httpStatus: 409 }));
+    await expect(host.openSourceControl!("computer:owned-1a2b3c4d", "code/kiki-tools", signal)).rejects.toMatchObject({ status: 409, code: "folder_project_limit" });
+  });
+
   it("opens a live row's terminal tab, shows the folder in Files and starts an inline New row", () => {
     const openNew = vi.fn();
     const openFiles = vi.fn();

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
-import { FolderFilesTab, clearFilesListingCacheForTests, createGatewayFilesProvider, useFolderItemCount, type FilesComputer } from "../../packages/ui/src/files";
+import { FilesExplorer, FolderFilesTab, clearFilesListingCacheForTests, createGatewayFilesProvider, useFolderItemCount, type FilesComputer } from "../../packages/ui/src/files";
 
 /**
  * Figma 99.1 Folder page (3613:6), Files tab (fid-team's FolderPage mounts it; the shell owns the header, tabs,
@@ -52,6 +52,9 @@ describe("Folder page · Files tab (99.1)", () => {
     expect(cells("README.md")[2]).not.toBe("—");
     expect(screen.queryByText(/^project$/i)).toBeNull();
     expect(document.querySelector("[data-files-explorer='window']")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Path" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Forward" })).toBeNull();
   });
 
   // Review nit: the tab stays inside its folder.
@@ -70,6 +73,23 @@ describe("Folder page · Files tab (99.1)", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='work']")).toBeTruthy());
     fireEvent.doubleClick(document.querySelector("[data-file-row='work']")!);
     await waitFor(() => expect(document.querySelector("[data-file-row='site']")).toBeTruthy());
+    expect(screen.queryByRole("navigation", { name: "Path" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Up one folder" }));
+    await waitFor(() => expect(document.querySelector("[data-file-row='work']")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Up one folder" })).toBeNull();
+  });
+
+  it.each(["window", "panel"] as const)("keeps path and history controls in the regular Files %s", async (variant) => {
+    render(<FilesExplorer computers={[computer]} initialLocation={{ computerId: computer.id, path: "work/site" }} variant={variant} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='src']")).toBeTruthy());
+    expect(screen.getByRole("navigation", { name: "Path" })).toBeTruthy();
+    fireEvent.doubleClick(document.querySelector("[data-file-row='src']")!);
+    await waitFor(() => expect(document.querySelector("[data-file-row='src']")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(document.querySelector("[data-file-row='src']")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() => expect(document.querySelector("[data-file-row='src']")).toBeNull());
   });
 
   it("counts the items Files shows, for the header and tab badge (0 = the page's empty start)", async () => {

@@ -1,5 +1,5 @@
 import { createStudioSourceControlGateway, type StudioRequest } from "@matrix-os/client";
-import { createGatewaySourceControlPort, registerPortsStatusSegment, registerSourceControlStudio } from "@matrix-os/ui";
+import { createGatewaySourceControlPort, openFolderSourceControlPort, registerPortsStatusSegment, registerSourceControlStudio } from "@matrix-os/ui";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { webAgentsInbox } from "@/components/agents/shared";
 import { webProjects } from "@/components/studio/web-studio-terminals";
@@ -15,6 +15,10 @@ const request: StudioRequest = (path, init) => fetch(`${getGatewayUrl()}${path}`
   signal: init?.signal ?? AbortSignal.timeout(PROJECTS_TIMEOUT_MS),
 });
 const gateway = createStudioSourceControlGateway(request);
+
+export function openWebFolderSourceControl(path: string, signal: AbortSignal) {
+  return openFolderSourceControlPort(gateway, path, signal);
+}
 
 async function listProjects(): Promise<Array<{ name: string; path: string }>> {
   const response = await request("/api/workspace/projects");

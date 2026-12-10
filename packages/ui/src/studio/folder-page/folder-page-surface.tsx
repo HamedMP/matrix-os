@@ -4,8 +4,12 @@ import { isHomeRelativeFolderPath, STUDIO_V2_FOLDER_SHARE_FLAG, type StudioTabRe
 import { registerTabSurface, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { EmptyState } from "../shell/EmptyState.js";
-import { FolderPage, type FolderLiveItem } from "./FolderPage.js";
+import { useFolderSourceControl, type OpenFolderSourceControl } from "../../source-control/FolderSourceControl.js";
+import { SOURCE_CONTROL_FLAG } from "../../source-control/register-source-control-studio.js";
+import { STUDIO_V2_CHAT_FLAG } from "../../chat/studio-v2-chat-flag.js";
+import { FOLDER_SOURCE_CONTROL_TAB, FolderPage, type FolderLiveItem } from "./FolderPage.js";
 import { requestFolderShare, takeFolderShareRequest, useFolderShareRequestVersion } from "./folder-share-request.js";
+import { useFolderChat } from "./use-folder-chat.js";
 
 /** The folder page's builtin tab path (Figma 99.1; Hamed 14:4x: a project is a folder with metadata). */
 export const FOLDER_PAGE_PATH = "__folder__";
@@ -26,6 +30,8 @@ export interface StudioFolderPageHost {
   readFolder(computerId: string, path: string, signal: AbortSignal): Promise<FolderPageInfo>;
   /** WS-9's FolderFilesTab bound to the host's Files computer. */
   FilesTab: ComponentType<{ computerId: string; path: string }>;
+  /** First use registers the folder and opens Source control using that computer's project. */
+  openSourceControl?: OpenFolderSourceControl;
   /** WS-9's useFolderItemCount: null while loading or when the folder can't be listed. */
   useFolderItemCount(computerId: string, path: string): number | null;
   /** Agents, terminals and chats whose folder is this one or inside it. */
@@ -36,7 +42,7 @@ export interface StudioFolderPageHost {
   openNew?(computerId: string, path: string): void;
   showInFiles?(computerId: string, path: string): void;
   startAgent?(computerId: string, path: string): void;
-  newChat?(computerId: string, path: string): void;
+  openChat?(computerId: string, chatId: string, title: string): void;
   /**
    * Share… for this folder (ENG-767): registers the exact folder through WS-4's folder-target, then opens the project
    * share. Never rendered for home itself. `onRegistered` re-reads the folder, whose project tabs then exist.
@@ -91,7 +97,7 @@ function FolderWorkList({ live, onOpen }: { live: readonly FolderLiveItem[]; onO
   );
 }
 
-function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost; computerId: string; path: string }) {
+function FolderPageView({ host, computerId, path, active }: { host: StudioFolderPageHost; computerId: string; path: string; active: boolean }) {
   const itemCount = host.useFolderItemCount(computerId, path);
   const live = host.useFolderLive(computerId, path);
   const [info, setInfo] = useState<FolderPageInfo | null>(null);
@@ -100,7 +106,13 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   const [shareRequest, setShareRequest] = useState(0);
   const shareRequests = useFolderShareRequestVersion();
   const isFlagOn = host.useFlagLookup();
-  const { readFolder, FilesTab, ShareButton } = host;
+  const { readFolder, FilesTab, ShareButton, openChat } = host;
+  const folderChat = useFolderChat({ active, computerId, path, openChat: openChat && isFlagOn(STUDIO_V2_CHAT_FLAG) ? (target, id, title) => {
+    openChat(target, id, title);
+    setReads((count) => count + 1);
+  } : undefined });
+  const openSourceControl = path && info?.git && isFlagOn(SOURCE_CONTROL_FLAG) ? host.openSourceControl : undefined;
+  const sourceControl = useFolderSourceControl(openSourceControl, computerId, path);
   // ENG-767: hidden until the common picker replaces the legacy org-wide confirmation (studio_v2_folder_share).
   const shareable = ShareButton !== undefined && path !== "" && isFlagOn(STUDIO_V2_FOLDER_SHARE_FLAG);
   // A sidebar Share… for this folder (openFolderPage share: true), on mount or while this page is already open.
@@ -116,11 +128,6 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
     return () => controller.abort();
   }, [readFolder, computerId, path, reads]);
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
-  const onNew = at(host.openNew);
-  const onOpenTerminal = at(host.openTerminal);
-  const onShowInFiles = at(host.showInFiles);
-  const onStartAgent = at(host.startAgent);
-  const onNewChat = at(host.newChat);
   return (
     <FolderPage
       computerName={host.computerName(computerId)}
@@ -131,30 +138,35 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       tabs={[
         { id: "files", label: "Files", ...(itemCount !== null ? { count: itemCount } : {}), content: <FilesTab computerId={computerId} path={path} /> },
         { id: "work", label: "Work", count: live.length, content: <FolderWorkList live={live} onOpen={host.openLive} /> },
+        ...(openSourceControl ? [{ id: FOLDER_SOURCE_CONTROL_TAB, label: "Source control", content: sourceControl.content }] : []),
       ]}
       activeTab={tab}
-      onTabChange={setTab}
+      onTabChange={(next) => {
+        if (next === FOLDER_SOURCE_CONTROL_TAB) sourceControl.select();
+        setTab(next);
+      }}
       live={live}
       onOpenLive={host.openLive}
       onOpenWork={() => setTab("work")}
-      {...(onOpenTerminal ? { onOpenTerminal } : {})}
-      {...(onNew ? { onNew } : {})}
-      {...(onShowInFiles ? { onShowInFiles } : {})}
-      {...(onStartAgent ? { onStartAgent } : {})}
-      {...(onNewChat ? { onNewChat } : {})}
+      onOpenTerminal={at(host.openTerminal)}
+      onNew={at(host.openNew)}
+      onShowInFiles={at(host.showInFiles)}
+      onStartAgent={at(host.startAgent)}
+      onNewChat={folderChat.create}
+      newChatStatus={folderChat.status}
       {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} computerName={host.computerName(computerId)} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
     />
   );
 }
 
 /** The `__folder__` tab: the folder page from the host's data, or where it lives when no Studio host is mounted. */
-export function FolderPageSurface({ tabRef }: Partial<TabSurfaceProps>) {
+export function FolderPageSurface({ tabRef, active = true }: Partial<TabSurfaceProps>) {
   const host = useContext(StudioFolderPageContext);
   const target = folderPageTarget(tabRef);
   if (!host || !target) {
     return <EmptyState icon={Folder} title="Open this folder in Studio" description="Folder pages show in Studio, beside the computer the folder is on." />;
   }
-  return <FolderPageView key={`${target.computerId}\n${target.path}`} host={host} computerId={target.computerId} path={target.path} />;
+  return <FolderPageView key={`${target.computerId}\n${target.path}`} host={host} computerId={target.computerId} path={target.path} active={active} />;
 }
 
 export function registerFolderPageSurface(): void {

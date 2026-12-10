@@ -1,12 +1,12 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { AgentsProvidersView, computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
   useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { createPrivateNetworkClient } from "@matrix-os/ui/private-network";
-import { withHarnessDiscovery } from "@matrix-os/ui/provider-settings-transport";
+import { createHarnessDiscoveryState, withHarnessDiscovery } from "@matrix-os/ui/provider-settings-transport";
 import { createShellTransport } from "./PrivateNetworkSection";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -59,10 +59,10 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
     : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot), [identityKey, mountedAuthority, runtimeSlot, binding]);
   const fetcher = computer?.fetch;
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
-  const harnessDiscovery = useRef(false);
+  const [harnessDiscovery] = useState(createHarnessDiscoveryState);
   const transport = useMemo(() => withHarnessDiscovery(
-    boundClient ?? createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), () => harnessDiscovery.current,
-  ), [identityKey, fetcher, boundClient]);
+    boundClient ?? createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), harnessDiscovery.isOpen,
+  ), [identityKey, fetcher, boundClient, harnessDiscovery]);
   const privateNetwork = useMemo(() => createPrivateNetworkClient(createShellTransport(identityKey)), [identityKey]);
   const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
   const openTerminal = (sessionId: string) => {
@@ -163,7 +163,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         error={controller.error}
         onSelectHarness={controller.onSelectHarness}
         onRefresh={() => { void controller.refresh(); }}
-        onHarnessesOpen={(open) => { harnessDiscovery.current = open; if (open) void controller.refresh(); }}
+        onHarnessesOpen={(open) => { harnessDiscovery.setOpen(open); if (open) void controller.refresh(); }}
         onSetHarnessPath={boundClient && controller.snapshot?.harnessDiscovery ? (id, path) => isCurrent()
           ? setHarnessPathAndRefresh(boundClient, controller.snapshot!.harnessDiscovery!, () => controller.refresh(), id, path)
           : Promise.resolve(false) : undefined}

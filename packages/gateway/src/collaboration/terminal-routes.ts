@@ -17,6 +17,7 @@ import {
   authorize,
   requireTerminalDispatcher,
   readJson,
+  exactQuery,
   handle,
   type CollaborationRouteOptions,
 } from "./route-support.js";
@@ -46,6 +47,7 @@ export function registerTerminalRoutes(routes: Hono, options: CollaborationRoute
   // Spec 2710: what a member's Team section shows, hydrated from this (owner) computer.
   routes.get("/api/collaboration/scopes/:scopeId/terminal/team", async (c) => handle(c, async () => {
     const scopeId = CollaborationIdSchema.parse(c.req.param("scopeId"));
+    const wantsControlRequests = z.literal("requests").optional().parse(exactQuery(c, ["control"]).control) === "requests";
     const context = await authorize(options, c, new Uint8Array(), "read", scopeId);
     const dispatcher = requireTerminalDispatcher(options.terminalDispatcher);
     const terminal = await dispatcher.read(context);
@@ -67,6 +69,7 @@ export function registerTerminalRoutes(routes: Hono, options: CollaborationRoute
       role: context.role,
       status: terminal.status,
       inputMode: dispatcher.inputMode(scopeId, terminal.incarnation),
+      ...(wantsControlRequests && dispatcher.supportsControlRequests() ? { controlRequests: true } : {}),
       ...(await computerAccess(options, scopeId, context.role, context.actorId)),
       ...(TeamTerminalProjectionSchema.shape.size.safeParse(info?.size).data ? { size: info!.size } : {}),
     }));

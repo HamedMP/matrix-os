@@ -162,6 +162,15 @@ export function withHarnessDiscovery<T extends Pick<ProviderSettingsTransport, "
   return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: shouldDiscover() }) };
 }
 
+/** Tracks the catalog view for a mounted adapter, even when its transport is replaced. */
+export function createHarnessDiscoveryState() {
+  let open = false;
+  return {
+    isOpen: () => open,
+    setOpen(next: boolean) { open = next; },
+  };
+}
+
 export function createBoundProviderSettingsTransport(binding: ComputerBinding, onMutation?: () => void): ValidatedSettingsTransport {
   return validatedSettingsTransport(async (path, init) => {
     try {

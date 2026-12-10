@@ -1,5 +1,5 @@
 import { createTeamTerminalRequests, readTeamTerminalSharePreflight } from "@matrix-os/client";
-import type { TeamTerminalOwnerEntry } from "@matrix-os/contracts";
+import type { CollaborationTeamTerminalDecideControlAction, TeamTerminalOwnerEntry } from "@matrix-os/contracts";
 import { useRef, useState } from "react";
 import { Button } from "../Button.js";
 import { randomUUID } from "../random-uuid.js";
@@ -21,12 +21,14 @@ export function StudioTerminalOwnerPresence({ api, actorId, organizationId, reso
   const inFlight = useRef(false);
   const mark = entry.marks.filter((input) => input.enter).at(-1);
   const lastActor = entry.participants.find((person) => person.actorId === mark?.actorId)?.displayName;
+  const request = entry.inputMode === "owner" ? entry.controlRequest : undefined;
+  const requester = entry.participants.find((person) => person.actorId === request?.actorId && person.role === "editor");
 
-  const changeControl = async () => {
+  const changeControl = async (decision?: CollaborationTeamTerminalDecideControlAction["decision"]) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setStatus("pending");
-    const mode = entry.inputMode === "owner" ? "shared" : "owner";
+    const mode = decision === "dismiss" || entry.inputMode === "shared" ? "owner" : "shared";
     try {
       const expectedSession = { actorId, runtimeId: resource.runtimeId, organizationId };
       const preflight = await readTeamTerminalSharePreflight(api, { ...expectedSession, terminalId: resource.id,
@@ -39,9 +41,15 @@ export function StudioTerminalOwnerPresence({ api, actorId, organizationId, reso
       const projection = await requests.read();
       if (projection.scopeId !== entry.scopeId || projection.owner.actorId !== actorId || projection.role !== "owner"
         || projection.status !== "active") throw new Error("Shared terminal changed");
-      if (projection.inputMode !== mode) {
-        const { incarnation } = projection;
-        const result = await requests.setInputMode({ incarnation, mode, clientRequestId: randomUUID() });
+      const { incarnation } = projection;
+      if (decision && (!request || request.incarnation !== incarnation || projection.inputMode !== "owner")) {
+        throw new Error("Shared terminal request changed");
+      }
+      if (decision || projection.inputMode !== mode) {
+        const clientRequestId = randomUUID();
+        const result = decision && request
+          ? await requests.decideControlRequest({ incarnation, requestId: request.id, decision, clientRequestId })
+          : await requests.setInputMode({ incarnation, mode, clientRequestId });
         if (result.scopeId !== entry.scopeId || result.incarnation !== incarnation || result.inputMode !== mode) {
           throw new Error("Shared terminal control changed");
         }
@@ -57,7 +65,15 @@ export function StudioTerminalOwnerPresence({ api, actorId, organizationId, reso
     {status === "error" ? <span role="status">Couldn’t change control.</span> : null}
     {lastActor ? <Pill tone="info">{lastActor} pressed Enter</Pill> : null}
     <StudioTeamTerminalPeople participants={entry.participants} actorId={actorId} control={
-      <Button tone="studio" size="sm" disabled={status === "pending"} onClick={() => void changeControl()}>
+      requester ? <span className="st-team-terminal-actions" aria-label="Terminal control request">
+        <span>{requester.displayName} asks for control</span>
+        <Button tone="studio" variant="outline" size="sm" disabled={status === "pending"} onClick={() => void changeControl("dismiss")}>
+          Not now
+        </Button>
+        <Button tone="studio" size="sm" disabled={status === "pending"} onClick={() => void changeControl("hand_back")}>
+          Hand back
+        </Button>
+      </span> : <Button tone="studio" size="sm" disabled={status === "pending"} onClick={() => void changeControl()}>
         {entry.inputMode === "owner" ? "Hand back" : "Take control"}
       </Button>
     } />

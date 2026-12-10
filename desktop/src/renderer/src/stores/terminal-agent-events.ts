@@ -29,7 +29,7 @@ export function desktopTerminalFolderFor(
 
 /** Same origin and runtime selection as the kernel `/ws` socket. */
 export function buildTerminalEventsWsUrl(baseUrl: string, runtimeSlot: string): string {
-  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?cwd=live`;
+  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?cwd=live&control=requests`;
   return runtimeSlot === "primary" ? url : `${url}&runtime=${encodeURIComponent(runtimeSlot)}`;
 }
 
@@ -53,14 +53,16 @@ export function wireTerminalAgentEvents(options: {
   const client = createTerminalEventsClient({
     url: () => url,
     createSocket,
-    onState: (state) => { if (current) useTerminalAgentEvents.setState({ ...state, runtimeSlot: state.connected ? options.runtimeSlot : null }); },
+    onState: (state) => {
+      if (current) useTerminalAgentEvents.setState({ ...state, team: state.team, runtimeSlot: state.connected ? options.runtimeSlot : null });
+    },
   });
   const stop = () => {
     if (!current) return;
     current = false;
     client.stop();
     if (stopActive === stop) stopActive = null;
-    useTerminalAgentEvents.setState({ ...EMPTY_TERMINAL_EVENTS_STATE, runtimeSlot: null });
+    useTerminalAgentEvents.setState({ ...EMPTY_TERMINAL_EVENTS_STATE, team: undefined, runtimeSlot: null });
   };
   stopActive = stop;
   client.start();

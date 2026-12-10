@@ -30,8 +30,8 @@ describe("desktop terminal events connection", () => {
   // Fault detected: Electron connects to the wrong computer's events stream, or drops the
   // runtime slot so a secondary computer's agents never report.
   it("builds the events URL for the selected computer like the kernel socket", () => {
-    expect(buildTerminalEventsWsUrl("https://app.matrix-os.com/", "primary")).toBe("wss://app.matrix-os.com/ws/terminal/events?cwd=live");
-    expect(buildTerminalEventsWsUrl("http://localhost:4000", "vm 2")).toBe("ws://localhost:4000/ws/terminal/events?cwd=live&runtime=vm%202");
+    expect(buildTerminalEventsWsUrl("https://app.matrix-os.com/", "primary")).toBe("wss://app.matrix-os.com/ws/terminal/events?cwd=live&control=requests");
+    expect(buildTerminalEventsWsUrl("http://localhost:4000", "vm 2")).toBe("ws://localhost:4000/ws/terminal/events?cwd=live&control=requests&runtime=vm%202");
   });
 
   // Fault detected: remote tab status never reaches the Electron store, or a computer
@@ -41,7 +41,7 @@ describe("desktop terminal events connection", () => {
     const createSocket = (url: string) => { const socket = new FakeSocket(url); sockets.push(socket); return socket; };
     dispose = wireTerminalAgentEvents({ baseUrl: "https://app.matrix-os.com", runtimeSlot: "primary", createSocket });
     await flush();
-    expect(sockets.map((socket) => socket.url)).toEqual(["wss://app.matrix-os.com/ws/terminal/events?cwd=live"]);
+    expect(sockets.map((socket) => socket.url)).toEqual(["wss://app.matrix-os.com/ws/terminal/events?cwd=live&control=requests"]);
     sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: [
       { ref: { workspaceId, tabId }, name: "review", cwd: "", state: "live", agentStatus: "blocked" },
     ] }) });
@@ -53,7 +53,7 @@ describe("desktop terminal events connection", () => {
     expect(sockets[0]!.closed).toBe(true);
     expect(useTerminalAgentEvents.getState()).toMatchObject({ connected: false, runtimeSlot: null, tabs: {} });
     await flush();
-    expect(sockets[1]!.url).toBe("wss://app.matrix-os.com/ws/terminal/events?cwd=live&runtime=second");
+    expect(sockets[1]!.url).toBe("wss://app.matrix-os.com/ws/terminal/events?cwd=live&control=requests&runtime=second");
 
     dispose();
     dispose = null;
@@ -73,12 +73,21 @@ describe("desktop terminal events connection", () => {
       ref, name: "review", cwd: "old-folder", state: "live",
       currentFolder: { cwd: "current-folder", incarnation, updatedAt: "2026-12-10T12:00:00.000Z" },
     }] }) });
+    const request = { id: "20000000-0000-4000-8000-000000000001", incarnation: `terminal-${"1".repeat(32)}`, actorId: "user_editor" };
+    const key = `${workspaceId}:${tabId}`;
+    socket.onmessage?.({ data: JSON.stringify({ type: "team", seq: 2, tabs: { [key]: {
+      ref, inputMode: "owner", scopeId: "10000000-0000-4000-8000-000000000001",
+      participants: [{ actorId: "user_editor", displayName: "Editor", role: "editor", connections: 1 }],
+      marks: [], controlRequest: request,
+    } } }) });
     const state = useTerminalAgentEvents.getState();
+    expect(state.team?.[key]?.controlRequest).toEqual(request);
     expect(desktopTerminalFolderFor(state, "second", { ...ref, incarnation })).toBe("current-folder");
     expect(desktopTerminalFolderFor(state, "primary", { ...ref, incarnation })).toBeNull();
     expect(desktopTerminalFolderFor(state, "second", { ...ref, incarnation: `ti_${"b".repeat(32)}` })).toBeNull();
     expect(desktopTerminalFolderFor(state, "second", { ...ref, tabId: `tt_${"b".repeat(32)}`, incarnation })).toBeNull();
     dispose();
     expect(desktopTerminalFolderFor(useTerminalAgentEvents.getState(), "second", { ...ref, incarnation })).toBeNull();
+    expect(useTerminalAgentEvents.getState().team?.[key]).toBeUndefined();
   });
 });

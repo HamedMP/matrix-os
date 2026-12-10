@@ -132,6 +132,10 @@ export class TeamTerminalPresence {
     return this.scopes.has(scopeId);
   }
 
+  hasEditor(scopeId: string, actorId: string): boolean {
+    return this.scopes.get(scopeId)?.actors.get(actorId)?.role === "editor";
+  }
+
   state(scopeId: string, inputMode: CollaborationTeamTerminalInputMode, ownerDisplayName?: string): CollaborationTeamTerminalPresenceState {
     const entry = this.scopes.get(scopeId);
     if (!entry) return { inputMode, participants: [], marks: [] };

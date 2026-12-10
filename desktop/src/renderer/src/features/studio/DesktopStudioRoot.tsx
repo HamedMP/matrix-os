@@ -690,8 +690,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )}
         rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
-          // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
-          const leavePage = pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
+          // Rail actions run before this callback. Only fall back if the full page is still active.
+          const stillOnPage = useTabs.getState().activeTabId === activeTabId;
+          const leavePage = pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
           railPane.select(id);
           if (leavePage) backFromSettings();
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });

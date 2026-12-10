@@ -55,6 +55,24 @@ describe("registerWebShareFolder", () => {
 });
 
 describe("createWebFolderPageHost", () => {
+  it("uses the exact folder and its returned slug for Source control on this computer", async () => {
+    const fixture = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.endsWith("/api/projects/folder-target")) return Response.json({ path: "code/kiki-tools", projectId: "p1", projectSlug: "folder-ab" });
+      return Response.json({ commitId: "abc1234" });
+    });
+    vi.stubGlobal("fetch", fixture);
+    const host = createWebFolderPageHost({ thisComputerId: "computer:primary", thisComputerName: "Main computer", open: vi.fn(), openNew: vi.fn() });
+    const signal = new AbortController().signal;
+    const port = await host.openSourceControl!("computer:primary", "code/kiki-tools", signal);
+    await port.commit("Fix", { paths: ["src/a.ts"] });
+    expect(fixture.mock.calls.map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
+      [expect.stringMatching(/\/api\/projects\/folder-target$/), "POST", { path: "code/kiki-tools" }],
+      [expect.stringMatching(/\/api\/studio\/source-control\/commit$/), "POST", { slug: "folder-ab", message: "Fix", paths: ["src/a.ts"] }],
+    ]);
+    await expect(host.openSourceControl!("computer:other", "code/kiki-tools", signal)).rejects.toThrow();
+    expect(fixture).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a terminal in the folder, shows it in Files, starts an inline New row there, and opens live rows", () => {
     const open = vi.fn();
     const openNew = vi.fn();

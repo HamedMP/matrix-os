@@ -100,6 +100,7 @@ export interface TerminalEventSubscriber {
   includeNodeReports?: boolean;
   /** Private owner WebSocket only. Preview and API subscribers receive no presence. */
   includeTeam?: boolean;
+  includeTeamControlRequests?: boolean;
 }
 
 interface SubscriberState extends TerminalEventSubscriber {
@@ -335,11 +336,19 @@ export function createTerminalEventHub(options: {
   // Attention names tabs too: a subscriber only learns about the tabs it may see.
   const visibleTo = (subscriber: SubscriberState, frame: TerminalEventFrame): TerminalEventFrame => {
     const visible = subscriber.visible;
-    if (!visible) return frame;
     if (frame.type === "team") {
-      return { ...frame, tabs: Object.fromEntries(Object.entries(frame.tabs).filter(([, entry]) => visible(entry.ref))) };
+      const tabs: Record<string, TeamTerminalOwnerEntry> = {};
+      for (const [key, entry] of Object.entries(frame.tabs)) {
+        if (visible && !visible(entry.ref)) continue;
+        if (entry.controlRequest && !subscriber.includeTeamControlRequests) {
+          const { controlRequest, ...legacy } = entry;
+          void controlRequest;
+          tabs[key] = legacy;
+        } else tabs[key] = entry;
+      }
+      return { ...frame, tabs };
     }
-    if (frame.type !== "attention") return frame;
+    if (!visible || frame.type !== "attention") return frame;
     return {
       ...frame,
       tabs: Object.fromEntries(Object.entries(frame.tabs).filter(([key]) => {

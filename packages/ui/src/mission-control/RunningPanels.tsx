@@ -139,13 +139,16 @@ export interface HeavyQueuePanelProps {
   /** Null while the queue has not loaded or failed to load; the count then comes from the fleet report. */
   items: readonly HeavyQueueItem[] | null;
   actions?: { queue: AgentsMissionClient["heavyQueue"]; onChanged: () => void };
+  estimateKind?: "start" | "reported" | "unavailable";
   onRetry?: () => void;
   now?: Date;
 }
 
 /** Agents › machine load (Figma 85.10): a saturated computer queues heavy jobs; light work keeps running. */
-export function HeavyQueuePanel({ computer, items, actions, onRetry, now = new Date() }: HeavyQueuePanelProps) {
+export function HeavyQueuePanel({ computer, items, actions, estimateKind = "start", onRetry, now = new Date() }: HeavyQueuePanelProps) {
   const action = useMissionAction();
+  const estimatePrefix = estimateKind === "reported" ? "Reported estimate · " : "est. start ";
+  const unknownEstimate = estimateKind === "start" ? "—" : "Estimate unavailable";
   return (
     <section className="mc-panel" data-tone="alert" aria-label={`${computer.name} queue`} data-testid="heavy-queue">
       <div className="mc-panel-head" data-tone="alert">
@@ -166,7 +169,7 @@ export function HeavyQueuePanel({ computer, items, actions, onRetry, now = new D
           <Clock aria-hidden size={16} />
           <span className="mc-stack"><span className="mc-title">{item.label}</span><span className="sx-meta">{item.detail}</span></span>
           <span className="sx-spacer" />
-          <span className="sx-meta">{item.estimate ? `est. start ${item.estimate}` : "—"}</span>
+          <span className="sx-meta">{item.estimate && estimateKind !== "unavailable" ? `${estimatePrefix}${item.estimate}` : unknownEstimate}</span>
           {actions && item.runOnComputerName ? (
             <Button tone="studio" variant="secondary" size="sm" disabled={action.busy !== null}
               onClick={() => action.run(`run:${item.id}`, () => actions.queue.runElsewhere({ id: item.id }), "Couldn't move the job.", actions.onChanged)}>
