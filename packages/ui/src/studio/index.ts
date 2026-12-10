@@ -99,6 +99,7 @@ export * from "./shell/SidebarInlineCreate.js";
 export * from "./shell/inline-create-modes.js";
 export * from "./shell/git-url.js";
 export * from "./folder-page/FolderPage.js";
+export * from "./folder-page/folder-page-surface.js";
 export * from "./shell/use-sidebar-agents.js";
 export * from "./shell/use-studio-chord-keys.js";
 export * from "./shell/terminal-pane-menu.js";

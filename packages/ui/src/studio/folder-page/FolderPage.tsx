@@ -33,7 +33,8 @@ export interface FolderPageProps {
   path: string;
   /** Entries in the folder; 0 shows the empty start (99.3); null while unknown. */
   itemCount: number | null;
-  git: { branch: string } | null;
+  /** A git work tree, with its branch when the host knows it. */
+  git: { branch?: string } | null;
   /** The folder has project metadata (board, docs, people…), so its extra tabs exist and the growth note hides. */
   hasMetadata: boolean;
   /** The host's tabs in order: Files first, then Work and any metadata tabs (96.x). */
@@ -63,7 +64,7 @@ function subtitle({ path, computerName, itemCount, git }: Pick<FolderPageProps, 
   if (itemCount === 0) parts.push("empty");
   else {
     if (itemCount !== null) parts.push(`${itemCount} ${itemCount === 1 ? "item" : "items"}`);
-    parts.push(git ? git.branch : "not a git repo");
+    parts.push(git ? git.branch ?? "git repo" : "not a git repo");
   }
   return parts.join(" · ");
 }
