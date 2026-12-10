@@ -173,7 +173,7 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     return null;
   }
 
-  app.post("/internal/slack/progress", bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "invalid" }, 413) }), async (c) => {
+  app.on("POST", ["/internal/slack/progress", "/internal/slack/progress/approval"], bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "invalid" }, 413) }), async (c) => {
     c.header("Cache-Control", "no-store");
     const authenticate = options.authenticateScopedRuntime;
     if (!authenticate || !options.api.updateMessage) return c.json({ error: "unavailable" }, 503);

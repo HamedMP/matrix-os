@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import type { SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
-import { type SlackProgressRequest, SlackProgressResultSchema, SlackSpendSettleResultSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
+import { matrixChatHandoffUrl, resolveMessagingPlatformOrigin, type SlackProgressRequest, SlackProgressResultSchema, SlackSpendSettleResultSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
   user:z.string().max(80).optional(),ts:z.string().max(32),thread_ts:z.string().max(32).optional(),text:z.string().max(16_384).optional(),
@@ -10,7 +10,7 @@ const RuntimeCredentialSchema = z.object({
   machineId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   runtimeSlot: SyncRuntimeSlotSchema,
 });
-export function createSlackOwnerClient(options:{platformUrl:string;handle:string;token:string;fetchImpl?:typeof fetch;
+export function createSlackOwnerClient(options:{platformUrl:string;appOrigin?:string;handle:string;token:string;fetchImpl?:typeof fetch;
   scopedRuntime?: { token?: string; machineId?: string; runtimeSlot?: string };
 }) {
   const origin=new URL(options.platformUrl);
@@ -56,7 +56,17 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
     async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:SlackProgressRequest["prompt"]){
       if (!scopedHeaders) throw new Error("SlackProgressUnavailable");
-      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
+      const key = { teamId: envelope.event.teamId, eventId: envelope.event.eventId };
+      const personalApproval = envelope.event.kind === "direct_message" && prompt?.kind === "approval";
+      let result = await rpc(personalApproval ? "/internal/slack/progress/approval" : "/internal/slack/progress",
+        { ...key, items, ...(prompt ? {prompt} : {}) });
+      if (personalApproval && result.status === 404) {
+        const appOrigin = resolveMessagingPlatformOrigin(options.appOrigin);
+        const url = appOrigin && matrixChatHandoffUrl(appOrigin, prompt.chatId);
+        const handoff = [{ label: "Open Matrix Chat to review this approval.", done: false }];
+        if (url && url.length <= 120) handoff.push({ label: url, done: false });
+        result = await rpc("/internal/slack/progress", { ...key, items: [...items.slice(0, 12 - handoff.length), ...handoff] });
+      }
       const parsed=SlackProgressResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackProgressUnavailable");
       return parsed.data.status;

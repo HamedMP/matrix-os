@@ -84,7 +84,7 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
   if(/^user_[A-Za-z0-9_-]+$/.test(ownerId) && options.token && options.platformUrl && options.handle
     && options.repository && options.orchestrator && options.executionRoots && options.bots) {
     try {
-      const client=createSlackOwnerClient({platformUrl:options.platformUrl,handle:options.handle,token:options.token,
+      const client=createSlackOwnerClient({platformUrl:options.platformUrl,appOrigin:process.env.MATRIX_APP_ORIGIN,handle:options.handle,token:options.token,
         scopedRuntime:{token:process.env.MATRIX_SYNC_RUNTIME_TOKEN,machineId:process.env.MATRIX_MACHINE_ID,runtimeSlot:process.env.MATRIX_RUNTIME_SLOT}});
       if (client.scopedCallbacksConfigured) scopedEventToken = process.env.MATRIX_SYNC_RUNTIME_TOKEN;
       if(options.collaboration) {

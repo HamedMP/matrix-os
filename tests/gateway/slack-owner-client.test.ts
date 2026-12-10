@@ -18,6 +18,20 @@ describe("Slack owner client",()=>{
     expect(await client.sendReply({envelope,text:"answer"})).toEqual({status:"retryable",reason:"receipt_not_ready"});
     expect(await client.sendReply({envelope,text:"answer"})).toEqual({status:"sent",messageTs:"123.45"});
   });
+  it("posts a plain Matrix handoff to a personal DM when the platform predates decision-aware prompts", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, {status:404}))
+      .mockResolvedValueOnce(Response.json({status:"posted"}));
+    const client = createSlackOwnerClient({ platformUrl:"https://platform.example", handle:"alice", token:"a".repeat(64), scopedRuntime, fetchImpl });
+    const direct = {event:{teamId:"T123",eventId:"Ev123",kind:"direct_message"}} as never;
+    await client.progress(direct, [{label:"Read your request",done:true}], {
+      kind:"approval",chatId:"chat_1",runId:"run_1",approvalId:"approval_1",summary:"Your approval",allowedDecisions:[],
+    });
+    expect(fetchImpl.mock.calls.map(args => new URL(args[0]).pathname)).toEqual(["/internal/slack/progress/approval","/internal/slack/progress"]);
+    const fallback = JSON.parse(fetchImpl.mock.calls[1]![1].body);
+    expect(fallback.prompt).toBeUndefined();
+    expect(fallback.items).toContainEqual({label:"https://app.matrix-os.com/open?chat=chat_1",done:false});
+  });
+
   it("sends the scoped identity for every callback", async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "posted" }))
