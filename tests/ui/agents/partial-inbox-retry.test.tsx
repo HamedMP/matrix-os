@@ -96,7 +96,7 @@ it("identifies a timed-out Activity request without describing a service error a
     store.start();
     render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
     expect(await screen.findByText("Build server didn’t answer (10s timeout).")).toBeVisible();
-    expect(screen.getByText("Unreachable for 2m")).toBeVisible();
+    expect(screen.getByText("Unreachable · 2m ago")).toBeVisible();
     expect(clock).toHaveBeenCalledWith(10_000);
   } finally { store.stop(); clock.mockRestore(); }
 });

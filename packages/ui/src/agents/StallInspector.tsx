@@ -7,7 +7,7 @@ import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
 import { Button } from "../Button.js";
 import { border, muted } from "./agent-styles.js";
-import { agoText, formatAge } from "./inbox-model.js";
+import { agoText, formatActivityTime, formatAge } from "./inbox-model.js";
 import { useNow } from "./use-agents-inbox.js";
 import { isStaleProgress } from "./nodes-model.js";
 
@@ -46,7 +46,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
   </div></>;
   if (!detail) return <>{header}<p role="status" className="text-xs" style={muted}>Reading watchdog signals…</p></>;
   const last = new Date(detail.lastProgressAt);
-  const time = last.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = formatActivityTime(last);
   const signals = [
     ["Last progress", `${time} (${agoText(formatAge(detail.lastProgressAt, now))})`],
     ["Screen hash", { unknown: "Unavailable", unchanged: "Unchanged", changed: "Changed" }[detail.screenState]],
@@ -66,18 +66,19 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
         </div>
       </div>, statusTarget)}
     <dl className="grid gap-2 sm:grid-cols-3">
-      {signals.map(([label, value]) => <div key={label} className="min-w-0 rounded-[10px] border px-3.5 py-3" style={border}>
+      {signals.map(([label, value]) => <div key={label} className="agents-stall-signal min-w-0 rounded-[10px] border px-3.5 py-3">
         <dt className="text-xs" style={muted}>{label}</dt><dd className="mt-1 text-[13px] font-medium" style={label === "Last progress" ? { color: PILL_STYLE.stalled.color } : undefined}>{value}</dd>
       </div>)}
     </dl>
     <div className="rounded-[10px] border px-3.5 py-3" style={{ ...border, background: "var(--studio-surface-sunken, var(--muted))" }}>
       <p className="mb-1 flex items-center gap-2 text-xs" style={muted}><Terminal size={14} aria-hidden />Last output
-        {detail.sampledAt && detail.snapshot !== null && <time dateTime={detail.sampledAt}> · sampled {new Date(detail.sampledAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>}
+        {detail.snapshot !== null && <><span aria-hidden>·</span><time dateTime={detail.lastProgressAt}>{time}</time></>}
       </p>
-      {detail.snapshot ? <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{detail.snapshot}</pre>
+      {detail.snapshot ? <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs">{detail.snapshot.split("\n").map((line, index) =>
+        <span key={index} style={/^\s*waiting\b/i.test(line) ? { color: PILL_STYLE.stalled.color } : undefined}>{index > 0 && "\n"}{line}</span>)}</pre>
         : <p className="text-xs" style={muted}>{detail.snapshot === "" ? "The terminal screen was empty." : detail.screenState === "changed" ? "Output changed since the alert." : "No terminal snapshot available."}</p>}
-      {detail.screenState === "unchanged" && age && age !== "now" && <p className="mt-2 font-mono text-xs" style={muted}>
-        No progress for {age} · watchdog threshold {WATCHDOG_STALL_MINUTES}m
+      {detail.screenState === "unchanged" && age && age !== "now" && <p className="mt-2 border-t border-dashed pt-2 font-mono text-xs" style={{ ...muted, ...border }}>
+        No screen change for {age} (watchdog: {WATCHDOG_STALL_MINUTES}m)
       </p>}
     </div>
   </>;

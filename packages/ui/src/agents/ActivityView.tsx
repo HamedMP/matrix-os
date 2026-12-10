@@ -144,7 +144,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {expanded && !needsYouOnly && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
     {ordered.length > 0 ? <div className={expanded
-      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
+      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-x-hidden overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
       : "agents-activity"} data-preview={selected || pinned ? "open" : "closed"}>
       <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "agents-activity-list"} style={expanded ? border : undefined}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
@@ -154,7 +154,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
           {group.rows.map(rowButton)}
         </div>)}
       </section>
-      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
+      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 overflow-x-hidden rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
         {pinned && detail(pinned, true)}
         {selected && detail(selected, false)}
       </div>

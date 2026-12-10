@@ -20,8 +20,8 @@ export function ActivityFilters({ active, rows, onChange }: {
       const count = kind === "all" ? rows.length : rows.filter(row => row.item.kind === kind).length;
       if ("whenPresent" in filter && count === 0 && !selected) return null;
       return <Button key={kind} tone="studio" size="sm" variant={selected ? "primary" : "secondary"}
-        className="h-[25px] rounded-full px-2.5 text-xs font-medium" aria-pressed={selected}
-        onClick={() => onChange(kind)}>{label}{selected ? ` · ${count}` : count ? ` ${count}` : ""}</Button>;
+        className="h-[25px] rounded-full px-2.5 text-xs" style={{ fontWeight: selected ? 500 : 400 }} aria-pressed={selected}
+        onClick={() => onChange(kind)}>{label}{selected ? ` · ${count}` : ""}</Button>;
     })}
   </div>;
 }
