@@ -267,8 +267,9 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.signOut();
     return { ok: true };
   });
+  // A renderer 401 is a report: main confirms with the platform before dropping the session (Visual QA 15:59).
   handle("auth:session-expired", async () => {
-    await ctx.auth.expireSession();
+    await ctx.auth.confirmSessionExpired();
     return { ok: true };
   });
   handle("support:get-identity", () => ctx.fetchSupportIdentity());
