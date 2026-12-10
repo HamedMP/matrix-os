@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalProviderCatalog, CanonicalProviderInstanceDescriptor, ChatDefaults } from "@matrix-os/contracts";
 import { makeAiProviderSnapshot } from "../fixtures/ai-provider-snapshot.js";
 import { CommitMessageDraftError, createCommitMessageDrafter } from "../../packages/gateway/src/chat/commit-message-draft.js";
-import type { CodexNativeAccountMetadata } from "../../packages/gateway/src/ai-providers/codex-native-account-metadata.js";
+import type { HarnessSettingsSnapshotReader } from "../../packages/gateway/src/chat/provider-catalog.js";
+import { createNativeCodexSettings, type NativeCodexIdentity } from "../fixtures/native-codex-settings.js";
 
 const sdk = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => sdk);
@@ -37,8 +38,8 @@ const catalog: CanonicalProviderCatalog = {
 
 const claudeDefault: ChatDefaults = { revision: 1, newChat: { instanceId: "claude_code_default", model: "claude-opus-5" }, projects: {} };
 const codexDefault: ChatDefaults = { revision: 1, newChat: { instanceId: "codex_default", model: "gpt-5.5" }, projects: {} };
-const chatgptAccount: CodexNativeAccountMetadata = { accountLabel: "owner@example.test", authMethod: "terminal",
-  checkedAt: "2026-12-10T00:00:00.000Z", staleAfter: "2099-01-01T00:00:00.000Z" };
+/** Claude journeys never read Codex Settings. */
+const noCodexSettings: HarnessSettingsSnapshotReader = { getSnapshot: async () => { throw new Error("Codex Settings are not part of this test"); } };
 
 let scratch: string;
 beforeEach(async () => { scratch = await mkdtemp(join(tmpdir(), "commit-draft-harness-")); });
@@ -48,7 +49,8 @@ function drafter(options: {
   defaults: ChatDefaults;
   claudeEnv?: () => Promise<{ env?: Record<string, string | undefined> }>;
   codexMode?: string;
-  account?: CodexNativeAccountMetadata | null;
+  /** The real Provider Settings store for the owner's native Codex login. */
+  codexSettings?: HarnessSettingsSnapshotReader;
   timeoutMs?: number;
 }) {
   return createCommitMessageDrafter({
@@ -61,7 +63,7 @@ function drafter(options: {
       executable: join(scratch, "fake-codex.mjs"),
       environment: () => ({ HOME: scratch, CODEX_HOME: join(scratch, ".codex"), PATH: process.env.PATH ?? "/usr/bin",
         FAKE_CODEX_MODE: options.codexMode ?? "message", FAKE_CODEX_LOG: join(scratch, "codex-log.json"), FAKE_CODEX_MARKER: join(scratch, "executed.txt") }),
-      readAccount: async () => (options.account === undefined ? chatgptAccount : options.account),
+      settings: options.codexSettings ?? noCodexSettings,
     },
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
   });
@@ -219,10 +221,15 @@ const readLog = async () => JSON.parse(await readFile(join(scratch, "codex-log.j
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error: unknown) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; } };
 
 describe("commit drafts on the owner's Codex default", () => {
-  beforeEach(installFakeCodex);
+  // The real Provider Settings store and projector for a consented native ChatGPT login; only the identity read is fake.
+  let settings: Awaited<ReturnType<typeof createNativeCodexSettings>> | undefined;
+  beforeEach(async () => { await installFakeCodex(); settings = await createNativeCodexSettings(); });
+  afterEach(async () => { await settings?.close(); settings = undefined; });
+  const codexDrafter = (options: Omit<Parameters<typeof drafter>[0], "defaults"> = {}) =>
+    drafter({ defaults: codexDefault, codexSettings: settings!.store, ...options });
 
   it("runs codex exec read-only, approval never, no MCP or tools, in an empty private folder", async () => {
-    const run = drafter({ defaults: codexDefault });
+    const run = codexDrafter();
     await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: true, harness: "codex", label: "codex" });
     await expect(run.draft({ owner, diff: INJECTION, signal: new AbortController().signal }))
       .resolves.toEqual({ subject: "fix(api): cap the page size", body: "Keeps responses small." });
@@ -246,7 +253,7 @@ describe("commit drafts on the owner's Codex default", () => {
 
   it.each(["command_execution", "file_change", "mcp_tool_call", "web_search"])("stops the process on a %s item before the tool runs", async (item) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expectCode(drafter({ defaults: codexDefault, codexMode: `tool:${item}` }).draft({ owner, diff: INJECTION, signal: new AbortController().signal }), "unavailable");
+    await expectCode(codexDrafter({ codexMode: `tool:${item}` }).draft({ owner, diff: INJECTION, signal: new AbortController().signal }), "unavailable");
     const { pid } = await readLog();
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(existsSync(join(scratch, "executed.txt"))).toBe(false);
@@ -255,7 +262,7 @@ describe("commit drafts on the owner's Codex default", () => {
   });
 
   it("kills the child on client abort, and the slot is shared with every other draft", async () => {
-    const run = drafter({ defaults: codexDefault, codexMode: "hang" });
+    const run = codexDrafter({ codexMode: "hang" });
     const controller = new AbortController();
     const pending = run.draft({ owner, diff: DIFF, signal: controller.signal });
     await vi.waitFor(() => expect(existsSync(join(scratch, "codex-log.json"))).toBe(true));
@@ -268,17 +275,21 @@ describe("commit drafts on the owner's Codex default", () => {
 
   it("times out as unavailable and kills the child", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expectCode(drafter({ defaults: codexDefault, codexMode: "hang", timeoutMs: 300 }).draft({ owner, diff: DIFF, signal: new AbortController().signal }), "unavailable");
+    await expectCode(codexDrafter({ codexMode: "hang", timeoutMs: 300 }).draft({ owner, diff: DIFF, signal: new AbortController().signal }), "unavailable");
     const { pid } = await readLog();
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 3_000 });
   });
 
   it.each([
-    ["an API-key login", { ...chatgptAccount, authMethod: "api_key" as const }],
-    ["a stale identity", { ...chatgptAccount, staleAfter: "2020-01-01T00:00:00.000Z" }],
-    ["no login", null],
-  ])("is not offered for %s", async (_case, account) => {
-    const run = drafter({ defaults: codexDefault, account });
+    ["a ChatGPT login with no saved consent", { consent: false }, "signed_in"],
+    ["a consented login that has since signed out (consent no longer current)", {}, "signed_out"],
+    ["a native identity read that fails", {}, "fails"],
+  ] as const)("is not offered, and spawns nothing, for %s", async (_case, consent, identity: NativeCodexIdentity) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await settings!.close();
+    settings = await createNativeCodexSettings(consent);
+    settings.setIdentity(identity);
+    const run = codexDrafter();
     await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: false, reason: "sign_in", harness: "codex" });
     await expectCode(run.draft({ owner, diff: DIFF, signal: new AbortController().signal }), "not_ready");
     expect(existsSync(join(scratch, "codex-log.json"))).toBe(false);

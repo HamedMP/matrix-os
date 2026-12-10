@@ -10,11 +10,11 @@ import { BotRouteError, MANAGED_PI_INSTANCE_ID, resolveBotRouteForAccessSource, 
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import type { RequestPrincipal } from "../request-principal.js";
-import type { CodexNativeAccountMetadata } from "../ai-providers/codex-native-account-metadata.js";
+import { nativeCodexLoginReady } from "../ai-providers/native-codex-consent.js";
 import type { ResolveClaudeCredentialLaunch } from "./claude-chat-launch.js";
 import type { CanonicalCliSpawn } from "./cli-process.js";
 import { runClaudeCommitDraft, runCodexCommitDraft } from "./commit-message-harness-draft.js";
-import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
+import { validateChatProviderSelection, type ChatProviderCatalogService, type HarnessSettingsSnapshotReader } from "./provider-catalog.js";
 import type { ChatOwner } from "./records.js";
 
 /**
@@ -33,6 +33,8 @@ const BODY_WIDTH = 72;
 const BODY_MAX_LENGTH = 4096;
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DESCRIBE_TIMEOUT_MS = 15_000;
+/** The native Codex identity read behind the consent check, as bounded as the run-account proof's. */
+const NATIVE_IDENTITY_TIMEOUT_MS = 3_000;
 /** One draft per owner; the gateway serves one owner, so this cap only bounds a misbehaving caller. */
 const MAX_IN_FLIGHT = 64;
 const MANAGED_TEXT_SOURCES = ["matrix_cloudflare", "matrix_included"] as const;
@@ -132,11 +134,11 @@ export interface CommitMessageDrafterDependencies {
   fundedAdmission?: FundedAdmissionQueue;
   /** The Claude Code Chat instance's own credential resolver (owner key or Claude login, never Matrix funding). */
   claude?: { resolveCredentialLaunch: ResolveClaudeCredentialLaunch };
-  /** The Codex Chat instance's executable, native environment and native identity read. */
+  /** The Codex Chat instance's executable and native environment, and the Provider Settings store for consent. */
   codex?: {
     executable: string;
     environment(): Record<string, string>;
-    readAccount(): Promise<CodexNativeAccountMetadata | null>;
+    settings: HarnessSettingsSnapshotReader;
     /** Tests only: the provider process seam. */
     spawnFn?: CanonicalCliSpawn;
   };
@@ -278,12 +280,17 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
     }
   }
 
-  /** The owner's native ChatGPT login for Codex, in the Codex Chat instance's environment. */
+  /**
+   * The owner's native ChatGPT login for Codex, in the Codex Chat instance's environment, only while it is signed in
+   * with current consent: never more permissive than a visible Codex Chat turn.
+   */
   async function codexTarget(selection: CanonicalChatModelSelection): Promise<DraftTarget | null> {
     if (!deps.codex) return null;
     try {
-      const account = await deps.codex.readAccount();
-      if (account?.authMethod !== "terminal" || !(Date.parse(account.staleAfter) > Date.now())) return null;
+      const signal = AbortSignal.timeout(NATIVE_IDENTITY_TIMEOUT_MS);
+      const snapshot = await deps.codex.settings.getSnapshot({ suppressFundedProbes: true, includeNativeAccountMetadata: true,
+        includeNativeAccountUsage: false, nativeAccountHarnesses: ["codex"], signal, nativeObservationDeadline: Date.now() + NATIVE_IDENTITY_TIMEOUT_MS });
+      if (!nativeCodexLoginReady(snapshot)) return null;
       return { harness: "codex", selection, executable: deps.codex.executable, env: deps.codex.environment() };
     } catch (error: unknown) {
       console.warn("[commit-message-draft] Codex access unavailable:", errorName(error));

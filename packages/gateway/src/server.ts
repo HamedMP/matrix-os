@@ -1588,7 +1588,7 @@ export async function createGateway(config: GatewayConfig) {
     if (botServices?.managedAdapter) canonicalExecutableDriverKinds.push("matrix_pi");
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
-      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore, commitMessageDraft: { providers: aiProviderService, fundedCredentialProvider, ...(fundedAdmission ? { fundedAdmission } : {}), claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch }, ...(codexExecutable ? { codex: { executable: codexExecutable, environment: nativeCodexRuntime.environment, readAccount: () => nativeCodexRuntime.readAccount({ includeUsage: false }) } } : {}) },
+      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore, commitMessageDraft: { providers: aiProviderService, fundedCredentialProvider, ...(fundedAdmission ? { fundedAdmission } : {}), claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch }, ...(codexExecutable && providerSettingsStore ? { codex: { executable: codexExecutable, environment: nativeCodexRuntime.environment, settings: providerSettingsStore } } : {}) },
       executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
