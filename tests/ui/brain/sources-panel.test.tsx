@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrainSource, BrainSourcesProgress } from "@matrix-os/contracts/brain";
 import { SourcesPanel } from "../../../packages/ui/src/brain/sources/SourcesPanel";
 import type { BrainSourcesClient } from "../../../packages/ui/src/brain/sources/sources-client";
@@ -32,6 +32,10 @@ function fakeClient(sources: BrainSource[]): BrainSourcesClient & { calls: strin
 }
 
 describe("Brain sources in Settings (C3/C10/C11)", () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function showModal() { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close() { this.removeAttribute("open"); };
+  });
   afterEach(cleanup);
 
   it("explains incomplete Forget and checks whether the worker finished without submitting it again", async () => {
@@ -92,5 +96,40 @@ describe("Brain sources in Settings (C3/C10/C11)", () => {
     const forgetButton = await screen.findByRole("button", { name: "Forget Gmail" });
     await act(async () => { fireEvent.click(forgetButton); });
     expect(await screen.findByRole("dialog")).toHaveTextContent("Nothing learned from Gmail yet");
+  });
+
+  it("keeps a dismissed Forget preview closed when its request finishes", async () => {
+    const client = fakeClient([gmail(), calendar()]);
+    const preview = await client.forgetPreview("gmail");
+    let finish!: (value: typeof preview) => void;
+    vi.mocked(client.forgetPreview).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<SourcesPanel client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Forget Gmail" }));
+    const dialog = screen.getByRole("dialog", { name: "Forget what Brain learned from Gmail?" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    await act(async () => finish(preview));
+
+    expect(screen.queryByRole("dialog", { name: "Forget what Brain learned from Gmail?" })).not.toBeInTheDocument();
+    expect(client.forget).not.toHaveBeenCalled();
+    expect(dialog.tagName).toBe("DIALOG");
+  });
+
+  it("keeps the original Undo offer after a temporary failure", async () => {
+    const client = fakeClient([gmail(), calendar()]);
+    vi.mocked(client.undoForget).mockRejectedValueOnce(new Error("temporary failure"));
+    render(<SourcesPanel client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Forget Gmail" }));
+    const confirm = screen.getByRole("button", { name: "Forget", exact: true });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo", exact: true }));
+    await screen.findByRole("alert");
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo", exact: true })); });
+    expect(client.undoForget).toHaveBeenNthCalledWith(1, "11111111-1111-4111-8111-111111111111", 4);
+    expect(client.undoForget).toHaveBeenNthCalledWith(2, "11111111-1111-4111-8111-111111111111", 4);
+    expect(screen.queryByRole("button", { name: "Undo", exact: true })).not.toBeInTheDocument();
   });
 });

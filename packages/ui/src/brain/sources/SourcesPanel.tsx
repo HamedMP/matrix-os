@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Calendar, Mail } from "lucide-react";
 import { brainErrorCopy, type BrainSource, type BrainSourceKind, type BrainSourceScopes } from "@matrix-os/contracts/brain";
 import { Dialog } from "../../Dialog.js";
@@ -44,7 +44,7 @@ function forgetSummary(preview: BrainForgetPreview): string {
   return parts.join(" · ");
 }
 
-type Forgetting = { source: BrainSource; preview: BrainForgetPreview | null } | null;
+type Forgetting = { client: BrainSourcesClient; source: BrainSource; preview: BrainForgetPreview | null; error: string | null } | null;
 type Pending = { source: BrainSource; revision: number; undoUntil: number } | null;
 
 /**
@@ -59,7 +59,11 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   const [pending, setPending] = useState<Pending>(null);
   const [review, setReview] = useState<BrainSourceKind | null>(null);
   const reviewing = sources?.find(source => source.kind === review && source.status === "consent_required");
+  const activeForget = forgetting?.client === client ? forgetting : null;
+  const forgetOpen = Boolean(activeForget);
+  const cancelForget = useRef<HTMLButtonElement>(null);
   const closeReview = () => { if (!busy) setReview(null); };
+  useEffect(() => { if (forgetOpen) cancelForget.current?.focus(); }, [forgetOpen]);
 
   const [hidden, setHidden] = useState(false);
   const refresh = useCallback(async () => {
@@ -101,18 +105,20 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   };
 
   const openForget = async (source: BrainSource) => {
-    setForgetting({ source, preview: null });
+    const request = { client, source, preview: null, error: null };
+    setForgetting(request);
     try {
-      setForgetting({ source, preview: await client.forgetPreview(source.id ?? source.kind) });
+      const preview = await client.forgetPreview(source.id ?? source.kind);
+      setForgetting(current => current === request ? { ...request, preview } : current);
     } catch (caught: unknown) {
-      setForgetting(null);
-      setError((caught as { code?: unknown } | null)?.code ?? "unavailable");
+      const error = brainErrorCopy((caught as { code?: unknown } | null)?.code);
+      setForgetting(current => current === request ? { ...request, error } : current);
     }
   };
 
   const confirmForget = () => {
-    if (!forgetting?.preview) return;
-    const { source, preview } = forgetting;
+    if (busy || !activeForget?.preview) return;
+    const { source, preview } = activeForget;
     setForgetting(null);
     void run(async () => {
       const result = await client.forget(source.id ?? source.kind, preview.revision);
@@ -121,10 +127,12 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   };
 
   const undo = () => {
-    if (!pending) return;
+    if (!pending || busy) return;
     const { source, revision } = pending;
-    setPending(null);
-    void run(() => client.undoForget(source.id ?? source.kind, revision));
+    void run(async () => {
+      await client.undoForget(source.id ?? source.kind, revision);
+      setPending(current => current === pending ? null : current);
+    });
   };
 
   const checkStatus = () => {
@@ -200,27 +208,33 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
       {pending && (
         <p className="mxb-sources__undo" role="status">
           Forgetting {NAMES[pending.source.kind]} in a few seconds.{" "}
-          <button type="button" className="mxb-button mxb-button--ghost" onClick={undo}>Undo</button>
+          <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} onClick={undo}>Undo</button>
         </p>
       )}
-      {forgetting && (
-        <div className="mxb-sources__dialog" role="dialog" aria-modal="true" aria-label={`Forget what Brain learned from ${NAMES[forgetting.source.kind]}?`}>
-          <h4 className="mxb-header__title">Forget what Brain learned from {NAMES[forgetting.source.kind]}?</h4>
-          {!forgetting.preview && <div aria-busy="true" />}
-          {forgetting.preview && (
+      <Dialog tone="studio" open={forgetOpen} onClose={() => setForgetting(null)} className="mxb-sources__forget ph-no-capture"
+        aria-label={activeForget ? `Forget what Brain learned from ${NAMES[activeForget.source.kind]}?` : undefined}>
+        {activeForget && <>
+          <h2 className="mxb-sources__forget-title">Forget {NAMES[activeForget.source.kind]}?</h2>
+          {!activeForget.preview && !activeForget.error && <p className="mxb-settings__source-meta" aria-busy="true">Checking what Brain learned…</p>}
+          {activeForget.error && (
+            <p className="mxb-privacy__error" role="alert">{activeForget.error}{" "}<button type="button" className="mxb-link" onClick={() => void openForget(activeForget.source)}>Retry preview</button></p>
+          )}
+          {activeForget.preview && (
             <>
-              <p>{forgetting.preview.nothingLearned ? `Nothing learned from ${NAMES[forgetting.source.kind]} yet.` : forgetSummary(forgetting.preview)}</p>
-              {forgetting.preview.counts.accessGrant === 1 && <p>Matrix's access to {NAMES[forgetting.source.kind]} is removed.</p>}
-              <p className="mxb-settings__source-meta">{HOME[forgetting.source.kind]} Notes you wrote yourself stay.</p>
+              <p>{activeForget.preview.nothingLearned ? `Nothing learned from ${NAMES[activeForget.source.kind]} yet.` : forgetSummary(activeForget.preview)}</p>
+              <div className="mxb-sources__forget-details">
+                <p>{HOME[activeForget.source.kind]} Notes you wrote yourself stay.</p>
+                {activeForget.preview.counts.accessGrant === 1 && <p>Matrix's access to {NAMES[activeForget.source.kind]} is removed.</p>}
+              </div>
             </>
           )}
           <div className="mxb-sources__actions">
-            {onPause && <button type="button" className="mxb-button mxb-button--ghost" onClick={() => { setForgetting(null); onPause(); }}>Pause instead</button>}
-            <button type="button" className="mxb-button mxb-button--ghost" onClick={() => setForgetting(null)}>Cancel</button>
-            <button type="button" className="mxb-button mxb-button--danger" disabled={!forgetting.preview} onClick={confirmForget}>Forget</button>
+            <button type="button" className="mxb-button mxb-button--danger" disabled={busy || !activeForget.preview} onClick={confirmForget}>Forget</button>
+            {onPause && <button type="button" className="mxb-button" onClick={() => { setForgetting(null); onPause(); }}>Pause instead</button>}
+            <button ref={cancelForget} type="button" className="mxb-button mxb-button--ghost" onClick={() => setForgetting(null)}>Cancel</button>
           </div>
-        </div>
-      )}
+        </>}
+      </Dialog>
     </div>
   );
 }
