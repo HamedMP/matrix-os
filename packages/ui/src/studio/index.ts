@@ -90,6 +90,8 @@ export * from "./shell/use-terminal-navigation-keys.js";
 export * from "./shell/use-next-needing-you-command.js";
 export * from "./model/next-needing-you.js";
 export * from "./shell/StudioInbox.js";
+export { inboxReviewPrUrl } from "./shell/inbox-row-actions.js";
+export { useSidebarPrFacts } from "./shell/use-sidebar-pr-facts.js";
 export * from "./shell/StudioSpacePage.js";
 export * from "./shell/StudioComputerPage.js";
 export * from "./shell/scope-page-surfaces.js";

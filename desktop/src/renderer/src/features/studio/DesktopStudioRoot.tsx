@@ -13,7 +13,9 @@ import {
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
+  useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
+import { invoke } from "../../lib/operator";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
@@ -96,6 +98,13 @@ const desktopAttentionClient = (): AttentionSdkClient | null => {
   return api ? matrixClientFor(api) as unknown as AttentionSdkClient : null;
 };
 const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
+/** The Inbox's external links (Open PR) open in the default browser through main's HTTPS-only opener. */
+const openDesktopExternal = (url: string) => {
+  invoke("shell:open-external", { url }).catch((error: unknown) => {
+    console.warn("[studio] external link failed", error instanceof Error ? error.name : "unknown");
+    toast.error("Couldn't open that link.");
+  });
+};
 
 /** Section 89: the same account client for computer identities (`client.computers.identity`). */
 const desktopIdentityClient = (): ComputerIdentityClient | null => {
@@ -352,8 +361,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  // fid-files-office PR facts: the connected Matrix computer's items carry their folder's PR (Review, Open PR). It is the
+  // only computer with a PR loader here (This computer, SSH and other computers have none yet).
+  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, computerId);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
-  const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  const sidebarSources = useNamedSidebarSources(prSidebarSources);
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
@@ -449,6 +461,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+    openExternal: openDesktopExternal,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };

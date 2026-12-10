@@ -20,6 +20,7 @@ import {
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
+  useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -80,6 +81,8 @@ const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIde
 /** Attention shelves (snooze, settle, Archive): `client.studio.attention.*` on the same account client. */
 const webAttentionClient = () => getShellMatrixClient() as unknown as AttentionSdkClient;
 const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
+/** The Inbox's external links (Open PR) leave in a new tab with no opener. */
+const openWebExternal = (url: string) => { window.open(url, "_blank", "noopener,noreferrer"); };
 
 const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
@@ -190,8 +193,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).
+  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, COMPUTER_ID);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
-  const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  const sidebarSources = useNamedSidebarSources(prSidebarSources);
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
@@ -463,6 +468,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+    openExternal: openWebExternal,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.

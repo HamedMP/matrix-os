@@ -13,6 +13,7 @@ import type { SidebarSources } from "../model/sidebar-model.js";
 import { registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { runAttentionAction, type AttentionNotify } from "./attention-actions.js";
+import { useInboxRowActions } from "./inbox-row-actions.js";
 import { EmptyState } from "./EmptyState.js";
 import { useInboxHistory } from "./inbox-history.js";
 import { Menu, type MenuSection } from "./Menu.js";
@@ -296,6 +297,8 @@ export interface StudioInboxHost {
   notify?: AttentionNotify;
   /** Every computer on the account, so the computer filter lists them even with nothing listed on them. */
   accountComputers?: readonly { id: string; label: string }[];
+  /** The host's external-link opener (Open PR on a Review row); without it, no Open PR. */
+  openExternal?: (url: string) => void;
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -335,11 +338,12 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
     onShowMore: history.showMore,
     onAction: (item, action) => { if (item.attentionRef) void runAttentionAction(live, item.attentionRef, action, notify); },
   } : null), [live, idleShelfDays, history, notify]);
+  const actionsFor = useInboxRowActions(host);
   if (!host || !model) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
   return (
-    <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={host.actionsFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
+    <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={actionsFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
       onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
   );
 }

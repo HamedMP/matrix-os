@@ -63,7 +63,11 @@ export interface InboxItem {
   lifecycle?: SidebarLifecycleFacts;
   /** The owner-scoped attention item it stands for (snooze, archive and settle act on it); absent without a store. */
   attentionRef?: AttentionItemRef;
+  /** Its pull request with a link (PR facts): a Review row offers Open PR. */
+  pr?: { state: SidebarPrFact["state"]; url: string };
 }
+
+const linkedPr = (pr: SidebarPrFact | null | undefined) => (pr?.url ? { pr: { state: pr.state, url: pr.url } } : {});
 
 export interface InboxSection { id: InboxSectionId; label: string; items: readonly InboxItem[]; total: number }
 
@@ -200,7 +204,8 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
       if (listed && !(terminalId && seenTerminals.has(terminalId))) {
         if (terminalId) seenTerminals.add(terminalId);
         const lifecycle = item.node?.lifecycle ?? item.terminal?.lifecycle ?? null;
-        const placed = place({ status: item.status, pr: item.node?.pr ?? item.terminal?.pr, lifecycle, updatedAt: item.updatedAt });
+        const pr = item.node?.pr ?? item.terminal?.pr;
+        const placed = place({ status: item.status, pr, lifecycle, updatedAt: item.updatedAt });
         if (placed) {
           const row = forestRow(item, 0, {}, ctx);
           const projectId = item.terminal?.projectId ?? null;
@@ -217,7 +222,7 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
             ...(reason ? { reason } : {}), ...(space ? { space } : {}),
             ...(parentTitle ? { parent: parentTitle } : {}),
             ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
-            ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}),
+            ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}), ...linkedPr(pr),
           });
         }
       }
@@ -239,7 +244,7 @@ function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, place: 
     since: chat.updatedAt ?? null, section: placed.section,
     ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
     ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
-    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}),
+    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}), ...linkedPr(chat.pr),
   };
 }
 
