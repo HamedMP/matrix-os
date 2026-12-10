@@ -24,6 +24,7 @@ import { platformOperationHandlerFor } from './operation-handlers.js';
 import type { PlatformFeatureGate } from './feature-gate.js';
 import { buildPlatformOpenApi } from './openapi.js';
 import { VIEW_KILL_LIST } from '../views/kill-list.js';
+import type { ReferralSummaryRead } from '../growth/referral-routes.js';
 
 export const PLATFORM_PUBLIC_API_BODY_LIMIT = 16 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -65,6 +66,7 @@ export interface PlatformPublicApiDeps {
   gate: PlatformFeatureGate;
   logRouteError: (route: string, err: unknown) => void;
   resolveIdentity?: typeof resolveAppDomainIdentity;
+  growthReferralSummary?: (owner: string) => Promise<ReferralSummaryRead> | undefined;
   /** tokens.list / tokens.revoke (the same repository and revocation push as /api/tokens). Absent: unavailable. */
   apiTokens?: {
     list(owner: string): Promise<unknown[]>;
@@ -83,6 +85,10 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
 
   const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
+    'growth.referrals.get': async (owner) => {
+      const summary = await deps.growthReferralSummary?.(owner);
+      return summary?.ok ? summary : appOsFailure(summary?.code ?? 'unavailable');
+    },
     'computers.health': async (owner, input, _flags, slots) => deps.computerHealth
       ? deps.computerHealth(owner, APP_OS_OPERATIONS['computers.health'].input.parse(input).runtimeSlot, slots) : appOsFailure('unavailable'),
     'computers.update': async (owner, input) => deps.ownedSlotActions

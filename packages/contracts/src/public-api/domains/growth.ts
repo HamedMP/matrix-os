@@ -3,10 +3,12 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import { RunRefSchema } from "#growth/milestones";
+import { ReferralSummarySchema } from "#growth/referral";
 import { RunShareIdSchema, RunShareLinksSchema, RunSharePublishedSchema, RunShareReviewedPublishSchema, RunShareReviewSchema } from "#growth/run-share";
 
 export const SCOPES = {
   "growth.availability.read": { tier: "ordinary", title: "Check growth tools on your computer", warning: "", humanOnly: true },
+  "growth.referrals.read": { tier: "ordinary", title: "Read your referral summary", warning: "", humanOnly: true },
   "growth.runShares.read": { tier: "ordinary", title: "Read your public run links", warning: "", humanOnly: true },
   "growth.runShares.preview": { tier: "ordinary", title: "Review a scrubbed run snapshot", warning: "", humanOnly: true },
   "growth.runShares.publish": {
@@ -20,6 +22,10 @@ export const OPERATIONS = {
   "growth.availability.get": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.availability.read",
     input: z.strictObject({}), output: z.strictObject({ enabled: z.literal(true), exportImports: z.literal(false) }),
+  },
+  "growth.referrals.get": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "growth.referrals.read",
+    input: z.strictObject({}), output: ReferralSummarySchema,
   },
   "growth.runShares.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.runShares.read",
@@ -41,6 +47,7 @@ export const OPERATIONS = {
 
 export const BINDINGS = {
   "growth.availability.get": { title: "Check growth tools on your computer", stability: "beta", grantableTo: [], http: true },
+  "growth.referrals.get": { title: "Read your referral summary", stability: "beta", grantableTo: [], http: true },
   "growth.runShares.list": { title: "List your public run links", stability: "beta", grantableTo: [], http: true },
   "growth.runShares.preview": { title: "Review a scrubbed run snapshot", stability: "beta", grantableTo: [], http: true },
   "growth.runShares.publish": { title: "Publish a reviewed run snapshot", stability: "beta", grantableTo: [], http: true },
