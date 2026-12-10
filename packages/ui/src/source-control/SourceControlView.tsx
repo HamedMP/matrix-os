@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GitBranch } from "lucide-react";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
@@ -6,6 +6,7 @@ import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlDiffCard, SourceControlDiffToolbar, type SourceControlDiffLayout } from "./SourceControlDiff.js";
 import { SourceControlLoadError } from "./SourceControlParts.js";
 import { SourceControlSidebar } from "./SourceControlSidebar.js";
+import type { SourceControlSidebarState } from "./source-control-session.js";
 import { useSourceControl } from "./use-source-control.js";
 import { useReviewBatch, type SourceControlReview } from "./use-review-batch.js";
 import { ReviewBatchPanel } from "../agents/ReviewBatchPanel.js";
@@ -15,10 +16,17 @@ export interface SourceControlViewProps {
   onOpenFile?: (path: string) => void;
   /** 3h.4 line comments batched to agents; without it diff lines offer no Comment action. */
   review?: SourceControlReview;
+  /** The file the view opens on (a "<file> (diff)" tab). */
+  initialPath?: string | null;
+  /**
+   * Figma 3h.1 with a diff tab: the sidebar lives in the right panel. When set, the view draws no sidebar of its own
+   * and hands its sidebar state here on every render, then null when it unmounts.
+   */
+  onSidebar?: (sidebar: SourceControlSidebarState | null) => void;
 }
 
 /** 3h.1 "Source control · changes + diff" `3052:14429`: every changed file's diff, with the commit panel beside it. */
-export function SourceControlView({ port, onOpenFile, review }: SourceControlViewProps) {
+export function SourceControlView({ port, onOpenFile, review, initialPath, onSidebar }: SourceControlViewProps) {
   const view = useSourceControl(port);
   const batch = useReviewBatch(review, `Review · ${view.status?.branch ?? "changes"}`);
   const [layout, setLayout] = useState<SourceControlDiffLayout>("unified");
@@ -39,6 +47,16 @@ export function SourceControlView({ port, onOpenFile, review }: SourceControlVie
     const card = [...(filesRef.current?.querySelectorAll<HTMLElement>("[data-file]") ?? [])].find((element) => element.dataset.file === path);
     card?.scrollIntoView?.({ block: "nearest" });
   };
+  const opened = useRef(false);
+  const initialReady = Boolean(initialPath && files.some((file) => file.path === initialPath));
+  useEffect(() => {
+    if (opened.current || !initialPath || !initialReady) return;
+    opened.current = true;
+    reveal(initialPath);
+  }, [initialPath, initialReady, reveal]);
+  // Handed over after every render so the panel's sidebar and this page never disagree.
+  useEffect(() => { onSidebar?.({ view, port, activePath, onSelect: reveal }); });
+  useEffect(() => () => onSidebar?.(null), [onSidebar]);
   const toggleViewed = (path: string) => {
     const nowViewed = !viewed.includes(path);
     setViewed(nowViewed ? [...viewed, path] : viewed.filter((entry) => entry !== path));
@@ -68,7 +86,7 @@ export function SourceControlView({ port, onOpenFile, review }: SourceControlVie
           </>
         ) : null}
       </div>
-      <SourceControlSidebar view={view} port={port} activePath={activePath} onSelect={reveal} />
+      {onSidebar ? null : <SourceControlSidebar view={view} port={port} activePath={activePath} onSelect={reveal} />}
       {review && batch.batchId ? (
         <div className="st-sc-review-float">
           <ReviewBatchPanel client={review.client as Parameters<typeof ReviewBatchPanel>[0]["client"]} batchId={batch.batchId} revision={batch.revision} agents={review.agents} onClose={batch.close} />
