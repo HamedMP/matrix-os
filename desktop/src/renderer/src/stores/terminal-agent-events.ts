@@ -14,8 +14,8 @@ export const useTerminalAgentEvents = create<TerminalEventsState>()(() => EMPTY_
 
 /** Same origin and runtime selection as the kernel `/ws` socket. */
 export function buildTerminalEventsWsUrl(baseUrl: string, runtimeSlot: string): string {
-  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events`;
-  return runtimeSlot === "primary" ? url : `${url}?runtime=${encodeURIComponent(runtimeSlot)}`;
+  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?control=requests`;
+  return runtimeSlot === "primary" ? url : `${url}&runtime=${encodeURIComponent(runtimeSlot)}`;
 }
 
 let stopActive: (() => void) | null = null;

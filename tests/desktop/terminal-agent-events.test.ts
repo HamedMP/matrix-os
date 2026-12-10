@@ -29,8 +29,8 @@ describe("desktop terminal events connection", () => {
   // Fault detected: Electron connects to the wrong computer's events stream, or drops the
   // runtime slot so a secondary computer's agents never report.
   it("builds the events URL for the selected computer like the kernel socket", () => {
-    expect(buildTerminalEventsWsUrl("https://app.matrix-os.com/", "primary")).toBe("wss://app.matrix-os.com/ws/terminal/events");
-    expect(buildTerminalEventsWsUrl("http://localhost:4000", "vm 2")).toBe("ws://localhost:4000/ws/terminal/events?runtime=vm%202");
+    expect(buildTerminalEventsWsUrl("https://app.matrix-os.com/", "primary")).toBe("wss://app.matrix-os.com/ws/terminal/events?control=requests");
+    expect(buildTerminalEventsWsUrl("http://localhost:4000", "vm 2")).toBe("ws://localhost:4000/ws/terminal/events?control=requests&runtime=vm%202");
   });
 
   // Fault detected: remote tab status never reaches the Electron store, or a computer
@@ -40,7 +40,7 @@ describe("desktop terminal events connection", () => {
     const createSocket = (url: string) => { const socket = new FakeSocket(url); sockets.push(socket); return socket; };
     dispose = wireTerminalAgentEvents({ baseUrl: "https://app.matrix-os.com", runtimeSlot: "primary", createSocket });
     await flush();
-    expect(sockets.map((socket) => socket.url)).toEqual(["wss://app.matrix-os.com/ws/terminal/events"]);
+    expect(sockets.map((socket) => socket.url)).toEqual(["wss://app.matrix-os.com/ws/terminal/events?control=requests"]);
     sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: [
       { ref: { workspaceId, tabId }, name: "review", cwd: "", state: "live", agentStatus: "blocked" },
     ] }) });
@@ -51,7 +51,7 @@ describe("desktop terminal events connection", () => {
     expect(sockets[0]!.closed).toBe(true);
     expect(useTerminalAgentEvents.getState()).toMatchObject({ connected: false, tabs: {} });
     await flush();
-    expect(sockets[1]!.url).toBe("wss://app.matrix-os.com/ws/terminal/events?runtime=second");
+    expect(sockets[1]!.url).toBe("wss://app.matrix-os.com/ws/terminal/events?control=requests&runtime=second");
 
     dispose();
     dispose = null;

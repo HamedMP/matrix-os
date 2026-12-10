@@ -24,6 +24,8 @@ export interface StudioTeamTerminalState {
   projection?: TeamTerminalProjection;
   presence?: CollaborationTeamTerminalPresenceFrame;
   canType: boolean;
+  canRequestControl?: boolean;
+  requestNotice?: "sent" | "failed";
   controlPending?: boolean;
   error?: "control" | "forbidden" | "input_paused" | "rate_limited";
   unavailableCode?: UnavailableCode;
@@ -58,9 +60,12 @@ export function connectStudioTeamTerminal(
     state = { ...state, ...patch };
     const role = state.projection?.role;
     const participantRole = state.presence?.participants.find((entry) => entry.actorId === actorId)?.role;
+    const connected = state.status === "connected" && Boolean(connectionId && sender);
+    const editor = role === "editor" && participantRole === "editor";
     const allowed = role === "owner" && actorId === target.ownerId
-      || (role === "editor" && participantRole === "editor" && state.presence?.inputMode === "shared");
-    state = { ...state, canType: state.status === "connected" && Boolean(connectionId && sender && allowed) };
+      || (editor && state.presence?.inputMode === "shared");
+    const canRequestControl = connected && editor && state.projection?.controlRequests === true && state.presence?.inputMode === "owner";
+    state = { ...state, canType: connected && allowed, canRequestControl, requestNotice: canRequestControl ? state.requestNotice : undefined };
     events.onState(state);
   };
   const dispose = () => {
@@ -78,7 +83,7 @@ export function connectStudioTeamTerminal(
       error: undefined, unavailableCode: code });
   };
   const read = async () => {
-    const projection = await requests.read();
+    const projection = await requests.read({ includeControlRequests: true });
     if (projection.scopeId !== target.scopeId || projection.owner.actorId !== target.ownerId
       || (incarnation !== undefined && projection.incarnation !== incarnation)) {
       throw new CollaborationDirectError("denied");
@@ -128,7 +133,7 @@ export function connectStudioTeamTerminal(
         },
         onDisconnected() {
           connectionId = null;
-          if (!abort.signal.aborted) sendState({ status: "reconnecting", presence: undefined, error: undefined });
+          if (!abort.signal.aborted) sendState({ status: "reconnecting", presence: undefined, error: undefined, controlPending: false });
         },
         onUnavailable: unavailable,
         onPresence: (presence) => { if (!abort.signal.aborted) sendState({ presence, error: undefined }); },
@@ -158,6 +163,24 @@ export function connectStudioTeamTerminal(
         type, data, connectionId, incarnation, clientRequestId: crypto.randomUUID(),
       });
       return action.success && sender(action.data);
+    },
+    async requestControl(): Promise<void> {
+      if (abort.signal.aborted || !state.canRequestControl || state.controlPending || !incarnation) return;
+      const attached = connectionId;
+      sendState({ controlPending: true, requestNotice: undefined });
+      try {
+        const result = await requests.requestControl({ incarnation, clientRequestId: crypto.randomUUID() });
+        if (abort.signal.aborted || connectionId !== attached) return;
+        if (result.scopeId !== target.scopeId || result.incarnation !== incarnation) {
+          unavailable("unavailable");
+          return;
+        }
+        sendState({ controlPending: false, requestNotice: "sent" });
+      } catch (error: unknown) {
+        if (abort.signal.aborted || connectionId !== attached) return;
+        if (error instanceof CollaborationDirectError && error.code === "not_found") unavailable("unavailable");
+        else sendState({ controlPending: false, requestNotice: "failed" });
+      }
     },
     async setInputMode(mode: CollaborationTeamTerminalInputMode): Promise<void> {
       if (abort.signal.aborted || state.status !== "connected" || actorId !== target.ownerId

@@ -138,6 +138,8 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
     </div> : null}
     {projection ? <StudioTeamTerminalInputControl watching={watching} isOwner={isOwner} canControl={state.status === "connected"}
       paused={mode === "owner"} pending={state.controlPending === true}
+      request={state.canRequestControl ? { owner: projection.owner.displayName, notice: state.requestNotice,
+        send: () => void controller.current?.requestControl() } : undefined}
       onHandBack={() => void controller.current?.setInputMode("shared")} /> : null}
   </section>;
 }

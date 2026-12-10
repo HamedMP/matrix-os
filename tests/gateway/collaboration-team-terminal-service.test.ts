@@ -96,6 +96,35 @@ describe("TeamTerminalService (spec 2710)", () => {
     hub.shutdown();
   });
 
+  it("projects requests only on the opted-in owner feed and clears them when the requester leaves", async () => {
+    const fixture = setup();
+    const hub = createTerminalEventHub({ runtime: { listWorkspaces: async () => [] },
+      status: { get: async () => undefined, list: async () => new Map() } as never, autoStart: false });
+    const subscribed = vi.fn();
+    const legacy = vi.fn();
+    hub.subscribe({ send: subscribed, close: vi.fn(), includeTeam: true, includeTeamControlRequests: true });
+    hub.subscribe({ send: legacy, close: vi.fn(), includeTeam: true });
+    await hub.tick();
+    const stop = fixture.service.onOwnerEntries((entries) => hub.publishTeam(entries));
+    fixture.observer().joined({ scopeId, connectionId: "c1", actorId: "user_yuhan", role: "editor", ownerId: "user_owner" });
+    fixture.observer().joined({ scopeId, connectionId: "c2", actorId: "user_sam", role: "viewer", ownerId: "user_owner" });
+    await vi.waitFor(() => expect(fixture.service.presence.state(scopeId, "shared").participants).toHaveLength(3));
+    fixture.inputModes.set(scopeId, incarnation, "owner");
+    const pending = fixture.inputModes.requestControl(scopeId, incarnation, "user_yuhan")!.request;
+    fixture.service.inputModeChanged(scopeId);
+    const key = `${workspaceId}:${tabId}`;
+    expect(subscribed.mock.lastCall?.[0].tabs[key]).toMatchObject({ scopeId, controlRequest: pending });
+    expect(legacy.mock.lastCall?.[0].tabs[key]).not.toHaveProperty("controlRequest");
+    expect(fixture.lastFrame()).not.toHaveProperty("controlRequest");
+    fixture.observer().left(scopeId, "c1");
+    expect(subscribed.mock.lastCall?.[0].tabs[key]).not.toHaveProperty("controlRequest");
+    expect(fixture.inputModes.controlRequest(scopeId, incarnation)).toBeUndefined();
+    expect(fixture.inputModes.get(scopeId, incarnation)).toBe("owner");
+    stop();
+    fixture.service.close();
+    hub.shutdown();
+  });
+
   it("does not add a watcher whose socket closed while their name was looked up (Greptile on #3676)", async () => {
     const fixture = setup();
     fixture.observer().joined({ scopeId, connectionId: "c1", actorId: "user_yuhan", role: "editor", ownerId: "user_owner" });

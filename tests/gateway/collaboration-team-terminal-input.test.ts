@@ -46,7 +46,7 @@ function setup(options: { contributorControl?: boolean } = {}) {
   };
   const control = new TerminalControlCoordinator({ startTimer: false });
   const inputModes = new TeamTerminalInputModes();
-  const team = { subscribe: vi.fn(() => true), noteSharedInput: vi.fn(), inputModeChanged: vi.fn() };
+  const team = { subscribe: vi.fn(() => true), noteSharedInput: vi.fn(), inputModeChanged: vi.fn(), hasEditor: vi.fn(() => true) };
   const dispatcher = new CollaborationTerminalDispatcher({ authority, terminal, control, inputModes, team: () => team });
   const send = (actorId: string, type: "input_shared" | "paste_shared", data = "echo hi\r") => dispatcher.dispatch({
     scopeId, actorId, connectionId: `connection_${actorId}`,
@@ -224,6 +224,84 @@ describe("team terminal presence hooks (spec 2710)", () => {
     expect(team.noteSharedInput).toHaveBeenCalledWith(scopeId, "user_editor", "ls\r");
     await setMode("user_owner", "owner");
     expect(team.inputModeChanged).toHaveBeenCalledWith(scopeId);
+    control.close();
+  });
+});
+
+describe("team terminal requests to resume shared input", () => {
+  const controlAction = (
+    dispatcher: CollaborationTerminalDispatcher,
+    actorId: string,
+    action: { type: "request_control" } | { type: "decide_control_request"; requestId: string; decision: "dismiss" | "hand_back" },
+    boundIncarnation = incarnation,
+  ) => dispatcher.dispatch({
+    scopeId, actorId, connectionId: `connection_${actorId}`,
+    action: { ...action, clientRequestId: requestId, incarnation: boundIncarnation },
+  });
+
+  it("keeps the editor paused until the owner hands input back to all editors", async () => {
+    const { dispatcher, runtime, control, send, setMode, inputModes, team } = setup();
+    await setMode("user_owner", "owner");
+    team.inputModeChanged.mockClear();
+    await expect(controlAction(dispatcher, "user_editor", { type: "request_control" }))
+      .resolves.toMatchObject({ scopeId, incarnation, inputMode: "owner", requestId: expect.any(String) });
+    const pending = inputModes.controlRequest(scopeId, incarnation)!;
+    expect(pending).toMatchObject({ actorId: "user_editor" });
+    expect(team.inputModeChanged).toHaveBeenCalledExactlyOnceWith(scopeId);
+    await expect(controlAction(dispatcher, "user_editor", { type: "request_control" }))
+      .resolves.toMatchObject({ requestId: pending.id });
+    expect(team.inputModeChanged).toHaveBeenCalledTimes(1);
+    await expect(send("user_editor", "input_shared")).rejects.toMatchObject({ code: "input_paused" });
+    expect(runtime.input).not.toHaveBeenCalled();
+    await expect(controlAction(dispatcher, "user_editor", { type: "decide_control_request", requestId: pending.id, decision: "hand_back" }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    await expect(controlAction(dispatcher, "user_owner", { type: "decide_control_request", requestId: pending.id, decision: "hand_back" }))
+      .resolves.toMatchObject({ inputMode: "shared" });
+    expect(inputModes.controlRequest(scopeId, incarnation)).toBeUndefined();
+    await expect(send("user_editor_b", "input_shared")).resolves.toMatchObject({ action: "accepted" });
+    control.close();
+  });
+
+  it("dismisses only the current request without resuming input", async () => {
+    const { dispatcher, setMode, inputModes, control } = setup();
+    await setMode("user_owner", "owner");
+    await controlAction(dispatcher, "user_editor", { type: "request_control" });
+    const pending = inputModes.controlRequest(scopeId, incarnation)!;
+    await expect(controlAction(dispatcher, "user_owner", { type: "decide_control_request", requestId, decision: "hand_back" }))
+      .rejects.toMatchObject({ code: "not_found" });
+    await expect(controlAction(dispatcher, "user_owner", { type: "decide_control_request", requestId: pending.id, decision: "dismiss" }))
+      .resolves.toMatchObject({ inputMode: "owner" });
+    expect(inputModes.controlRequest(scopeId, incarnation)).toBeUndefined();
+    expect(inputModes.get(scopeId, incarnation)).toBe("owner");
+    control.close();
+  });
+
+  it("refuses requests from viewers, already-active editors and stale incarnations", async () => {
+    const { dispatcher, setMode, inputModes, control } = setup();
+    await expect(controlAction(dispatcher, "user_editor", { type: "request_control" }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    await setMode("user_owner", "owner");
+    await expect(controlAction(dispatcher, "user_viewer", { type: "request_control" }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    await expect(controlAction(dispatcher, "user_editor", { type: "request_control" }, "terminal-ffffffffffffffffffffffffffffffff"))
+      .rejects.toMatchObject({ code: "not_found" });
+    expect(inputModes.controlRequest(scopeId, incarnation)).toBeUndefined();
+    control.close();
+  });
+
+  it("keeps the owner's control if the requester loses their live Editor seat during Hand back", async () => {
+    const { dispatcher, setMode, inputModes, terminal, team, control } = setup();
+    await setMode("user_owner", "owner");
+    await controlAction(dispatcher, "user_editor", { type: "request_control" });
+    const pending = inputModes.controlRequest(scopeId, incarnation)!;
+    const metadata = await terminal.get();
+    terminal.get.mockResolvedValueOnce(metadata).mockImplementationOnce(async () => {
+      team.hasEditor.mockReturnValue(false);
+      return metadata;
+    });
+    await expect(controlAction(dispatcher, "user_owner", { type: "decide_control_request", requestId: pending.id, decision: "hand_back" }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    expect(inputModes.get(scopeId, incarnation)).toBe("owner");
     control.close();
   });
 });
