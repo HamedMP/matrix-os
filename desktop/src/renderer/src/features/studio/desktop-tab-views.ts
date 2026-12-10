@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import { tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
+import { surfaceProjectFor, tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
@@ -26,7 +26,8 @@ function localTerminalComputerId(tab: Tab): string | null {
 export function desktopTabScope(tab: Tab | undefined, connectedComputerId: string): ActiveTabScope {
   if (!tab) return { computerId: connectedComputerId, projectId: null, activeTab: null };
   const ref = tab.studioRef ?? null;
-  if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? null, activeTab: ref };
+  // A tab without its own project takes the one its surface declares (a file's diff tab, fid-files-office 3h.1).
+  if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? surfaceProjectFor(ref), activeTab: ref };
   return { computerId: localTerminalComputerId(tab) ?? connectedComputerId, projectId: tab.projectSlug ?? null, activeTab: null };
 }
 
