@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { GitBranch } from "lucide-react";
+import { FileText, GitBranch } from "lucide-react";
 import { STUDIO_LOCAL_COMPUTER_ID, studioComputerKind, type StudioComputerId } from "@matrix-os/contracts/studio";
 import {
   registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
@@ -19,6 +19,8 @@ import { setStudioPrFactsLoader, type StudioPrFactsLoader } from "./pr-facts.js"
 
 export const SOURCE_CONTROL_FLAG = "studio_v2_chat";
 export const SOURCE_CONTROL_TAB_PATH = "__source-control__";
+/** A "<file> (diff)" tab (Figma 3h.1): the same page, opened on one file, with the file icon. */
+export const SOURCE_DIFF_TAB_PATH = "__source-diff__";
 export const SOURCE_CONTROL_RIGHT_PANEL_ID = "changes";
 
 export interface SourceControlScope { computerId: string; projectPath: string | null }
@@ -160,7 +162,7 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
       if (!projectPath) return;
       const instance = rememberDiffTarget(projectPath, path);
       const name = path.split("/").filter(Boolean).at(-1) ?? path;
-      host.openTab({ kind: "builtin", computerId: computerId as StudioComputerId, path: SOURCE_CONTROL_TAB_PATH, instance }, { title: `${name.slice(0, 80)} (diff)` });
+      host.openTab({ kind: "builtin", computerId: computerId as StudioComputerId, path: SOURCE_DIFF_TAB_PATH, instance }, { title: `${name.slice(0, 80)} (diff)` });
     };
     return <SourceControlChangesPanel key={`${computerId}:${projectPath ?? ""}`} port={port} onCount={(count) => publishChangesCount(key, count)} onOpenDiff={openDiff} />;
   }
@@ -200,6 +202,9 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
   }
   if (!tabSurfaces.get(`builtin:${SOURCE_CONTROL_TAB_PATH}`)) {
     registerTabSurface({ id: `builtin:${SOURCE_CONTROL_TAB_PATH}`, kind: "builtin", path: SOURCE_CONTROL_TAB_PATH, title: "Source control", icon: GitBranch, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });
+  }
+  if (!tabSurfaces.get(`builtin:${SOURCE_DIFF_TAB_PATH}`)) {
+    registerTabSurface({ id: `builtin:${SOURCE_DIFF_TAB_PATH}`, kind: "builtin", path: SOURCE_DIFF_TAB_PATH, title: "Diff", icon: FileText, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });
   }
   if (!studioCommands.get("source-control.open")) {
     registerStudioCommand({
