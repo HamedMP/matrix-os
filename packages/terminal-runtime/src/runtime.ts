@@ -12,6 +12,7 @@ import {
   type TerminalPaneAction,
   type TerminalRef,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -628,12 +629,7 @@ export class TerminalRuntime {
     return this.store.reorderTabs(workspaceId, input);
   }
 
-  updateTabUiState(ref: TerminalRef, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab> {
+  updateTabUiState(ref: TerminalRef, input: TerminalTabUiStatePatch): Promise<TerminalTab> {
     return this.store.updateTabUiState(ref, input);
   }
 
