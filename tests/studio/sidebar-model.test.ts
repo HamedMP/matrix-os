@@ -1,13 +1,18 @@
-// Sidebar option A, slice 1 (requests/sidebar-option-a.md, Figma 95.1 `3566:282258`, 95.1b `3566:282657`):
-// buildSidebarModel turns the config and today's sources into the rows both hosts render.
-// Faults detected: a terminal listed twice or never, a terminal under the wrong space/project/folder, chats
-// disappearing in a grouping, keys that collide across computers, a collapsed computer still listing its spaces,
-// the idle shelf open by default or swallowing a working terminal, and the 10,000-row cap not holding.
+// Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, 97.7 `3610:2`):
+// buildSidebarModel renders ONE list of three zones (Pinned, Live by lens, Idle Nd+) with Then by: Status shelves.
+// Faults detected: an item listed twice or never; a lens putting an item in the wrong group; shelves out of order, empty
+// shelves rendered or nested twice in the Status lens; computer chips shown on a one-computer group or missing on a
+// spanning one; a cross-computer swarm split apart (or not linked back in the Computer lens); an item in two spaces
+// duplicated; items with no project vanishing instead of landing in Unsorted; two checkouts mixed together; an offline
+// computer's group disappearing; failed rows not surfacing in Needs you; old chats flooding the sidebar or the preview
+// cap not holding; pinned items duplicated in Live; the idle zone open by default; the 10,000-row cap not holding.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SIDEBAR_CONFIG, applySidebarConfigPatch, type SidebarGroupBy } from "../../packages/ui/src/studio/model/sidebar-config";
+import { DEFAULT_SIDEBAR_CONFIG, sidebarZones, type SidebarConfig } from "../../packages/ui/src/studio/model/sidebar-config";
 import {
-  buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, type SidebarComputerSource, type SidebarSources,
+  buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, type SidebarChatSource, type SidebarComputerSource, type SidebarSources,
 } from "../../packages/ui/src/studio/model/sidebar-model";
+import { SIDEBAR_STATUS_SHELVES, sidebarStatusShelf } from "../../packages/ui/src/studio/model/sidebar-shelves";
+import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 import type { SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
@@ -15,7 +20,7 @@ const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const DAY = 24 * 60;
 
 const MAIN: SidebarComputerSource = {
-  id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected",
+  id: "computer:main", label: "Main", kind: "matrix", connection: "connected",
   projects: [{ id: "factory", name: "factory", repo: "matrix-os" }, { id: "matrix-os", name: "matrix-os", branch: "main" }],
   terminals: [
     { id: "tws_f:t1", title: "factory", status: "working", projectId: "factory", cwd: "matrix-os", updatedAt: ago(6), agent: "claude" },
@@ -27,222 +32,316 @@ const MAIN: SidebarComputerSource = {
   ],
 };
 const BUILD: SidebarComputerSource = {
-  id: "computer:build", label: "build-server", kind: "owned", connection: "connected",
+  id: "computer:build", label: "build", kind: "owned", connection: "connected",
   projects: [{ id: "deploy", name: "deploy", repo: "matrix-os-site" }],
   terminals: [
     { id: "tws_d:t1", title: "vercel-deploy", status: "working", projectId: "deploy", cwd: "matrix-os-site", updatedAt: ago(12) },
     { id: "tws_d:t2", title: "deploy", status: "failed", meta: "exit 1", projectId: "deploy", cwd: "matrix-os-site", updatedAt: ago(12) },
   ],
 };
-const CHATS = [
-  { id: "c1", title: "Plan launch week", status: "working" as const },
-  { id: "c2", title: "Research: OSC status", status: "done" as const },
+const CHATS: SidebarChatSource[] = [
+  { id: "c1", title: "Plan launch week", status: "working" },
+  { id: "c2", title: "Research: OSC status", status: "done" },
 ];
 const SOURCES: SidebarSources = { computers: [MAIN, BUILD], chats: CHATS, now: NOW };
 
-const config = (groupBy: SidebarGroupBy) => applySidebarConfigPatch(DEFAULT_SIDEBAR_CONFIG, { groupBy });
+const config = (patch: Partial<SidebarConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch });
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {
-    case "computer": return `${pad}computer ${row.computer.label}${row.expanded ? "" : " (collapsed)"}`;
-    case "space": return `${pad}space ${row.space.name}${row.selected ? " *" : ""}`;
-    case "group": return `${pad}group ${row.label} ${row.count}${row.collapsible && !row.expanded ? " (collapsed)" : ""}`;
-    case "session": return `${pad}terminal ${row.session.title}`;
-    case "chat": return `${pad}chat ${row.chat.title}`;
+    case "zone": return `${pad}zone ${row.label}${row.expanded ? "" : " (collapsed)"}`;
+    case "computer": return `${pad}computer ${row.computer.label}${row.meta ? ` · ${row.meta}` : ""}${row.dimmed ? " (dimmed)" : ""}${row.expanded ? "" : " (collapsed)"}`;
+    case "group": {
+      const kind = row.group === "shelf" ? "shelf" : row.group === "worktree" ? "worktree" : "group";
+      return `${pad}${kind} ${row.label}${row.count !== undefined && kind !== "group" ? ` ${row.count}` : ""}${row.meta ? ` · ${row.meta}` : ""}${row.collapsible && !row.expanded ? " (collapsed)" : ""}`;
+    }
+    case "session": {
+      const tags = [row.computerChip ? `[${row.computerChip}]` : "", row.extraSpaces ? `+${row.extraSpaces}` : "", row.linkTo ? `↳ ${row.linkTo.label}` : "", row.failed ? "(failed)" : "", row.offline ? "(offline)" : ""].filter(Boolean).join(" ");
+      return `${pad}${row.node ? row.node.role : "terminal"} ${row.session.title}${tags ? ` ${tags}` : ""}`;
+    }
+    case "chat": return `${pad}chat ${row.chat.title}${row.failed ? " (failed)" : ""}`;
+    case "scope": return `${pad}scope ${row.label} ${row.kindLabel}`;
+    case "more": return `${pad}more ${row.expanded ? "less" : `+${row.hidden}`}`;
+    case "show-all": return `${pad}show-all ${row.total}`;
     default: return row.type;
   }
 };
-const terminalKeys = (rows: readonly SidebarRow[]) => rows.filter((row) => row.type === "session").map((row) => row.key);
+const rowsOf = (cfg: SidebarConfig, sources: SidebarSources = SOURCES, state = {}) => buildSidebarModel(cfg, sources, state).rows;
+const lines = (cfg: SidebarConfig, sources: SidebarSources = SOURCES, state = {}) => rowsOf(cfg, sources, state).map(describeRow);
 
-describe("buildSidebarModel: Group by Space (default)", () => {
-  it("lists computers › spaces on top and the first space with items below, chats and an idle shelf included", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES);
-    expect(model.spaces.map(describeRow)).toEqual([
-      "computer Main computer",
-      "  space factory *",
-      "  space matrix-os",
-      "  space Terminals",
-      "computer build-server",
-      "  space deploy",
+describe("lenses with Then by: Status", () => {
+  it("Space (default): one list, project spaces then Unsorted, shelves in order, empty shelves skipped, idle zone closed", () => {
+    expect(lines(DEFAULT_SIDEBAR_CONFIG)).toEqual([
+      "zone Live",
+      "group factory",
+      "  shelf Running 2",
+      "    terminal factory",
+      "    terminal gateway",
+      "  shelf Idle 1",
+      "    terminal matrix-os-2",
+      "group matrix-os",
+      "  shelf Idle 1",
+      "    terminal matrix-os",
+      "group deploy",
+      "  shelf Needs you 1",
+      "    terminal deploy (failed)",
+      "  shelf Running 1",
+      "    terminal vercel-deploy",
+      "group Unsorted",
+      "  shelf Running 1",
+      "    chat Plan launch week",
+      "  shelf Done 1",
+      "    chat Research: OSC status",
+      "zone Idle 3d+ (collapsed)",
     ]);
-    expect(model.selectedSpaceKey).toBe("sp:computer:main:proj:factory");
-    expect(model.rows.map(describeRow)).toEqual([
-      "group In factory 4",
-      "  terminal factory",
-      "  terminal matrix-os-2",
-      "  terminal gateway",
-      "  group Idle 3d+ 1 (collapsed)",
-      // ui-review: unscoped chats get their own group, so they don't look space-owned.
-      "group All chats 2",
+  });
+
+  it("Then by: none drops the shelves and keeps the same groups", () => {
+    expect(lines(config({ thenBy: "none" })).slice(0, 7)).toEqual([
+      "zone Live", "group factory", "  terminal factory", "  terminal matrix-os-2", "  terminal gateway", "group matrix-os", "  terminal matrix-os",
+    ]);
+  });
+
+  it("Project: projects across computers, then Unsorted; Then by none lists items flat", () => {
+    const rows = lines(config({ groupBy: "project" }));
+    expect(rows.slice(0, 4)).toEqual(["zone Live", "group factory", "  shelf Running 2", "    terminal factory"]);
+    expect(rows.indexOf("group Unsorted")).toBeGreaterThan(rows.indexOf("group deploy"));
+    expect(lines(config({ groupBy: "project", thenBy: "none" })).slice(-7)).toEqual([
+      "group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)", "group Unsorted", "  chat Plan launch week", "  chat Research: OSC status", "zone Idle 3d+ (collapsed)",
+    ]);
+  });
+
+  it("Computer: one group per computer with no running badge, then Chats (no computer)", () => {
+    expect(lines(config({ groupBy: "computer" }))).toEqual([
+      "zone Live",
+      "computer Main",
+      "  shelf Running 2",
+      "    terminal factory",
+      "    terminal gateway",
+      "  shelf Idle 2",
+      "    terminal matrix-os-2",
+      "    terminal matrix-os",
+      "computer build",
+      "  shelf Needs you 1",
+      "    terminal deploy (failed)",
+      "  shelf Running 1",
+      "    terminal vercel-deploy",
+      "group Chats · no computer",
+      "  shelf Running 1",
+      "    chat Plan launch week",
+      "  shelf Done 1",
+      "    chat Research: OSC status",
+      "zone Idle 3d+ (collapsed)",
+    ]);
+    const flat = lines(config({ groupBy: "computer", thenBy: "none" }));
+    expect(flat.slice(1, 5)).toEqual(["computer Main", "  terminal factory", "  terminal matrix-os-2", "  terminal gateway"]);
+  });
+
+  it("Status: the shelves are the groups (no double nesting), in SIDEBAR_STATUS_SHELVES order, with chips when spanning", () => {
+    expect(lines(config({ groupBy: "status" }))).toEqual([
+      "zone Live",
+      "group Needs you",
+      "  terminal deploy (failed)",
+      "group Running",
+      "  terminal factory [Main]",
+      "  terminal gateway [Main]",
+      "  terminal vercel-deploy [build]",
       "  chat Plan launch week",
-      "  chat Research: OSC status",
-    ]);
-  });
-
-  it("uses the row seam keys and keeps the space's repo as meta", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES);
-    const factory = model.spaces.find((row) => row.type === "space" && row.space.name === "factory");
-    expect(factory).toMatchObject({ key: "sp:computer:main:proj:factory", computerId: "computer:main", space: { kind: "project", meta: "matrix-os", projectId: "factory" } });
-    expect(model.spaces.find((row) => row.type === "space" && row.space.name === "matrix-os")).toMatchObject({ space: { meta: "main" } });
-    expect(terminalKeys(model.rows)).toEqual(["t:computer:main:tws_f:t1", "t:computer:main:tws_f:t2", "t:computer:main:tws_f:t3"]);
-    const first = model.rows.find((row) => row.type === "session");
-    expect(first).toMatchObject({ computerId: "computer:main", projectId: "factory", session: { id: "tws_f:t1", kind: "terminal", status: "working" } });
-  });
-
-  it("selecting another computer's space lists only that space's terminals, with the chats in their own group", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:build:proj:deploy" });
-    expect(model.rows.map(describeRow)).toEqual(["group In deploy 2", "  terminal vercel-deploy", "  terminal deploy", "group All chats 2", "  chat Plan launch week", "  chat Research: OSC status"]);
-    expect(terminalKeys(model.rows)).toEqual(["t:computer:build:tws_d:t1", "t:computer:build:tws_d:t2"]);
-  });
-
-  it("puts unspaced terminals in their computer's Terminals space and falls back from a missing selection", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:main:__terminals__" });
-    expect(model.rows.map(describeRow)).toEqual(["group In Terminals 1", "  group Idle 3d+ 1 (collapsed)", "group All chats 2", "  chat Plan launch week", "  chat Research: OSC status"]);
-    const gone = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { selectedSpace: "sp:computer:gone:x" });
-    expect(gone.selectedSpaceKey).toBe("sp:computer:main:proj:factory");
-  });
-
-  it("the idle shelf opens through the collapse store and never holds a working terminal", () => {
-    const closed = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES);
-    const shelf = closed.rows.find((row) => row.type === "group" && row.group === "idle")!;
-    const open = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { [shelf.key]: true } });
-    const openRows = open.rows.map(describeRow);
-    const at = openRows.indexOf("  group Idle 3d+ 1");
-    expect(openRows.slice(at, at + 2)).toEqual(["  group Idle 3d+ 1", "    terminal old-factory"]);
-    const stale = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working" as const, projectId: "factory", updatedAt: ago(10 * DAY) }] };
-    const busy = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW });
-    expect(busy.rows.map(describeRow)).toEqual(["group In factory 1", "  terminal busy"]);
-  });
-
-  it("a computer header collapses its spaces (collapse memory key c:<id>)", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { "c:computer:main": true } });
-    expect(model.spaces.map(describeRow)).toEqual(["computer Main computer (collapsed)", "computer build-server", "  space deploy"]);
-    // The list still shows the selected space: collapsing never filters.
-    expect(model.selectedSpaceKey).toBe("sp:computer:main:proj:factory");
-  });
-
-  it("lists Herdr spaces read-only and user spaces before repo-bound ones", () => {
-    const main: SidebarComputerSource = {
-      ...MAIN,
-      spaces: [{ id: "u1", name: "Reviews", color: "pink" }],
-      terminals: [
-        ...MAIN.terminals,
-        { id: "herdr_ws:h1", title: "herdr shell", status: "idle", herdrSpace: "agents", herdrTab: "1" },
-        { id: "tws_f:t7", title: "review", status: "idle", projectId: "factory", spaceId: "u1" },
-      ],
-    };
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [main], now: NOW });
-    expect(model.spaces.map(describeRow)).toEqual(["computer Main computer", "  space Reviews *", "  space agents", "  space factory", "  space matrix-os", "  space Terminals"]);
-    expect(model.spaces.find((row) => row.type === "space" && row.space.name === "agents")).toMatchObject({ key: "sp:computer:main:herdr:agents", space: { kind: "herdr", readOnly: true } });
-    expect(model.rows.map(describeRow)).toEqual(["group In Reviews 1", "  terminal review"]);
-  });
-
-  it("search keeps spaces with a match, moves the selection to one, and filters the list", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { filter: "deploy" });
-    expect(model.spaces.map(describeRow)).toEqual(["computer build-server", "  space deploy *"]);
-    expect(model.rows.map(describeRow)).toEqual(["group In deploy 2", "  terminal vercel-deploy", "  terminal deploy"]);
-  });
-});
-
-describe("buildSidebarModel: other groupings", () => {
-  it("Computer: each computer › everything running on it, chats with the current computer", () => {
-    const model = buildSidebarModel(config("computer"), SOURCES);
-    expect(model.spaces).toEqual([]);
-    expect(model.rows.map(describeRow)).toEqual([
-      "computer Main computer",
-      "  terminal factory",
-      "  terminal matrix-os-2",
-      "  terminal gateway",
-      "  terminal matrix-os",
-      "  chat Plan launch week",
-      "  chat Research: OSC status",
-      "  group Idle 3d+ 2 (collapsed)",
-      "computer build-server",
-      "  terminal vercel-deploy",
-      "  terminal deploy",
-    ]);
-    const collapsed = buildSidebarModel(config("computer"), SOURCES, { collapsed: { "c:computer:main": true } });
-    expect(collapsed.rows.map(describeRow)).toEqual(["computer Main computer (collapsed)", "computer build-server", "  terminal vercel-deploy", "  terminal deploy"]);
-  });
-
-  it("Project: by repo across computers, the rest and the chats under No project", () => {
-    const model = buildSidebarModel(config("project"), SOURCES);
-    expect(model.rows.map(describeRow)).toEqual([
-      "group factory 4",
-      "  terminal factory",
-      "  terminal matrix-os-2",
-      "  terminal gateway",
-      "  group Idle 3d+ 1 (collapsed)",
-      "group matrix-os 1",
-      "  terminal matrix-os",
-      "group deploy 2",
-      "  terminal vercel-deploy",
-      "  terminal deploy",
-      "group No project 3",
-      "  chat Plan launch week",
-      "  chat Research: OSC status",
-      "  group Idle 3d+ 1 (collapsed)",
-    ]);
-    expect(model.rows.find((row) => row.type === "group" && row.label === "deploy")).toMatchObject({ meta: "build-server" });
-  });
-
-  it("Project: one repo on two computers shows together", () => {
-    const other: SidebarComputerSource = { ...BUILD, projects: [{ id: "p-mos", name: "matrix-os" }], terminals: [{ id: "w:x", title: "ci", status: "idle", projectId: "p-mos", updatedAt: ago(1) }] };
-    const model = buildSidebarModel(config("project"), { computers: [MAIN, other], now: NOW });
-    const group = model.rows.findIndex((row) => row.type === "group" && row.label === "matrix-os");
-    expect(model.rows.slice(group, group + 3).map(describeRow)).toEqual(["group matrix-os 2", "  terminal matrix-os", "  terminal ci"]);
-    expect(model.rows[group]).not.toHaveProperty("meta", "Main computer");
-  });
-
-  it("Folder: by exact start folder, chats in their own group", () => {
-    const model = buildSidebarModel(config("folder"), SOURCES);
-    expect(model.rows.map(describeRow)).toEqual([
-      "group ~/matrix-os 4",
-      "  terminal factory",
+      "group Idle",
       "  terminal matrix-os-2",
       "  terminal matrix-os",
-      "  group Idle 3d+ 1 (collapsed)",
-      "group ~/matrix-os/packages/gateway 1",
-      "  terminal gateway",
-      "group ~ 1",
-      "  group Idle 3d+ 1 (collapsed)",
-      "group ~/matrix-os-site 2",
-      "  terminal vercel-deploy",
-      "  terminal deploy",
-      "group Chats 2",
-      "  chat Plan launch week",
+      "group Done",
       "  chat Research: OSC status",
+      "zone Idle 3d+ (collapsed)",
     ]);
+    // thenBy has no effect in the Status lens.
+    expect(lines(config({ groupBy: "status", thenBy: "none" }))).toEqual(lines(config({ groupBy: "status" })));
+    expect(SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label)).toEqual(["Needs you", "Running", "Idle", "Done"]);
   });
 
-  it("a collapsed group hides its items; keys never collide across computers or groupings", () => {
-    const model = buildSidebarModel(config("folder"), SOURCES);
-    const head = model.rows.find((row) => row.type === "group" && row.label === "~/matrix-os")!;
-    const collapsed = buildSidebarModel(config("folder"), SOURCES, { collapsed: { [head.key]: true } });
-    expect(collapsed.rows.map(describeRow)[0]).toBe("group ~/matrix-os 4 (collapsed)");
-    expect(collapsed.rows.map(describeRow)[1]).toBe("group ~/matrix-os/packages/gateway 1");
-    for (const groupBy of ["space", "computer", "project", "folder"] as const) {
-      const rows = buildSidebarModel(config(groupBy), SOURCES).rows;
-      expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+  it("Folder: by launch folder, display only, then Chats", () => {
+    const rows = lines(config({ groupBy: "folder", thenBy: "none" }));
+    expect(rows.slice(0, 5)).toEqual(["zone Live", "group ~/matrix-os", "  terminal factory", "  terminal matrix-os-2", "  terminal matrix-os"]);
+    expect(rows).toContain("group ~/matrix-os/packages/gateway");
+    expect(rows.slice(-4)).toEqual(["group Chats", "  chat Plan launch week", "  chat Research: OSC status", "zone Idle 3d+ (collapsed)"]);
+  });
+
+  it("every lens lists each item once, with unique keys, and group headers carry no count and a ↗ scope", () => {
+    for (const groupBy of ["space", "project", "computer", "status", "folder"] as const) {
+      for (const thenBy of ["status", "none"] as const) {
+        const rows = rowsOf(config({ groupBy, thenBy }), SOURCES, { collapsed: { "z:idle": true } });
+        expect(new Set(rows.map((row) => row.key)).size, `${groupBy}/${thenBy}`).toBe(rows.length);
+        const items = rows.filter((row) => row.type === "session" || row.type === "chat").map((row) => row.key);
+        expect(items.length, `${groupBy}/${thenBy}`).toBe(10);
+        for (const row of rows) {
+          if (row.type === "group" && row.depth === 0) {
+            expect(row.count, `${groupBy} ${row.label}`).toBeUndefined();
+            expect(row.scope, `${groupBy} ${row.label}`).toBeDefined();
+          }
+        }
+      }
     }
   });
+
+  it("maps statuses to shelves with one function: failed folds into Needs you with a flag", () => {
+    expect(sidebarStatusShelf("failed")).toEqual({ shelf: "needs-you", failed: true });
+    expect(sidebarStatusShelf("needs-you")).toEqual({ shelf: "needs-you", failed: false });
+    expect(sidebarStatusShelf("working").shelf).toBe("running");
+    expect(sidebarStatusShelf("offline").shelf).toBe("idle");
+    expect(sidebarStatusShelf("done").shelf).toBe("done");
+    const deploy = rowsOf(DEFAULT_SIDEBAR_CONFIG).find((row) => row.key === "t:computer:build:tws_d:t2");
+    expect(deploy).toMatchObject({ failed: true });
+  });
+
+  it("rows move between shelves as their status changes (recompute)", () => {
+    const changed: SidebarComputerSource = { ...BUILD, terminals: BUILD.terminals.map((t) => (t.id === "tws_d:t1" ? { ...t, status: "needs-you" as const } : t)) };
+    const rows = lines(DEFAULT_SIDEBAR_CONFIG, { ...SOURCES, computers: [MAIN, changed] });
+    const at = rows.indexOf("group deploy");
+    expect(rows.slice(at, at + 4)).toEqual(["group deploy", "  shelf Needs you 2", "    terminal vercel-deploy", "    terminal deploy (failed)"]);
+  });
 });
 
-describe("buildSidebarModel: pins, cap and adapters", () => {
-  it("pins move a terminal or chat to a Pinned group at the top of the list", () => {
-    const pinned = applySidebarConfigPatch(config("computer"), { pins: { add: ["t:computer:build:tws_d:t2", "chat:c2"] } });
-    const model = buildSidebarModel(pinned, SOURCES);
-    expect(model.rows.map(describeRow).slice(0, 3)).toEqual(["group Pinned 2", "  terminal deploy", "  chat Research: OSC status"]);
-    expect(model.rows.filter((row) => row.type === "session" && row.session.title === "deploy")).toHaveLength(1);
+describe("zones", () => {
+  it("Pinned holds pinned scopes and items; a pinned item leaves Live; Idle opens through z:idle", () => {
+    const cfg = config({ pins: [{ kind: "project", id: "matrix-os" }, { kind: "terminal", id: "t:computer:build:tws_d:t2" }, { kind: "terminal", id: "chat:c2" }, { kind: "computer", id: "computer:gone" }] });
+    const rows = lines(cfg, SOURCES, { collapsed: { "z:idle": true } });
+    expect(rows.slice(0, 5)).toEqual(["zone Pinned", "  scope matrix-os project", "  terminal deploy (failed)", "  chat Research: OSC status", "zone Live"]);
+    expect(rows.filter((row) => row.includes("terminal deploy"))).toHaveLength(1);
+    expect(rows.filter((row) => row.includes("Research"))).toHaveLength(1);
+    expect(rows.slice(-3)).toEqual(["zone Idle 3d+", "  terminal old-factory", "  terminal scratch"]);
+    const pinnedScope = rowsOf(cfg).find((row) => row.type === "scope");
+    expect(pinnedScope).toMatchObject({ key: "pin:project:matrix-os", scope: { kind: "project", id: "matrix-os" } });
+  });
+
+  it("a collapsed zone hides its rows; zones follow config sections; slice 1 section ids map to all three zones", () => {
+    expect(lines(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { "z:live": true } })).toEqual(["zone Live (collapsed)", "zone Idle 3d+ (collapsed)"]);
+    expect(lines(config({ sections: [{ kind: "live" }] })).at(-1)).not.toContain("Idle 3d+");
+    expect(sidebarZones({ sections: [{ kind: "spaces" }, { kind: "scoped-list" }, { kind: "chats" }] })).toEqual([
+      { zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }, { zone: "idle", collapsed: true },
+    ]);
+    expect(sidebarZones({ sections: [{ kind: "idle", collapsed: false }, { kind: "chats" }] })).toEqual([{ zone: "idle", collapsed: false }, { zone: "live", collapsed: false }]);
+  });
+
+  it("an idle item that still runs or needs you never goes to the Idle zone", () => {
+    const stale: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working", projectId: "factory", updatedAt: ago(10 * DAY) }] };
+    expect(lines(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Running 1", "    terminal busy"]);
+  });
+
+  it("search keeps groups whose name matches and filters items elsewhere", () => {
+    expect(lines(config({ thenBy: "none" }), SOURCES, { filter: "deploy" })).toEqual(["zone Live", "group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)"]);
   });
 
   it("caps at 10,000 rows with a cap row", () => {
     const many: SidebarComputerSource = { ...MAIN, projects: [], terminals: Array.from({ length: 10_001 }, (_, i) => ({ id: `w:t${i}`, title: `t${i}`, status: "idle" as const })) };
-    const model = buildSidebarModel(config("computer"), { computers: [many], now: NOW });
-    expect(model.rows).toHaveLength(10_001);
-    expect(model.rows.at(-1)).toMatchObject({ type: "cap", shown: 10_000 });
+    const rows = rowsOf(config({ thenBy: "none" }), { computers: [many], now: NOW });
+    expect(rows).toHaveLength(10_001);
+    expect(rows.at(-1)).toMatchObject({ type: "cap", shown: 10_000 });
+  });
+});
+
+describe("span rules", () => {
+  it("computer chips appear only when a group spans 2+ computers, with an 'N computers' meta", () => {
+    const other: SidebarComputerSource = { ...BUILD, projects: [{ id: "p-mos", name: "matrix-os" }], terminals: [{ id: "w:x", title: "ci", status: "idle", projectId: "p-mos", updatedAt: ago(1) }] };
+    const rows = lines(config({ groupBy: "project", thenBy: "none" }), { computers: [MAIN, other], now: NOW });
+    const at = rows.indexOf("group matrix-os · 2 computers");
+    expect(rows.slice(at, at + 3)).toEqual(["group matrix-os · 2 computers", "  terminal matrix-os [Main]", "  terminal ci [build]"]);
+    expect(rows).toContain("  terminal factory");
   });
 
+  const inc = (n: number) => `ti_${String(n).padStart(32, "0")}`;
+  const SWARM_MAIN: SidebarComputerSource = { ...MAIN, terminals: [{ id: "tws_f:t1", title: "reconnect-fix", status: "working", projectId: "factory", updatedAt: ago(1), incarnation: inc(1) }] };
+  const SWARM_BUILD: SidebarComputerSource = { ...BUILD, projects: [], terminals: [{ id: "tws_b:t1", title: "worker-1", status: "needs-you", updatedAt: ago(1), incarnation: inc(2) }] };
+  const AGENTS: SidebarAgentSource[] = [
+    { computerId: "computer:main", runtimeSlot: "primary", nodeId: "n-fix", title: "reconnect-fix", status: "working", terminalId: "tws_f:t1", incarnation: inc(1), harness: "claude", live: true },
+    { computerId: "computer:build", runtimeSlot: "build", nodeId: "n-w1", parentNodeId: "n-fix", title: "worker-1", status: "needs-you", terminalId: "tws_b:t1", incarnation: inc(2), harness: "codex", live: true },
+  ];
+
+  it("a swarm across computers stays nested under its coordinator, each row with its chip (Space lens)", () => {
+    const rows = lines(DEFAULT_SIDEBAR_CONFIG, { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW });
+    expect(rows).toEqual([
+      "zone Live",
+      "group factory · 2 computers",
+      "  shelf Needs you 1",
+      "    agent reconnect-fix [Main]",
+      "      subagent worker-1 [build]",
+    ]);
+  });
+
+  it("in the Computer lens a worker sits under its own computer with ↳ back to its coordinator", () => {
+    const rows = lines(config({ groupBy: "computer", thenBy: "none" }), { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW });
+    expect(rows).toEqual(["zone Live", "computer Main", "  agent reconnect-fix", "computer build", "  subagent worker-1 ↳ reconnect-fix"]);
+    const worker = rowsOf(config({ groupBy: "computer" }), { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW }).find((row) => row.key === "a:computer:build:n-w1");
+    expect(worker).toMatchObject({ linkTo: { label: "reconnect-fix", key: "a:computer:main:n-fix" } });
+  });
+
+  it("an item in several spaces shows once, under its first space, with +N", () => {
+    const main: SidebarComputerSource = {
+      ...MAIN, spaces: [{ id: "u1", name: "Reviews", color: "pink" }, { id: "u2", name: "Support" }],
+      terminals: [{ id: "tws_f:t7", title: "review", status: "idle", projectId: "factory", spaceIds: ["u1", "u2"], updatedAt: ago(1) }],
+    };
+    const rows = lines(config({ thenBy: "none" }), { computers: [main], now: NOW });
+    expect(rows).toEqual(["zone Live", "group Reviews", "  terminal review +2"]);
+  });
+
+  it("items with no project or space go to Unsorted at the bottom", () => {
+    const rows = lines(config({ thenBy: "none" }), { computers: [{ ...MAIN, terminals: [...MAIN.terminals, { id: "main:t8", title: "loose", status: "working", updatedAt: ago(1) }] }], now: NOW });
+    expect(rows.slice(-3)).toEqual(["group Unsorted", "  terminal loose", "zone Idle 3d+ (collapsed)"]);
+  });
+
+  it("two checkouts of a project on one computer get a worktree sub-group", () => {
+    const main: SidebarComputerSource = {
+      ...MAIN, terminals: [
+        { id: "a:1", title: "main-shell", status: "idle", projectId: "factory", updatedAt: ago(1) },
+        { id: "b:1", title: "fix-ui", status: "idle", projectId: "factory", checkout: "fix-ui", updatedAt: ago(1) },
+      ],
+    };
+    expect(lines(config({ thenBy: "none" }), { computers: [main], now: NOW })).toEqual(["zone Live", "group factory", "  terminal main-shell", "  worktree fix-ui 1", "    terminal fix-ui"]);
+    const tree = sidebarComputerFromTree({ id: "ssh:box", label: "box", kind: "ssh", connection: "connected", projects: [
+      { id: "site", name: "site", sessions: [{ id: "s1", title: "s1", kind: "terminal", status: "idle" }], workspaces: [{ id: "wt", name: "wt-a", sessions: [{ id: "s2", title: "s2", kind: "terminal", status: "idle" }] }] },
+    ] });
+    expect(tree.terminals.map((t) => [t.id, t.checkout ?? null])).toEqual([["s1", null], ["s2", "wt-a"]]);
+  });
+
+  it("an offline computer's group stays, dimmed, with its last-seen time and no shelves; its rows are dimmed", () => {
+    const kiki: SidebarComputerSource = { id: "computer:kiki", label: "kiki-staging", kind: "owned", connection: "offline", lastSeen: ago(3 * DAY), projects: [], terminals: [{ id: "k:1", title: "kiki deploy", status: "idle", updatedAt: ago(1) }] };
+    const empty: SidebarComputerSource = { ...kiki, id: "computer:empty", label: "empty", terminals: [], lastSeen: null, meta: "3d ago" };
+    const rows = lines(config({ groupBy: "computer" }), { computers: [kiki, empty], now: NOW });
+    expect(rows).toEqual(["zone Live", "computer kiki-staging · seen 3d ago (dimmed)", "  terminal kiki deploy (offline)", "computer empty · 3d ago (dimmed)"]);
+  });
+});
+
+describe("many chats", () => {
+  const chats = (n: number, status: SidebarChatSource["status"], minutes: number, prefix = "c"): SidebarChatSource[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, title: `${prefix}${i}`, status, projectId: "factory", updatedAt: ago(minutes + i) }));
+  const sources = (list: SidebarChatSource[]): SidebarSources => ({ computers: [{ ...MAIN, terminals: [] }], chats: list, now: NOW });
+
+  it("Idle/Done preview 6 per shelf, then Show more in place, then 'N chats · Show all' for the scope", () => {
+    const list = [...chats(9, "done", 10), ...chats(2, "working", 1, "w"), ...chats(1, "done", 8 * DAY, "old")];
+    const rows = lines(DEFAULT_SIDEBAR_CONFIG, sources(list));
+    expect(rows).toEqual([
+      "zone Live", "group factory",
+      "  shelf Running 2", "    chat w0", "    chat w1",
+      "  shelf Done 9", "    chat c0", "    chat c1", "    chat c2", "    chat c3", "    chat c4", "    chat c5", "    more +3",
+    ]);
+    const more = rowsOf(DEFAULT_SIDEBAR_CONFIG, sources(list)).find((row) => row.type === "more")!;
+    expect(more.key).toBe("more:g:space:proj:factory|done");
+    const open = rowsOf(DEFAULT_SIDEBAR_CONFIG, sources(list), { collapsed: { [more.key]: true } });
+    expect(open.map(describeRow).slice(-5)).toEqual(["    chat c6", "    chat c7", "    chat c8", "    more less", "    show-all 12"]);
+    expect(open.at(-1)).toMatchObject({ type: "show-all", scope: { scopeKind: "space", scopeId: "proj:factory" } });
+  });
+
+  it("Idle/Done chats older than 7 days leave the sidebar; needs-you, running and pinned chats always show", () => {
+    const list = [
+      { id: "old", title: "old done", status: "done" as const, updatedAt: ago(8 * DAY) },
+      { id: "oldrun", title: "old running", status: "working" as const, updatedAt: ago(8 * DAY) },
+      { id: "oldpin", title: "old pinned", status: "done" as const, updatedAt: ago(30 * DAY) },
+    ];
+    const rows = lines(config({ pins: [{ kind: "terminal", id: "chat:oldpin" }], thenBy: "none" }), { computers: [{ ...MAIN, terminals: [] }], chats: list, now: NOW });
+    expect(rows).toEqual(["zone Pinned", "  chat old pinned", "zone Live", "group Unsorted", "  chat old running"]);
+  });
+});
+
+describe("adapters", () => {
   it("sidebarComputerSource reads host session summaries (project by id or slug, title with agent, cwd)", () => {
     const source = sidebarComputerSource({
       id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected", now: NOW,

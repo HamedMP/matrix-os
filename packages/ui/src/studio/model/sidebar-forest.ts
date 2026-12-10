@@ -99,6 +99,10 @@ export interface ForestTerminal {
   herdrTabId?: string | null;
   herdrTab?: string | null;
   spaceId?: string | null;
+  /** Every user space holding it (WS-1 multi-membership); wins over `spaceId` when set. */
+  spaceIds?: readonly string[] | null;
+  /** The checkout (worktree) it runs in; null or absent is the project's main checkout. */
+  checkout?: string | null;
 }
 
 export interface ForestComputer {
