@@ -207,13 +207,14 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     let unsubscribe: (() => void) | null = null;
     let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
     let open = true;
-    const write = (event: string, data: string): boolean => {
+    const frame = (event: string, data: string) => encoder.encode(`event: ${event}\ndata: ${data}\n\n`);
+    const enqueue = (bytes: Uint8Array): boolean => {
       if (!open || !controllerRef) return false;
       // A client that stops reading without closing would queue frames forever: past the byte
       // budget the stream is closed, and the client reconnects from its last cursor.
-      if ((controllerRef.desiredSize ?? 0) <= 0) { end(); return false; }
+      if ((controllerRef.desiredSize ?? 0) < bytes.byteLength) { end(); return false; }
       try {
-        controllerRef.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
+        controllerRef.enqueue(bytes);
         return true;
       } catch (error: unknown) {
         if (!(error instanceof TypeError)) throw error;
@@ -230,14 +231,38 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       start(controller) { controllerRef = controller; },
       cancel() { open = false; unsubscribe?.(); },
     }, new ByteLengthQueuingStrategy({ highWaterMark: SSE_QUEUE_MAX_BYTES }));
+    // Nothing can read the stream until subscribe returns. Admit the entire replay (including
+    // buffered live events) or send one snapshot request, leaving room for the opening heartbeat.
+    let replay: Uint8Array[] | null = [];
+    let replayBytes = 0;
+    let needsSnapshot = false;
     unsubscribe = await bus.subscribe(owner(c), query.after, {
-      event: (event: BrainEvent) => write("brain", JSON.stringify(event)),
-      heartbeat: (at) => write("heartbeat", at),
-      resyncRequired: () => { write("resync_required", "{}"); },
-      shutdown: () => { write("shutdown", "{}"); end(); },
+      event: (event: BrainEvent) => {
+        if (replay && needsSnapshot) return true;
+        const bytes = frame("brain", JSON.stringify(event));
+        if (!replay) return enqueue(bytes);
+        replayBytes += bytes.byteLength;
+        if (replayBytes <= SSE_QUEUE_MAX_BYTES) replay.push(bytes);
+        else { replay.length = 0; needsSnapshot = true; }
+        return true;
+      },
+      heartbeat: (at) => replay !== null || enqueue(frame("heartbeat", at)),
+      resyncRequired: () => {
+        if (replay) needsSnapshot = true;
+        else enqueue(frame("resync_required", "{}"));
+      },
+      shutdown: () => { enqueue(frame("shutdown", "{}")); end(); },
     });
-    c.req.raw.signal.addEventListener("abort", () => { open = false; unsubscribe?.(); }, { once: true });
-    write("heartbeat", now().toISOString());
+    const abort = () => { end(); unsubscribe?.(); };
+    if (c.req.raw.signal.aborted) abort();
+    else c.req.raw.signal.addEventListener("abort", abort, { once: true });
+    const heartbeat = frame("heartbeat", now().toISOString());
+    if (open) {
+      if (needsSnapshot || replayBytes + heartbeat.byteLength > SSE_QUEUE_MAX_BYTES) enqueue(frame("resync_required", "{}"));
+      else for (const bytes of replay) enqueue(bytes);
+      enqueue(heartbeat);
+    }
+    replay = null;
     return new Response(stream, {
       headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" },
     });
