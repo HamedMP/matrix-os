@@ -12,10 +12,10 @@ import { builtinSurfaceFor, isRegisteredBuiltinSurfacePath } from "../../shell/s
 afterEach(cleanup);
 
 describe("Web scope page built-ins", () => {
-  it("the built-in mounts register __space__ and __computer__, which explain themselves outside Studio", async () => {
+  it("the built-in mounts register __space__, __computer__ and __queue__, which explain themselves outside Studio", async () => {
     await import("../../shell/src/components/desktop/builtin-surface-mounts");
     for (const presentation of ["desktop", "canvas"] as const) {
-      for (const [path, title] of [["__space__", "Open this space in Studio"], ["__computer__", "Open this computer in Studio"]] as const) {
+      for (const [path, title] of [["__space__", "Open this space in Studio"], ["__computer__", "Open this computer in Studio"], ["__queue__", "Open this queue in Studio"]] as const) {
         expect(isRegisteredBuiltinSurfacePath(path)).toBe(true);
         const Surface = builtinSurfaceFor(path)!;
         render(<Surface windowId="w1" path={path} title="Page" active visible mobile={false} presentation={presentation} close={() => undefined} />);

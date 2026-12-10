@@ -22,7 +22,7 @@ const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unkno
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
@@ -43,6 +43,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {/* The real scope pages (slice 5), with the ref the window was opened with, so StudioScopePageContext is exercised. */}
         {win.path === "__space__" ? <StudioSpacePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
+        {/* The real status queue page (97.6), so the host's StudioInboxContext reaches it. */}
+        {win.path === "__queue__" ? <StudioQueuePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
         {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
         {/* The real shared-item surface (spec 2789 §19), with the window's ref, so the host's StudioSharedContext is exercised. */}
@@ -611,6 +613,19 @@ describe("Web Studio", () => {
       delete api.cwd;
       terminalProjects.list = [];
     }
+  });
+
+  // Figma 97.6. Fault: a Status lens shelf header with no ↗ on Web, or the queue window opened without the host's Inbox
+  // sources (it would say "Open this queue in Studio"), or listing the wrong shelf.
+  it("a Status lens shelf's ↗ opens its queue page from the sidebar's sources", async () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Status" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Open Idle" }));
+    expect(useWindowManager.getState().windows.map((w) => [w.path, w.title])).toEqual([["__queue__", "Idle"]]);
+    expect(screen.getByRole("heading", { level: 1, name: "Idle" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Home›Status›Idle");
+    expect(within(screen.getByRole("list", { name: "Idle" })).getAllByRole("listitem").map((item) => item.getAttribute("aria-label")?.split(",")[0]).sort()).toEqual(["api", "web"]);
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
