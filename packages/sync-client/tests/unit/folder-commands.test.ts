@@ -148,6 +148,26 @@ describe("matrix project init", () => {
     expect(await hasGit()).toBe(false);
   });
 
+  it("sends a stable slug when the gateway cannot slugify a non-ASCII folder name", async () => {
+    folder = join(root, "研究");
+    await mkdir(folder);
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(registered())
+      .mockResolvedValueOnce(Response.json({ error: "board_unavailable" }, { status: 503 }))
+      .mockResolvedValueOnce(registered())
+      .mockResolvedValueOnce(board());
+    vi.stubGlobal("fetch", fetch);
+    await run("project", "init", folder);
+    expect(process.exitCode).not.toBe(0);
+    process.exitCode = 0;
+    await run("project", "init", folder);
+    expect(process.exitCode).toBe(0);
+    const first = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    const retry = JSON.parse(String(fetch.mock.calls[2]?.[1]?.body));
+    expect(first).toMatchObject({ name: "研究", path: folder, slug: expect.stringMatching(/^[a-z0-9][a-z0-9-]{0,62}$/) });
+    expect(retry).toEqual(first);
+  });
+
   it("keeps local folder paths off a remote profile", async () => {
     mocks.gatewayUrl = "https://app.matrix-os.com/vm/work";
     const fetch = vi.fn();

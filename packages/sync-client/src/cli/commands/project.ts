@@ -88,9 +88,12 @@ async function initProject(args: { path?: string; profile?: string; gateway?: st
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")));
   env.LC_ALL = "C";
   const initializeGit = await needsGitInit(folder, env);
-  const clientRequestId = `req_cli_project_${createHash("sha256").update(folder).digest("hex")}`;
+  const folderId = createHash("sha256").update(folder).digest("hex");
+  // The gateway's fallback for names without ASCII letters or digits is random.
+  // Keep the same slug as well as the same request ID when preparing the board is retried.
+  const slug = /[a-z0-9]/i.test(name) ? undefined : `folder-${folderId.slice(0, 20)}`;
   const { project } = await requestProject(gateway, token, "/api/projects", projectResponse, {
-    mode: "folder", name, path: folder, clientRequestId,
+    mode: "folder", name, path: folder, slug, clientRequestId: `req_cli_project_${folderId}`,
   });
   if (!isAbsolute(project.localPath) || relative(folder, project.localPath) !== "") {
     throw new FolderCommandError("The gateway returned a project for a different folder.", "unavailable");
