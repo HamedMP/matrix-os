@@ -277,7 +277,7 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
   };
 }
 
-const CLOSED_TITLES: Record<AttentionItemRef["kind"], string> = { terminal: "Closed terminal", agent: "Agent", chat: "Chat" };
+const CLOSED_TITLES: Record<AttentionItemRef["kind"], string> = { terminal: "Closed terminal", "native-terminal": "Closed terminal", agent: "Agent", chat: "Chat" };
 
 /**
  * Settled and Archive history (studio.attention.list pages) as Inbox rows: an item the sources still list keeps its row
@@ -308,7 +308,7 @@ export function inboxHistoryItems(sources: SidebarSources, states: readonly Atte
       ? { type: "chat", key: rowKey, depth: 0, chat: { id: state.item.chatId, title, status: "idle" }, pinned: false }
       : { type: "session", key: rowKey, depth: 0, computerId: state.item.computerId, projectId: LOOSE_PROJECT_ID, inert: true, session: { id: key, title, kind: state.item.kind === "agent" ? "agent" : "terminal", status: "idle" } };
     return {
-      key: rowKey, kind: state.item.kind, title, status: "idle", failed: false, row, inert: true, computerId: state.item.computerId,
+      key: rowKey, kind: state.item.kind === "native-terminal" ? "terminal" : state.item.kind, title, status: "idle", failed: false, row, inert: true, computerId: state.item.computerId,
       since, ...(age ? { age } : {}), attentionRef: state.item,
     };
   });

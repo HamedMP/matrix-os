@@ -27,6 +27,10 @@ const TerminalTabId = z.string().regex(/^tt_[0-9a-f]{32}$/);
 const TerminalIncarnation = z.string().regex(/^ti_[a-f0-9]{32}$/);
 /** Same rule as `StudioTabRefSchema` chat ids. */
 const ChatId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+/** Same rule as herdr-core-client `HC_TERMINAL_ADDRESS_PATTERN`: `t7` here, `vps/t7` on a machine the core added. */
+const NativeTerminalAddress = z.string().regex(/^(?:[a-z0-9][a-z0-9._-]{0,31}\/)?t[0-9]{1,6}[a-z]{0,2}$/);
+/** This Computer and SSH machines, the computers Electron's local engine serves (gateway computers use `terminal`). */
+const NativeComputerId = StudioComputerIdSchema.refine((id) => id === "local" || id.startsWith("ssh:"), "Not a local-engine computer");
 /** Same rule as agents-orchestration `NodeIdSchema`. */
 const AgentNodeId = z.string().min(1).max(400).regex(/^[A-Za-z0-9_.:-]+$/);
 const IsoTime = z.iso.datetime({ offset: true });
@@ -43,6 +47,11 @@ export const AttentionItemRefSchema = z.discriminatedUnion("kind", [
     workspaceId: TerminalWorkspaceId, tabId: TerminalTabId, incarnation: TerminalIncarnation.optional(),
   }),
   z.strictObject({ kind: z.literal("agent"), computerId: StudioComputerIdSchema, nodeId: AgentNodeId }),
+  /**
+   * A This Computer or SSH terminal from Electron's local engine, by its native address (fid-shell). Herdr reports no
+   * incarnation, so a reused address inherits the shelf state; a host that sees a terminal end can unarchive or wake it.
+   */
+  z.strictObject({ kind: z.literal("native-terminal"), computerId: NativeComputerId, address: NativeTerminalAddress }),
 ]);
 export type AttentionItemRef = z.infer<typeof AttentionItemRefSchema>;
 
@@ -52,6 +61,7 @@ export function attentionItemKey(ref: AttentionItemRef): string {
     case "chat": return `chat|${ref.computerId}|${ref.chatId}`;
     case "terminal": return `terminal|${ref.computerId}|${ref.workspaceId}|${ref.tabId}|${ref.incarnation ?? ""}`;
     case "agent": return `agent|${ref.computerId}|${ref.nodeId}`;
+    case "native-terminal": return `native-terminal|${ref.computerId}|${ref.address}`;
     default: {
       const never: never = ref;
       return never;

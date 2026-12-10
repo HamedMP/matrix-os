@@ -18,6 +18,9 @@ The owner can put a chat, terminal or agent out of the way and get it back, on e
 
 - One item key per computer and item: chat id, terminal `TerminalRef` plus incarnation (a new program in a reused tab
   is a new item), agent node id.
+- This Computer and SSH terminals from Electron's local engine have no `tws_`/`tt_` ids: `native-terminal` keys them
+  by computer (`local` or `ssh:<name>`) and native address (`t7`, `vps/t7`). Herdr reports no incarnation, so a
+  reused address inherits the shelf state.
 - `applyAttentionAction` is the only write rule. No-ops (a repeat visit with no new activity, archiving an archived
   item) write nothing and record no history.
 - `effectiveAttention` is the only placement rule: archived > snoozed > settled; needs-you, failed and working never
