@@ -46,7 +46,9 @@ it("labels a blocked harness and offers Set path for it", () => {
   render(<HarnessCatalogTable onSetPath={onSetPath} rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
     discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
   const row = screen.getByRole("row", { name: /OpenCode/ });
-  expect(within(row).getByText("Blocked · unsafe folder")).toBeInTheDocument();
+  // ui-review t22n: say what happened and what to do; no path or file mode.
+  expect(within(row).getByText("Found, but not used: the file or its folder can be changed by other users.")).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "How to fix OpenCode's location" })).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Set path for OpenCode" })).toBeInTheDocument();
 });
 

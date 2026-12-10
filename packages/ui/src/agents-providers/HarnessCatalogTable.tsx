@@ -3,6 +3,7 @@ import type { ProviderHarnessKind } from "@matrix-os/contracts";
 import { HarnessIcon } from "./AgentRow.js";
 import { Button } from "../Button.js";
 import { HarnessStatusPill } from "./HarnessStatusPill.js";
+import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import type { AgentMarkKind } from "../studio/primitives/primitive-model.js";
 
@@ -27,7 +28,17 @@ function found(row: HarnessCatalogRow): ReactNode {
   const { discovery } = row;
   if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
   if (discovery.state === "not_found_on_path") return <span className="matrix-ap-catalog__muted">Not found on PATH</span>;
-  if (discovery.state === "blocked") return <span className="matrix-ap-catalog__muted">Blocked · unsafe folder</span>;
+  // ui-review t22n: what happened and what to do; never the path or file mode.
+  if (discovery.state === "blocked") {
+    return (
+      <span className="matrix-ap-catalog__muted matrix-ap-catalog__blocked">
+        Found, but not used: the file or its folder can be changed by other users.
+        <InfoTip label={`How to fix ${row.name}'s location`}>
+          Install it in a folder only you can change, or use Set path to pick a copy that is. Then Refresh.
+        </InfoTip>
+      </span>
+    );
+  }
   if (discovery.state === "installed") {
     return <span className="matrix-ap-catalog__muted">{discovery.version ? `Installed ${discovery.version}` : "Installed"} · path unverified</span>;
   }
