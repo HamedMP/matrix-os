@@ -3,7 +3,7 @@ import {
   ATTENTION_MAX_GET_ITEMS, AttentionCountsOutputSchema, AttentionGetOutputSchema, AttentionListOutputSchema, AttentionSetOutputSchema,
   ATTENTION_SHELVES, attentionItemKey, effectiveAttention, type AttentionAction, type AttentionItemRef, type AttentionState,
 } from "@matrix-os/contracts/studio";
-import { attentionEntries, ATTENTION_ITEMS_CAP, withAttention, type StudioAttentionEntry } from "../model/attention-items.js";
+import { attentionEntries, attentionEntryReplyAt, ATTENTION_ITEMS_CAP, withAttention, type StudioAttentionEntry } from "../model/attention-items.js";
 import type { SidebarRow } from "../model/session-tree.js";
 import { sidebarChatKey, sidebarTerminalKey, type SidebarSettleRequest, type SidebarSources } from "../model/sidebar-model.js";
 import { attentionStatusOf } from "../model/sidebar-shelves.js";
@@ -287,8 +287,7 @@ export function useStudioAttention(
         if (!entry) return null;
         const state = snapshot.states.get(entry.key) ?? null;
         const placed = effectiveAttention(state, {
-          status: attentionStatusOf(entry.status), lastActivityAt: entry.activityAt,
-          lastReplyAt: entry.status === "needs-you" || entry.status === "done" || entry.status === "failed" ? entry.activityAt : null,
+          status: attentionStatusOf(entry.status), lastActivityAt: entry.activityAt, lastReplyAt: attentionEntryReplyAt(entry),
         }, { nowMs: Date.now() });
         return { ref: entry.ref, snoozed: placed.snoozed, archived: placed.archived };
       },

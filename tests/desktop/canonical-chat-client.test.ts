@@ -712,10 +712,10 @@ it("refreshes only the rejected route after live provider admission fails and pr
   useConnection.setState(useConnection.getInitialState(), true);
 });
 
-it("opts navigation into immutable import source projection", async () => {
+it("opts navigation into immutable import source projection and the agent's last reply time", async () => {
   const get = vi.fn(async () => ({ version: 1, items: [], truncated: false }));
   await createCanonicalChatClient(api({ get })).navigation!();
-  expect(get).toHaveBeenCalledWith("/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1" } }));
+  expect(get).toHaveBeenCalledWith("/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" } }));
 });
 
 it("forwards navigation provenance opt-in through the actual Electron API transport",async()=>{
@@ -726,5 +726,6 @@ it("forwards navigation provenance opt-in through the actual Electron API transp
   }});
   await createCanonicalChatClient(transport).navigation!();
   expect(new Headers(requests[0]?.headers).get("X-Matrix-Chat-Import-Source")).toBe("1");
+  expect(new Headers(requests[0]?.headers).get("X-Matrix-Chat-Last-Reply")).toBe("1");
   expect(requests[0]?.signal).toBeInstanceOf(AbortSignal);
 });

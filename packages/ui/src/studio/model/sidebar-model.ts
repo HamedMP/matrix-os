@@ -120,6 +120,11 @@ export interface SidebarChatSource extends TreeChat {
   /** A delegated or sub chat's parent (agent node or chat). No chat source sends it yet, so nothing nests. */
   parentId?: string | null;
   pr?: SidebarPrFact | null;
+  /**
+   * When the agent last replied (ISO), from the chat's navigation record (`lastReplyAt`), for attention's until-reply
+   * snooze. Null: the gateway says it has not replied yet. Absent: an older gateway that does not send it.
+   */
+  lastReplyAt?: string | null;
   /** Snooze and settle facts (Inbox); WS-5 does not send them yet. */
   lifecycle?: SidebarLifecycleFacts | null;
 }

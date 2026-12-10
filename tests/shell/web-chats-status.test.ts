@@ -39,4 +39,16 @@ describe("webChats status", () => {
     ], 50, now);
     expect(rows.map((row) => [row.id, row.status])).toEqual([["waiting", "needs-you"], ["finished", "done"], ["plain", "idle"]]);
   });
+
+  // WS-5 until-reply snoozes: the row carries the gateway's agent reply time, null included; unknown stays unset.
+  it("carries the chat's lastReplyAt onto its row when the gateway sent one", () => {
+    const now = Date.parse("2026-12-09T22:00:00Z");
+    const rows = webChats([
+      { id: "replied", preview: "A", updatedAt: now - 60_000, canonicalRecord: { ...(record("none") as object), lastReplyAt: "2026-12-09T21:58:00.000Z" } as never },
+      { id: "never", preview: "B", updatedAt: now - 120_000, canonicalRecord: { ...(record("none", true) as object), lastReplyAt: null } as never },
+      { id: "older-gateway", preview: "C", updatedAt: now - 180_000, canonicalRecord: record("none") },
+    ], 50, now);
+    expect(rows.map((row) => row.lastReplyAt)).toEqual(["2026-12-09T21:58:00.000Z", null, undefined]);
+    expect(rows[2]).not.toHaveProperty("lastReplyAt");
+  });
 });

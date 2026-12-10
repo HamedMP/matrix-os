@@ -37,6 +37,8 @@ export interface StudioAttentionEntry {
   /** Agents: the terminal they run in (`<computerId>|<workspaceId:tabId>`) and its incarnation, so its row resolves to the agent. */
   agentTerminal?: string;
   agentIncarnation?: string;
+  /** When the agent last replied (ISO), when the source knows it; null when it knows there was no reply yet. */
+  lastReplyAt?: string | null;
 }
 
 function scopeTags(computerId: string, projectId?: string | null, spaceId?: string | null): string[] {
@@ -89,7 +91,10 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     if (!computerId) continue;
     const ref = parseRef({ kind: "chat", computerId, chatId: chat.id });
     if (!ref) continue;
-    out.push({ sidebarKey: sidebarChatKey(chat.id), ref, key: attentionItemKey(ref), scopes: scopeTags(computerId, chat.projectId), status: chat.status, activityAt: chat.updatedAt ?? null });
+    out.push({
+      sidebarKey: sidebarChatKey(chat.id), ref, key: attentionItemKey(ref), scopes: scopeTags(computerId, chat.projectId), status: chat.status, activityAt: chat.updatedAt ?? null,
+      ...(chat.lastReplyAt !== undefined ? { lastReplyAt: chat.lastReplyAt } : {}),
+    });
   }
   return out;
 }
@@ -97,8 +102,18 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
 /** A turn ending, a question or a failure is a reply: it wakes an until-reply snooze once it is newer than the snooze. */
 const REPLY_STATUSES: ReadonlySet<StudioStatusKind> = new Set(["needs-you", "done", "failed"]);
 
+/**
+ * When the item's agent last replied, for until-reply snoozes. The source's own reply time wins, null included (a chat's
+ * gateway computes it from run outcomes, so the owner reading or writing never moves it). A source that does not know
+ * it falls back to its activity while its status is a reply.
+ */
+export function attentionEntryReplyAt(entry: StudioAttentionEntry): string | null {
+  if (entry.lastReplyAt !== undefined) return entry.lastReplyAt;
+  return REPLY_STATUSES.has(entry.status) ? entry.activityAt : null;
+}
+
 function lifecycleFor(entry: StudioAttentionEntry, own: SidebarLifecycleFacts | null | undefined, state: AttentionState | undefined): SidebarLifecycleFacts {
-  const lastReplyAt = own?.lastReplyAt ?? (REPLY_STATUSES.has(entry.status) ? entry.activityAt : null);
+  const lastReplyAt = own?.lastReplyAt ?? attentionEntryReplyAt(entry);
   return {
     ...own,
     item: entry.ref,
