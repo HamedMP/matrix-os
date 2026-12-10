@@ -179,6 +179,30 @@ fn switching_it_on_signs_in_through_a_user_space_daemon_and_remembers_the_choice
 }
 
 #[test]
+fn upkeep_leaves_startup_to_a_sign_in_holding_the_daemon_lock() {
+    let machine = Machine::new(true);
+    let on = machine.run(&["tailscale", "on", "--yes"]);
+    assert!(on.status.success(), "{}", stderr(&on));
+    let paths = NodePaths::resolve(&|name| match name {
+        "HOME" => Some(machine.home.path().to_string_lossy().into_owned()),
+        _ => None,
+    })
+    .unwrap();
+    let before = machine.read("daemon-args");
+    let join_lock = matrix_node::fsutil::try_flock(&machine.ts().join("join.lock")).unwrap().unwrap();
+    let env = |name: &str| match name {
+        "MATRIX_NODE_TAILSCALE_BIN_DIR" => Some(machine.bin().to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let mut upkeep = Upkeep::new(&paths, &env);
+    assert!(!upkeep.tick(), "upkeep must wait for the sign-in's daemon startup");
+    assert_eq!(machine.read("daemon-args"), before);
+
+    drop(join_lock);
+    assert!(upkeep.tick(), "upkeep can start after sign-in releases the lock");
+}
+
+#[test]
 fn a_machine_already_on_a_tailnet_is_left_as_it_is() {
     let machine = Machine::new(true);
     std::fs::write(machine.bin().join("system-online"), "").expect("marker");

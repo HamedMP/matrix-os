@@ -62,6 +62,9 @@ pub const MANAGED_HOME_ENV: &str = "MATRIX_MANAGED_HARNESS_HOME";
 /// made here, private to this account, before its name is handed over.
 pub fn gateway_env(paths: &NodePaths) -> Option<[(&'static str, PathBuf); 2]> {
     let homes = resolve(paths).ok()?;
+    if homes.managed.canonicalize().is_ok_and(|managed| managed == homes.native) {
+        return None;
+    }
     crate::fsutil::ensure_private_dir(&homes.managed).ok()?;
     // Ours, private, and nobody else can swap it or anything above it.
     let uid = crate::privilege::current_uid();
@@ -88,7 +91,11 @@ pub fn checked_home(home: Option<&Path>, uid: u32) -> Result<PathBuf, Unsupporte
         return Err(Unsupported::NoHome);
     }
     let meta = std::fs::symlink_metadata(&real).map_err(|_| Unsupported::NoHome)?;
-    if meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0 {
+    if meta.is_dir()
+        && meta.uid() == uid
+        && meta.mode() & 0o022 == 0
+        && crate::fsutil::dir_is_unreplaceable(&real, uid)
+    {
         Ok(real)
     } else {
         Err(Unsupported::HomeNotOwned)
@@ -142,6 +149,7 @@ mod tests {
     #[test]
     fn a_home_counts_only_if_this_account_alone_controls_it() {
         let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let home = root.path().join("ada");
         std::fs::create_dir(&home).unwrap();
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o750)).unwrap();
@@ -159,6 +167,18 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(checked_home(Some(&file), me()), Err(Unsupported::HomeNotOwned));
+    }
+
+    #[test]
+    fn a_private_home_beneath_a_writable_parent_is_not_eligible() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let parent = root.path().join("shared");
+        let home = parent.join("account");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(checked_home(Some(&home), me()), Err(Unsupported::HomeNotOwned));
     }
 
     #[test]

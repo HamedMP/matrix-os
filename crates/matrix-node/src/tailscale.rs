@@ -143,7 +143,9 @@ fn something_listens(socket: &Path) -> bool {
     let (answer, waiting) = std::sync::mpsc::channel();
     let socket = socket.to_path_buf();
     std::thread::spawn(move || {
-        let _ = answer.send(std::os::unix::net::UnixStream::connect(socket).is_ok());
+        let listening = !matches!(std::os::unix::net::UnixStream::connect(socket),
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused));
+        let _ = answer.send(listening);
     });
     waiting.recv_timeout(Duration::from_secs(2)).unwrap_or(true)
 }
@@ -167,7 +169,8 @@ impl TsPaths {
         self.dir.join("tailscaled.pid")
     }
 
-    /// Held by `tailscale on` while a sign-in runs.
+    /// Serializes daemon startup with a sign-in. A key-bearing sign-in
+    /// holds it until its own temporary daemon has stopped.
     fn join_lock(&self) -> PathBuf {
         self.dir.join("join.lock")
     }
@@ -301,7 +304,7 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if let Ok(pid) = i32::try_from(self.child.id()) {
+        if let Some(pid) = self.alive().then(|| i32::try_from(self.child.id()).ok()).flatten() {
             // SAFETY: kill only sends a signal, to a child that has not
             // been reaped, so the id cannot have been reused. SIGTERM lets
             // tailscaled leave the tailnet cleanly.
@@ -412,8 +415,8 @@ impl<'a> Upkeep<'a> {
                 // A sign-in in progress has its own daemon on this socket,
                 // and holds this lock for as long as it runs. That one is
                 // not left over. (Device policy stops the sign-in itself.)
-                let joining = fsutil::is_flocked(&ts.join_lock()).unwrap_or(false);
-                if fsutil::is_real_dir(&ts.dir) && !joining {
+                if fsutil::dir_is_unreplaceable(&ts.dir, crate::privilege::current_uid()) {
+                    let Ok(Some(_starting)) = fsutil::try_flock(&ts.join_lock()) else { return false };
                     stop_left_over(&ts);
                 }
             }
@@ -424,11 +427,19 @@ impl<'a> Upkeep<'a> {
         }
         let programs = Programs::find(&self.paths, self.env);
         let ts = TsPaths::new(&self.paths);
-        // Someone else's daemon on our socket (a login in progress): leave
-        // it; it ends by itself and the next turn takes over.
+        if programs.daemon.is_none() || ts.prepare().is_err() {
+            return false;
+        }
+        // Check the socket and start under the same lock as `tailscale on`.
+        // A responding daemon must not be mistaken for the child a sign-in
+        // is about to give a key to.
+        let Ok(Some(_starting)) = fsutil::try_flock(&ts.join_lock()) else { return false };
         if programs.cli.as_ref().is_some_and(|cli| status(cli, Some(&ts.socket())).is_some()) {
             self.daemon = None;
             return true;
+        }
+        if something_listens(&ts.socket()) {
+            return false;
         }
         // The old one first: its exit must not take the new one's record.
         self.daemon = None;
