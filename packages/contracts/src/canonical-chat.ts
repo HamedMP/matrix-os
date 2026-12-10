@@ -582,6 +582,8 @@ export const CanonicalChatRunActivitySchema = z.discriminatedUnion("type", [
   CanonicalChatRunActivityBaseSchema.extend({
     type: z.literal("agent.activity"),
     ...CanonicalChatAgentActivityPayloadSchema.shape,
+    /** One row per step, updated in place: occurredAt stays its start; this records when it settled (3b.3 duration). */
+    settledAt: z.iso.datetime().optional(),
   }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({
     type: z.literal("review.ready"),

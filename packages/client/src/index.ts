@@ -22,10 +22,14 @@ export type { TerminalAttach, TerminalAttachHandlers, TerminalConnection } from 
 export type { TokensNamespace } from "./tokens.js";
 // Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.
 export type { BrowserRunsClient } from "./browser/runs-client.js"; // WS-9 agent browser use
-export { createAgentsMissionClient, type AgentsMissionClient } from "./agents/mission-client.js"; // WS-4 mission control
+export { createAgentsMissionClient, createMissionHumanTransport, type AgentsMissionClient, type MissionHumanTransport } from "./agents/mission-client.js"; // WS-4 mission control
 export type { AcademyClient, AcademyOrgClient, AcademyWorkshopClient } from "./academy/academy-client.js"; // WS-18 Academy
 export { academyClientFrom, academyOrgClientFrom, type AcademyGateway, type AcademyOrgGateway } from "./academy/academy-gateway.js";
 export { browserRunsClientFor, type BrowserRunsCaller } from "./browser/runs-transport.js";
 export type { ComputeNodesClient } from "./compute/compute-nodes-client.js"; // spec 2798 compute nodes
 export type { SetupImportClient } from "./imports/setup-import-client.js"; // spec 2798 setup import
 export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";
+export {
+  createStudioScheduleGateway, createStudioTaskGateway, StudioGatewayError,
+  type StudioRequest, type StudioScheduleGateway, type StudioTaskGateway,
+} from "./studio/schedule-gateways.js";

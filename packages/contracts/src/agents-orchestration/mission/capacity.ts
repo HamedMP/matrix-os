@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { MissionId, MissionTimestamp } from "./goals.js";
+import { MissionId, MissionTimestamp } from "#agents-orchestration/mission/goals";
 
 /** Capacity and job computers (spec 2782 capacity-and-job-computers.md, Figma 85.19-85.23). */
 
@@ -112,6 +112,7 @@ export const RetentionRowSchema = z.strictObject({
 
 /** What a temporary job computer costs and keeps, shown before creation (85.21, 85.23). */
 export const JobComputerQuoteSchema = z.strictObject({
+  development: z.boolean().optional(),
   quoteId: MissionId,
   goalId: MissionId,
   jobLabel: z.string().max(80),

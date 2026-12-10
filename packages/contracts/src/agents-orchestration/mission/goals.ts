@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { SpawnHarnessSchema } from "#agents-orchestration/spawn";
 
 /**
  * Mission control Board (spec 2782 mission-control.md, Figma 85.1, 85.2, 85.13). A goal is one tracked
@@ -121,6 +122,7 @@ export const GoalSourcesSchema = z.strictObject({
 
 /** What a destroyed job computer left behind (85.22, capacity-and-job-computers.md JC-4). */
 export const GoalArchiveSchema = z.strictObject({
+  allocationOnly: z.literal(true).optional(),
   jobComputerId: MissionId,
   jobLabel: z.string().max(64),
   destroyedAt: MissionTimestamp,
@@ -141,8 +143,53 @@ export const GoalArchiveSchema = z.strictObject({
 });
 export type GoalArchive = z.infer<typeof GoalArchiveSchema>;
 
+export const GoalCreateRequestSchema = z.strictObject({
+  programId: MissionId,
+  title: z.string().trim().min(1).max(80),
+  specPath: z.string().max(512).optional(),
+  repo: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[\w.-]{1,100}$/).optional(),
+  computerId: z.string().min(1).max(128),
+  plannedLayers: z.number().int().min(0).max(20).default(0),
+});
+export type GoalCreateRequest = z.input<typeof GoalCreateRequestSchema>;
+
+/** The Board records these settings before any agents start. Paths are relative to the spec computer. */
+export const BoardGoalCreateRequestSchema = GoalCreateRequestSchema.omit({ computerId: true }).extend({
+  /** Omit to file under the owner's default Board program. */
+  programId: MissionId.optional(),
+  clientRequestId: z.string().uuid(),
+  specPath: z.string().min(1).max(512).refine(path =>
+    !/[\\:\x00-\x1f]/.test(path) && path.split("/").every(part => !!part && part !== "." && part !== "..")).optional(),
+  specComputerId: MissionId.optional(),
+  computerIds: z.array(MissionId).min(1).max(16).refine(ids => new Set(ids).size === ids.length),
+  agentMix: z.array(z.strictObject({ harness: SpawnHarnessSchema.exclude(["shell"]), count: z.number().int().min(1).max(8) }))
+    .min(1).max(6).refine(mix => new Set(mix.map(entry => entry.harness)).size === mix.length && mix.reduce((sum, entry) => sum + entry.count, 0) <= 16),
+  needsYouRouting: z.enum(["inbox", "inbox_phone", "parent"]),
+  stopAt: z.strictObject({ budgetMinor: z.number().int().positive().max(5000).nullable(), maxHours: z.number().int().positive().max(8).nullable() }),
+}).refine(input => Boolean(input.specPath) === Boolean(input.specComputerId));
+export type BoardGoalCreateRequest = z.input<typeof BoardGoalCreateRequestSchema>;
+
+/** The requested team and placement. Live agentCount is reported separately. */
+export function plannedGoalSubtitle(plan: Pick<BoardGoalCreateRequest, "agentMix" | "computerIds">,
+  computers: readonly { computerId: string; name: string }[]): string {
+  const count = plan.agentMix.reduce((total, entry) => total + entry.count, 0);
+  const team = count === 1 ? "1 agent" : `${count} agents`;
+  const names = plan.computerIds.map(id => computers.find(computer => computer.computerId === id)?.name.trim());
+  const named = `${team} · ${names.join(", ")}`;
+  if (names.every(Boolean) && named.length <= 120) return named;
+  const targets = plan.computerIds.length;
+  return `${team} · ${targets === 1 ? "1 computer" : `${targets} computers`}`;
+}
+
+export const BoardGoalPlanSchema = BoardGoalCreateRequestSchema.safeExtend({ programId: MissionId });
+
 export const GoalDetailSchema = z.strictObject({
   goal: GoalSummarySchema,
+  plan: BoardGoalPlanSchema.optional(),
+  orchestration: z.strictObject({
+    state: z.enum(["awaiting_approval", "approved", "paused", "expired"]),
+    allPaused: z.boolean(),
+  }).optional(),
   /** "Studio v2 launch · 4 agents · build-server, Main computer". */
   context: z.string().max(160),
   stall: z.strictObject({
@@ -162,16 +209,5 @@ export const GoalDetailSchema = z.strictObject({
   archive: GoalArchiveSchema.nullable(),
 });
 export type GoalDetail = z.infer<typeof GoalDetailSchema>;
-
-export const GoalCreateRequestSchema = z.strictObject({
-  programId: MissionId,
-  title: z.string().min(1).max(80),
-  specPath: z.string().max(512).optional(),
-  /** GitHub `owner/repo`; the owner starts with a letter or digit and `.`/`..` repos are refused. */
-  repo: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[\w.-]{1,100}$/).optional(),
-  computerId: z.string().min(1).max(128),
-  plannedLayers: z.number().int().min(0).max(20).default(0),
-});
-export type GoalCreateRequest = z.input<typeof GoalCreateRequestSchema>;
 
 export const GoalArchiveRequestSchema = z.strictObject({ goalId: MissionId, baseRevision: z.number().int().nonnegative() });
