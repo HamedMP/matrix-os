@@ -8,6 +8,7 @@ import {
   type StoreCategoryId,
   type StoreHome,
   type StoreHomeSection,
+  type StoreInstallSource,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
 import { StoreAppRow, StoreAppTile, StoreIntegrationChip, StoreMeta, StoreAppIcon, StoreNeedsMatrix, type StoreActionProps } from "./StoreParts.js";
@@ -40,7 +41,8 @@ export interface StoreDiscoverProps {
   onRetry?(): void;
   inventory: StoreInventory | undefined;
   iconUrl(listing: StoreListingView): string;
-  onSelect(listing: StoreListingView): void;
+  /** `source`: where the owner found it, when the page alone does not say (Made for you). */
+  onSelect(listing: StoreListingView, source?: StoreInstallSource): void;
   onCategory(category: StoreCategoryId): void;
   /** "All categories": every app, across categories. */
   onAllCategories?(): void;
@@ -190,7 +192,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
           </SectionHead>
           <div className="mxst-tiles">
             {madeForYou.map(listing => (
-              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={item => props.onGet(item, "made_for_you")} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
+              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={item => props.onSelect(item, "made_for_you")} onGet={item => props.onGet(item, "made_for_you")} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
             ))}
           </div>
         </section>

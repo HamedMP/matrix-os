@@ -23,7 +23,11 @@ describe("where an install started", () => {
     expect(storeInstallSource({ kind: "section", section: "forYou" })).toBe("made_for_you");
     expect(storeInstallSource({ kind: "org", orgId: "org_acme" })).toBe("org");
     expect(storeInstallSource({ kind: "listing", id: "pub1:notes", from: { kind: "search", q: "notes" } })).toBe("search");
-    expect(storeInstallSource({ kind: "listing", id: "pub1:notes", from: { kind: "discover" } }, "pub1:notes")).toBe("link");
+    // A listing keeps the source its opener gave it (a shared link, a Made for you tile), else its page.
+    expect(storeInstallSource({ kind: "listing", id: "pub1:notes", from: { kind: "discover" }, source: "link" })).toBe("link");
+    expect(storeInstallSource({ kind: "listing", id: "pub1:notes", from: { kind: "discover" }, source: "made_for_you" })).toBe("made_for_you");
+    // The same listing opened again from Discover is not a link install.
+    expect(storeInstallSource({ kind: "listing", id: "pub1:notes", from: { kind: "discover" } })).toBe("other");
     expect(storeInstallSource({ kind: "discover" })).toBe("other");
   });
 

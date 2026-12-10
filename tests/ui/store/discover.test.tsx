@@ -8,12 +8,12 @@ import { Hono } from "hono";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
-import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
+import type { StoreCatalogPage, StoreInstallStart } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
-import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+import { StoreRequestError, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
 let homePath: string;
 beforeEach(async () => {
@@ -115,6 +115,40 @@ describe("StoreView Discover (79.1)", () => {
     const tiles = section.closest("section")!.querySelectorAll(".mxst-tile");
     expect(tiles.length).toBeGreaterThan(0);
     expect(tiles.length).toBeLessThanOrEqual(4);
+  });
+
+  // Codex r9 (r8 P1-6 partial). Fault: opening a Made for you tile's details and pressing Get there
+  // reported the install as Other.
+  it("an install started from a Made for you tile's details still says Made for you", async () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    const starts: StoreInstallStart[] = [];
+    const listings = new Map<string, { name: string; slug: string }>();
+    Object.assign(port, {
+      installPlan: async (listingId: string) => {
+        const target = listings.get(listingId)!;
+        return { planId: "44444444-4444-4444-8444-444444444444", planRevision: 1, listingId, slug: target.slug, name: target.name, version: "1.0.0",
+          computer: { name: "Maya's Matrix", version: "2026.12.1" }, integrations: [], permissions: [], firstParty: true, alreadyInstalled: false,
+          org: null, incompatible: null, expiresAt: "2099-12-09T00:00:00.000Z" };
+      },
+      installStart: async (body: StoreInstallStart) => { starts.push(body); throw new StoreRequestError("unavailable"); },
+    });
+    const listing = port.listing;
+    port.listing = async id => { const view = await listing(id) as { name: string; slug: string }; listings.set(id, view); return view; };
+    render(<StoreView port={port} />);
+    const section = (await screen.findByRole("heading", { name: "Made for you" })).closest("section")!;
+    // A tile for an app this computer doesn't have yet.
+    const tile = [...section.querySelectorAll<HTMLElement>(".mxst-tile")].find(t => within(t).queryByRole("button", { name: /^Get / }))!;
+    const name = within(tile).getByRole("button", { name: /^Get / }).getAttribute("aria-label")!;
+    fireEvent.click(tile.querySelector<HTMLButtonElement>(".mxst-tile__art")!);
+    await screen.findByRole("button", { name: "← Back" });
+    const get = await screen.findByRole("button", { name });
+    fireEvent.click(get);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /install/i }));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect(starts[0]!.source).toBe("made_for_you");
   });
 
   it("hides Made for you, instead of showing it empty, when the integration inventory can't be read", async () => {

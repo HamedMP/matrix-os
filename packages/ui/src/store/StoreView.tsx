@@ -39,7 +39,8 @@ type Route =
   | { kind: "my-apps" }
   | { kind: "publishing" }
   | { kind: "org"; orgId: string }
-  | { kind: "listing"; id: string; from: Route };
+  /** `source`: where the opener says the owner found it (a shared link, Made for you), when its page alone does not. */
+  | { kind: "listing"; id: string; from: Route; source?: StoreInstallSource };
 
 export interface StoreViewProps {
   port: StorePort;
@@ -199,7 +200,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
 
 function initialRoute(view: StoreInitialView, listingId?: string): Route {
   const from: Route = view === "my-apps" ? { kind: "my-apps" } : view === "publishing" ? { kind: "publishing" } : { kind: "discover" };
-  return listingId ? { kind: "listing", id: listingId, from } : from;
+  return listingId ? { kind: "listing", id: listingId, from, source: "link" } : from;
 }
 
 /**
@@ -326,12 +327,14 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const connectedServices = useMemo(() => storeConnectedServices(home.status === "ready" ? home.value : null, inventoryValue), [home, inventoryValue]);
   const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
-  const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
+  const select = (listing: StoreListingView, source?: StoreInstallSource) => setRoute(current => ({
+    kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current, ...(source ? { source } : {}),
+  }));
   const actions = {
     onSelect: select,
     onGet: (listing: StoreListingView, source?: StoreInstallSource) => {
       rememberIcon(listing.id, iconUrl(listing));
-      setInstalling({ listing, source: source ?? storeInstallSource(route, initialListingId) });
+      setInstalling({ listing, source: source ?? storeInstallSource(route) });
     },
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
     // R-ER-4: a release this computer is too old for offers the host's system update, when it has one.
