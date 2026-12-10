@@ -231,6 +231,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return () => window.removeEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
   }, []);
   const refreshTerminals = terminals.refresh;
+  const { savePaneTheme } = terminals;
+  const paneThemesEnabled = shellFlagLookup("studio_v2_terminals");
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
     const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
@@ -253,6 +255,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       findRequest,
       // L10.2 Delete on a running terminal asks "End X?" in its own pane.
       paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
+      themeOf: paneThemesEnabled ? (sessionId) => {
+        const session = sessionId ? byName.get(sessionId) : undefined;
+        const ref = sessionId;
+        const incarnation = session?.incarnation;
+        const revision = session?.revision;
+        if (!ref || !incarnation || revision === undefined) return undefined;
+        const overrideId = session?.themeOverrideId ?? null;
+        return {
+          overrideId,
+          onSelect: (id) => {
+            if (id !== overrideId) void savePaneTheme(ref, incarnation, revision, id);
+          },
+          onEdit: () => openSettings("appearance"),
+        };
+      } : undefined,
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
@@ -263,7 +280,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {

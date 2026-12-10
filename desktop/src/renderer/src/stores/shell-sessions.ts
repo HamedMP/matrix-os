@@ -2,7 +2,8 @@ import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/termin
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { terminalNameForFolder } from "@matrix-os/contracts";
+import { terminalNameForFolder, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
 
 export type ShellSessionPlacement = "active" | "background";
@@ -18,6 +19,7 @@ export interface ShellSessionSummary {
   projectId?: string;
   cwd: string;
   pinned?: boolean;
+  themeOverrideId?: string | null;
   status?: "active" | "exited" | "degraded";
   placement?: ShellSessionPlacement;
   createdAt?: string;
@@ -45,7 +47,7 @@ export interface ShellSessionSummary {
   tabs?: Array<{ idx: number; name?: string; focused?: boolean }>;
 }
 
-export type ShellUiStatePatch = Partial<Pick<ShellSessionSummary, "placement" | "lastSeenSeq" | "pinned">>;
+export type ShellUiStatePatch = Partial<Pick<ShellSessionSummary, "placement" | "lastSeenSeq" | "pinned" | "themeOverrideId">>;
 export interface ShellSessionCreateOptions {
   inventoryRefresh?: "background";
   cmd?: string;
@@ -66,7 +68,7 @@ interface ShellSessionsState {
   deleteSession(api: ApiClient, name: string): Promise<boolean>;
   rename(api: ApiClient, name: string, nextName: string): Promise<boolean>;
   reorder(api: ApiClient, fromName: string, toName: string): Promise<boolean>;
-  patchUiState(api: ApiClient, name: string, patch: ShellUiStatePatch): Promise<boolean>;
+  patchUiState(api: ApiClient, name: string, patch: ShellUiStatePatch, expectedIncarnation?: string): Promise<boolean>;
 }
 
 const DEFAULT_CWD = "projects";
@@ -135,6 +137,8 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
     ? record.agent as Record<string, unknown>
     : null;
   if (typeof uiState?.pinned === "boolean") shell.pinned = uiState.pinned;
+  const override = TerminalThemeIdSchema.safeParse(uiState?.themeOverrideId);
+  if (override.success) shell.themeOverrideId = override.data;
   if (record.status === "starting" || record.status === "running" || record.status === "idle" || record.status === "active") {
     shell.status = "active";
   } else if (record.status === "failed" || record.status === "unavailable" || record.status === "degraded") {
@@ -281,7 +285,7 @@ function rollbackUiPatch(
   optimisticPatch: ShellUiStatePatch,
 ): ShellSessionSummary[] {
   return current.map((session) => {
-    if (session.name !== name) return session;
+    if (session.name !== name || session.incarnation !== previous.incarnation || session.revision !== previous.revision) return session;
     let restored: ShellSessionSummary = session;
     for (const key of Object.keys(optimisticPatch) as Array<keyof ShellUiStatePatch>) {
       if (Object.is(session[key], optimisticPatch[key])) {
@@ -295,6 +299,14 @@ function rollbackUiPatch(
 export async function readShellSessions(api: ApiClient): Promise<ShellSessionSummary[]> {
   const response = await api.get<{ workspaces: unknown }>("/api/terminal/workspaces");
   return parseShellSessions(response.workspaces);
+}
+
+export function requestShellSessionUiState(
+  api: ApiClient,
+  session: Pick<ShellSessionSummary, "workspaceId" | "tabId">,
+  patch: TerminalTabUiStatePatch,
+): Promise<{ tab?: unknown }> {
+  return api.patch(`/api/terminal/workspaces/${session.workspaceId}/tabs/${session.tabId}/ui-state`, patch);
 }
 
 export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
@@ -524,35 +536,40 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
     }
   },
 
-  patchUiState: async (api, name, patch) => {
+  patchUiState: async (api, name, patch, expectedIncarnation) => {
+    const generation = captureRuntimeGeneration();
     const previous = get().sessions;
     const previousSession = previous.find((session) => session.name === name);
+    if (!previousSession || (expectedIncarnation !== undefined && previousSession.incarnation !== expectedIncarnation)) return false;
     set({
       sessions: previous.map((session) => (session.name === name ? applyUiPatch(session, patch) : session)),
       error: null,
     });
     try {
-      if (!previousSession) throw new Error("Terminal tab not found");
-      const response = await api.patch<{ tab?: unknown }>(`/api/terminal/workspaces/${previousSession.workspaceId}/tabs/${previousSession.tabId}/ui-state`, {
+      const response = await requestShellSessionUiState(api, previousSession, {
         ...patch,
+        ...(expectedIncarnation ? { expectedIncarnation } : {}),
         baseRevision: previousSession.revision,
       });
+      if (!isCurrentRuntimeGeneration(generation)) return true;
       const updated = asShellSession(response.tab, {
         id: previousSession.workspaceId,
         revision: previousSession.workspaceRevision,
         ...(previousSession.projectId ? { projectId: previousSession.projectId } : {}),
       });
-      if (updated) {
+      if (updated && updated.incarnation === previousSession.incarnation) {
         set((state) => ({
-          sessions: state.sessions.map((session) => (session.name === updated.name ? updated : session)),
+          sessions: state.sessions.map((session) => session.name === updated.name && session.incarnation === updated.incarnation
+            && session.revision <= updated.revision ? updated : session),
           error: null,
         }));
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentRuntimeGeneration(generation)) return false;
       console.error("[shell-sessions] Failed to update shell session UI state:", err);
       set((state) => ({
-        sessions: previousSession ? rollbackUiPatch(state.sessions, name, previousSession, patch) : state.sessions,
+        sessions: rollbackUiPatch(state.sessions, name, previousSession, patch),
         error: errorCategory(err),
       }));
       return false;
