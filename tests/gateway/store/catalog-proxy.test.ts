@@ -122,6 +122,25 @@ describe("gateway store catalog: home", () => {
     expect(offline).not.toHaveProperty("permalink");
   });
 
+  // Codex r9 P3-1. Outcome: a Made by Matrix app's version history shows when its release came out.
+  // Fault: the merge of the platform's copy into the bundled listing kept counts and the link and
+  // dropped `releasedAt`, so the date was missing even though the platform had sent it.
+  it("shows the platform's release date for a bundled app when it is about the bundled release, and none when it is about another", async () => {
+    const bundled = firstPartyListingFromGalleryApp(gallery.apps.find(app => app.id === "folio")!, "2026-12-01T00:00:00.000Z");
+    let platformCopy: StoreListing = { ...bundled, releasedAt: "2026-12-03T10:00:00.000Z" };
+    const app = build({ fetchImpl: async url => new URL(String(url)).pathname.includes("/listings/") ? Response.json(platformCopy) : Response.json(page([platformCopy])) });
+    expect(await (await app.request("/api/store/listings/matrix:folio")).json()).toMatchObject({ id: "matrix:folio", version: bundled.version, releasedAt: "2026-12-03T10:00:00.000Z" });
+    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home")).json());
+    if (home.sections.madeByMatrix.status !== "ok" || home.sections.topApps.status !== "ok") throw new Error("unreachable");
+    expect(home.sections.topApps.items.find(item => item.id === "matrix:folio")).toMatchObject({ releasedAt: "2026-12-03T10:00:00.000Z" });
+
+    // The platform's live release is not the one this computer bundles: its date says nothing about ours.
+    platformCopy = { ...bundled, version: "9.9.9", releasedAt: "2027-01-01T00:00:00.000Z" };
+    const other = await (await app.request("/api/store/listings/matrix:folio")).json() as Record<string, unknown>;
+    expect(other).toMatchObject({ id: "matrix:folio", version: bundled.version });
+    expect(other).not.toHaveProperty("releasedAt");
+  });
+
   it("a platform outage with nothing cached fails only the community sections; Made by Matrix still renders", async () => {
     const res = await build({ fetchImpl: async () => new Response("db down: postgres://secret", { status: 503 }) }).request("/api/store/catalog/home");
     expect(res.status).toBe(200);
