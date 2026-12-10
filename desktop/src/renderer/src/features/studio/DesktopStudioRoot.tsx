@@ -546,7 +546,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const main = (
     <MasterChatsChromeProvider value={masterChrome}>
       {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
-      {pageActive ? null : <TabBar
+      {/* Settings is a full view too (Figma 93.x, as on Web): its breadcrumb header replaces the strip. */}
+      {pageActive || settingsActive ? null : <TabBar
         tabs={tabViews}
         activeId={activeTabId}
         onActivate={activateStudioTab}
@@ -609,7 +610,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioTerminalPane>
               ) : (
                 <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId}
-                  settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined} />
+                  settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined}
+                  onSettingsClose={tab.kind === "settings" ? backFromSettings : undefined} />
               )}
             </TabErrorBoundary>
           </div>
