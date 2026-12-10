@@ -61,7 +61,7 @@ export function ActivityWatchdogRow({ row, selected, now, progressAt, onSelect, 
       <strong className="text-[13px] font-normal leading-[18px]">{deadlock ? item.title : title}</strong>
       <span className="text-xs" style={muted}>{last ? `Idle since ${formatActivityTime(last)}`
         : deadlock ? [item.preview, `Cycle detected ${detected}`].filter(Boolean).join(" · ")
-        : formatAge(item.updatedAt, now)}{repingMinutes > 0 && ` · re-ping in ${repingMinutes}m`}</span>
+        : formatAge(item.updatedAt, now)}{repingMinutes > 0 && ` · re-ping in ${repingMinutes}m.`}</span>
     </button>
     <div className="flex flex-wrap items-center gap-2">
       {deadlock ? <>{selected && <div className="contents" ref={cycleActionsRef} />}

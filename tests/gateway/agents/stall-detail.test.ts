@@ -15,7 +15,7 @@ let time: number;
 let progressAt: number;
 let caller: string;
 const ref = { workspaceId: "workspace", tabId: "pane" };
-const repingHeaders = { "X-Matrix-Inbox-Reping": "1" };
+const repingHeaders = { Accept: "application/json; matrix-inbox-reping=1" };
 const probe = vi.fn(async () => ({ screen: output, cwd: "projects/ws11" }));
 
 beforeEach(async () => {

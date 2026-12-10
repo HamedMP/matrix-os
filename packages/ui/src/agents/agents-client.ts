@@ -4,7 +4,7 @@
  * events use /ws/agents/stream with a cursor on the same computer.
  */
 import { z } from "zod/v4";
-import { INBOX_REPING_HEADER, INBOX_REPING_STREAM_QUERY, StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
+import { INBOX_REPING_ACCEPT, INBOX_REPING_STREAM_QUERY, StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
@@ -158,7 +158,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
   async function request<T>(path: string, init: RequestInit, parse: (value: unknown) => T, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const headers = new Headers(init.headers);
-    headers.set("Accept", "application/json");
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
     if (init.body) headers.set("Content-Type", "application/json");
     let response: Response;
     try {
@@ -205,7 +205,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
         if (input.limit) query.set("limit", String(input.limit));
         const suffix = query.size ? `?${query.toString()}` : "";
         return request(`/api/agents/inbox${suffix}`, {
-          method: "GET", headers: input.includeNextRepingAt ? { [INBOX_REPING_HEADER]: "1" } : undefined,
+          method: "GET",
+          // Keep the opt-in within a CORS-safelisted header for the cross-origin Electron renderer.
+          headers: input.includeNextRepingAt ? { Accept: INBOX_REPING_ACCEPT } : undefined,
         }, (value) => InboxListResponseSchema.parse(value), input.signal);
       },
       counts(input = {}) {
