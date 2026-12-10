@@ -17,6 +17,7 @@ import { useCollaborationOrganization } from "@/lib/collaboration-organization-s
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { AppPageBlocked } from "./AppPageBlocked";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -227,6 +228,8 @@ function SharedAppWebViewer({ target }: { target: CollaborativeAppDirectoryItem 
 function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false }: AppViewerProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
+  // The page whose answer said it is not the owner's own, so it can't run here.
+  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
@@ -453,7 +456,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       .then((response) => {
         // A file page runs only when the gateway marks it as the owner's own: Matrix
         // Store code read from a file route stays text and is never put in the frame.
-        if (!isRunnableAppDocument(source, response)) throw new Error(response.ok ? "Not an app page" : `HTTP ${response.status}`);
+        if (!isRunnableAppDocument(source, response)) {
+          if (response.ok && !cancelled) setBlockedUrl(documentUrl);
+          throw new Error(response.ok ? "Not an app page" : `HTTP ${response.status}`);
+        }
         return response.text();
       })
       .then(async (html) => {
@@ -527,6 +533,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   if (!shouldRenderAppIframe(path)) {
     return null;
+  }
+  if (source.kind === "page" && blockedUrl === documentUrl) {
+    return <AppPageBlocked path={path} />;
   }
 
   return (

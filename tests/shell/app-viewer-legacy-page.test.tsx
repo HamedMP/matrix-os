@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppViewer } from "@/components/AppViewer";
 import { APP_IFRAME_SANDBOX, appDocumentSource } from "@/components/app-viewer-helpers";
+import { usePreviewWindow } from "@/hooks/usePreviewWindow";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { OWNER_PAGE_HEADER } from "../../packages/gateway/src/store/served-content.js";
 
 vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
 vi.mock("@/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "none" }) }));
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ send: vi.fn(), subscribe: () => () => undefined }) }));
 vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
+vi.mock("@/components/file-browser/ShellFileAuthority", () => ({ ShellFileAuthority: ({ children }: { children: (identity: string, gatewayUrl: string) => React.ReactNode }) => children("owner-files", "") }));
 vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
 
 /**
@@ -67,10 +70,25 @@ describe("AppViewer legacy file apps", () => {
       const { container, unmount } = render(<AppViewer path="apps/garden/nested/page.html" />);
       await waitFor(() => expect(requests.some(url => url.endsWith("/files/apps/garden/nested/page.html"))).toBe(true));
       await new Promise(resolve => setTimeout(resolve, 20));
-      expect(frame(container).getAttribute("srcdoc")).toBeNull();
-      expect(frame(container).getAttribute("src")).toBe("about:blank");
+      // Nothing runs: no frame at all (the unmarked page gets its own message), or a blank one.
+      const iframe = container.querySelector("iframe");
+      expect(iframe?.getAttribute("srcdoc") ?? null).toBeNull();
+      expect(iframe?.getAttribute("src") ?? "about:blank").toBe("about:blank");
       unmount();
     }
+  });
+
+  it("tells the owner an unmarked page can't run as an app and opens it as a file in Preview instead", async () => {
+    answer = () => inert(PAGE, false);
+    usePreviewWindow.setState({ tabs: [], activeTabId: null });
+    const openWindow = vi.fn();
+    useWindowManager.setState({ windows: [], openWindow } as never);
+    render(<AppViewer path="Downloads/invoice.html" />);
+    expect(await screen.findByText("This page can't run as an app.")).toBeTruthy();
+    expect(document.querySelector("iframe")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open as file" }));
+    expect(usePreviewWindow.getState().tabs).toMatchObject([{ path: "Downloads/invoice.html", authority: "owner-files", mode: "source" }]);
+    expect(openWindow).toHaveBeenCalledWith("Preview", "__preview-window__", 0);
   });
 
   it("keeps a file that is not a page as a plain frame load, where the gateway serves it inert", () => {
