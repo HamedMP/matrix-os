@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useEffect, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, useEffect, type KeyboardEvent, type ReactNode } from "react";
 import { Search } from "lucide-react";
 import type { BrainSearchResponse, BrainSearchResult } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
@@ -21,6 +21,7 @@ export interface SearchViewProps {
   debounceMs?: number;
   /** "Ask instead": turns the query into a question. Omitted: the button is hidden. */
   onAsk?(question: string): void;
+  toolbarActions?: ReactNode;
 }
 
 function unavailableLine(response: BrainSearchResponse): string | null {
@@ -36,8 +37,13 @@ function totalOf(response: BrainSearchResponse): number {
 
 function headerLine(response: BrainSearchResponse): string {
   const total = totalOf(response);
+  return `${total} ${total === 1 ? "result" : "results"} · ${Math.round(response.durationMs)} ms`;
+}
+
+function coverageLine(response: BrainSearchResponse): string {
   const searched = Object.values(response.searched).reduce((sum, count) => sum + count, 0);
-  return `${total} ${total === 1 ? "result" : "results"} in ${searched} ${searched === 1 ? "note" : "notes"} searched · ${Math.round(response.durationMs)} ms`;
+  const unit = searched === (response.searched.note ?? 0) ? "note" : "item";
+  return `Searched ${searched} ${unit}${searched === 1 ? "" : "s"}`;
 }
 
 function FilterChips({ response, filter, onFilter }: { response: BrainSearchResponse; filter: ResultType | "all"; onFilter(next: ResultType | "all"): void }) {
@@ -103,13 +109,17 @@ function ResultsArea({ response, hasQuery, pending, error, ...list }: ResultsAre
       {showSkeleton && <div className="mxb-skeleton" />}
       {empty && <p className="mxb-search__note">Nothing in your brain matches “{response.query}”.</p>}
       <ResultList {...list} />
-      {missing && <p className="mxb-search__note mxb-search__note--quiet">{missing}</p>}
+      {response && hasQuery && (
+        <p className="mxb-search__note mxb-search__note--quiet">
+          <span>{coverageLine(response)}</span>{missing && <span>{missing}</span>}
+        </p>
+      )}
     </div>
   );
 }
 
 /** Search your brain as you type. Earlier results stay until newer ones arrive; counts are the true ones. */
-export function SearchView({ client, onOpenNote, onOpenApp, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS, onAsk }: SearchViewProps) {
+export function SearchView({ client, onOpenNote, onOpenApp, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS, onAsk, toolbarActions }: SearchViewProps) {
   const openResult = (result: BrainSearchResult) => {
     if (result.path) onOpenNote(result.path);
     else if (result.appSlug && onOpenApp) onOpenApp(result.appSlug, result.source.label);
@@ -149,6 +159,7 @@ export function SearchView({ client, onOpenNote, onOpenApp, nowMs, debounceMs = 
         {onAsk && (
           <button type="button" className="mxb-button" disabled={!query.trim()} onClick={() => onAsk(query)} title="Ask your brain this as a question">Ask instead</button>
         )}
+        {toolbarActions && <div className="mxb-search__actions">{toolbarActions}</div>}
       </header>
       {response && response.groups.length > 0 && <FilterChips response={response} filter={filter} onFilter={setFilter} />}
       <div className="mxb-search__body">

@@ -54,7 +54,8 @@ describe("Brain SearchView", () => {
     render(<SearchView client={{ search }} onOpenNote={vi.fn()} nowMs={Date.parse(at)} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Search your brain" }), { target: { value: "passport" } });
     await act(async () => { vi.advanceTimersByTime(120); });
-    expect(screen.getByRole("status")).toHaveTextContent("2 results in 312 notes searched · 12 ms");
+    expect(screen.getByRole("status")).toHaveTextContent("2 results · 12 ms");
+    expect(screen.getByText("Searched 312 notes")).toBeInTheDocument();
     const marks = document.querySelectorAll("mark");
     expect(marks.length).toBeGreaterThan(0);
     expect(marks[0]!.textContent).toBe("passport");
@@ -119,6 +120,8 @@ describe("SearchView app results", () => {
     render(<SearchView client={{ search: vi.fn().mockResolvedValue(response) }} nowMs={Date.parse("2026-12-08T02:00:00.000Z")} debounceMs={0} onOpenNote={vi.fn()} onOpenApp={onOpenApp} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Search your brain" }), { target: { value: "passport" } });
     await act(async () => { vi.advanceTimersByTime(10); });
+    expect(screen.getByRole("status")).toHaveTextContent("1 result · 3 ms");
+    expect(screen.getByText("Searched 2 items")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open in Notes" }));
     expect(onOpenApp).toHaveBeenCalledWith("notes", "Notes");
   });
