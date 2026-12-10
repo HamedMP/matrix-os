@@ -9,6 +9,11 @@ interface MatrixOSDb {
   insert(table: string, data: Record<string, unknown>): Promise<{ id: string }>;
   update(table: string, id: string, data: Record<string, unknown>): Promise<{ ok: boolean }>;
   delete(table: string, id: string): Promise<{ ok: boolean }>;
+  personalWritesAvailable?(): Promise<boolean>;
+  updateBirthdayGiftIdeas?(input: { dateId: string; expected: string[] | null; next: string[] }): Promise<
+    | { ok: true; giftIdeas: string[] }
+    | { ok: false; reason: "stale" | "missing" }
+  >;
   count(table: string, filter?: Record<string, unknown>): Promise<number>;
   onChange(table: string, callback: (e: { table: string }) => void): (() => void) | undefined;
 }

@@ -1,13 +1,13 @@
-import { useState, type FormEvent } from "react";
+import type { FormEvent } from "react";
 import { reminderInstants, type DateKind, type ImportantDate, type ReminderToggles } from "./model";
 
 export const KINDS: Array<[DateKind, string]> = [["birthday", "Birthday"], ["anniversary", "Anniversary"], ["expiry", "Expires"], ["other", "Other date"]];
 
 export interface Draft { id: string | null; name: string; kind: DateKind; date: string; knowsYear: boolean; note: string }
 
-interface FormProps { draft: Draft; disabled: boolean; onChange(next: Draft): void; onSubmit(event: FormEvent): void; onCancel(): void }
+interface FormProps { draft: Draft; removed: boolean; disabled: boolean; onChange(next: Draft): void; onSubmit(event: FormEvent): void; onCancel(): void }
 
-export function DateForm({ draft, disabled, onChange, onSubmit, onCancel }: FormProps) {
+export function DateForm({ draft, removed, disabled, onChange, onSubmit, onCancel }: FormProps) {
   return (
     <form className="bp-card bp-form" onSubmit={onSubmit} aria-label={draft.id ? "Edit date" : "Add date"}>
       <fieldset className="bday-editor-fields" disabled={disabled}>
@@ -20,7 +20,7 @@ export function DateForm({ draft, disabled, onChange, onSubmit, onCancel }: Form
         <label className="bp-field">Note<input value={draft.note} onChange={(e) => onChange({ ...draft, note: e.target.value })} placeholder="housemate · call on the day" /></label>
         <div className="bp-form__actions">
           <button type="button" className="bp-btn bp-btn--quiet" onClick={onCancel}>Cancel</button>
-          <button type="submit" className="bp-btn bp-btn--primary">{draft.id ? "Save" : "Add"}</button>
+          <button type="submit" className="bp-btn bp-btn--primary">{removed ? "Save a copy" : draft.id ? "Save" : "Add"}</button>
         </div>
       </fieldset>
     </form>
@@ -35,20 +35,24 @@ interface PanelProps {
   timeZone: string;
   disabled: boolean;
   onReminder(key: keyof ReminderToggles, value: boolean): void;
-  onGifts(gifts: string[]): Promise<boolean>;
+  giftsAvailable: boolean;
+  gift: string;
+  setGift(value: string): void;
+  onGiftChange(action: GiftChange): void;
   onEdit(): void;
   onDelete(): void;
 }
 
+export type GiftChange = { kind: "add" | "remove"; idea: string };
+
 /** Per-date reminder toggles (stored; delivered once Brain reminders are on) and gift ideas (Figma D4). */
-export function ReminderPanel({ item, next, timeZone, disabled, onReminder, onGifts, onEdit, onDelete }: PanelProps) {
-  const [gift, setGift] = useState("");
+export function ReminderPanel({ item, next, timeZone, disabled, onReminder, giftsAvailable, gift, setGift, onGiftChange, onEdit, onDelete }: PanelProps) {
   const upcoming = reminderInstants(next, item.reminders, timeZone);
-  const addGift = async (event: FormEvent) => {
+  const addGift = (event: FormEvent) => {
     event.preventDefault();
     const idea = gift.trim().slice(0, 200);
-    if (disabled || !idea || item.giftIdeas.length >= 20 || item.giftIdeas.includes(idea)) return;
-    if (await onGifts([...item.giftIdeas, idea])) setGift("");
+    if (disabled || !idea || item.giftIdeas.length >= 20) return;
+    onGiftChange({ kind: "add", idea });
   };
   return (
     <>
@@ -61,13 +65,16 @@ export function ReminderPanel({ item, next, timeZone, disabled, onReminder, onGi
       <h2 className="bp-label bday-gifts-label">Gift ideas</h2>
       {item.giftIdeas.length === 0 ? <p className="bp-muted">No ideas yet.</p> : (
         <ul className="bday-gifts">{item.giftIdeas.map((idea) => (
-          <li key={idea}>{idea}<button type="button" className="bp-btn bp-btn--quiet" aria-label={`Remove ${idea}`} disabled={disabled} onClick={() => { void onGifts(item.giftIdeas.filter((other) => other !== idea)); }}>×</button></li>
+          <li key={idea}>
+            {idea}
+            {giftsAvailable && <button type="button" className="bp-btn bp-btn--quiet" aria-label={`Remove ${idea}`} disabled={disabled} onClick={() => onGiftChange({ kind: "remove", idea })}>×</button>}
+          </li>
         ))}</ul>
       )}
-      <form className="bday-gift-form" onSubmit={(event) => { void addGift(event); }}>
+      {giftsAvailable ? <form className="bday-gift-form" onSubmit={addGift}>
         <input value={gift} disabled={disabled} maxLength={200} onChange={(e) => setGift(e.target.value)} placeholder="Add a gift idea" aria-label="Gift idea" />
         <button type="submit" className="bp-btn" disabled={disabled || !gift.trim() || item.giftIdeas.length >= 20}>Add idea</button>
-      </form>
+      </form> : <p className="bp-muted">Gift idea editing is unavailable.</p>}
       <div className="people-actions">
         <button type="button" className="bp-btn" disabled={disabled} onClick={onEdit}>Edit</button>
         <button type="button" className="bp-btn bp-btn--quiet" disabled={disabled} onClick={onDelete}>Delete</button>

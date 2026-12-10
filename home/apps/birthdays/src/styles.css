@@ -84,4 +84,5 @@ button { font: inherit; color: inherit; }
 .bday-gift-form { display: flex; gap: 6px; margin-bottom: 16px; }
 .bday-gift-form input { width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-bg); color: var(--app-fg); }
 .bday-gift-form button { flex: none; }
+.bday-held-gift { margin-bottom: 16px; }
 .people-actions { display: flex; gap: 8px; }
