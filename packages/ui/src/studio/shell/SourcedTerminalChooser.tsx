@@ -105,7 +105,7 @@ export function SourcedTerminalChooserMenu({ trigger, source, align = "start", c
     }}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
-        <DropdownPrimitive.Content className="st-root st-menu" data-panel="terminal-chooser" aria-label="New terminal" align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownPrimitive.Content className="st-root st-menu" aria-label="New terminal" align={align} sideOffset={4} collisionPadding={8}>
           {opened ? <SourcedTerminalChooser source={opened} {...chooser} /> : null}
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>
