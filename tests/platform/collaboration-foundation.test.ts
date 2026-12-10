@@ -50,11 +50,12 @@ async function capturePublicSchema(db: dbModule.PlatformDB) {
            character_maximum_length, numeric_precision, numeric_scale
     from information_schema.columns where table_schema = 'public' order by table_name, ordinal_position
   `.execute(x)).rows;
+  // PostgreSQL 18+ also catalogs NOT NULL in pg_constraint. Column nullability is compared above.
   const constraints = (await sql<Record<string, unknown>>`
     select c.conrelid::regclass::text as table_name, c.conname as name, c.contype as type,
            pg_get_constraintdef(c.oid) as definition
     from pg_constraint c join pg_namespace n on n.oid = c.connamespace
-    where n.nspname = 'public' order by 1, 2
+    where n.nspname = 'public' and c.contype <> 'n' order by 1, 2
   `.execute(x)).rows;
   const indexes = (await sql<Record<string, unknown>>`
     select tablename as table_name, indexname as name, indexdef as definition
