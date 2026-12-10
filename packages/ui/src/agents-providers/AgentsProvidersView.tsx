@@ -343,7 +343,7 @@ function VerifiedAgentsProvidersView({
         </div> : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
-          catalogView={harnessesPage}
+          catalogView={harnessesPage} onCatalogRefresh={refreshSettings} catalogRefreshing={busy}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
             <Button ref={harnessesButton} tone="studio" size="sm" variant="ghost" onClick={() => setHarnessesPage(true)}>All harnesses</Button>
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}

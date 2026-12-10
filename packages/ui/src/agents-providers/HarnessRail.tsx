@@ -37,7 +37,12 @@ export function HarnessRail({
   studioSnapshot,
   studioActions,
   catalogView = false,
+  onCatalogRefresh,
+  catalogRefreshing,
 }: {
+  /** 93.7 header Refresh (re-reads the snapshot). */
+  onCatalogRefresh?: () => void;
+  catalogRefreshing?: boolean;
   studioSnapshot?: ProviderSettingsSnapshot;
   studioActions?: ReactNode;
   /** Figma 93.7 'All harnesses': the same rows as the 93.6 table, with Found and Models columns. */
@@ -108,7 +113,9 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  if (studioSnapshot && catalogView) return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts)} />;
+  if (studioSnapshot && catalogView) {
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts)} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
+  }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (
     <section className="matrix-ap-agent-groups" aria-label="Installed agents">

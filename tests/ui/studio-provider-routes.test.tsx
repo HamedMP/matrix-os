@@ -350,8 +350,9 @@ it("opens Accounts from its own header button and returns focus to it", async ()
 // fed by the V3 snapshot; Set path and the non-native rows stay hidden until WS-15's discovery backend exists).
 // Faults: 93.7 unreachable; its statuses drifting from 93.6; a Set path with nothing behind it.
 it("opens All harnesses with the same harnesses and statuses, and returns to Agents & providers", async () => {
+  const onRefresh = vi.fn();
   render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
-    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onRefresh={onRefresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
     studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
   const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
   const routeRows = within(routes).getAllByRole("row").slice(1).filter((row) => !row.classList.contains("matrix-ap-route-editor"))
@@ -366,6 +367,9 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   expect(catalogRows.map(([name]) => name)).toEqual(routeRows.map(([name]) => name));
   for (const [name, status] of routeRows) if (status) expect(catalogRows).toContainEqual([name, status]);
   expect(screen.queryByRole("button", { name: /Set path/ })).toBeNull();
+  // Lead qa10: Figma 93.7 has a Refresh in its header; it re-reads the harnesses.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "All harnesses" })));
   expect(within(screen.getByRole("table", { name: "Harnesses on this computer" })).queryByRole("columnheader", { name: "Found" })).toBeNull();
