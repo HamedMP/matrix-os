@@ -53,6 +53,21 @@
 .mx-settings-breadcrumb__close svg { width: 16px; height: 16px; }
 .mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
 .mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
+
+.mx-org-card {
+  background: var(--studio-surface-raised, var(--card));
+  border: 1px solid var(--studio-border-default, var(--border));
+  border-radius: 14px;
+}
+.mx-org-card { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 16px; }
+.mx-org-card__identity { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.mx-org-card__identity h2, .mx-org-sharing h3 { margin: 0; font: var(--studio-text-heading, 600 15px/20px sans-serif); }
+.mx-org-card__identity p { margin: 3px 0 0; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
+.mx-org-card .mx-org-card__mark { width: 40px; height: 40px; padding: 0; }
+.mx-org-sharing { margin-top: 28px; }
+.mx-org-sharing > header { display: flex; align-items: center; gap: 6px; }
+.mx-org-sharing__availability { margin-left: auto; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
+.mx-org-sharing .mx-settings-card { margin-top: 8px; }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }
@@ -101,6 +116,28 @@
 .mx-mcp__label { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-mcp__server[data-failed] .mx-mcp__label { color: var(--destructive, #b42318); }
 .mx-mcp__note { margin: 0; padding: 10px 16px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-mcp__note--error { color: var(--studio-status-failed); }
+.mx-mcp__dot { flex: none; width: 8px; height: 8px; border-radius: 999px; margin-left: 12px; background: var(--studio-text-muted); }
+.mx-mcp__dot[data-tone="ok"] { background: var(--studio-status-done); }
+/* Figma 3g.19 failed server: its own red-bordered card under the Matrix MCP card. */
+.mx-mcp-failure {
+  /* The MCP page's panel gap spaces it there (its margins are reset); elsewhere these keep it apart. */
+  display: flex; flex-direction: column; gap: 10px; margin: 12px 0 24px; padding: 14px 16px; border-radius: var(--studio-radius-lg, 10px);
+  border: 1px solid var(--studio-status-failed); background: var(--studio-surface-raised);
+}
+.mx-mcp-failure__head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.mx-mcp-failure__head strong { flex: 1; min-width: 0; font-weight: 500; }
+.mx-mcp-failure__icon { flex: none; color: var(--studio-status-failed); }
+.mx-mcp-failure__reason { margin: 0; font-size: 12px; color: var(--studio-text-muted); }
+.mx-mcp-failure__log {
+  margin: 0; padding: 10px 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; line-height: 1.6;
+  font-family: var(--font-mono, ui-monospace, monospace); color: var(--studio-text-muted);
+  background: var(--studio-surface-sunken, var(--studio-surface-base)); border: 1px solid var(--studio-border-default); border-radius: 6px;
+}
+.mx-mcp-failure__log-error { color: var(--studio-status-failed); }
+.mx-mcp-failure__error { margin: 0; font-size: 12px; color: var(--studio-status-failed); }
+.mx-mcp-failure__actions { display: flex; align-items: center; gap: 8px; }
+.mx-mcp-failure__off { margin-left: auto; }
 /* Settings · Computers · Your computers (Figma 3g.8 3049:12637) */
 .mx-computers { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .mx-computers__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -122,6 +159,10 @@
 .mx-computer-pill__dot[data-status="offline"] { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .mx-computer-pill__icon { flex: none; opacity: 0.8; }
 .mx-computers__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-computers__row.mx-computers__load-failure { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.mx-computers__load-failure p { margin: 0; color: var(--muted-foreground, #6b6b6b); }
+/* Figma 3g.8: the Defaults card sits apart from the computers list. */
+.mx-computer-defaults { margin-top: 24px; }
 /* 3g.8 row chevron → one computer's view (ComputerDetailView). */
 .mx-computer-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .mx-computer-detail__back {
@@ -181,6 +222,8 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 8px;
   background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 10%, transparent); color: var(--studio-status-failed, #b42318); font-size: 12px;
 }
+.mx-connect__banner-icon { flex: none; }
+.mx-connect__banner > span { flex: 1; min-width: 0; }
 .mx-connect__row[data-expired] { background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 7%, transparent); }
 .mx-connect__row[data-expired] .mx-connect__text small { color: var(--studio-status-failed, #b42318); }
 .mx-connect__none { margin: 0; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
@@ -193,24 +236,44 @@
   background: var(--studio-surface-sunken, var(--muted, #f5f5f5)); color: var(--muted-foreground, #6b6b6b);
 }
 .mx-usage { display: flex; flex-direction: column; gap: 20px; }
+.mx-usage[hidden] { display: none; }
 .mx-usage-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .mx-usage-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .mx-usage-filters select { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
-.mx-usage-refresh { width: 28px; height: 28px; padding: 0; border-radius: 6px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-refresh { width: 28px; height: 28px; padding: 0; border-radius: 6px; color: var(--studio-text-primary, currentColor); }
 .mx-segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--foreground, #1a1a1a) 6%, transparent); }
 .mx-segmented button { font: inherit; font-size: 13px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
 .mx-segmented button[aria-selected="true"] { background: var(--background, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .mx-usage-stale { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; }
-.mx-usage-total { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -0.03em; }
+.mx-usage-total { margin: 0; font-size: 40px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; }
 .mx-usage-sub { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-usage-agents li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.mx-usage [data-harness="claude"] { --usage-series: var(--studio-status-needs-you); }
+.mx-usage [data-harness="codex"] { --usage-series: var(--studio-text-primary); }
+.mx-usage-scope, .mx-usage-harness__name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mx-usage-scope { font-size: 13px; }
+.mx-usage-date, .mx-usage-harness small { color: var(--studio-text-muted, var(--muted-foreground)); font-size: 12px; }
+.mx-usage-harness { display: grid; gap: 2px; }
+.mx-usage-harness__name::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--usage-series, currentColor); }
+.mx-usage-harness .matrix-ap-agent-logo, .mx-usage-harness img { width: 16px; height: 16px; }
+.mx-usage-costs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 20px; }
+.mx-usage-cost__bar { display: flex; gap: 3px; margin-top: 8px; height: 7px; }
+.mx-usage-cost__bar span { flex-basis: 0; border-radius: 6px; background: var(--studio-text-primary, currentColor); }
+.mx-usage-cost__bar span[data-shade="0"] { opacity: 0.6; }
+.mx-usage-cost__bar span[data-shade="1"] { opacity: 0.35; }
+.mx-usage-cost__bar span[data-shade="2"] { opacity: 0.8; }
+.mx-usage-cost dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0; }
+.mx-usage-cost dl div { display: flex; gap: 6px; font-size: 13px; }
+.mx-usage-cost dd { margin: 0; font-weight: 600; }
+
 .mx-usage-daily { margin: 0; }
 .mx-usage-daily figcaption { font-size: 13px; font-weight: 500; margin-bottom: 8px; }
 .mx-usage-daily__bars { display: flex; align-items: flex-end; gap: 2px; height: 140px; }
 .mx-usage-daily__bars span { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--primary, #187b55); }
 .mx-usage-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.mx-usage-totals[data-cache="true"] { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
 .mx-usage-totals dt { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-totals dd { margin: 0; font-weight: 600; }
 .mx-usage-models { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -367,6 +430,28 @@
 .mx-pool__section { margin-top: 24px; }
 .mx-pool__section > .mx-pool__rules-head h3, .mx-pool__section-title { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-pool__section-title { margin-bottom: 8px; }
+/* Figma 5.5 'When a limit is hit mid-task' at the foot of the Accounts card. */
+.mx-limit-choice { padding: 12px 16px 14px; border-top: 1px solid var(--studio-border-default); }
+.mx-limit-choice__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__link {
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 400;
+  color: var(--studio-text-muted); text-decoration: underline; text-underline-offset: 2px;
+}
+.mx-limit-choice__link:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); border-radius: 2px; }
+.mx-limit-choice__option { display: flex; align-items: flex-start; gap: 10px; }
+.mx-limit-choice__option label { flex: 1; min-width: 0; cursor: pointer; }
+.mx-limit-choice__option[data-disabled] label { cursor: default; opacity: 0.6; }
+.mx-limit-choice__tag { flex: none; margin-top: 1px; padding: 1px 6px; border-radius: 4px; font-size: 11px; color: var(--studio-text-muted); background: var(--studio-surface-sunken, var(--muted, #f1f1f1)); }
+.mx-limit-choice__option .st-radio { margin-top: 2px; }
+.mx-limit-choice__option strong { display: block; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__option small { display: block; font-size: 12px; color: var(--studio-text-muted); }
+.mx-pool__harness-picker {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; margin-inline-start: -4px; border: 0; border-radius: 4px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.mx-pool__harness-picker:hover { background: var(--studio-surface-hover, rgba(0, 0, 0, 0.05)); }
+.mx-pool__harness-picker:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
+.mx-pool__harness-picker svg { color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__order-card { overflow: hidden; }
 .mx-pool__order-card .mx-pool__list { gap: 0; }
 .mx-pool__order-card .mx-pool__member {
@@ -381,12 +466,22 @@
 .mx-pool__usage { font-size: 12px; color: var(--muted-foreground, #6b6b6b); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-pool__order-card .mx-pool__remove { margin-inline-start: 0; opacity: 0.6; }
 .mx-pool__order-card .mx-pool__member:hover .mx-pool__remove, .mx-pool__order-card .mx-pool__remove:focus-visible { opacity: 1; }
-.mx-pool__grip { opacity: 0.45; cursor: grab; }
+/* Figma 34.11 rows show no handle: it appears on hover or keyboard focus, and stays reachable by Tab. */
+.mx-pool__grip { opacity: 0; cursor: grab; transition: opacity var(--studio-motion-status, 120ms) linear; }
+.mx-pool__member:hover .mx-pool__grip, .mx-pool__grip:focus-visible { opacity: 0.6; }
+.mx-pool__note { margin: 8px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__grip-space { flex: none; width: 24px; }
 .mx-pool__order-card .mx-pool__member .st-pill { flex: none; }
 .mx-pool__add-row { padding: 6px 10px; }
 .mx-pool__empty-row { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__behavior-card { padding: 0 16px; }
+/* Figma 93.6 'This computer': the computer's own switches, above Defaults. */
+.mx-this-computer { margin-top: 24px; }
+.mx-this-computer .mx-pool__toggle > div { flex: 1; min-width: 0; }
+.mx-pool__toggle .mx-this-computer__tag { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 400; color: var(--studio-text-muted); background: var(--studio-surface-sunken, var(--muted, #f1f1f1)); }
+.mx-this-computer__error { color: var(--studio-status-failed) !important; }
+.mx-this-computer__confirm { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 0 12px; }
+.mx-this-computer__confirm small { flex: 1; font-size: 12px; color: var(--studio-text-muted); }
 .mx-pool__behavior-card > .mx-pool__toggle:first-child { border-top: 0; }
 .mx-pool__behavior-card > .mx-pool__toggle { min-height: 44px; padding: 12px 0; }
 .mx-pool__error { margin: 0 0 8px; font-size: 13px; color: var(--studio-text-muted); }
@@ -421,6 +516,10 @@
 .mx-account-quotas__signin:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
 .matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }
+/* Figma 3g.19: Core MCP / Connectors tabs over the MCP page; one heading size for every section. */
+.mx-mcp-page__panel { margin-top: 24px; display: flex; flex-direction: column; gap: 28px; }
+.mx-mcp-page__panel > * { margin: 0; }
+.mx-mcp-page__panel h3 { font-size: 15px; font-weight: 600; color: var(--foreground, #1a1a1a); }
 /* Figma 3g.2 daily chart: value axis, gridlines, one area series, first / middle / last dates (UsageCharts.tsx). */
 .mx-usage-chart__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .mx-usage-chart__axis { display: flex; flex-direction: column; justify-content: space-between; height: 160px; padding-bottom: 18px; box-sizing: content-box; }
@@ -428,8 +527,8 @@
 .mx-usage-chart__y:last-child { transform: translateY(50%); }
 .mx-usage-chart__canvas svg { display: block; width: 100%; height: 160px; overflow: visible; }
 .mx-usage-chart__grid { stroke: var(--border, #e4e4e4); stroke-width: 1; }
-.mx-usage-chart__area { fill: var(--studio-text-primary, currentColor); opacity: 0.08; }
-.mx-usage-chart__line { fill: none; stroke: var(--studio-text-primary, currentColor); stroke-width: 1.5; stroke-linejoin: round; }
+.mx-usage-chart__area { fill: var(--usage-series, var(--studio-text-primary, currentColor)); opacity: 0.08; }
+.mx-usage-chart__line { fill: none; stroke: var(--usage-series, var(--studio-text-primary, currentColor)); stroke-width: 1.5; stroke-linejoin: round; }
 .mx-usage-chart__dates { display: flex; justify-content: space-between; margin-top: 6px; }
 .mx-usage-chart__x { font-size: 11px; letter-spacing: 0.02em; color: var(--muted-foreground, #6b6b6b); }
 /* Figma 3g.2 breakdown: ranked rows, harness mark, share bar under the name, Model / Day switch. */
@@ -441,6 +540,83 @@
 .mx-usage-breakdown__rank { width: 28px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-breakdown__num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-usage-breakdown__name { display: inline-flex; align-items: center; gap: 8px; }
-.mx-usage-breakdown__name img { width: 14px; height: 14px; object-fit: contain; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo { width: 16px; height: 16px; min-width: 0; flex: none; padding: 0; border-radius: 4px; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo img { width: 14px; height: 14px; object-fit: contain; }
 .mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
 .mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }
+
+/* Hamed 15:3x: computer names renamable in place (identity store); 'This computer' stays a quiet badge locally. */
+.mx-computer-name { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.mx-computer-name .st-input, .mx-computer-name input { min-width: 0; flex: 1 1 160px; }
+.mx-computer-name__badge { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; color: var(--studio-text-muted); background: var(--studio-surface-sunken, rgba(127, 127, 127, 0.12)); }
+.mx-computer-name__error { flex-basis: 100%; font-size: 12px; color: var(--studio-status-failed); }
+.mx-computer-name__chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.mx-computer-name__chip { padding: 2px 8px; border: 1px solid var(--studio-border-default); border-radius: 999px; background: var(--studio-surface-raised); font: inherit; font-size: 12px; color: var(--studio-text-primary); cursor: pointer; }
+.mx-computer-name__chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; }
+.mx-computer-names { margin-top: 24px; }
+
+/* Figma 3g.13 Appearance sections (shared page, Web + Electron). */
+.mx-appearance { display: flex; flex-direction: column; gap: 24px; }
+.mx-appearance__section { display: flex; flex-direction: column; gap: 8px; }
+/* The page gap spaces sections (QA 7c19f4e6b8: cards' own 24px doubled it vs Figma). */
+.mx-appearance__section > .mx-settings-card { margin-bottom: 0; }
+.mx-appearance__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.mx-appearance__head h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--studio-text-primary); }
+.mx-appearance__head p { margin: 0; font-size: 12px; color: var(--studio-text-muted); }
+.mx-appearance__note { margin: 0; font-size: 12px; color: var(--studio-text-muted); }
+.mx-appearance__link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--studio-text-primary); cursor: pointer; }
+.mx-appearance__link:focus-visible, .mx-skin:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; }
+.mx-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.mx-skin { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 6px 10px; border: 1px solid var(--studio-border-default); border-radius: 10px; background: var(--studio-surface-raised); text-align: left; font: inherit; color: var(--studio-text-primary); cursor: pointer; }
+.mx-skin[aria-pressed="true"] { border-color: var(--studio-text-primary); }
+.mx-skin strong { margin-top: 4px; font-size: 12px; font-weight: 500; }
+.mx-skin small { font-size: 11px; line-height: 15px; color: var(--studio-text-muted); }
+.mx-skin__tier { padding: 1px 6px; border-radius: 4px; font-size: 10px; color: #2563eb; background: rgba(59, 130, 246, 0.12); }
+.mx-skin__tier[data-tier="sandboxed"] { color: var(--studio-text-muted); background: var(--studio-surface-sunken, rgba(127, 127, 127, 0.12)); }
+/* Thumbnails are fixed illustrations of each skin (not themed chrome). */
+.mx-skin__thumb { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 6px; background: #3a7bd5; }
+.mx-skin__thumb[data-kind="xp"] { background: linear-gradient(#3a7bd5 0 65%, #6aa84f 65%); }
+.mx-skin__thumb[data-kind="xp"] .mx-skin__window { position: absolute; left: 20%; top: 18%; width: 60%; height: 45%; background: #ece9d8; border-top: 4px solid #2a5bd7; }
+.mx-skin__thumb[data-kind="xp"] .mx-skin__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 9%; background: #2a5bd7; }
+.mx-skin__thumb[data-kind="win11"] { background: #a8c2f0; }
+.mx-skin__thumb[data-kind="win11"] .mx-skin__window { position: absolute; left: 25%; top: 18%; width: 50%; height: 48%; border-radius: 6px; background: #f5f6fa; }
+.mx-skin__thumb[data-kind="win11"] .mx-skin__bar { position: absolute; left: 30%; right: 30%; bottom: 6%; height: 7%; border-radius: 3px; background: repeating-linear-gradient(90deg, #4a6fd0 0 8%, transparent 8% 16%); }
+.mx-skin__thumb[data-kind="columns"] { display: flex; gap: 6%; padding: 8%; background: #f2f2ee; }
+.mx-skin__thumb[data-kind="columns"] .mx-skin__window, .mx-skin__thumb[data-kind="columns"] .mx-skin__bar { display: none; }
+.mx-skin__col { flex: 1; border-radius: 3px; background: repeating-linear-gradient(#f4c27a 0 18%, transparent 18% 26%); }
+.mx-skin__col:nth-child(4) { background: repeating-linear-gradient(#efb3b3 0 18%, transparent 18% 26%); }
+.mx-skin__col:nth-child(5) { background: repeating-linear-gradient(#b6e0c4 0 18%, transparent 18% 26%); }
+.mx-wallpapers { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; padding: 10px; }
+.mx-wallpaper { display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 11px; color: var(--studio-text-muted); text-align: left; cursor: pointer; }
+.mx-wallpaper img, .mx-wallpaper__plus { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; border: 1px solid var(--studio-border-default); }
+.mx-wallpaper[aria-pressed="true"] img { outline: 2px solid var(--studio-text-primary); outline-offset: 1px; }
+.mx-wallpaper:focus-visible img, .mx-wallpaper--upload:focus-within .mx-wallpaper__plus { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; }
+.mx-wallpaper__plus { color: var(--studio-text-muted); background: var(--studio-surface-raised); }
+.mx-appearance__select { min-width: 120px; }
+.mx-appearance__sources { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 0 12px; border-top: 1px solid var(--studio-border-default); }
+.mx-appearance__card-note { padding: 12px 0; }
+.mx-appearance__preview { padding: 10px; overflow: hidden; }
+/* Figma 3g.13 Live preview: miniature Studio (3b.1), all live Studio tokens. */
+.mx-mini-studio { display: grid; grid-template-columns: 14px 26% 1fr; height: 150px; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-chrome); font-size: 7px; line-height: 10px; color: var(--studio-text-muted); user-select: none; }
+.mx-mini-studio__rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+.mx-mini-studio__rail span { width: 6px; height: 6px; border-radius: 2px; background: var(--studio-text-muted); opacity: 0.6; }
+.mx-mini-studio__sidebar { display: flex; flex-direction: column; gap: 3px; padding: 6px 5px; overflow: hidden; }
+.mx-mini-studio__search { padding: 1px 4px; border-radius: 3px; background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__row { padding: 0 3px; border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-mini-studio__row[data-active] { color: var(--studio-text-primary); background: var(--studio-surface-sunken, var(--studio-border-default)); }
+.mx-mini-studio__main { display: flex; flex-direction: column; margin: 4px 4px 0 0; border: 1px solid var(--studio-border-default); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--studio-surface-base); overflow: hidden; }
+.mx-mini-studio__tabs { display: flex; gap: 3px; padding: 4px; border-bottom: 1px solid var(--studio-border-default); }
+.mx-mini-studio__tabs span { padding: 0 5px; border-radius: 3px; white-space: nowrap; }
+.mx-mini-studio__tabs span[data-active] { color: var(--studio-text-primary); background: var(--studio-surface-sunken, var(--studio-border-default)); box-shadow: inset 0 -1px 0 var(--studio-action-primary); }
+.mx-mini-studio__panes { display: grid; grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; }
+.mx-mini-studio__editor, .mx-mini-studio__terminal { display: flex; flex-direction: column; gap: 1px; padding: 6px; overflow: hidden; font-family: var(--studio-font-mono, ui-monospace, monospace); }
+.mx-mini-studio__editor span, .mx-mini-studio__terminal span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.mx-mini-studio__editor span { color: var(--studio-text-primary); }
+.mx-mini-studio__terminal { border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken, var(--studio-surface-base)); }
+.mx-mini-studio__terminal i { width: 5px; height: 7px; background: var(--studio-action-primary); }
+.mx-mini-studio__statusbar { display: flex; justify-content: space-between; padding: 3px 6px; border-top: 1px solid var(--studio-border-default); }
+.mx-mini-studio__statusbar span { white-space: nowrap; }
+.mx-appearance__more { border-top: 1px solid var(--studio-border-default); padding-top: 12px; }
+.mx-appearance__more summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--studio-text-muted); }
+.mx-appearance__more summary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; border-radius: 2px; }
+.mx-appearance__more-body { display: flex; flex-direction: column; gap: 24px; margin-top: 16px; }

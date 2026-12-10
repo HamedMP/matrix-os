@@ -1,4 +1,5 @@
 import { terminalVisualStatus, type TerminalTabFacts } from "./attention.js";
+import { tabAgentStatus } from "./agent-status.js";
 
 export type TerminalShellVisualStatus = "running" | "waiting" | "finished" | "idle";
 
@@ -35,7 +36,7 @@ export function mergeTerminalAgentStatus<T extends { name: string; agentVisualSt
   let changed = false;
   const merged = shells.map((shell) => {
     const facts = tabs[shell.name];
-    const agentVisualStatus = facts?.state === "live" ? terminalVisualStatus(facts.agentStatus) : undefined;
+    const agentVisualStatus = facts?.state === "live" ? rowStatus(facts) : undefined;
     if (shell.agentVisualStatus === agentVisualStatus) return shell;
     changed = true;
     const { agentVisualStatus: _previous, ...rest } = shell;
@@ -43,4 +44,14 @@ export function mergeTerminalAgentStatus<T extends { name: string; agentVisualSt
     return (agentVisualStatus ? { ...rest, agentVisualStatus } : rest) as T;
   });
   return changed ? merged : shells;
+}
+
+/**
+ * A row follows the one status model (spec 2772 agent-status): anything that needs the person
+ * (a blocked report, a screen blocker, an account limit) is waiting, as in the pane header;
+ * otherwise the 7501 word as before.
+ */
+function rowStatus(facts: TerminalTabFacts): TerminalShellVisualStatus | undefined {
+  if (facts.agentFacts && tabAgentStatus(facts, { nowMs: Date.now() }).status === "needs-you") return "waiting";
+  return terminalVisualStatus(facts.agentStatus);
 }

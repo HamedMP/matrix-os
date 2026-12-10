@@ -8,6 +8,11 @@ import { listServices } from "../integrations/registry.js";
 import type { ChatRepository } from "./repository.js";
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
+import type { HarnessSettingsSnapshotReader } from "./provider-catalog.js";
+import { createChatRunAccountProof } from "./run-account-proof.js";
+import { createChatAccountSwitchBinding } from "./account-switch-binding.js";
+import { createChatAccountSwitchExecutor } from "./account-switch-executor.js";
+import { ChatForkRepository } from "./fork-repository.js";
 
 /** Agent configuration shares the canonical database lock lifecycle; it owns no pool. */
 export async function createCanonicalChatRuntime(options: Omit<ConstructorParameters<typeof CanonicalChatOrchestrator>[0], "agentContext"> & {
@@ -21,6 +26,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   /** Created by the caller when bots need the store before the runtime exists. */
   agents?: ChatAgentStore;
   botChats?: ConstructorParameters<typeof ChatAgentContext>[0]["botChats"];
+  /** Saved harness routes: the source of each run's proven account (5.5 mid-task switch). */
+  harnessSettings?: HarnessSettingsSnapshotReader;
 }) {
   const recipes = createChatAgentRecipeResolver({
     skillsRoot: await discoverChatAgentRecipeSkillsRoot({ skillsRoot: options.recipeSkillsRoot }),
@@ -46,8 +53,19 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
     memory,
     replyResolver: createReplyResolver(options.repository.kysely as never),
   });
+  const runAccounts = options.harnessSettings ? createChatRunAccountProof(options.harnessSettings) : undefined;
+  const runtimeSlot = options.runtimeSlot ?? (process.env.MATRIX_RUNTIME_SLOT || "primary");
+  const fork = new ChatForkRepository(options.repository);
+  let orchestrator: CanonicalChatOrchestrator | undefined;
+  // Without a proof source no run has a proven account, so no executor is ever offered.
+  const accountSwitch = createChatAccountSwitchBinding({ repository: options.repository,
+    ...(runAccounts ? { executorFor: (owner, source) => createChatAccountSwitchExecutor({
+      db: options.repository.kysely, fork, catalog: options.catalog, accounts: runAccounts, runtimeSlot,
+      admitTurn: (...args) => orchestrator!.admitTurn(...args),
+    }, owner, source) } : {}) });
+  orchestrator = new CanonicalChatOrchestrator({ ...options, agentContext: context, accountLimits: accountSwitch.sink,
+    ...(runAccounts ? { runAccounts } : {}), runtimeSlot });
   return {
-    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close,
-    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }),
+    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close, accountSwitch, orchestrator,
   };
 }

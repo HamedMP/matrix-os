@@ -1,3 +1,8 @@
+[data-studio-v2] .team-personal-overview {
+  margin: 8px;
+  justify-content: flex-start;
+}
+
 [data-studio-v2] .team-page {
   --matrix-fg: var(--studio-text-primary);
   --matrix-card: var(--studio-surface-raised);

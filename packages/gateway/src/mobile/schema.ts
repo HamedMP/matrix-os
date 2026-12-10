@@ -135,6 +135,15 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
       await sql`ALTER TABLE mobile_action_tokens ADD COLUMN registration_generation UUID NULL`.execute(trx);
     },
   },
+  {
+    // A token whose approval was reopened after the push records "changed" (Codex run 4 P1-4).
+    version: 6,
+    name: "action_token_outcome_changed",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens DROP CONSTRAINT IF EXISTS mobile_action_tokens_outcome_check`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_outcome_known CHECK (outcome IN ('applied', 'already_decided', 'expired', 'changed'))`.execute(trx);
+    },
+  },
 ];
 
 export async function bootstrapMobileDatabase(db: Kysely<MobileDatabase>): Promise<{ applied: number[] }> {

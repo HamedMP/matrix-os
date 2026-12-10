@@ -30,10 +30,11 @@ export function publishChangesCount(key: string, count: number): void {
 }
 
 /** The count for a scope; `load` runs once per scope when nothing has published it yet. Zero shows no count. */
-export function useChangesCount(key: string, load: () => Promise<number>): number | null {
+/** `load` null: nothing to count (no project, or no git on that computer), so no count is shown. */
+export function useChangesCount(key: string, load: (() => Promise<number>) | null): number | null {
   const count = useSyncExternalStore(subscribe, () => counts.get(key) ?? null, () => null);
   useEffect(() => {
-    if (counts.has(key) || asked.has(key)) return;
+    if (!load || counts.has(key) || asked.has(key)) return;
     asked.add(key);
     while (asked.size > MAX_SCOPES) {
       const oldest = asked.values().next().value;
@@ -46,7 +47,7 @@ export function useChangesCount(key: string, load: () => Promise<number>): numbe
       console.warn("[source-control] change count unavailable:", error instanceof Error ? error.name : "UnknownError");
     });
   }, [key, load]);
-  return count ? count : null;
+  return load && count ? count : null;
 }
 
 /** Tests only. */

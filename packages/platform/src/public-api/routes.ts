@@ -1,3 +1,5 @@
+import { missionWorkerBrokerRoutes } from "./mission-worker-broker.js";
+import { placementRoutes } from './placement-routes.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
@@ -25,6 +27,16 @@ import { VIEW_KILL_LIST } from '../views/kill-list.js';
 
 export const PLATFORM_PUBLIC_API_BODY_LIMIT = 16 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/**
+ * Owner-only writes that a cookie alone must not authorize from another site: computer management and the owner's
+ * Studio state (layout, attention shelves; WS-15 on a19f8df91a). A cookie needs the app origin and a same-origin
+ * fetch; the owner's Desktop session bearer is unaffected; API tokens are refused.
+ */
+const OWNER_COOKIE_ORIGIN_GATED_OPERATIONS: ReadonlySet<string> = new Set([
+  'computers.update', 'computers.remove', 'computers.identity.set', 'computers.identity.named.set', 'computers.identity.theme.set',
+  'studio.ui.patch', 'studio.ui.undo', 'studio.ui.reset',
+  'studio.attention.set', 'studio.attention.undo',
+]);
 
 const STATUS: Record<AppOsErrorCode, 400 | 403 | 404 | 409 | 413 | 429 | 503> = {
   invalid_request: 400, undeclared: 403, approval_required: 403, denied: 403, not_found: 404,
@@ -40,10 +52,14 @@ function failure(c: Context, code: Exclude<AppOsErrorCode, 'approval_required'>)
 type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<StudioV2Flag, boolean>>, computers: readonly string[] | null) => Promise<AppOsCallReply>;
 
 export interface PlatformPublicApiDeps {
+  appOrigin?: string;
+  computerHealth?: ReturnType<typeof import('./computer-health.js').createComputerHealthReader>;
+  ownedSlotActions?: import('../owned-machines/runtime.js').OwnedMachinesRuntime['slotActions'];
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
   apiAccessKeys: ApiAccessKeys | null;
+  workerChannel?: Omit<import('../substrates/runtime-host-channel.js').RuntimeHostChannelOptions, 'platformSecret'>;
   platformSecret: string;
   legacyContainerRoutingEnabled: boolean;
   gate: PlatformFeatureGate;
@@ -67,14 +83,28 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
 
   const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
+    'computers.health': async (owner, input, _flags, slots) => deps.computerHealth
+      ? deps.computerHealth(owner, APP_OS_OPERATIONS['computers.health'].input.parse(input).runtimeSlot, slots) : appOsFailure('unavailable'),
+    'computers.update': async (owner, input) => deps.ownedSlotActions
+      ? deps.ownedSlotActions(owner, APP_OS_OPERATIONS['computers.update'].input.parse(input)) : appOsFailure('unavailable'),
+    'computers.remove': async (owner, input) => deps.ownedSlotActions
+      ? deps.ownedSlotActions(owner, APP_OS_OPERATIONS['computers.remove'].input.parse(input)) : appOsFailure('unavailable'),
     'computers.list': async (userId, input, _flags, computers) => {
       const parsed = APP_OS_OPERATIONS['computers.list'].input.parse(input);
       return { ok: true, result: await listOwnerComputersPage(deps.db, userId, { ...parsed, slots: computers }) };
     },
     'computers.get': async (userId, input, _flags, computers) => {
-      const { computer } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
+      const { computer, includeShareBaseUrl } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
       const found = await getOwnerComputer(deps.db, userId, computer, computers);
-      return found ? { ok: true, result: found } : appOsFailure('not_found');
+      if (!found) return appOsFailure('not_found');
+      if (includeShareBaseUrl && deps.appOrigin && URL.canParse(deps.appOrigin)) {
+        const base = new URL(deps.appOrigin);
+        if (base.protocol === 'https:') {
+          const shareBaseUrl = new URL(`/shared/chat/${found.handle}/${found.runtimeSlot}/`, base.origin).href;
+          return { ok: true, result: { ...found, shareBaseUrl } };
+        }
+      }
+      return { ok: true, result: found };
     },
     // Admin tokens can list and revoke (spec 2773 22.2); none can create a token.
     'tokens.list': async (userId) => {
@@ -89,10 +119,10 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     },
   };
 
-  async function identify(c: Context): Promise<AppDomainIdentity | null | 'error'> {
+  async function identify(c: Context, allowCookie = true): Promise<AppDomainIdentity | null | 'error'> {
     try {
       return await resolveIdentity({
-        authHeader: c.req.header('authorization'), cookieHeader: c.req.header('cookie'),
+        authHeader: c.req.header('authorization'), cookieHeader: allowCookie ? c.req.header('cookie') : undefined,
         clerkAuth: deps.clerkAuth, db: deps.db, platformJwtSecret: deps.platformJwtSecret,
         allowUnroutedClerkIdentity: true, clerkPrincipalOnly: true,
         legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled, runtimeSlot: 'primary',
@@ -102,6 +132,9 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       return 'error';
     }
   }
+
+  routes.route('/', placementRoutes(deps, identify));
+  routes.route('/', missionWorkerBrokerRoutes(deps));
 
   // Schema only, readable without a session (spec 2773 Security).
   routes.get('/api/v1/platform/openapi.json', (c) => {
@@ -138,6 +171,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (operation.kind !== 'call') return appOsFailure('invalid_request');
     const input = operation.input.safeParse(body);
     if (!input.success) return appOsFailure('invalid_request');
+    if (audit && (name === 'mcp.servers.list' || name === 'mcp.servers.retry') &&
+      (input.data as { includeDiagnostics?: boolean }).includeDiagnostics) return appOsFailure('denied');
 
     // Keep targets to validated identifiers. Other inputs can contain user content.
     const target = name === 'computers.get' ? `computer=${APP_OS_OPERATIONS['computers.get'].input.parse(input.data).computer}`
@@ -158,8 +193,16 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
     c.header('Cache-Control', 'no-store');
     const bearer = apiAccessBearer(c.req.header('authorization'));
+    // Owner-only writes that a cookie alone must not authorize from another site: the app origin and fetch site gate them.
+    const managesSlot = OWNER_COOKIE_ORIGIN_GATED_OPERATIONS.has(name);
+    let allowCookie = true;
+    if (managesSlot) {
+      allowCookie = Boolean(deps.appOrigin) && c.req.header('origin') === deps.appOrigin
+        && (c.req.header('sec-fetch-site') ?? 'same-origin') === 'same-origin';
+      if (bearer || (!c.req.header('authorization') && !allowCookie)) return failure(c, 'denied');
+    }
     const claims = bearer ? await verifyPlatformApiAccessJwt(bearer, deps.apiAccessKeys) : null;
-    const identity = bearer ? null : await identify(c);
+    const identity = bearer ? null : await identify(c, allowCookie);
     if (identity === 'error') return failure(c, 'unavailable');
     const owner = claims?.sub ?? identity?.userId;
     if (!owner) return c.json(appOsFailure('denied'), 401);

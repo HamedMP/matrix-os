@@ -39,7 +39,10 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import type { Tab } from "@desktop/renderer/src/stores/tabs";
+import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
+import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
+import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { studioHost } from "@matrix-os/ui/studio";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
 const WS = `tws_${hex(1)}`;
@@ -75,7 +78,7 @@ const api = { post: vi.fn(), get: vi.fn() };
 
 beforeEach(() => {
   paneActions.clear();
-  useStudioPaneTrees.setState({ trees: {}, order: [] });
+  useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
   created = 1;
   create = vi.fn(async () => {
     created += 1;
@@ -112,6 +115,23 @@ describe("Studio terminal panes", () => {
     expect(terminals()[1]).toHaveAttribute("data-manager", "own");
   });
 
+  // Lead (L10.2): a terminal row's Open to the side shows that terminal beside the focused pane, starting nothing new;
+  // asked again it only focuses it; another tab's request leaves this tab alone.
+  it("Open to the side shows an existing terminal beside the focused pane", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(7)]));
+    expect(create).not.toHaveBeenCalled();
+    expect(focusedSession()).toBe(session(7));
+    expect(useStudioPaneTrees.getState().besideRequest).toBeNull();
+    await act$(session(7), { type: "focus", direction: "left" });
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(focusedSession()).toBe(session(7)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-2", session(9)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
+  });
+
   // Figma 19.5: right-click a pane opens its menu; Split right splits that pane like ⌘D.
   it("right-click opens the Figma pane menu; Split right splits that pane", async () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
@@ -134,6 +154,22 @@ describe("Studio terminal panes", () => {
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
   });
 
+  // Launch item: a split pane whose agent hit a usage limit offers "Choose another account" in its own header.
+  it("offers Choose another account in the split pane at a usage limit only", async () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const describe = (terminal: string) => (terminal === ORIGIN
+      ? { title: "fix-ci", agent: "claude", status: "working" as const }
+      : { title: "tests", agent: "codex", status: "needs-you" as const, kind: "limit" as const });
+    render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
+    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
+  });
+
   it("⌘⇧D splits down: the new pane sits below", async () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     await act$(ORIGIN, { type: "split", direction: "down" });
@@ -148,10 +184,20 @@ describe("Studio terminal panes", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     await act$(ORIGIN, { type: "split", direction: "right" });
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
-    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "Terminal", cwd: "projects/app" });
+    // Named after the folder it starts in, not "Terminal" or a random handle.
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app", cwd: "projects/app" });
     expect(create).not.toHaveBeenCalled();
     // The sidebar lists it at once.
     expect(useShellSessions.getState().sessions.some((entry) => entry.name === session(9))).toBe(true);
+  });
+
+  it("numbers the split terminal's folder name past the terminals the sidebar lists", async () => {
+    useShellSessions.setState({ sessions: [{ name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, cwd: "projects/app", subtitle: "App" } as ShellSessionSummary] });
+    api.post.mockResolvedValue({ tab: { id: `tt_${hex(9)}`, name: "app-2" } });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app-2", cwd: "projects/app" });
   });
 
   it("a This Mac terminal splits with another This Mac terminal", async () => {
@@ -161,6 +207,31 @@ describe("Studio terminal panes", () => {
     await waitFor(() => expect(sessionsShown()).toEqual(["local:t1", "local:t2"]));
     expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("asks in the SSH split pane and ends only its named terminal", async () => {
+    const source = tab("local:box/t1");
+    const onClose = vi.fn();
+    const computer = { name: "box", kind: "ssh" as const, connection: "connected" as const };
+    useTabs.setState({ tabs: [source], activeTabId: source.id });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<StudioTerminalPane tabId={source.id} computer={computer} title="shell" onClose={onClose}
+        describe={(name) => ({ title: name, program: name.endsWith("/t2") ? { name: "vim" } : null })}>
+        <InStudioPaneContext.Provider value><TabPane tab={source} active /></InStudioPaneContext.Provider>
+      </StudioTerminalPane>);
+      vi.mocked(invoke).mockResolvedValueOnce({ status: "ready", id: "box/t2" } as never);
+      await act$("local:box/t1", { type: "split", direction: "right" });
+      act(() => { runStudioShortcut("tabs.close"); });
+      const second = paneOf("local:box/t2");
+      expect(within(second).getByRole("alertdialog")).toHaveTextContent("vim is still running.");
+      expect(within(paneOf("local:box/t1")).queryByRole("alertdialog")).toBeNull();
+      vi.mocked(invoke).mockResolvedValueOnce({ ok: true });
+      fireEvent.click(within(second).getByRole("button", { name: "End" }));
+      await waitFor(() => expect(sessionsShown()).toEqual(["local:box/t1"]));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "box/t2" });
+      expect(onClose).not.toHaveBeenCalled();
+    } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
   it("an SSH terminal splits on the same machine", async () => {

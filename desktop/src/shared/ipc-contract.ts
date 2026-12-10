@@ -20,6 +20,7 @@ import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
 import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
+import { OPEN_FOLDER_DEEP_LINK_EVENTS, OPEN_FOLDER_DEEP_LINK_INVOKE } from "./open-folder-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
   AppGenerateEventSchema,
@@ -177,6 +178,7 @@ const BoundedJsonValue = z.unknown().refine(
 export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
+  ...OPEN_FOLDER_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
@@ -412,6 +414,8 @@ export const INVOKE_CHANNELS = {
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
   "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
+  /** This computer's host name (allowed characters, ≤ 64), "" when unavailable: its default Studio name (Hamed 16:2x). */
+  "app:get-device-name": { request: Empty, response: z.strictObject({ deviceName: z.string().max(64) }) },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
     request: ZoomFactorResultSchema,
@@ -596,6 +600,7 @@ export const EVENT_CHANNELS = {
   ...LOCAL_TERMINAL_EVENTS,
   ...TERMINAL_WINDOW_EVENTS,
   ...SHARED_APP_DEEP_LINK_EVENTS,
+  ...OPEN_FOLDER_DEEP_LINK_EVENTS,
   ...LOCAL_CHAT_IMPORT_EVENTS,
   ...SHORTCUT_EVENTS,
   ...INSTALLED_APPS_EVENTS,

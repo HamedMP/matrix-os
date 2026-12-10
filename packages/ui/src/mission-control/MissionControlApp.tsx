@@ -26,13 +26,14 @@ type OpenMove = (nodeIds: string[]) => void;
 const TAB_LABEL: Record<MissionTab, string> = { board: "Board", running: "Running", activity: "Activity" };
 const TERMINAL_MOVES = new Set(["done", "failed", "cancelled"]);
 
-function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob, onNewGoal }: {
+function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob, onNewGoal, onNewChat, onNewTerminal }: {
   board: SectionResource<GoalsListResponse>; capacity: CapacityOverview | null; now: Date;
   onProgram: (id: string) => void; onOpenGoal: (id: string) => void; onReviewJob: (request: { goalId: string; jobLabel: string }) => void; onNewGoal?: () => void;
+  onNewChat?: () => void; onNewTerminal?: () => void;
 }) {
   const plan = capacity?.plan ?? null;
   let body;
-  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} onRetry={board.reload} />;
+  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} onRetry={board.reload} onNewChat={onNewChat} onNewTerminal={onNewTerminal} />;
   else if (board.status === "error") body = <SectionError title="Board unavailable" onRetry={board.reload} />;
   else body = <SectionLoading slow={board.slow} label="Loading board" />;
   return (
@@ -98,6 +99,12 @@ export interface MissionControlAppProps {
   now?: Date;
   /** "board": the Board alone (fleet strip, goals, its sheets and dialogs) for a host tab that supplies its own header and tabs (Agents › Board, Figma 90.1). */
   chrome?: "page" | "board";
+  /** Host actions for the empty Board's New chat / New terminal (85.13); omitted, the buttons stay hidden. */
+  onNewChat?: () => void;
+  onNewTerminal?: () => void;
+  /** The picked program, when the host keeps it (so its tab badge and subtitle count what the Board shows); omitted, the app keeps its own. */
+  programId?: string;
+  onProgram?: (programId: string) => void;
 }
 
 /**
@@ -110,12 +117,14 @@ function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Pro
   return typeof client.goals.create === "function" ? (input) => client.goals.create(input) : null;
 }
 
-export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page" }: MissionControlAppProps) {
+export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page", onNewChat, onNewTerminal, programId: hostProgram, onProgram }: MissionControlAppProps) {
   const boardOnly = chrome === "board";
   const [agent, setAgent] = useState<string | null>(initialAgent);
   const [pageTab, setTab] = useState<MissionTab>(boardOnly ? "board" : initialTab);
   const tab: MissionTab = boardOnly ? "board" : pageTab;
-  const [programId, setProgramId] = useState<string | undefined>(undefined);
+  const [ownProgram, setOwnProgram] = useState<string | undefined>(undefined);
+  const programId = onProgram ? hostProgram : ownProgram;
+  const setProgramId = onProgram ?? setOwnProgram;
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
   const [jobRequest, setJobRequest] = useState<{ goalId: string; jobLabel: string } | null>(null);
@@ -164,7 +173,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
   const strip = showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null;
   const boardTab = <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
-    onNewGoal={createGoal && board.data ? () => setNewGoal(true) : undefined} />;
+    onNewGoal={createGoal && board.data ? () => setNewGoal(true) : undefined} onNewChat={onNewChat} onNewTerminal={onNewTerminal} />;
   return (
     <div className="mc-root" data-chrome={chrome}>
       {boardOnly ? <div className="mc-board-panel" data-testid="mission-board">{strip}{boardTab}</div> : (
@@ -179,7 +188,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
           <GoalDrawer computers={fleet.data?.computers ?? []} key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock}
             jobs={capacity.data?.jobComputers.filter((job) => job.goalId === drawer.goalId)}
-            onReviewJob={setJobRequest} onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
+            onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
         </MissionSheet>
       ) : null}
       {drawer?.kind === "fleet" ? (

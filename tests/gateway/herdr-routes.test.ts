@@ -19,7 +19,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 const principalOf = (c: Context) => ({ userId: c.req.header("x-test-user") ?? new URL(c.req.url).searchParams.get("user") ?? "", source: "test" as never });
 
-async function gateway(options: { adapter?: HerdrAdapter | null; maxViewersPerSession?: number; attachDelayMs?: number } = {}) {
+async function gateway(options: { adapter?: HerdrAdapter | null; maxViewersPerSession?: number; attachDelayMs?: number; importSession?: string } = {}) {
   const core = createFakeHerdrCore();
   const real = options.adapter === undefined
     ? createHerdrAdapter({ open: async () => core.connect(), captureQuietMs: 5, captureMaxMs: 100 })
@@ -37,9 +37,17 @@ async function gateway(options: { adapter?: HerdrAdapter | null; maxViewersPerSe
   const ownership = createTerminalLiveOwnership();
   cleanup.push(() => ownership.close());
   app.route("/api/terminal/herdr", createHerdrRoutes({ adapter, getPrincipal: principalOf, terminalOwnerIds: [OWNER] }));
+  // Herdr import phase 2: observe-only, the adapter chosen per request by its owner session.
+  const importMode = options.importSession !== undefined;
   const viewers = registerHerdrTerminalWebSocket({
-    app, upgradeWebSocket: ws.upgradeWebSocket, adapter, getPrincipal: principalOf, terminalOwnerIds: [OWNER],
+    app, upgradeWebSocket: ws.upgradeWebSocket, adapter: importMode ? null : adapter, getPrincipal: principalOf, terminalOwnerIds: [OWNER],
     terminalLiveOwnership: ownership, maxViewersPerSession: options.maxViewersPerSession,
+    ...(importMode ? {
+      path: "/ws/terminal/herdr-import",
+      observeOnly: true,
+      resolveAdapter: async (c: Context) => (c.req.query("session") === options.importSession && adapter
+        ? { adapter, scope: `import:${options.importSession}` } : null),
+    } : {}),
   });
   cleanup.push(() => viewers.drain());
   const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
@@ -55,7 +63,7 @@ async function gateway(options: { adapter?: HerdrAdapter | null; maxViewersPerSe
       ...init, headers: { "x-test-user": init.user ?? OWNER, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(5_000),
     }),
     connect(query: string) {
-      const socket = new WebSocket(`ws://${base}/ws/terminal/herdr?${query}`);
+      const socket = new WebSocket(`ws://${base}/ws/terminal/${importMode ? "herdr-import" : "herdr"}?${query}`);
       const frames: Array<Record<string, unknown>> = [];
       let closed = false;
       let closeCode: number | null = null;
@@ -125,6 +133,34 @@ describe("DELETE /api/terminal/herdr/:id", () => {
     expect((await http("/api/terminal/herdr/t1", { method: "DELETE", body: "x".repeat(4096), headers: { "content-type": "text/plain" } })).status).toBe(413);
     expect((await http("/api/terminal/herdr/t1", { method: "DELETE", user: "user_member" })).status).toBe(404);
     expect(core.calls.filter((call) => call.method === "terminal.kill")).toEqual([]);
+  });
+});
+
+describe("WS /ws/terminal/herdr-import (observe-only, per owner session)", () => {
+  it("watches a terminal of the named session, and never types or resizes even when asked for the lease", async () => {
+    const { core, connect } = await gateway({ importSession: "default" });
+    core.add("t1", { screen: "hello" });
+    const client = connect(`id=t1&session=default&user=${OWNER}&lease=exclusive&cols=100&rows=30`);
+    await client.until(() => client.frames.some((frame) => frame.type === "output"));
+    expect(client.frames[0]).toMatchObject({ type: "attached", ownership: "observer" });
+    expect(core.calls.find((call) => call.method === "terminal.attach")!.params).toMatchObject({ observe: true });
+    client.send({ type: "input", terminalRef: ref("t1"), data: "ls\r" });
+    client.send({ type: "resize", terminalRef: ref("t1"), mode: "hard", size: { cols: 90, rows: 20 } });
+    client.send({ type: "ping", terminalRef: ref("t1") });
+    await client.until(() => client.frames.some((frame) => frame.type === "pong"));
+    expect(client.frames).toContainEqual({ type: "error", code: "read_only", message: "Terminal is read-only" });
+    expect(core.terminals.get("t1")!.input).toEqual([]);
+    expect(core.terminals.get("t1")!.resizes).toEqual([]);
+  });
+
+  it("does not attach for another session or another user", async () => {
+    const { core, connect } = await gateway({ importSession: "default" });
+    core.add("t1");
+    const other = connect(`id=t1&session=work&user=${OWNER}`);
+    await other.until(() => other.isClosed() || other.frames.some((frame) => frame.type === "error"));
+    const stranger = connect(`id=t1&session=default&user=someone`);
+    await stranger.until(() => stranger.isClosed() || stranger.frames.some((frame) => frame.type === "error"));
+    expect(core.calls.filter((call) => call.method === "terminal.attach")).toHaveLength(0);
   });
 });
 

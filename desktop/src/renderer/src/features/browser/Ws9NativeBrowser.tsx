@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { BrowserApp, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { BrowserApp, FollowedRunGate, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { useBrowserRunsClient, useBrowserViewConnector } from "@matrix-os/ui/browser-runs";
 import { useNativeWs9Flags } from "../files/use-native-ws9-flags";
 import EmbedHost from "../embeds/EmbedHost";
 import { invoke } from "../../lib/operator";
@@ -48,6 +49,10 @@ export function browserTabsPersistence(account: string | null, storage: TabStora
 
 function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const activeSlot = useConnection((state) => state.runtimeSlot);
+  // The agent run Take control named, shown through the live view (bound by useBrowserRunsBinding).
+  const { client: runsClient } = useBrowserRunsClient();
+  const openStream = useMemo(() => runsClient?.openStream?.bind(runsClient), [runsClient]);
+  const viewConnector = useBrowserViewConnector();
   // Tabs belong to the signed-in account; a different account starts its own Browser.
   const account = useConnection((state) => state.userId ?? state.handle);
   const persistence = useMemo(() => browserTabsPersistence(account), [account]);
@@ -68,9 +73,9 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
         streamed: false,
       }))
       : [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud" as const, status: "online" as const, streamed: false }];
-    // The selected computer routes new tabs by default; This Mac browses directly.
+    // The selected computer routes new tabs by default; This computer browses directly.
     matrix.sort((left, right) => (left.id === `computer:${activeSlot}` ? -1 : 0) - (right.id === `computer:${activeSlot}` ? -1 : 0));
-    return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
+    return [...matrix, { id: THIS_MAC, name: "This computer", kind: "this_mac", status: "online", streamed: false }];
   }, [activeSlot, runtimeComputers]);
 
   // C3 file:// on a Matrix computer reads its Files API; one provider per computer, stable across renders.
@@ -100,7 +105,10 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
     return { persistKey: outer.persistKey, isOpen: () => outer.isOpen() && !closedPages.current.has(pageTabId) };
   };
 
+  // 84.4 / 20.3: after Take control names a run, the Browser shows its window through the live view. The
+  // owner's tabs stay mounted underneath, inactive, so their native page views don't draw over the run.
   return (
+    <FollowedRunGate client={runsClient} openStream={openStream} connect={viewConnector}>{(covered) => (
     <BrowserApp
       key={account ?? "signed-out"}
       platform="electron"
@@ -116,12 +124,13 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
         if (closedPages.current.size > 256) closedPages.current.delete(closedPages.current.values().next().value as string);
         if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey);
       }}
-      active={active}
+      active={active && !covered}
       renderStreamed={() => null}
       renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
         ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />
         : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />}
     />
+    )}</FollowedRunGate>
   );
 }
 

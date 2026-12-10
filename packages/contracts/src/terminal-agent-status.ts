@@ -9,10 +9,33 @@
 // from "./module.js" siblings.
 import { z } from "zod/v4";
 
+/** An observed folder on the terminal's own computer. Empty means owner home. */
+export const TerminalFolderPathSchema = z.string().max(1024)
+  .refine((path) => path === "" || path.split("/").every((part) => part !== "" && part !== "." && part !== ".."))
+  .refine((path) => !/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/u.test(path));
+
+export const TerminalFolderSampleSchema = z.strictObject({
+  cwd: TerminalFolderPathSchema,
+  incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+});
+export const TerminalCurrentFolderSchema = TerminalFolderSampleSchema.extend({
+  updatedAt: z.iso.datetime(),
+});
+export type TerminalCurrentFolder = z.infer<typeof TerminalCurrentFolderSchema>;
+
 /** What surfaces draw; a subset of Studio's status kinds. */
 export type TerminalAgentStatusKind = "working" | "needs-you" | "failed" | "done" | "idle";
 export type TerminalAgentSource = "exit" | "osc7501" | "integration" | "screen" | "process" | "none";
-export type TerminalAgentBlockKind = "permission" | "question" | "auth";
+/** Why a terminal needs you. `limit`: an account-limit screen (an observation, not attested). */
+export type TerminalAgentBlockKind = "permission" | "question" | "auth" | "limit";
+
+/** An account-limit screen the agent's last message shows (limit producer). */
+export interface TerminalAgentLimit {
+  window: "5h" | "week" | "unknown";
+  resetsAt: string | null;
+  line?: string | null;
+  observedAtMs?: number | null;
+}
 
 /** One OSC 7501 record, as herdr-core stores it (words are the program's own). */
 export interface ProgramStatusReport {
@@ -73,6 +96,7 @@ export interface TerminalAgentFacts {
   agentLabel?: string | null;
   /** When these facts were last read from the computer; drives `stale`. */
   observedAtMs?: number | null;
+  limit?: TerminalAgentLimit | null;
 }
 
 export interface TerminalAgentRecord {
@@ -89,6 +113,8 @@ export interface TerminalAgentStatus {
   cwd: string | null;
   status: TerminalAgentStatusKind;
   kind?: TerminalAgentBlockKind;
+  /** Set with kind `limit`: when the agent says the limit resets (the UI offers another account). */
+  limit?: { window: TerminalAgentLimit["window"]; resetsAt: string | null };
   activity: string | null;
   source: TerminalAgentSource;
   reportedAt: number | null;
@@ -279,6 +305,22 @@ export function resolveTerminalAgentStatus(facts: TerminalAgentFacts, options: {
     };
   }
 
+  // 1b. An account-limit screen while the agent is stopped: it needs you (observation only;
+  // the screen cannot attest the account or model, so nothing resumes on its own).
+  if (facts.limit && word(report?.state) !== "working") {
+    const limit = facts.limit;
+    explain.push(line(`limit screen: ${limit.window}, resets ${limit.resetsAt ?? "time unknown"} → needs-you (observation)`));
+    if (report) explain.push(line(`7501 ${word(report.state)} from ${clean(report.app, 32) ?? "program"} skipped: limit screen`));
+    return {
+      ...base,
+      agent: identifyAgent(report?.app) ?? identifyAgent(facts.agentLabel) ?? foregroundAgent,
+      status: "needs-you", kind: "limit",
+      limit: { window: limit.window, resetsAt: limit.resetsAt },
+      activity: clean(limit.line, MAX_ACTIVITY),
+      source: "screen", reportedAt: limit.observedAtMs ?? null, explain,
+    };
+  }
+
   // 2. The program's own OSC 7501 report.
   if (report) {
     const state = word(report.state);
@@ -411,6 +453,19 @@ export const TerminalAgentWireFactsSchema = z.strictObject({
     priority: z.number().int().min(-100_000).max(100_000),
     visibleBlocker: z.boolean(),
   }).optional(),
+  /**
+   * An account-limit screen the agent's last message shows (limit producer, behind the
+   * screen-detection switch). An observation only: the screen cannot attest the account,
+   * model or conversation. `episodeId` stays the same while the same screen stays.
+   */
+  limit: z.strictObject({
+    agent: z.enum(["claude", "codex"]),
+    window: z.enum(["5h", "week", "unknown"]),
+    resetsAt: z.iso.datetime().nullable(),
+    line: Text(400),
+    episodeId: z.uuid(),
+    observedAtMs: Millis,
+  }).optional(),
   observedAtMs: Millis.nullable(),
 });
 export type TerminalAgentWireFacts = z.infer<typeof TerminalAgentWireFactsSchema>;
@@ -483,3 +538,31 @@ export function agentWireFactsFromHc(raw: unknown, options: { observedAtMs: numb
     observedAtMs: options.observedAtMs,
   };
 }
+
+/**
+ * Herdr import, phase 1 (spec 2772 herdr-import.md): the owner's own Herdr sessions, read
+ * only. Herdr's grouping comes from its labels; text is bounded and cleaned on the computer.
+ */
+const HerdrGroupSchema = z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: Text(120).nullable() });
+export const HerdrImportTerminalSchema = z.strictObject({
+  address: z.string().regex(/^t[0-9a-z]{1,10}$/),
+  name: Text(120).nullable(),
+  title: Text(120).nullable(),
+  space: HerdrGroupSchema.nullable(),
+  tab: HerdrGroupSchema.nullable(),
+  /** Relative to the owner's home directory; null outside it. */
+  cwd: Text(1_024).nullable(),
+  createdAtMs: Millis.nullable(),
+  /** Already adopted by Matrix (`matrix.owner=matrix`). */
+  adopted: z.boolean(),
+  facts: TerminalAgentWireFactsSchema,
+});
+export const HerdrImportSessionSchema = z.strictObject({
+  session: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+  status: z.enum(["ready", "unavailable"]),
+  terminals: z.array(HerdrImportTerminalSchema).max(512),
+  truncated: z.literal(true).optional(),
+});
+export const HerdrImportListSchema = z.array(HerdrImportSessionSchema).max(16);
+export type HerdrImportTerminal = z.infer<typeof HerdrImportTerminalSchema>;
+export type HerdrImportSession = z.infer<typeof HerdrImportSessionSchema>;

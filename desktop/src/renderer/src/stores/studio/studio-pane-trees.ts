@@ -15,6 +15,10 @@ interface StudioPaneTreesState {
   /** Studio tab ids, least recently changed first. */
   order: string[];
   save(tabId: string, tree: StudioPaneTree): void;
+  /** L10.2 "Open to the side": a terminal for Studio tab `tabId` to show beside its focused pane; that tab clears it. */
+  besideRequest: { tabId: string; terminal: string } | null;
+  requestBeside(tabId: string, terminal: string): void;
+  clearBeside(): void;
 }
 
 /**
@@ -24,6 +28,9 @@ interface StudioPaneTreesState {
 export const useStudioPaneTrees = create<StudioPaneTreesState>()((set) => ({
   trees: {},
   order: [],
+  besideRequest: null,
+  requestBeside: (tabId, terminal) => set({ besideRequest: { tabId, terminal } }),
+  clearBeside: () => set({ besideRequest: null }),
   save: (tabId, tree) => set((state) => {
     const order = [...state.order.filter((id) => id !== tabId), tabId];
     const trees = { ...state.trees, [tabId]: tree };

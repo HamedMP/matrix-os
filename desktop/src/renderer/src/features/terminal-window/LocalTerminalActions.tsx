@@ -9,7 +9,7 @@ import { invoke } from "../../lib/operator";
 
 type AgentAvailability = Record<LocalTerminalAgent, boolean>;
 
-/** Which agents This Mac's login shell can start (main process, cached briefly); null when unknown. */
+/** Which agents This computer's login shell can start (main process, cached briefly); null when unknown. */
 async function loadLocalAgents(): Promise<AgentAvailability | null> {
   const result = await invoke("local-terminal:agents", {});
   return result.status === "ready" ? result.agents : null;

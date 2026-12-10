@@ -4,6 +4,7 @@ import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSe
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
 import { SourceChatRoutines } from "./SourceChatRoutines";
+import { useDesktopPlanReply } from "./use-desktop-plan-reply";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
@@ -54,6 +55,7 @@ import type {
 import { ChatApprovalDock, SupervisedToolApprovalBar } from "@matrix-os/ui";
 import { pendingSupervisedTool, supervisedToolCallbacks } from "./supervised-tool-approval-wiring";
 import { DesktopChatApprovalScope } from "./DesktopChatApprovalScope";
+import { useDesktopReplyMeta } from "./desktop-reply-meta";
 import { Plus, Search } from "@renderer/lib/hugeicons";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
@@ -523,6 +525,8 @@ function CanonicalChatWorkspaceContent({
     streamedMessageIds: controller.streamedMessageIds,
     harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
+  const planReply = useDesktopPlanReply({ detail: controller.detail, turns: transcript, activeRun: Boolean(activeRun), draft, setDraft,
+    focusComposer: () => setLocalComposerFocusRequestId((requestId) => requestId + 1) });
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
   const pendingTool = pendingSupervisedTool(transcript);
@@ -581,6 +585,8 @@ function CanonicalChatWorkspaceContent({
     if (!navigator.clipboard?.writeText) throw new Error("ClipboardUnavailable");
     await navigator.clipboard.writeText(text);
   }, []);
+  // Figma 34.12: copy · model · run time under each settled reply, in Studio only.
+  const renderMessageMeta = useDesktopReplyMeta(controller.detail, providerCatalog, copyText);
   const retryTurn = controller.retryTurn;
   const submitApproval = controller.submitApproval;
   const modelPickerAvailable = botPresentation?.kind !== "recipe";
@@ -1121,7 +1127,7 @@ function CanonicalChatWorkspaceContent({
           return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
@@ -1337,7 +1343,7 @@ function CanonicalChatWorkspaceContent({
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
-            <DesktopChatApprovalScope projectId={controller.detail.record.projectId}>
+            <DesktopChatApprovalScope projectId={controller.detail.record.projectId} driverKind={controller.detail.record.providerBinding?.driverKind}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
@@ -1349,7 +1355,7 @@ function CanonicalChatWorkspaceContent({
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
               openPermissionMode: () => setPermissionModeRequest(value => value + 1),
-              ...artifactActions, ...branchingActions(selectChat),
+              ...artifactActions, ...branchingActions(selectChat, copyText), renderMessageMeta,
               renderCredentialMarker: (message, offset, marker, number) => {
                 if (message.role !== "assistant" || credentialScopeKey === null) return marker;
                 const occurrence = credentialDisclosure.occurrences.find((item) =>
@@ -1383,6 +1389,7 @@ function CanonicalChatWorkspaceContent({
               performAction: performTranscriptAction,
               canPerformAction: canPerformTranscriptAction,
               ...supervisedToolCallbacks({ selection: providerSelection, catalog: providerCatalog, directBot: Boolean(directBotId), onSelectionChange, draft, setDraft }),
+              ...planReply.callbacks,
             }} />
             </div>
             </ChatContextMenu>

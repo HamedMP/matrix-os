@@ -26,11 +26,19 @@ const WEEKDAYS = [1, 2, 3, 4, 5];
 
 export interface ScheduleDraftSeed { name: string; prompt: string; trigger: ScheduleTrigger }
 
-interface Draft { repeat: Repeat; days: number[]; clock: string; onceAt: string; cron: string }
+/** `clock` is the last valid "HH:MM"; `clockText` is what the person typed (it may be mid-edit or invalid). */
+interface Draft { repeat: Repeat; days: number[]; clock: string; clockText: string; onceAt: string; cron: string }
+
+const CLOCK = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+/** "7:05" → "07:05"; null when it isn't a 24-hour time. */
+function normalizeClock(text: string): string | null {
+  const match = CLOCK.exec(text.trim());
+  return match ? `${match[1]!.padStart(2, "0")}:${match[2]}` : null;
+}
 
 /** Turns a template's trigger into the dialog's fields. */
 function draftFrom(trigger: ScheduleTrigger | undefined): Draft {
-  const fallback: Draft = { repeat: "weekly", days: WEEKDAYS, clock: "09:00", onceAt: "", cron: "0 9 * * 1-5" };
+  const fallback: Draft = { repeat: "weekly", days: WEEKDAYS, clock: "09:00", clockText: "09:00", onceAt: "", cron: "0 9 * * 1-5" };
   if (!trigger) return fallback;
   if (trigger.kind === "interval") return { ...fallback, repeat: "hourly" };
   if (trigger.kind === "once") return { ...fallback, repeat: "once", onceAt: trigger.at.slice(0, 16) };
@@ -38,12 +46,13 @@ function draftFrom(trigger: ScheduleTrigger | undefined): Draft {
   const [minute, hour, dom, month, weekday] = trigger.expr.split(/\s+/);
   if (dom !== "*" || month !== "*" || !/^\d+$/.test(minute!) || !/^\d+$/.test(hour!)) return { ...fallback, repeat: "cron", cron: trigger.expr };
   const clock = `${hour!.padStart(2, "0")}:${minute!.padStart(2, "0")}`;
-  if (weekday === "*") return { ...fallback, repeat: "daily", days: [0, 1, 2, 3, 4, 5, 6], clock };
+  if (weekday === "*") return { ...fallback, repeat: "daily", days: [0, 1, 2, 3, 4, 5, 6], clock, clockText: clock };
   const days = weekday === "1-5" ? WEEKDAYS : weekday!.split(",").map(Number).filter((d) => d >= 0 && d <= 6);
-  return days.length ? { ...fallback, repeat: "weekly", days, clock } : { ...fallback, repeat: "cron", cron: trigger.expr };
+  return days.length ? { ...fallback, repeat: "weekly", days, clock, clockText: clock } : { ...fallback, repeat: "cron", cron: trigger.expr };
 }
 
 function triggerFor(draft: Draft, timeZone: string): ScheduleTrigger | null {
+  if ((draft.repeat === "daily" || draft.repeat === "weekly") && !normalizeClock(draft.clockText)) return null;
   switch (draft.repeat) {
     case "hourly": return { kind: "interval", everyMs: 3_600_000 };
     case "daily": return { kind: "cron", expr: cronForDays([0, 1, 2, 3, 4, 5, 6], draft.clock), tz: timeZone };
@@ -191,7 +200,11 @@ function RepeatFields({ draft, setDraft, zone, setZone, trigger, now, runsNote }
       </div>
       <div className="sch-row3">
         {draft.repeat === "weekly" ? <DayPicker days={draft.days} onChange={(days) => patch({ days })} /> : null}
-        {clocked ? <Input tone="studio" id={`${id}-at`} label="At" type="time" className="sch-at" value={draft.clock} onChange={(e) => { if (e.target.value) patch({ clock: e.target.value }); }} /> : null}
+        {clocked ? (
+          <Input tone="studio" id={`${id}-at`} label="At" type="text" inputMode="numeric" maxLength={5} placeholder="09:00" className="sch-at"
+            value={draft.clockText} error={normalizeClock(draft.clockText) ? undefined : "Use 24-hour time, like 09:00."}
+            onChange={(e) => { const next = normalizeClock(e.target.value); patch(next ? { clockText: e.target.value, clock: next } : { clockText: e.target.value }); }} />
+        ) : null}
         {draft.repeat === "once" ? <Input tone="studio" id={`${id}-once`} label="At" type="datetime-local" value={draft.onceAt} onChange={(e) => patch({ onceAt: e.target.value })} /> : null}
         {draft.repeat === "cron" ? <Input tone="studio" id={`${id}-cron`} label="Cron" value={draft.cron} maxLength={128} spellCheck={false} onChange={(e) => patch({ cron: e.target.value })} /> : null}
         {clocked || draft.repeat === "cron" ? <SelectField label="Time zone" value={zone} onChange={setZone} items={supportedZones(zone).map((z) => ({ value: z, label: z }))} /> : null}

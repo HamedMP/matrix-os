@@ -1,11 +1,14 @@
 import { getStartedAppGalleryLabel, gettingStartedRows, withKeyboardShortcutsStep, type GettingStartedRow, type GettingStartedStepStatus, type OnboardingWidgetEvent } from "@matrix-os/contracts";
 import {
   useGettingStartedVisibility, useGettingStartedPopoverFocus, useGetStartedAnswers, useGetStartedEnded,
-  GettingStartedPill, gettingStartedNextStep, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
+  GettingStartedPill, gettingStartedColors, gettingStartedSummary, type GettingStartedColors, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
   openGettingStartedBotChat, retryGettingStartedBots, useGettingStartedBots, useGetStartedConnectFailures, gettingStartedRowAction, gettingStartedRowView,
   type GettingStartedRequest, type GettingStartedRowView,
 } from "@matrix-os/ui";
 import * as Popover from "@radix-ui/react-popover";
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useFirstRun } from "../first-run/first-run-store";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { onboardingChecklist } from "@matrix-os/brand";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gettingStartedCheckUrl from "../../assets/getting-started-check.svg";
@@ -24,13 +27,12 @@ import {
 import { useShortcutsStep } from "./shortcuts-step";
 import { ShortcutsStepHint } from "./ShortcutsStepHint";
 
-const BRAND_COLORS = onboardingChecklist.colors;
 /** Same cadence as the web checklist, so a connection made elsewhere shows up while it stays open. */
 const REFRESH_MS = 15_000;
 
 /** Each row's icon, chosen in JSX so the React Compiler sees a fixed component. */
-function RowIconGlyph({ row }: { row: GettingStartedRow }) {
-  const props = { size: 16, className: "shrink-0", "aria-hidden": true, style: { color: BRAND_COLORS.subtleText } } as const;
+function RowIconGlyph({ row, colors }: { row: GettingStartedRow; colors: GettingStartedColors }) {
+  const props = { size: 16, className: "shrink-0", "aria-hidden": true, style: { color: colors.subtleText } } as const;
   if (row.kind === "tool") return <Plug {...props} />;
   if (row.kind === "bot") return <Bot {...props} />;
   if (row.kind === "shortcuts") return <KeyboardIcon {...props} />;
@@ -65,7 +67,7 @@ function rememberAutoOpened(key: string): void {
 }
 
 /** One checklist row: label (or its try action), optional help line, and its icon or "Try". */
-function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view: GettingStartedRowView; onActivate(): void }) {
+function ChecklistRow({ row, view, colors, onActivate }: { row: GettingStartedRow; view: GettingStartedRowView; colors: GettingStartedColors; onActivate(): void }) {
   return (
     <button
       type="button"
@@ -74,12 +76,12 @@ function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view:
       className="flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]"
       title={row.status === "unavailable" ? "Status is temporarily unavailable" : undefined}
     >
-      <StepIndicator step={row} />
+      <StepIndicator step={row} colors={colors} />
       <span className="min-w-0 flex-1">
         <span
           className="block truncate"
           style={{
-            color: view.struck ? BRAND_COLORS.subtleText : BRAND_COLORS.text,
+            color: view.struck ? colors.subtleText : colors.text,
             fontSize: 11,
             fontWeight: 400,
             lineHeight: "normal",
@@ -89,28 +91,28 @@ function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view:
           {view.label}
         </span>
         {view.detail ? (
-          <span className="mt-0.5 block truncate" style={{ color: BRAND_COLORS.subtleText, fontSize: 10 }}>{view.detail}</span>
+          <span className="mt-0.5 block truncate" style={{ color: colors.subtleText, fontSize: 10 }}>{view.detail}</span>
         ) : null}
-        {row.kind === "shortcuts" ? <ShortcutsStepHint /> : null}
+        {row.kind === "shortcuts" ? <ShortcutsStepHint colors={colors} /> : null}
       </span>
       {view.trailing === "icon" ? (
-        <RowIconGlyph row={row} />
+        <RowIconGlyph row={row} colors={colors} />
       ) : view.trailing === "try" ? (
-        <span className="shrink-0 rounded-full border px-2 py-0.5" style={{ borderColor: BRAND_COLORS.border, color: BRAND_COLORS.text, fontSize: 10 }}>Try</span>
+        <span className="shrink-0 rounded-full border px-2 py-0.5" style={{ borderColor: colors.border, color: colors.text, fontSize: 10 }}>Try</span>
       ) : null}
     </button>
   );
 }
 
-function StepIndicator({ step }: { step: { status: GettingStartedStepStatus } }) {
+function StepIndicator({ step, colors }: { step: { status: GettingStartedStepStatus }; colors: GettingStartedColors }) {
   const complete = step.status === "complete";
   return (
     <span
       aria-hidden="true"
       className="flex size-4 shrink-0 items-center justify-center rounded-full"
       style={{
-        background: complete ? BRAND_COLORS.completed : BRAND_COLORS.surface,
-        border: complete ? "none" : `1px solid ${BRAND_COLORS.border}`,
+        background: complete ? colors.completed : colors.surface,
+        border: complete ? "none" : `1px solid ${colors.border}`,
         opacity: step.status === "unavailable" ? 0.55 : 1,
       }}
     >
@@ -159,10 +161,19 @@ function GettingStartedPopoverContent() {
   const bots = useGettingStartedBots(botRequest, getStartedAnswers?.bots, refreshRequest);
   // Electron Desktop only (specs/653): a last step for the keyboard shortcuts.
   const shortcutsSeen = useShortcutsStep((state) => state.seen);
-  const { rows, completedCount, total } = useMemo(
+  const guided = useMemo(
     () => withKeyboardShortcutsStep(gettingStartedRows(snapshot, getStartedAnswers, bots.statuses), { seen: shortcutsSeen }),
     [getStartedAnswers, snapshot, bots.statuses, shortcutsSeen],
   );
+  const studioEnabled = useDesktopStudioGate((s) => s.shell === true);
+  const colors = gettingStartedColors(studioEnabled);
+  const facts = useFirstRun((s) => s.state.facts);
+  const hydrated = useFirstRun((s) => s.hydrated);
+  const { rows, completedCount, total, next, subscription } = useMemo(
+    () => gettingStartedSummary(guided, studioEnabled ? facts : null),
+    [guided, studioEnabled, facts],
+  );
+  const loaded = studioEnabled ? hydrated : snapshot.loaded;
   // After Get started, the checklist reopens on every load until done, but only once per load.
   const getStartedEnded = useGetStartedEnded();
   const autoOpenedThisLoad = useRef(false);
@@ -214,7 +225,7 @@ function GettingStartedPopoverContent() {
     if (
       connectionStatus !== "signed-in"
       || !autoOpenKey
-      || !snapshot.loaded
+      || !loaded
       || blocked
       || isBlocked()
       || autoOpenSuppressed
@@ -225,7 +236,7 @@ function GettingStartedPopoverContent() {
     ) return;
     autoOpenedThisLoad.current = true;
     setOpen(true);
-  }, [autoOpenKey, connectionStatus, getStartedEnded, completedCount, total, snapshot.loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
+  }, [autoOpenKey, connectionStatus, getStartedEnded, completedCount, total, loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
 
   const openSettings = useCallback((section: "services" | "providers" | "billing" | "shortcuts") => {
     requestSettingsSection(section);
@@ -308,7 +319,6 @@ function GettingStartedPopoverContent() {
 
 
   const progress = `${(completedCount / total) * 100}%`;
-  const next = useMemo(() => gettingStartedNextStep(rows), [rows]);
   // The account menu's Getting started row opens this checklist as an explicit, focus-moving open.
   const openFromMenu = useCallback(() => {
     if (isBlocked()) return;
@@ -317,14 +327,14 @@ function GettingStartedPopoverContent() {
     requestRefresh();
   }, [isBlocked, markManualOpen, requestRefresh, setOpen]);
   usePublishGettingStartedProgress(useMemo(() => (
-    snapshot.loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
-  ), [completedCount, next, openFromMenu, snapshot.loaded, total]));
-  const showPill = shouldShowGettingStartedPill({ loaded: snapshot.loaded, completed: completedCount, total, open: requestedOpen });
+    loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
+  ), [completedCount, next, openFromMenu, loaded, total]));
+  const showPill = shouldShowGettingStartedPill({ loaded, completed: completedCount, total, open: requestedOpen });
 
   return (
     <Popover.Root open={open} onOpenChange={handleRadixOpenChange}>
       {showPill ? <Popover.Trigger asChild>
-        <GettingStartedPill completed={completedCount} total={total} disabled={blocked}
+        <GettingStartedPill studio={studioEnabled} completed={completedCount} total={total} disabled={blocked}
           onClick={() => { if (requestedOpen) setOpen(false); }} />
       </Popover.Trigger> : null}
       <Popover.Portal>
@@ -339,39 +349,48 @@ function GettingStartedPopoverContent() {
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
-          className="w-[252px] overflow-hidden rounded-[12px] border outline-none"
+          className="w-[252px] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[12px] border outline-none"
           style={{
             zIndex: DESKTOP_Z_INDEX.popover,
-            background: BRAND_COLORS.surface,
-            borderColor: BRAND_COLORS.border,
+            background: colors.surface,
+            borderColor: colors.border,
             boxShadow: onboardingChecklist.shadow,
-            fontFamily: onboardingChecklist.fontFamily,
+            fontFamily: studioEnabled ? "var(--studio-font-sans)" : onboardingChecklist.fontFamily,
           }}
         >
-          <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
-            <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
-              Getting started
-            </h2>
-            <span
-              data-testid="getting-started-counter"
-              style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
-            >
-              {completedCount} of {total}
-            </span>
-          </div>
-          <div data-testid="getting-started-progress" className="px-3 pb-4">
-            <div
-              data-testid="getting-started-progress-track"
-              className="h-1 w-full overflow-hidden rounded-[2px]"
-              style={{ background: BRAND_COLORS.progressTrack }}
-            >
-              <div
-                data-testid="getting-started-progress-fill"
-                className="h-full transition-[width] duration-200"
-                style={{ width: progress, background: BRAND_COLORS.progressFill }}
-              />
+          {studioEnabled && completedCount < total ? (
+            <SetupChecklist facts={facts}
+              actions={subscription ? { "agent-started": {
+                label: subscription.status === "complete" ? "Manage" : "Connect",
+                onClick: () => activateRow(subscription),
+              } } : undefined} />
+          ) : <>
+            <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
+              <h2 style={{ color: colors.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
+                Getting started
+              </h2>
+              <span
+                data-testid="getting-started-counter"
+                style={{ color: colors.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
+              >
+                {completedCount} of {total}
+              </span>
             </div>
-          </div>
+            <div data-testid="getting-started-progress" className="px-3 pb-4">
+              <div
+                data-testid="getting-started-progress-track"
+                className="h-1 w-full overflow-hidden rounded-[2px]"
+                style={{ background: colors.progressTrack }}
+              >
+                <div
+                  data-testid="getting-started-progress-fill"
+                  className="h-full transition-[width] duration-200"
+                  style={{ width: progress, background: colors.progressFill }}
+                />
+              </div>
+            </div>
+          </>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium" style={{ color: colors.subtleText, fontFamily: "inherit" }}>More setup options</h3>}
           <div className="pb-1">
             {/* A link, not a step: building an app has no completion check. */}
             <button
@@ -379,13 +398,13 @@ function GettingStartedPopoverContent() {
               data-testid="getting-started-app-gallery"
               onClick={() => showTab({ kind: "app", slug: "app-gallery", title: "App Gallery" })}
               className="flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]"
-              style={{ color: BRAND_COLORS.text, fontSize: 11 }}
+              style={{ color: colors.text, fontSize: 11 }}
             >
               <Sparkles aria-hidden="true" size={16} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">{getStartedAppGalleryLabel(getStartedAnswers)} in App Gallery</span>
             </button>
             {rows.map((row) => (
-              <ChecklistRow key={row.id} row={row} view={gettingStartedRowView(row, connectingService, failedServices)} onActivate={() => activateRow(row)} />
+              <ChecklistRow key={row.id} row={row} colors={colors} view={gettingStartedRowView(row, connectingService, failedServices)} onActivate={() => activateRow(row)} />
             ))}
           </div>
         </Popover.Content>

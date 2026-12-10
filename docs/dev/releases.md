@@ -188,7 +188,7 @@ Release code must preserve these paths:
 local Postgres data directory
 ```
 
-The bundled `home/` directory is a template, not an overwrite source. Startup sync can add/update app templates and shipped assets, but protected owner files such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, state, layouts, conversations, logs, memory, and user profile/session files must be skipped on existing homes.
+The bundled `home/` directory is a template, not an overwrite source. Startup sync can add/update app templates and shipped assets, but protected owner files such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, state, layouts, conversations, logs, memory, and user profile/session files must be skipped on existing homes. Two exceptions are template-managed: the seven OS-bundled wallpapers, and OS-shipped icons in `system/icons/` while unchanged. Sync adds a missing icon and replaces a home copy only when its bytes match a version recorded in `home/.shipped-icons.json`; user-replaced and user-uploaded icons are never touched. After adding or changing an icon, run `node scripts/generate-shipped-icons-manifest.mjs` (needs full git history); `tests/platform/shipped-icons-template-sync.test.ts` fails until you do.
 
 If a user reports reset settings after an update, first inspect:
 

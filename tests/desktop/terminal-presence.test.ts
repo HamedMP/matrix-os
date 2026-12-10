@@ -41,6 +41,8 @@ describe("terminalPresence", () => {
     expect(presenceStale({}, now)).toBe(false);
     expect(presenceActivity({ agent: "claude", status: "needs-you", kind: "permission", activity: "rm -rf dist" })).toBe("Needs approval · rm -rf dist");
     expect(presenceActivity({ agent: "claude", status: "working", kind: "permission", activity: "Reading" })).toBe("Reading");
+    expect(presenceActivity({ agent: "claude", status: "needs-you", kind: "limit", activity: "You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin)" }))
+      .toBe("Usage limit · You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin)");
     expect(runningProgram({ program: { name: "zsh" } })).toBeNull();
     expect(runningProgram({ program: { name: "npm" } })).toBe("npm");
     expect(runningProgram({ program: null, agent: "claude", agentVisualStatus: "running" })).toBeNull();

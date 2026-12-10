@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   resolveTerminalShortcut,
+  terminalKeyboardPlatform,
   TerminalKeyboardPreferencesResponseSchema,
   TerminalKeyboardPreferencesSchema,
   TerminalPaneActionSchema,
@@ -179,6 +180,7 @@ export function useTerminalControls(
           type: event.type,
           key: event.key,
           isMac,
+          platform: terminalKeyboardPlatform(isMac, navigator.platform),
           metaKey: event.metaKey,
           ctrlKey: event.ctrlKey,
           altKey: event.altKey,

@@ -3,6 +3,9 @@ import type { PillTone } from "../studio/primitives/primitive-model.js";
 
 /** Pure view-model for section 87.1-87.4, shared by Web Desktop, Web Canvas and Electron Desktop. */
 
+/** The OS family a node reports; shown when it sent no version label. */
+export const OS_NAME: Record<ComputeOs, string> = { linux: "Linux", macos: "macOS", windows_wsl: "Windows (WSL)", raspberry_pi: "Raspberry Pi" };
+
 export const OS_OPTIONS: ReadonlyArray<{ id: ComputeOs; label: string; detail: string }> = [
   { id: "linux", label: "Linux", detail: "x86_64 · arm64" },
   { id: "macos", label: "macOS", detail: "macOS 13+" },
@@ -112,9 +115,9 @@ export function nodeReachLabel(node: ComputeNode): string {
   return node.latencyMs === null ? transport : `${transport} · ${node.latencyMs} ms`;
 }
 
-/** "Ubuntu 24.04 · Laptop · Free". Compute nodes are free; a full host counts toward the 3 included. */
+/** "Ubuntu 24.04 · Laptop · Free" (or the observed family, "Linux · Free"). Compute nodes are free; a full host counts toward the 3 included. */
 export function nodeSubtitle(node: ComputeNode): string {
-  return [node.osLabel, node.hardwareLabel, node.footprint === "lightweight" ? "Free" : "Full host"].filter(Boolean).join(" · ");
+  return [node.osLabel ?? OS_NAME[node.os], node.hardwareLabel, node.footprint === "lightweight" ? "Free" : "Full host"].filter(Boolean).join(" · ");
 }
 
 /** The muted footer line: the one thing worth knowing about this machine. */

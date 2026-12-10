@@ -22,6 +22,8 @@ export async function migrateComputeEnrollment(db: PlatformMigrationExecutor) {
     ADD COLUMN IF NOT EXISTS last_heartbeat_ms bigint,
     ADD COLUMN IF NOT EXISTS agent_version text,
     ADD COLUMN IF NOT EXISTS engine_version text,
+    ADD COLUMN IF NOT EXISTS os_label text,
+    ADD COLUMN IF NOT EXISTS machine_type text,
     ADD COLUMN IF NOT EXISTS capacity jsonb,
     ADD COLUMN IF NOT EXISTS reach jsonb`.execute(db);
   await sql`CREATE TABLE IF NOT EXISTS compute_node_nonces (

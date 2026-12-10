@@ -1,8 +1,11 @@
 import { assignedComputerRoutes } from "./assigned-computer-startup.js";
 import { registerGrowthWorkers } from './growth/register.js';
 import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
-import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
+import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from './public-api/mcp-servers.js';
 import { startStudioRail } from './studio-rail/startup.js';
+import { startStudioUi } from './studio-ui/startup.js';
+import { startStudioAttention, startStudioAttentionSweep } from './studio-attention/startup.js';
+import { startComputerIdentities } from './computer-identities/startup.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -194,6 +197,8 @@ export function parseGoldenSnapshotReconciliationInterval(raw: string | undefine
 }
 
 interface GatewayPlatformDb extends BokioCredentialStore {
+  listCustomMcpDiagnostics(userId: string): Promise<Map<string, RevisionedMcpDiagnostics>>;
+  recordCustomMcpDiagnostics(userId: string, id: string, data: RevisionedMcpDiagnostics): Promise<void>;
   migrate(): Promise<void>;
   destroy(): Promise<void>;
   sweepCustomMcpApprovals(now: Date): Promise<number>;
@@ -352,6 +357,7 @@ type CreatePlatformApp = (deps: {
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  ownedSlotActions?: OwnedMachinesRuntime['slotActions'];
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
@@ -460,6 +466,9 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(closePrimaryDb);
   await db.ready;
   startStudioRail(db);
+  startStudioUi(db);
+  const studioAttention = startStudioAttention(db);
+  startComputerIdentities(db);
   const fundedAiConfig = loadAiFundedControlPlaneConfig({
     ...process.env,
     PLATFORM_SECRET: platformSecret,
@@ -843,6 +852,7 @@ async function startPlatformServerWithCleanup(
     });
   }, 5 * 60_000);
   previewDriveSweepInterval.unref();
+  const studioAttentionSweepInterval = startStudioAttentionSweep(studioAttention);
   const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
@@ -948,6 +958,8 @@ async function startPlatformServerWithCleanup(
       resolveUserId: async (clerkUserId) => (await customDb.getUserByClerkId(clerkUserId))?.id ?? null,
       list: (userId) => broker.list(userId),
       discover: (userId, serverId) => broker.discover(userId, serverId),
+      listDiagnostics: (userId) => customDb.listCustomMcpDiagnostics(userId),
+      recordDiagnostics: (userId, id, data) => customDb.recordCustomMcpDiagnostics(userId, id, data),
     });
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
     // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
@@ -1479,6 +1491,7 @@ async function startPlatformServerWithCleanup(
     ownerPlanSync: ownerTelemetry.planSync,
     computeNetworkRoutes: computeNetwork?.routes,
     ownedMachineRoutes: ownedMachines?.routes,
+    ownedSlotActions: ownedMachines?.slotActions,
     growthFlags: serverFlags,
     featureFlags: serverFlags,
     growthLegacyPromotion: fundedAiConfig.enabled ? fundedAiConfig.promotionalGrant : undefined,
@@ -1529,6 +1542,7 @@ async function startPlatformServerWithCleanup(
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
+    clearInterval(studioAttentionSweepInterval);
     if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');

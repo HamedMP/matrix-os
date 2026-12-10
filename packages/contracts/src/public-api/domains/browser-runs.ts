@@ -7,6 +7,7 @@ import {
   BrowserDecideRequestSchema, BrowserPreapprovalListResponseSchema, BrowserPreapprovalRevokeRequestSchema, BrowserRunControlRequestSchema,
   BrowserRunSchema, BrowserRunsListRequestSchema, BrowserRunsListResponseSchema, BrowserRunStepsRequestSchema, BrowserRunStepsResponseSchema,
   BrowserStreamOpenRequestSchema, BrowserStreamOpenResponseSchema,
+  BrowserPreferencesSchema, BrowserPreferencesSetRequestSchema, BrowserSettingsResponseSchema,
 } from "@matrix-os/contracts/browser-runs";
 
 /**
@@ -44,6 +45,8 @@ export const OPERATIONS = {
   "browser.agentAccess.setMode": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserAgentModeSetRequestSchema, output: BrowserAgentAccessListResponseSchema },
   "browser.preapprovals.list": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.read", input: z.strictObject({}), output: BrowserPreapprovalListResponseSchema },
   "browser.preapprovals.revoke": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserPreapprovalRevokeRequestSchema, output: BrowserPreapprovalListResponseSchema },
+  "browser.settings.get": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.read", input: z.strictObject({}), output: BrowserSettingsResponseSchema },
+  "browser.settings.set": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserPreferencesSetRequestSchema, output: BrowserPreferencesSchema },
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 const read = ["app", "view", "token"] as const;
@@ -62,4 +65,6 @@ export const BINDINGS = {
   "browser.agentAccess.setMode": { title: "Choose when agents ask before browsing steps", stability: "beta", grantableTo: [], http: true },
   "browser.preapprovals.list": { title: "List routine browser pre-approvals", stability: "beta", grantableTo: read, http: true },
   "browser.preapprovals.revoke": { title: "Revoke a routine's browser pre-approvals", stability: "beta", grantableTo: [], http: true },
+  "browser.settings.get": { title: "Show browser profiles and preferences", stability: "beta", grantableTo: read, http: true },
+  "browser.settings.set": { title: "Change browser routing and download preferences", stability: "beta", grantableTo: [], http: true },
 } as const satisfies Record<string, PublicApiBinding>;

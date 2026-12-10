@@ -10,6 +10,8 @@ import "@/components/browser-runs/browser-runs-builtin"; // WS-9 agent browser u
 import "@/components/mission-control/mission-control-builtin"; // WS-4 mission control
 import "@/components/academy/academy-registrations"; // WS-18 Academy
 import "@/components/compute/compute-builtins"; // spec 2798 compute nodes + setup import
+import "@/components/studio/web-apps-builtin"; // Studio's Apps tab (Figma 3b.8)
+import "@/components/studio/web-inbox-builtin"; // Studio's Inbox tab (Figma 97.9)
 
 export {};
 import "../browser-app/register";

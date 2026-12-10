@@ -12,12 +12,12 @@ import { IconButton } from "../studio/primitives/IconButton.js";
 import { isAgentMarkKind, type MachineConnection } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 import "./agents-page.css";
-import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type ComputerInboxState, type InboxRowModel } from "./inbox-model.js";
+import { countsAsNeedsYou, inboxRowKey, inboxRows, isPreventedWait, isWatchdogAlert, MAYBE_INPUT_KIND, summarizeInbox, type ComputerInboxState, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { ActivityFilters, emptyFilterLabel, type ActivityFilter } from "./ActivityFilters.js";
-import { ActivityWatchdogRow, isPreventedWait, PreventedWaitRow } from "./ActivityWatchdogRow.js";
+import { ActivityWatchdogRow, PreventedWaitRow } from "./ActivityWatchdogRow.js";
 import { InboxRow } from "./InboxRow.js";
 import { BlockedRow, isBlockedRow, type BlockedActions } from "./BlockedRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
@@ -45,19 +45,20 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions, needsYouOnly = false }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions; needsYouOnly?: boolean }) {
-  const computers = useAgentsInbox(store);
+export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions, computerId, needsYouOnly = false }: { store: AgentsInboxStore; computerId?: string; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions; needsYouOnly?: boolean }) {
+  const inventory = useAgentsInbox(store);
+  const computers = useMemo(() => computerId ? inventory.filter(computer => computer.computerId === computerId) : inventory, [computerId, inventory]);
   const now = useNow();
   const rows = useMemo(() => {
     const all = inboxRows(computers);
     return needsYouOnly ? all.filter(row => countsAsNeedsYou(row.item.kind)) : all;
   }, [computers, needsYouOnly]);
   const summary = summarizeInbox(computers);
-  const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row) || isBlockedRow(row)) || summary.kind === "partial";
+  const expanded = rows.some(row => isWatchdogAlert(row.item) || isPreventedWait(row.item) || isBlockedRow(row)) || summary.kind === "partial";
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const activeFilter = expanded && !needsYouOnly ? filter : "all";
   const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row =>
-    row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row))), [activeFilter, rows]);
+    row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row.item))), [activeFilter, rows]);
   const grouped = useMemo(() => groups(visible), [visible]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
   // Undefined selects the first available item; null means the person closed the preview.
@@ -65,7 +66,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const [split, setSplit] = useState<{ pinnedKey: string; direction: "right" | "down" } | null>(null);
   const review = useActivityReview(store);
   useEffect(() => {
-    if (!review) return;
+    if (!review || (computerId && review.computerId !== computerId)) return;
     const match = rows.find(row => row.computerId === review.computerId && row.item.id === review.itemId);
     if (match) {
       setFilter("all");
@@ -76,7 +77,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       if (computer?.status === "loading" || computer?.status === "idle") return;
     }
     store.activityReview?.select(null);
-  }, [review, rows, computers, store]);
+  }, [review, rows, computers, computerId, store]);
   // Blocked cards (85.11) carry their own actions: the inspector shows the other kinds.
   const inspectable = ordered.filter((row) => !isBlockedRow(row));
   const pinned = !expanded && split ? inspectable.find(row => inboxRowKey(row) === split.pinnedKey) : undefined;
@@ -107,13 +108,13 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       if (pinned === row) setSplit(null);
       setSelectedKey(key);
     };
-    if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
+    if (isPreventedWait(row.item)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
     if (expanded && isBlockedRow(row)) {
       const callbacks = row.item.actions.some(action => action.type === "not_blocked")
         ? { not_blocked: () => void actions.run(row, "not_blocked"), ...blockedActions } : blockedActions;
       return <BlockedRow key={key} row={row} actions={callbacks} onOpen={() => void actions.run(row, "open")} />;
     }
-    if (expanded && isWatchdogRow(row)) {
+    if (expanded && isWatchdogAlert(row.item)) {
       const computer = computers.find(entry => entry.computerId === row.computerId);
       const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;
       const progressAt = node?.state === "live" && node.agentStatus === "working" ? node.lastProgressAt : undefined;
@@ -143,7 +144,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {expanded && !needsYouOnly && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
     {ordered.length > 0 ? <div className={expanded
-      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
+      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-x-hidden overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
       : "agents-activity"} data-preview={selected || pinned ? "open" : "closed"}>
       <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "agents-activity-list"} style={expanded ? border : undefined}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
@@ -153,7 +154,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
           {group.rows.map(rowButton)}
         </div>)}
       </section>
-      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
+      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 overflow-x-hidden rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
         {pinned && detail(pinned, true)}
         {selected && detail(selected, false)}
       </div>
@@ -165,10 +166,6 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     </div>}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </div>;
-}
-
-function isWatchdogRow(row: InboxRowModel): boolean {
-  return row.item.source === "watchdog" && (row.item.kind === "stalled" || row.item.kind === "deadlock");
 }
 
 interface PreviewControls {
@@ -215,8 +212,9 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane,
         <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
           title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
         <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
-        <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
-          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." /></p>
+        <div className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
+          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." />
+        </div>
       </>}
     </div>
   </article>;

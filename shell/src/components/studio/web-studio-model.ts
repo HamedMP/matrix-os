@@ -1,6 +1,7 @@
-import { tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
+import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
@@ -52,12 +53,21 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-interface WebChatRowInput { id: string; preview: string; updatedAt: number; canonicalRecord?: { chat: { userState?: { pinned?: boolean } } } }
-
-/** The sidebar's Pinned and Chats (Figma 3b.2) for this computer, newest first; each row names its computer (L10.1 menu). */
-export function webChats(conversations: ReadonlyArray<WebChatRowInput>, computerId: string, limit = 50): { pinned: TreeChat[]; chats: TreeChat[] } {
-  const rows = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
-  const row = (c: WebChatRowInput): TreeChat => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle", ref: { kind: "chat", computerId, chatId: c.id } });
-  const pinned = (c: WebChatRowInput) => c.canonicalRecord?.chat.userState?.pinned === true;
-  return { pinned: rows.filter(pinned).slice(0, limit).map(row), chats: rows.filter((c) => !pinned(c)).slice(0, limit).map(row) };
+/**
+ * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
+ * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
+ */
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string }> {
+  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
+    .map((c) => {
+      const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
+      // Figma 3b.2: each chat row shows how long ago it changed ("1h").
+      const meta = updatedAt ? relativeAge(updatedAt, now) : undefined;
+      // Figma 3b.2: the row's status (needs you, working, done, failed) from the chat record, idle without one.
+      const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
+      return {
+        id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
+        ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
+      };
+    });
 }

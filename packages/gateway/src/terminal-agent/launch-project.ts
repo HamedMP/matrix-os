@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 import { ProjectFenceError } from "../collaboration/project-fence.js";
 import { createProjectRegistry, PROJECT_SLUG_REGEX } from "../project-registry.js";
 import { TerminalAgentVerbError } from "./verbs.js";
@@ -22,15 +23,16 @@ export interface LaunchProjects {
    * The project a launch runs in: the one it names, or else the one that owns its folder.
    * Naming one project while the folder belongs to another is refused.
    */
-  forLaunch(project: string | undefined, cwd: string): Promise<string | undefined>;
+  forLaunch(project: string | undefined, cwd: string, registerFolder?: boolean): Promise<string | undefined>;
 }
 
-export function registryLaunchProjectLookup(homePath: string): LaunchProjectLookup {
+export function registryLaunchProjectLookup(homePath: string, runtimeSlot = "primary"): LaunchProjectLookup {
   const registry = createProjectRegistry({ homePath });
   return {
     bySlug: async (slug) => {
       const record = await registry.readConfig(slug);
-      return record ? { id: record.id, localPath: record.localPath } : null;
+      return record && (record.folderRuntimeSlot === undefined || record.folderRuntimeSlot === runtimeSlot)
+        ? { id: record.id, localPath: record.localPath } : null;
     },
     slugs: () => registry.listSlugs(),
   };
@@ -56,9 +58,14 @@ async function realOrSame(path: string): Promise<string> {
  * the caller naming it: a folder inside `projects/<slug>/`, a managed worktree under
  * `worktrees/<slug>/` and a folder project's own root all belong to that project.
  */
-export function createLaunchProjects(options: { homePath: string; lookup?: LaunchProjectLookup }): LaunchProjects {
+export function createLaunchProjects(options: {
+  homePath: string;
+  lookup?: LaunchProjectLookup;
+  runtimeSlot?: string;
+  ensureFolder?(path: string): ReturnType<ResolveFolderProject>;
+}): LaunchProjects {
   const home = resolve(options.homePath);
-  const lookup = options.lookup ?? registryLaunchProjectLookup(home);
+  const lookup = options.lookup ?? registryLaunchProjectLookup(home, options.runtimeSlot);
 
   async function byRef(project: string): Promise<string> {
     if (!PROJECT_SLUG_REGEX.test(project)) return project;
@@ -93,11 +100,17 @@ export function createLaunchProjects(options: { homePath: string; lookup?: Launc
   return {
     byRef,
     ofPath,
-    async forLaunch(project, cwd) {
+    async forLaunch(project, cwd, registerFolder = true) {
       const named = project ? await byRef(project) : undefined;
       const owning = await ofPath(cwd);
       if (named && owning && named !== owning) throw new TerminalAgentVerbError("invalid_request");
-      return named ?? owning;
+      if (named || owning || !registerFolder || !options.ensureFolder) return named ?? owning;
+      const folder = await options.ensureFolder(cwd);
+      if (folder.ok) return folder.project.id;
+      // Existing unscoped launches can still use Home. A valid folder with
+      // unavailable project storage cannot silently bypass project admission.
+      if (folder.status === 400) return undefined;
+      throw new ProjectFenceError(folder.status === 409 ? "conflict" : "unavailable");
     },
   };
 }

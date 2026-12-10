@@ -1,26 +1,43 @@
 import { useSyncExternalStore } from "react";
 
-/**
- * The run a Watch or Steps action asked to show. Chat opens the Browser runs tab, which has no route
- * parameter, so the chosen run travels through this one-slot store. One value, a bounded listener set.
- */
-const MAX_LISTENERS = 32;
-let focused: string | null = null;
-const listeners = new Set<() => void>();
+/** A chosen run, numbered so asking for the same run again is a new request. */
+export interface RunRequest { runId: string; seq: number }
 
-export function focusBrowserRun(runId: string): void {
-  focused = runId;
-  for (const listener of listeners) listener();
-}
-
-export function useFocusedBrowserRun(): string | null {
-  return useSyncExternalStore(
-    (listener) => {
-      if (listeners.size >= MAX_LISTENERS) listeners.delete(listeners.values().next().value!);
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
+/** A one-value store with a bounded listener set: a chosen run travels to a surface that has no route parameter. */
+function runSlot() {
+  const MAX_LISTENERS = 32;
+  let value: RunRequest | null = null;
+  let seq = 0;
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    if (listeners.size >= MAX_LISTENERS) listeners.delete(listeners.values().next().value!);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  return {
+    set(runId: string): void {
+      seq += 1;
+      value = { runId, seq };
+      for (const listener of listeners) listener();
     },
-    () => focused,
-    () => null,
-  );
+    use(): RunRequest | null {
+      return useSyncExternalStore(subscribe, () => value, () => null);
+    },
+  };
 }
+
+/**
+ * The run a Watch, Steps or Take control asked to show: the Browser runs tab, and the Browser when the run
+ * drives its window (FollowedRunGate).
+ */
+const watched = runSlot();
+export function focusBrowserRun(runId: string): void { watched.set(runId); }
+export function useFocusedBrowserRun(): string | null { return watched.use()?.runId ?? null; }
+
+/**
+ * The run Chat's Review asked the right panel's Agent browser tab to follow (Figma 84.3). Separate from
+ * the watched run, so reviewing never turns an open Browser into the run's view.
+ */
+const reviewed = runSlot();
+export function showRunInAgentPanel(runId: string): void { reviewed.set(runId); }
+export function useAgentPanelRun(): RunRequest | null { return reviewed.use(); }

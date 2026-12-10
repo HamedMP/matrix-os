@@ -5,9 +5,10 @@ import { TerminalFrameQueue, type TerminalRuntimeSocketClient } from "@matrix-os
 import type { TerminalRef, TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import type { ChatRepository } from "../chat/repository.js";
 import { hasActiveWorkspaceSessionForTerminalRef } from "../agent-session-manager.js";
-import { resolveTerminalAttachmentMode, terminalAttachmentAllowsFrame, type createSessionRuntimeBridge } from "../session-runtime-bridge.js";
+import { resolveTerminalAttachmentMode, TerminalAttachmentRefusal, terminalAttachmentAllowsFrame, type createSessionRuntimeBridge } from "../session-runtime-bridge.js";
 import { terminalFrameForInputCapabilities } from "../terminal-input-capabilities.js";
 import { createTerminalCreditRelay, type TerminalCreditResyncReason } from "./credit-relay.js";
+import { terminalFailureCloseCode } from "./attachment-refusal.js";
 
 /** The runtime's "from the live tail" cursor: a resync wants the current screen, not history. */
 const LIVE_TAIL_FROM_SEQ = Number.MAX_SAFE_INTEGER;
@@ -19,7 +20,7 @@ import type { TerminalInputActivity } from "../terminal-agent/input-activity.js"
 
 export type TerminalTabClientFrame = z.infer<typeof TerminalTabClientFrameSchema>;
 type TerminalTabServerFrame = z.infer<typeof TerminalTabServerFrameSchema>;
-export type TerminalTabClientKind = "browser" | "canvas" | "desktop" | "electron" | "mobile" | "cli" | "app";
+export type TerminalTabClientKind = "browser" | "canvas" | "desktop" | "electron" | "mobile" | "studio" | "cli" | "app";
 
 /** Lifecycle metadata only: the session has no way to report terminal input or output. */
 export interface TerminalTabTelemetry {
@@ -139,13 +140,14 @@ export function createTerminalTabSession(
     onError: (error) => {
       logBestEffortFailure("Terminal tab mutation authorization failed", error);
       if (!closed) {
+        const closeCode = terminalFailureCloseCode(error);
         try {
-          sink.send({ type: "error", code: "authorization_failed", message: "Terminal operation unavailable" });
+          sink.send({ type: "error", code: closeCode === 1013 ? "runtime_unavailable" : "authorization_failed", message: "Terminal operation unavailable" });
         } catch (sendError: unknown) {
           logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
         }
         closed = true;
-        sink.close();
+        sink.close(closeCode);
       }
     },
   });
@@ -163,7 +165,7 @@ export function createTerminalTabSession(
     inputQueue.close();
     leaveOwnership();
   };
-  const failAttach = () => {
+  const failAttach = (closeCode: number = 1013) => {
     if (gone()) return;
     try {
       sink.send({ type: "error", code: "attach_failed", message: "Shell attach failed" });
@@ -171,7 +173,7 @@ export function createTerminalTabSession(
       logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
     }
     loseApp();
-    sink.close();
+    sink.close(closeCode);
   };
   const readyBy = request.readyBy ?? Date.now() + APP_OS_GATEWAY_TIMEOUT_MS;
   const giveUpAttach = () => {
@@ -194,10 +196,10 @@ export function createTerminalTabSession(
         request.chatId,
         refKey,
       );
-      if (!binding) throw new Error("Chat terminal attachment denied");
+      if (!binding) throw new TerminalAttachmentRefusal(4403, "Chat terminal attachment denied");
       return;
     }
-    if (refAccess === "chat_required") throw new Error("Chat terminal attachment requires Chat context");
+    if (refAccess === "chat_required") throw new TerminalAttachmentRefusal(4403, "Chat terminal attachment requires Chat context");
     if (refAccess === "repository_required" && !chatRepository) {
       throw new Error("Terminal attachment authorization unavailable");
     }
@@ -206,7 +208,7 @@ export function createTerminalTabSession(
         { type: "personal", ownerId: resourceOwnerId },
         [refKey],
       );
-      if (bound.includes(refKey)) throw new Error("Chat terminal attachment requires Chat context");
+      if (bound.includes(refKey)) throw new TerminalAttachmentRefusal(4403, "Chat terminal attachment requires Chat context");
     }
   };
 
@@ -219,7 +221,8 @@ export function createTerminalTabSession(
       terminalRef,
       previewOwnerId,
     );
-    if (refAccess === "not_found" || refAccess === "unavailable") {
+    if (refAccess === "not_found") throw new TerminalAttachmentRefusal(4404, "Terminal runtime reference denied");
+    if (refAccess === "unavailable") {
       throw new Error("Terminal runtime reference denied");
     }
     const refKey = `${terminalRef.workspaceId}:${terminalRef.tabId}`;
@@ -266,7 +269,7 @@ export function createTerminalTabSession(
       ownershipKey = null;
       return;
     }
-    const mode = client === "cli"
+    const mode = (client === "cli" || client === "studio")
       && attachmentMode === "owner"
       && terminalLiveOwnership.role(liveKey, ownershipViewerId) === "writer"
       ? "hard" as const
@@ -349,7 +352,7 @@ export function createTerminalTabSession(
             } catch (sendError: unknown) {
               logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError);
             }
-            sink.close();
+            sink.close(1013);
           }
         },
       });
@@ -358,7 +361,7 @@ export function createTerminalTabSession(
     // A resync attaches to the same program the viewer was admitted to: the tab's
     // incarnation when this viewer attached. Without it there is no safe resync.
     const incarnation = relay
-      ? (await terminalWorkspaceRuntime.listWorkspaces().catch((error: unknown) => {
+      ? (await terminalWorkspaceRuntime.listWorkspaces({ includeHerdr: true }).catch((error: unknown) => {
         logBestEffortFailure("Terminal tab incarnation unavailable", error);
         return [];
       })).find((workspace) => workspace.id === terminalRef.workspaceId)?.tabs
@@ -377,7 +380,7 @@ export function createTerminalTabSession(
       closed = true;
       streamToken += 1;
       stream?.close();
-      sink.close();
+      sink.close(1013);
     };
     resyncStream = (reason) => {
       if (gone() || !stream || resyncing) return;
@@ -460,7 +463,7 @@ export function createTerminalTabSession(
 
   const settled = attach().catch((error: unknown) => {
     logBestEffortFailure("Terminal tab authorization failed", error);
-    failAttach();
+    failAttach(terminalFailureCloseCode(error));
   });
 
   return {

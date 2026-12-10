@@ -28,9 +28,13 @@ export interface CronService {
    * the job was paused are never caught up.
    */
   setPaused(jobId: string, paused: boolean): CronPauseResult;
+  /** Turn failure notices for a job on or off; null when no job has that id. */
+  setNotify(jobId: string, notify: boolean): CronJob | null;
   listJobs(): CronJob[];
   /** Earliest upcoming run across scheduled jobs, or null when none is scheduled or the service is stopped. */
   nextRunAt(): Date | null;
+  /** The job's next scheduled run, or null when it is paused, unknown or the service is stopped. */
+  nextRunFor(jobId: string): Date | null;
 }
 
 /** How often a running service looks for occurrences that came due without firing (e.g. after a VM resume). */
@@ -354,6 +358,17 @@ export function createCronService(config: CronServiceConfig): CronService {
       return { status: "updated", job: updated };
     },
 
+    setNotify(jobId: string, notify: boolean): CronJob | null {
+      const job = store.list().find((candidate) => candidate.id === jobId);
+      if (!job) return null;
+      if (job.notify === notify) return job;
+      const updated: CronJob = { ...job, notify };
+      if (!store.replace(updated)) return null;
+      // Scheduled entries hold the job they fire with; keep the expected time and swap in the update.
+      if (started) scheduleJob(updated, expectedRunAt(jobId) ?? undefined);
+      return updated;
+    },
+
     listJobs(): CronJob[] {
       return store.list();
     },
@@ -369,6 +384,14 @@ export function createCronService(config: CronServiceConfig): CronService {
         if (next !== undefined && Number.isFinite(next) && (earliest === null || next < earliest)) earliest = next;
       }
       return earliest === null ? null : new Date(earliest);
+    },
+
+    nextRunFor(jobId: string): Date | null {
+      if (!started) return null;
+      const timer = timers.get(jobId);
+      if (timer) return new Date(timer.nextAt);
+      const next = cronTasks.get(jobId)?.task.getNextRun()?.getTime();
+      return next !== undefined && Number.isFinite(next) ? new Date(next) : null;
     },
   };
 }

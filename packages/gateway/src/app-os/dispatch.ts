@@ -1,3 +1,5 @@
+import type { ReadMissionGoalWorkers } from "@matrix-os/contracts/mission-goal-workers";
+import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import type { TerminalWorkspace } from "@matrix-os/contracts";
 import {
   APP_OS_KERNEL_SUBMITS_PER_MINUTE, APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply,
@@ -21,7 +23,7 @@ export interface AppOsDispatchDeps {
 }
 /** A domain operation's handler. `input` is already validated against the operation's input schema; `app` is the caller. */
 export type AppOsOperationHandler = (
-  principal: RequestPrincipal, input: unknown, app?: { identity: string; binding: string }, signal?: AbortSignal,
+  principal: RequestPrincipal, input: unknown, app?: { identity: string; binding: string }, signal?: AbortSignal, readPermittedPlacements?: ReadPermittedPlacements, readMissionGoalWorkers?: ReadMissionGoalWorkers,
 ) => Promise<AppOsCallReply>;
 type Handler = (principal: RequestPrincipal, authorization: AppOsAuthorization) => Promise<AppOsCallReply>;
 
@@ -62,11 +64,12 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
 
   return async (
     operation: AppOsCallName, principal: RequestPrincipal, authorization: AppOsAuthorization, signal?: AbortSignal,
+    readPermittedPlacements?: ReadPermittedPlacements, readMissionGoalWorkers?: ReadMissionGoalWorkers,
   ): Promise<AppOsCallReply> => {
     const core = handlers[operation];
     const domain = core ? undefined : deps.operationHandler?.(operation);
     if (!core && !domain) return appOsFailure("unavailable");
-    const reply = core ? await core(principal, authorization) : await domain!(principal, authorization.input, authorization.app, signal);
+    const reply = core ? await core(principal, authorization) : await domain!(principal, authorization.input, authorization.app, signal, readPermittedPlacements, readMissionGoalWorkers);
     if (!reply.ok) return reply;
     const projected = APP_OS_OPERATIONS[operation].output.safeParse(reply.result);
     if (projected.success) return { ok: true, result: projected.data };

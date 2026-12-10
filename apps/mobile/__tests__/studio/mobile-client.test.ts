@@ -5,7 +5,7 @@ import { createMobileMatrixClient, GatewayChangedError, type MobileClientDeps } 
 const inventory: MatrixComputerList = {
   items: [
     { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
-    { handle: "alice", runtimeSlot: "mac", label: "This Mac", availability: "unavailable", kind: "owned", gatewayPath: "/vm/alice?runtime=mac", capabilities: [] },
+    { handle: "alice", runtimeSlot: "mac", label: "This computer", availability: "unavailable", kind: "owned", gatewayPath: "/vm/alice?runtime=mac", capabilities: [] },
   ],
   hasMore: false,
   limit: 20,
@@ -37,8 +37,9 @@ describe("mobile Matrix client adapter", () => {
     const client = createMobileMatrixClient(deps());
     const computers = await client.computers.list();
     expect(computers.map((c) => [c.id, c.label, c.availability, c.baseUrl])).toEqual([
-      ["alice:primary", "Main Computer", "available", "https://app.matrix-os.com/vm/alice"],
-      ["alice:mac", "This Mac", "unavailable", "https://app.matrix-os.com/vm/alice?runtime=mac"],
+      // Matrix's fixed names read in sentence case on every surface (copy pass).
+      ["alice:primary", "Main computer", "available", "https://app.matrix-os.com/vm/alice"],
+      ["alice:mac", "This computer", "unavailable", "https://app.matrix-os.com/vm/alice?runtime=mac"],
     ]);
   });
 

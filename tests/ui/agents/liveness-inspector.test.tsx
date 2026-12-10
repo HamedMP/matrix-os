@@ -88,7 +88,7 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
   expect(within(card).queryByText("a")).toBeNull();
   const footer = within(card).getByRole("group", { name: "Cycle actions" });
-  expect(within(footer).getByRole("button", { name: "Dismiss" })).toBeVisible();
+  expect(within(footer).queryByRole("button", { name: "Dismiss" })).toBeNull();
   const stop = vi.spyOn(store.clientFor("main")!.sessions, "stop");
   fireEvent.click(within(card).getByRole("button", { name: /^Stop / }));
   const confirmation = within(await screen.findByRole("dialog", { name: /^Stop / }));
@@ -135,6 +135,8 @@ it("nudges and interrupts the stalled pane directly from the selected Activity i
   const open = vi.fn();
   render(<AgentsPage store={store} device="web" onOpen={open} />);
   const card = within(await screen.findByRole("article", { name: "soak" }));
+  const reminder = card.getByRole("button", { name: "An unread, delivered stall gets one reminder after 30 minutes." });
+  expect(reminder.closest("p")).toBeNull();
   fireEvent.click(await card.findByRole("button", { name: "Nudge" }));
   expect(await screen.findByText(/Nudged/)).toBeVisible();
   expect(sendText).toHaveBeenLastCalledWith(ref, expect.stringContaining("Reply with your status"));

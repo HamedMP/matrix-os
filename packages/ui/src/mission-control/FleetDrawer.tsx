@@ -1,4 +1,5 @@
 import { Gauge, Sparkles, X } from "lucide-react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { FleetAccount, FleetAgentShare, FleetLimit, FleetSnapshot } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -25,7 +26,7 @@ function plural(n: number, word: string): string {
 function AccountCard({ account, topAgent, now }: { account: FleetAccount; topAgent: string | null; now: Date }) {
   const flagged = account.level !== "ok";
   const weekly = account.weeklyPct === null ? "no weekly" : `${pct(account.weeklyPct)} · ${untilReset(account.weeklyResetsAt, now)}`;
-  const meta = [plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
+  const meta = [account.agentCount === null ? "Agent count unavailable" : plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
   return (
     <li className="mc-account" data-level={account.level} data-dim={account.stale ? "true" : undefined} aria-label={account.label}>
       <div className="mc-row">
@@ -103,7 +104,10 @@ function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; on
     <>
       <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
       <div className="mc-block-head"><span>Accounts</span><span>5-hour and weekly windows</span></div>
-      {fleet.accounts.length === 0 ? <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span> : (
+      {/* Only a completed account read can say the inventory is empty (85.13); a missing source says so instead. */}
+      {fleet.accounts.length === 0 ? (fleet.accountsSource === "unavailable"
+        ? <span className="sx-meta">Usage unavailable · this computer can't read provider accounts yet</span>
+        : <span className="sx-meta">No accounts yet · Connect one in <button type="button" className="mc-link" onClick={() => studioHost.host.openSettings("agents-providers")}>Agents &amp; providers</button></span>) : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
           {fleet.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} topAgent={topAgentOf(fleet.agents, account.accountId)} />)}
         </ul>

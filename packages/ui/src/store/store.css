@@ -370,7 +370,7 @@ html:not([data-studio-v2]) .matrix-store {
 .mxst-toolbar__note { margin-left: auto; }
 [data-studio-v2] .mxst-toolbar { gap: 8px; padding: 20px 24px 0; min-height: 0; }
 [data-studio-v2] .mxst-body { padding: 28px 24px 32px; }
-[data-studio-v2] .mxst-searchbox { flex: 0 1 360px; max-width: 360px; height: 28px; gap: 6px; padding: 0 6px 0 8px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-base); }
+[data-studio-v2] .mxst-searchbox { flex: 0 1 360px; max-width: 360px; height: var(--studio-size-control, 28px); gap: 6px; padding: 0 6px 0 8px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-base); }
 [data-studio-v2] .mxst-searchbox:focus-within { border-color: var(--studio-ring); }
 [data-studio-v2] .mxst-searchbox input { font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); }
 [data-studio-v2] .mxst-searchbox input::placeholder { color: var(--studio-text-muted); }
@@ -382,12 +382,37 @@ html:not([data-studio-v2]) .matrix-store {
 [data-studio-v2] .mxst-toolbar__note { font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-faint); }
 .mxst-search { display: flex; flex-direction: column; gap: 12px; }
 .mxst-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.mxst-filter-chip { border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 10px; background: var(--mxs-surface); cursor: pointer; font-size: 12px; }
-.mxst-filter-chip[aria-pressed="true"] { background: var(--mxs-text); color: var(--mxs-surface); border-color: var(--mxs-text); }
-.mxst-result .mxst-row__main { align-items: flex-start; }
-.mxst-matched { font-size: 11px; color: var(--mxs-faint); }
+.mxst-filter-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 10px; background: var(--mxs-surface); color: var(--mxs-text); cursor: pointer; font-size: 12px; }
+/* Figma 79.2: an applied filter is a light chip with an ×, not an inverted one. */
+.mxst-filter-chip[aria-pressed="true"] { background: var(--mxs-sunken); border-color: var(--mxs-sunken); font-weight: 550; }
+.mxst-filters__clear { margin-left: auto; }
+.mxst-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 79.2 search results. */
+.mxst-search__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 16px 0 10px; }
+.mxst-search__title { font-size: 15px; font-weight: 650; margin: 0 !important; }
+.mxst-search__sort { font-size: 12px; font-weight: 400; color: var(--mxs-muted); }
+.mxst-search__ready { border: 0; background: none; padding: 2px 4px; font-size: 12px; color: var(--mxs-muted); cursor: pointer; white-space: nowrap; }
+.mxst-search__ready[aria-pressed="true"] { color: var(--mxs-text); font-weight: 600; }
+.mxst-search__ready:disabled { cursor: default; opacity: 0.6; }
+.mxst-result-cards { display: flex; flex-direction: column; gap: 8px; }
+.mxst-result-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main aside" "chips aside"; column-gap: 16px; row-gap: 6px; align-items: start; padding: 14px 16px; border: 1px solid var(--mxs-border); border-radius: 12px; background: var(--mxs-card); }
+.mxst-result-card__main { grid-area: main; display: flex; gap: 14px; align-items: flex-start; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
+.mxst-result-card__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mxst-result-card__title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.mxst-result-card__chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 6px; padding-left: 58px; }
+.mxst-result-card__aside { grid-area: aside; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+@container (max-width: 560px) { .mxst-result-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "chips" "aside"; } .mxst-result-card__chips { padding-left: 0; } .mxst-result-card__aside { flex-direction: row; align-items: center; justify-content: space-between; } }
+/* 79.26 no results and close matches. */
+.mxst-no-results { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 16px 24px; text-align: center; }
+.mxst-no-results__icon { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 6px; border-radius: 999px; background: var(--mxs-sunken); color: var(--mxs-text); }
+.mxst-no-results__title { font-size: 14px; font-weight: 650; margin: 0 !important; }
+.mxst-no-results .mxst-dialog__actions { justify-content: center; margin-top: 8px; }
+.mxst-close-matches { margin-top: 32px; }
+.mxst-close-matches__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px 24px; }
+.mxst-close-match { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mxst-close-match__main { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 6px 4px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: inherit; }
+.mxst-close-match__main:hover { background: var(--mxs-sunken); }
 .mxst-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 0; }
-.mxst-build-hint { color: var(--mxs-muted); display: flex; align-items: center; gap: 4px; }
 
 /* Detail: reviews, rating, share (79.4) */
 .mxst-detail__actions { display: flex; gap: 8px; align-items: center; }
@@ -464,6 +489,14 @@ html:not([data-studio-v2]) .matrix-store {
 
 /* 79.1 left column: the Studio Apps sidebar pane (outside .matrix-store, so Studio tokens). */
 .mxst-apps-pane__body { overflow: auto; padding-bottom: 8px; }
+/* Figma 3b.8: rows keep the 28 px Studio row height; in the scrolling column they must not shrink. */
+.mxst-apps-pane__body .st-row, .mxst-apps-pane__body .st-section-header { flex: none; }
+.mxst-apps-pane .mxst-store-glyph { width: 16px; height: 16px; flex: none; }
+/* Org apps: the org team as a small label above its apps ("Finance"), and Admin as a pill. */
+.mxst-apps-pane__team { display: block; padding: 6px 8px 2px 16px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.mxst-apps-pane__pill { flex: none; padding: 1px 6px; border-radius: 6px; font: var(--studio-text-caption); color: var(--studio-tint-text-info); background: var(--studio-tint-info); }
+/* Figma 79.1: sidebar section labels are caps (RECENTLY USED, MINE, ORG APPS). */
+.mxst-apps-pane__group .st-section-header-label { text-transform: uppercase; letter-spacing: 0.04em; }
 .mxst-apps-pane__icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: cover; display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; background: var(--studio-surface-sunken, transparent); color: var(--studio-text-muted); }
 .mxst-apps-pane__note { margin: 2px 8px 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 

@@ -70,12 +70,15 @@ export type InboxTarget = z.infer<typeof InboxTargetSchema>;
 export const WATCHDOG_STALL_MINUTES = 10;
 /** One informational Activity entry per owner and computer for the last rejected wait. */
 export const PREVENTED_WAIT_SOURCE_REF = "wait:prevented";
+/** New desktop clients can request the cwd without changing the strict legacy response shape. */
+export const StallDetailQuerySchema = z.strictObject({ includeCwd: z.literal("1").optional() });
 export const StallDetailSchema = z.object({
   lastProgressAt: z.string().datetime(),
   screenState: z.enum(["unchanged", "changed", "unknown"]),
   sampledAt: z.string().datetime().nullable(),
   snapshot: z.string().max(2048).nullable(),
   waits: z.number().int().nonnegative(),
+  cwd: z.string().max(4096).optional(),
 }).strict();
 export type StallDetail = z.infer<typeof StallDetailSchema>;
 

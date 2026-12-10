@@ -289,6 +289,19 @@ describe("provider settings routes", () => {
     expect(getSnapshot).not.toHaveBeenCalled();
   });
 
+  it("only opts into disabled OpenCode model discovery from the owner's explicit harness inventory request", async () => {
+    const getSnapshot = vi.fn(async () => structuredClone(snapshot));
+    const routes = (owner: boolean) => createProviderSettingsRoutes({ store: { getSnapshot, mutate: vi.fn() },
+      getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner, harnessDiscoveryEnabled: async () => true });
+    const owner = routes(true);
+    expect((await owner.request("/provider-settings?refresh=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: true, includeNativeAccountMetadata: true, recoverNativeConnection: true });
+    expect((await owner.request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ includeDisabledOpenCodeDiscovery: true }));
+    expect((await routes(false).request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: false });
+  });
+
   it("validates each revisioned action before mutation", async () => {
     const { app, mutate } = createApp();
     const invalid = await app.request("/api/ai/provider-settings/actions", {
@@ -536,6 +549,22 @@ it("returns detailed allowance windows only on an owner-negotiated Settings read
   expect((await app.request("/provider-settings?includeAllowanceWindows=all")).status).toBe(400);
   owner = false;
   expect(await read("?includeAllowanceWindows=true")).not.toHaveProperty("windows");
+});
+
+it("shows today's settled Matrix credit only to an owner requesting the daily reading", async () => {
+  const funded = structuredClone(snapshot);
+  Object.assign(funded.accessSources[0]!.usage, { spentTodayMicrousd: 600 });
+  let owner = true;
+  const routes = createProviderSettingsRoutes({
+    store: { getSnapshot: async () => funded, mutate: vi.fn() },
+    getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner,
+  });
+  const usage = async (query: string) => (await (await routes.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await usage("")).not.toHaveProperty("spentTodayMicrousd");
+  expect(await usage("?includeDailyCreditSpend=true")).toHaveProperty("spentTodayMicrousd", 600);
+  owner = false;
+  expect(await usage("?includeDailyCreditSpend=true")).not.toHaveProperty("spentTodayMicrousd");
+  expect((await routes.request("/provider-settings?includeDailyCreditSpend=all")).status).toBe(400);
 });
 
 it("negotiates owner OpenAI metadata on both read and mutation responses", async () => {

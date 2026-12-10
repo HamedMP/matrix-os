@@ -23,6 +23,7 @@ function app(options: {
   authenticate?: boolean;
   hasOpenApproval?: () => Promise<boolean>;
   describeAgent?: () => Promise<unknown>;
+  adopted?: string[];
 } = {}) {
   const verbs: TerminalAgentVerbs = {
     get: vi.fn(async () => ({ tab: { id: tabId } as never, state: "live" as const })),
@@ -48,6 +49,7 @@ function app(options: {
     projectAdmission: { withWorkspace, withProject: vi.fn() } as never,
     ...(options.describeAgent ? { describeAgent: options.describeAgent as never } : {}),
     hasOpenApproval: options.hasOpenApproval,
+    ...(options.adopted ? { isAdoptedHerdrWorkspace: async (id: string) => options.adopted!.includes(id) } : {}),
   }));
   return { hono, verbs, withWorkspace };
 }
@@ -242,5 +244,23 @@ describe("terminal agent routes", () => {
     expect((await busy.hono.request(`${base}/wait`, post({}))).status).toBe(429);
     const missing = app();
     expect((await missing.hono.request(`${base}/wait`, post({}))).status).toBe(503);
+  });
+});
+
+describe("adopted Herdr spaces (spec 2772 herdr-import): owner-only get and read", () => {
+  const path = `/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`;
+  it("refuses a caller admitted only through preview delegation, with or without project admission", async () => {
+    const delegated = app({ userId: "user_viewer", previewOwner: "user_owner", adopted: [workspaceId] });
+    expect((await delegated.hono.request(path)).status).toBe(404);
+    expect((await delegated.hono.request(`${path}/read`)).status).toBe(404);
+    expect(delegated.verbs.get).not.toHaveBeenCalled();
+    expect(delegated.verbs.read).not.toHaveBeenCalled();
+  });
+
+  it("admits the owner itself, and leaves ordinary workspaces to preview delegation as before", async () => {
+    const owner = app({ adopted: [workspaceId] });
+    expect((await owner.hono.request(path)).status).toBe(200);
+    const ordinary = app({ userId: "user_viewer", previewOwner: "user_owner", adopted: [] });
+    expect((await ordinary.hono.request(path)).status).toBe(200);
   });
 });

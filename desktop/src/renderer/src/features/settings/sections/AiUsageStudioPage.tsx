@@ -11,7 +11,7 @@ import { useRuntimeComputers } from "../../../stores/runtime-computers";
 
 /**
  * Electron Desktop · AI usage (spec 2792 LC-16, Figma 3g.2) on the shared
- * page. Reads the selected computer, after syncing this Mac's usage into it
+ * page. Reads the selected computer, after syncing this computer's usage into it
  * (the same flow as today's page), so runs made on the Mac are counted once.
  * Other computers join once a per-computer credential path exists.
  */
@@ -47,8 +47,7 @@ export default function AiUsageStudioPage() {
   const budgets = useMemo(() => (api ? createDesktopBudgetsClient(api) : null), [api]);
   return (
     <div className="px-5 py-4">
-      <AiUsagePage computers={computers} load={load}>
-        {budgets ? <BudgetsPanel client={budgets} /> : null}
+      <AiUsagePage computers={computers} load={load} limits={budgets ? <BudgetsPanel client={budgets} /> : null}>
         {chatUsage && <ChatUsagePanel key={identityKey} client={chatUsage} identityKey={identityKey} />}
       </AiUsagePage>
     </div>

@@ -418,6 +418,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
       deadline: Math.min(+snapshotTime + FUNDED_AI_READINESS_TIMEOUTS.gatewayObservationMs,
         Number.isFinite(options.nativeObservationDeadline) ? options.nativeObservationDeadline! : Infinity),
       deferRenewal: true,
+      includeDisabledOpenCodeDiscovery: options.includeDisabledOpenCodeDiscovery,
     };
     const { credentials, savedModel } = await timeSettingsStage("credential_files", () => this.#credentials.read());
     // These observations are independent. A slow CLI must not serialize the

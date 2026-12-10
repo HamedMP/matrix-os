@@ -28,4 +28,10 @@ describe("describeTrigger", () => {
     expect(describeTrigger({ kind: "interval", everyMs: 6 * 3_600_000 }, "sentence")).toBe("Every 6 hours");
     expect(describeTrigger(cron("*/15 9-17 1 * *"), "compact")).toBe("Custom schedule");
   });
+
+  it("names the zone when a schedule runs in another zone than the viewer's", () => {
+    expect(describeTrigger({ kind: "cron", expr: "0 9 * * 1-5", tz: "UTC" }, "compact", "Europe/Berlin")).toBe("Weekdays 09:00 UTC");
+    expect(describeTrigger({ kind: "cron", expr: "30 7 * * *", tz: "America/New_York" }, "sentence", "Europe/Berlin")).toBe("Every day at 07:30 New York");
+    expect(describeTrigger({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" }, "compact", "Europe/Berlin")).toBe("Weekdays 09:00");
+  });
 });

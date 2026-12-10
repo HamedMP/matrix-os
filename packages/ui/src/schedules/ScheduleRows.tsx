@@ -63,7 +63,7 @@ export function ScheduleRow({ client, initial, time, onRunNow, onShowRuns }: {
           </span>
         ) : failed ? <span className="sch-inline-alert" role="alert">Couldn’t save. Try again.</span> : null}
       </td>
-      <td className="sch-col-when"><Clock aria-hidden strokeWidth={1.75} />{describeTrigger(s.trigger, "compact")}</td>
+      <td className="sch-col-when"><Clock aria-hidden strokeWidth={1.75} />{describeTrigger(s.trigger, "compact", time.timeZone)}</td>
       <td className="sch-col-computer"><Computer computer={s.runsOn} /></td>
       <td className="sch-col-last">
         {last ? (

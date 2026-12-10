@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { isStudioBuiltinPath, type StudioTabRef, type StudioTabKind } from "@matrix-os/contracts/studio";
 import { createRegistry } from "./create-registry.js";
@@ -123,7 +123,10 @@ export function resolveTabSurface(ref: StudioTabRef, list = tabSurfaces.list()):
  */
 export interface RightPanelContext {
   computerId: string;
+  /** The project's folder as its computer records it (absolute on a gateway computer): Source control, terminal cwd. */
   projectPath: string | null;
+  /** The active tab's project on that computer; Files/Search resolve their home-relative root from it (files-location). */
+  project?: { id: string | null; slug: string } | null;
   activeTab: StudioTabRef | null;
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
@@ -152,8 +155,15 @@ export const studioCommands = createRegistry<StudioCommand>("commands");
 export const registerStudioCommand = (command: StudioCommand) => studioCommands.register(command);
 
 // ── Create actions: the New… menu (R39) ─────────────────────────────────────
-/** `group` places it in Figma L7.1's sections: "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder). */
-export interface CreateAction extends Flagged { id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "create" | "file" }
+/**
+ * `group` places it in Figma L7.1's sections: "start" (after the host's New chat and New terminal: New agent session),
+ * "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder).
+ */
+export interface CreateAction extends Flagged {
+  id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "start" | "create" | "file";
+  /** The key the owner binds (a StudioCommand with the same key runs it), shown in the New… menu per platform. */
+  shortcut?: string;
+}
 export const createActions = createRegistry<CreateAction>("create-actions", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerCreateAction = (action: CreateAction) => createActions.register(action);
 
@@ -163,6 +173,7 @@ export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
 export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
 
 export interface RowMenuContext {
+  incarnation?: string;
   rowKind: SidebarRowKind;
   id: string;
   computerId?: string;
@@ -215,7 +226,15 @@ export const paneMenuItems = createRegistry<PaneMenuItem>("pane-menu");
 export const registerPaneMenuItem = (item: PaneMenuItem) => paneMenuItems.register(item);
 
 // ── Shell banners (one gateway-unreachable banner, engine migration; R19) ──
-export interface ShellBanner extends Flagged { id: string; priority: number; useVisible: () => boolean; component: ComponentType }
+/**
+ * A signed-in Studio banner (R12). Either `useVisible` (eligibility) plus a `component`, or, for a banner whose
+ * eligibility and view share owner state (WS-16 81.4/81.5/81.8), one `useContent` hook that returns the element to
+ * show or null. The outlet calls it only when the priority chain reaches the banner; null hands over to the next.
+ */
+export type ShellBanner = Flagged & { id: string; priority: number } & (
+  | { useVisible: () => boolean; component: ComponentType; useContent?: never }
+  | { useContent: () => ReactElement | null; useVisible?: never; component?: never }
+);
 export const shellBanners = createRegistry<ShellBanner>("shell-banners", (a, b) => b.priority - a.priority);
 export const registerShellBanner = (banner: ShellBanner) => shellBanners.register(banner);
 

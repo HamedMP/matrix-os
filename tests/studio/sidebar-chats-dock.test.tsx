@@ -42,6 +42,26 @@ describe("Chats docked at the bottom of the sidebar", () => {
     expect(within(screen.getByRole("tree", { name: "Chats" })).getByText("Chats")).toBeInTheDocument();
   });
 
+  // fid-chat (3b.2 `3036:826`): the Chats header lacked Filter and +, and chat rows showed no age or status.
+  // Slice 3 (Figma 97.2) moved the status to a mark at the row's right and dropped the meta text (age, "Done") from
+  // item rows; the meta stays in the row's accessible name.
+  it("the Chats header offers Filter and New chat, and chat rows end with their status mark (meta in the name only)", async () => {
+    const { StudioSidebar } = await import("@matrix-os/ui/studio");
+    const computers = [busy(3)];
+    const onNewChat = vi.fn();
+    const rows = buildSessionTree({ computers, selection: "all", chats: [{ id: "c1", title: "Plan my week", status: "idle", meta: "1h" }, { id: "c2", title: "Research", status: "done", meta: "Done" }] });
+    render(<StudioSidebar computers={computers} rows={rows} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onNewChat={onNewChat} />);
+    const dock = screen.getByRole("tree", { name: "Chats" });
+    fireEvent.click(within(dock).getByRole("button", { name: "Filter chats" }));
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "New chat" }));
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(within(dock).queryByText("1h")).toBeNull();
+    const research = within(dock).getByRole("treeitem", { name: "Research, Done" });
+    expect(research.querySelector(".st-row-status .st-status")).toHaveAttribute("data-status", "done");
+    expect(within(dock).getByRole("treeitem", { name: "Plan my week, 1h" })).toBeInTheDocument();
+  });
+
   it("a session tree at its row cap still lists every chat", () => {
     const rows = buildSessionTree({ computers: [busy(10_050)], selection: "all", chats });
     expect(rows.filter((row) => row.type === "cap")).toHaveLength(1);

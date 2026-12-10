@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useEffect, useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { AccountPoolCard, type AccountPoolClient } from "@matrix-os/ui/ai-accounts";
+import { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "../../packages/ui/src/ai-accounts/account-pool-navigation";
+import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
+import { presencePaneAction, StudioPaneHeader } from "../../packages/ui/src/studio/shell/StudioPaneHeader";
 
 afterEach(cleanup);
 function fixture(): ProviderSettingsSnapshot {
@@ -16,6 +20,57 @@ function claudeProps() {
   Object.assign(p.snapshot.harnesses[0]!, { id: "claude", harness: "claude", displayName: "Claude" });
   return p;
 }
+
+it("opens and focuses the terminal's harness pool from Choose another account", async () => {
+  const client: AccountPoolClient = {
+    get: vi.fn(async (harness) => ({ harness, revision: 0, onLimit: "ask", autoContinue: false, members: [] })),
+    candidates: vi.fn().mockResolvedValue([]), update: vi.fn(), remove: vi.fn(),
+  };
+  const agentProps = props();
+  function Fixture({ agent }: { agent: "codex" | "opencode" }) {
+    const [page, setPage] = useState<string>();
+    const [request, setRequest] = useState<AccountPoolNavigationRequest | null>(null);
+    useEffect(() => studioHost.bind({
+      openTab: () => undefined,
+      openSettings(pageId, options) {
+        setPage(pageId);
+        if (options?.pool) setRequest({ pool: options.pool, consume: () => setRequest(null) });
+      },
+    }), []);
+    return <>
+      <StudioPaneHeader title="Work" status="needs-you" agent={agent} activity="Usage limit"
+        action={presencePaneAction({ agent, status: "needs-you", kind: "limit" })} />
+      {page === "agents-providers" && <AccountPoolNavigationContext.Provider value={request}>
+        <AgentsProvidersView {...agentProps} studioRoutes studioAccounts={<AccountPoolCard client={client} />} />
+      </AccountPoolNavigationContext.Provider>}
+    </>;
+  }
+  const rendered = render(<Fixture agent="codex" />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
+  expect(await screen.findByRole("button", { name: "Harness: Codex" })).toHaveFocus();
+  await waitFor(() => expect(client.get).toHaveBeenLastCalledWith("codex", expect.any(AbortSignal)));
+  rendered.rerender(<Fixture agent="opencode" />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
+  expect(await screen.findByRole("button", { name: "Harness: OpenCode" })).toHaveFocus();
+  await waitFor(() => expect(client.get).toHaveBeenLastCalledWith("opencode", expect.any(AbortSignal)));
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  expect(screen.queryByRole("button", { name: "Harness: OpenCode" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Accounts", exact: true })).toHaveFocus();
+  expect(client.update).not.toHaveBeenCalled();
+});
+
+it("explains why a read-only computer cannot open an account pool from a terminal", async () => {
+  const agentProps = props();
+  agentProps.snapshot.access = { mode: "read_only", reason: "remote_policy" };
+  const consume = vi.fn();
+  render(<AccountPoolNavigationContext.Provider value={{ pool: "codex", consume }}>
+    <AgentsProvidersView {...agentProps} studioRoutes studioAccounts={<div>Manage Codex pool</div>} />
+  </AccountPoolNavigationContext.Provider>);
+  expect(await screen.findByText("Account pool changes are unavailable on this computer.")).toBeVisible();
+  expect(screen.queryByText("Manage Codex pool")).not.toBeInTheDocument();
+  expect(consume).toHaveBeenCalled();
+});
+
 it("keeps unsupported Codex subscription setup absent on legacy computers", () => {
  const p=props(); render(<AgentsProvidersView {...p}/>);
  fireEvent.click(screen.getByRole("button",{name:/^Codex/}));

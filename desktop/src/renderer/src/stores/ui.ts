@@ -2,6 +2,7 @@
 // store; this only tracks ephemeral open/closed flags.
 import { create } from "zustand";
 import type { SettingsConnectService } from "@matrix-os/contracts";
+import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 
 function normalizeRequestedSettingsSection(section: string): string {
   if (section === "agent" || section === "providers") return "agents-providers";
@@ -36,6 +37,7 @@ interface UiState {
   // One-shot request for which Settings section the next Settings render
   // should select (consumed and cleared by SettingsView).
   requestedSettingsSection: string | null;
+  requestedSettingsOptions?: StudioSettingsOptions;
   /** D29: the Connect Apps service an app asked to preselect; WS-15's section reads and clears it. */
   requestedSettingsConnect: SettingsConnectService | null;
   setCreateProjectOpen: (open: boolean) => void;
@@ -49,8 +51,9 @@ interface UiState {
   setSupportPanelOpen: (open: boolean) => void;
   requestHomeRefresh: () => void;
   requestDesktopBackgroundRefresh: () => void;
-  requestSettingsSection: (section: string) => void;
+  requestSettingsSection: (section: string, options?: StudioSettingsOptions) => void;
   clearRequestedSettingsSection: () => void;
+  consumeSettingsOptions: (options: StudioSettingsOptions) => void;
   requestSettingsConnect: (service: SettingsConnectService) => void;
   clearRequestedSettingsConnect: () => void;
 }
@@ -92,10 +95,13 @@ export const useUi = create<UiState>()((set) => ({
   requestDesktopBackgroundRefresh: () => set((state) => ({
     desktopBackgroundRefreshRequest: (state.desktopBackgroundRefreshRequest + 1) % 1_000_000,
   })),
-  requestSettingsSection: (section) => set({
+  requestSettingsSection: (section, options) => set({
     requestedSettingsSection: normalizeRequestedSettingsSection(section),
+    requestedSettingsOptions: options,
   }),
   clearRequestedSettingsSection: () => set({ requestedSettingsSection: null }),
+  consumeSettingsOptions: (options) => set(state => state.requestedSettingsOptions === options
+    ? { requestedSettingsOptions: undefined } : state),
   requestSettingsConnect: (service) => set({ requestedSettingsConnect: service }),
   clearRequestedSettingsConnect: () => set({ requestedSettingsConnect: null }),
 }));

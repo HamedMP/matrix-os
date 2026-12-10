@@ -82,3 +82,17 @@ export const ProjectCiSchema = z.discriminatedUnion("state", [
   }).strict(),
 ]);
 export type ProjectCi = z.infer<typeof ProjectCiSchema>;
+
+/** "Rerun failed" (3h.3): at most this many GitHub Actions runs are rerun per request. */
+export const PROJECT_CI_MAX_RERUNS = 10;
+export const RerunFailedCiRequestSchema = z.object({ projectPath: ProjectPathSchema }).strict();
+export type RerunFailedCiRequest = z.infer<typeof RerunFailedCiRequestSchema>;
+export const RerunFailedCiResponseSchema = z.discriminatedUnion("state", [
+  /** How many failed Actions runs were asked to rerun their failed jobs. */
+  z.object({ state: z.literal("ok"), runs: z.number().int().min(1).max(PROJECT_CI_MAX_RERUNS) }).strict(),
+  z.object({
+    state: z.literal("unavailable"),
+    reason: z.enum(["no_pr", "no_failed", "gh_missing", "gh_unauthenticated", "error"]),
+  }).strict(),
+]);
+export type RerunFailedCiResponse = z.infer<typeof RerunFailedCiResponseSchema>;

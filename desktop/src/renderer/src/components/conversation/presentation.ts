@@ -67,6 +67,10 @@ export interface ConversationActivityPresentation {
   previewKind?: "command" | "path" | "text";
   copyText?: string;
   detail?: string;
+  /** First event for this step (ISO); with `endedAt` the row shows its duration (Figma 3b.3). */
+  startedAt?: string;
+  /** Last event once the step settled; absent while it runs. */
+  endedAt?: string;
 }
 
 export interface ConversationActivityGroupPresentation {
@@ -157,8 +161,12 @@ export interface ConversationPresentationCallbacks {
   copyText: (text: string) => Promise<void>;
   /** WS-5 message action bar (Fork · Rewind · Reply), rendered before Copy. */
   renderMessageActions?: (message: ConversationMessagePresentation) => ReactNode;
+  /** WS-5 reply meta row under a settled reply (Figma 34.12: copy · model · run time); null for any other message. */
+  renderMessageMeta?: (message: ConversationMessagePresentation) => ReactNode;
   /** WS-5 always-visible content after a message (the rewind marker). */
   renderMessageAfter?: (message: ConversationMessagePresentation) => ReactNode;
+  /** WS-5 Plan card (Figma 83.5): replaces a waiting Plan reply's body; null keeps the reply as rendered. */
+  renderPlanReply?: (message: ConversationMessagePresentation, body: ReactNode) => ReactNode | null;
   loadImage?: (src: string) => Promise<Blob>;
   loadFileImage?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => Promise<Blob>;
   fileImageKey?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => string;

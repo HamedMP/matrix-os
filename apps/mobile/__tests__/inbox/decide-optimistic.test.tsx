@@ -62,6 +62,15 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     expect(result.current.viewOf(item)).toEqual({ phase: "elsewhere", option: "deny", via: "Mac" });
   });
 
+  it("keeps the item that lost the race so its detail still says what won after the refresh drops it (Codex run 4 P1-3)", async () => {
+    mockResult = async () => ({ outcome: "stale", decision: "deny", decidedVia: "Mac" });
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide(item, "allow_once"); });
+    const kept = result.current.decidedItem(item.computerId, item.id);
+    expect(kept).toEqual(item);
+    expect(result.current.viewOf(kept!)).toEqual({ phase: "elsewhere", option: "deny", via: "Mac" });
+  });
+
   it("plays the hitstop on approve, and none under reduced motion or on deny", async () => {
     const { result } = renderHook(() => useDecide());
     await act(async () => { await result.current.decide(item, "allow_once"); });

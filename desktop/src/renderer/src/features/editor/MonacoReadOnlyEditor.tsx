@@ -1,4 +1,4 @@
-import { getThemeVariant, MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
+import { MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
 import { monacoTheme } from "@matrix-os/brand/themes/editor";
 import { useEffect, useRef } from "react";
 import type { editor as MonacoEditor } from "monaco-editor";
@@ -7,7 +7,7 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TypeScriptWorker from "monaco-editor/language/typescript/ts.worker?worker";
-import { useAppearance } from "../../stores/appearance";
+import { editorThemeVariant, useAppearance } from "../../stores/appearance";
 
 const workerScope = globalThis as typeof globalThis & {
   MonacoEnvironment?: { getWorker(workerId: string, label: string): Worker };
@@ -48,10 +48,12 @@ export function MonacoReadOnlyEditor({ path, content }: { path: string; content:
   const appearanceThemeId = useAppearance((state) => state.themeId);
   const customTheme = useAppearance((state) => state.customTheme);
   const monoFontId = useAppearance((state) => state.monoFontId);
-  const appearanceRef = useRef({ appearanceMode, appearanceThemeId, customTheme, monoFontId });
+  // The painted theme (the account's when it's active); the local lookup only before the first paint.
+  const editorVariant = useAppearance((state) => state.editorVariant);
+  const appearanceRef = useRef({ appearanceMode, appearanceThemeId, customTheme, monoFontId, editorVariant });
   useEffect(() => {
-    appearanceRef.current = { appearanceMode, appearanceThemeId, customTheme, monoFontId };
-  }, [appearanceMode, appearanceThemeId, customTheme, monoFontId]);
+    appearanceRef.current = { appearanceMode, appearanceThemeId, customTheme, monoFontId, editorVariant };
+  }, [appearanceMode, appearanceThemeId, customTheme, monoFontId, editorVariant]);
   const supportsMonaco = typeof Worker === "function"
     && typeof navigator !== "undefined"
     && !navigator.userAgent.includes("jsdom");
@@ -63,8 +65,8 @@ export function MonacoReadOnlyEditor({ path, content }: { path: string; content:
     let editor: MonacoEditor.IStandaloneCodeEditor | null = null;
     void import("monaco-editor").then((monaco) => {
       if (!current) return;
-      const { appearanceMode, appearanceThemeId, customTheme, monoFontId } = appearanceRef.current;
-      monaco.editor.defineTheme("matrix-appearance", monacoTheme(getThemeVariant(appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
+      const { appearanceMode, appearanceThemeId, customTheme, monoFontId, editorVariant: painted } = appearanceRef.current;
+      monaco.editor.defineTheme("matrix-appearance", monacoTheme(editorThemeVariant(painted, appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
       editor = monaco.editor.create(host, {
         value: content,
         language: languageForPath(path),
@@ -104,13 +106,13 @@ export function MonacoReadOnlyEditor({ path, content }: { path: string; content:
     editor.updateOptions({ fontFamily: MONO_FONT_OPTIONS.find(font => font.id === monoFontId)?.family ?? MONO_FONT_OPTIONS[0].family });
     void import("monaco-editor").then((monaco) => {
       if (!current || editorRef.current !== editor) return;
-      monaco.editor.defineTheme("matrix-appearance", monacoTheme(getThemeVariant(appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
+      monaco.editor.defineTheme("matrix-appearance", monacoTheme(editorThemeVariant(editorVariant, appearanceThemeId, appearanceMode, customTheme), appearanceMode === "dark"));
       monaco.editor.setTheme("matrix-appearance");
     }).catch((error: unknown) => {
       if (current) console.warn("[desktop-preview] Theme update failed:", error instanceof Error ? error.name : typeof error);
     });
     return () => { current = false; };
-  }, [appearanceMode, appearanceThemeId, customTheme, monoFontId]);
+  }, [appearanceMode, appearanceThemeId, customTheme, editorVariant, monoFontId]);
 
   if (!supportsMonaco) {
     return <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs" data-monaco-fallback>{content}</pre>;

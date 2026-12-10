@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { buildIntegrationSections, integrationDescription, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
 import { Button } from "../Button.js";
+import { AlertCircle } from "lucide-react";
 import { Pill } from "../studio/primitives/Pill.js";
+import { Menu } from "../studio/shell/Menu.js";
 import type { IntegrationRowPresentation } from "./IntegrationMarketplace.js";
 
 const SHOWN_PER_SECTION = 5;
@@ -33,7 +35,13 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   const listRef = useRef<HTMLDivElement>(null);
   const shownPreselect = useRef<string | null>(null);
   const failed = new Set(failedIds);
-  const sections = buildIntegrationSections(services, { query, connectedIds, leading: { title: "Connected", ids: connectedIds } });
+  // Figma 3g.4: Connected first, then one Popular list (Results while searching), not category cards.
+  const categorized = buildIntegrationSections(services, { query, connectedIds, leading: { title: "Connected", ids: connectedIds } });
+  const rest = categorized.filter((section) => section.title !== "Connected").flatMap((section) => section.services);
+  const sections = [
+    ...categorized.filter((section) => section.title === "Connected"),
+    ...(rest.length > 0 ? [{ title: query.trim() ? "Results" : "Popular", services: rest }] : []),
+  ];
   const preselected = preselectId && services.some((service) => service.id === preselectId) ? preselectId : null;
 
   useEffect(() => {
@@ -54,6 +62,7 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
       {expired[0] ? (
         // Figma 3g.20: the first expired app leads the page until it is reconnected.
         <div className="mx-connect__banner" role="alert">
+          <AlertCircle className="mx-connect__banner-icon" aria-hidden size={14} strokeWidth={2} />
           <span>{expired[0].name} expired{expired.length > 1 ? ` (and ${expired.length - 1} more)` : ""}. Reconnect to keep it working.</span>
           <Button tone="studio" size="sm" variant="outline" disabled={locked} onClick={() => onConnect(expired[0]!.id)}>Reconnect</Button>
         </div>
@@ -104,7 +113,12 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
                         <Button tone="studio" size="sm" variant="ghost" aria-label={presentation.accountAction.label}
                           disabled={presentation.accountAction.disabled} onClick={presentation.accountAction.onClick}>{presentation.accountAction.text}</Button>
                       ) : null}
-                      {action ? (
+                      {action && connected && !lapsed && !presentation ? (
+                        // Figma 3g.4: a connected app offers Manage; adding another account lives in its menu.
+                        <Menu label={`Manage ${service.name}`} align="end" trigger={
+                          <Button tone="studio" size="sm" variant="ghost" aria-label={`Manage ${service.name}`} disabled={action.disabled}>Manage</Button>
+                        } sections={[{ id: "manage", items: [{ id: "add", label: "Add another account", onSelect: action.onClick }] }]} />
+                      ) : action ? (
                         <Button tone="studio" size="sm" variant={lapsed ? "primary" : connected ? "ghost" : "outline"} aria-label={action.label}
                           disabled={action.disabled} onClick={action.onClick}>{action.text}</Button>
                       ) : null}

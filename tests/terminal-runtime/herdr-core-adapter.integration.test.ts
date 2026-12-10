@@ -1,6 +1,9 @@
 // One test per adapter mapping row against a real, pinned herdr-core (spec 2772 A2).
 // Each asserts the observable effect on the core, never the call that was made.
-import { realpath } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { createTerminalAgentStatusIndex } from "../../packages/terminal-runtime/src/agent-status.js";
+import { terminalTabIncarnation } from "../../packages/terminal-runtime/src/incarnation.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { HcCallError } from "@matrix-os/herdr-core-client/client";
 import { createEngineRoutingAdapter } from "../../packages/terminal-runtime/src/engine-routing-adapter.js";
@@ -53,6 +56,31 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
     expect(own.labels).toMatchObject({ "matrix.owner": "matrix", "matrix.workspace": SESSION, "matrix.tab": TAB });
     expect(own.cwd).toBe(await realpath(core.root));
     await expect(adapter.findTabByInternalName(SESSION, TAB)).resolves.toEqual(tab);
+  }, 30_000);
+
+  it("observes an unattached shell's current folder and never carries it to a different pane identity", async () => {
+    const { core, adapter } = await setup();
+    await mkdir(join(core.root, "two  spaces"));
+    const pane = await adapter.createTab(SESSION, { internalName: TAB, cwd: "" });
+    const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"1".repeat(32)}` };
+    let tab = { zellijTabName: TAB, zellijPaneId: pane.paneId, status: "running" };
+    const index = createTerminalAgentStatusIndex({
+      homePath: core.root,
+      herdr: adapter,
+      store: { listRuntimeWorkspaces: async () => [{ id: ref.workspaceId, zellijSessionName: SESSION, tabs: { [ref.tabId]: tab } }] },
+    });
+    const readFolder = async () => (await index.agentFacts({ includeCwd: true }))[0]?.folder;
+    const incarnation = terminalTabIncarnation(tab);
+    await until(async () => (await readFolder())?.cwd === "", "idle shell reports home");
+    await adapter.writeToPane(SESSION, pane.paneId, new TextEncoder().encode("cd 'two  spaces'\r"), TAB);
+    await until(async () => (await readFolder())?.cwd === "two  spaces", "changed folder without a viewer");
+    expect(await readFolder()).toEqual({ cwd: "two  spaces", incarnation });
+    expect((await index.agentFacts())[0]).not.toHaveProperty("folder");
+    tab = { ...tab, zellijTabName: OTHER_TAB };
+    expect(await readFolder()).toBeUndefined();
+    tab = { ...tab, zellijTabName: TAB };
+    await adapter.writeToPane(SESSION, pane.paneId, new TextEncoder().encode("cd /\r"), TAB);
+    await until(async () => (await readFolder()) === undefined, "outside-home folder does not leave the runtime");
   }, 30_000);
 
   it("writeToPane input appears in read, and dumpPaneText returns the screen", async () => {

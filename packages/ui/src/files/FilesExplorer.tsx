@@ -28,9 +28,10 @@ import { FilesTrashView } from "./FilesTrash";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFilePath, parentFilePath } from "./file-presentation";
-import type { FilesComputer } from "./files-provider";
+import type { FilesComputer, FilesErrorCode } from "./files-provider";
 import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSelection } from "./selection-model";
 import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
+import { useNewFolderRequest, type FilesExplorerRequest } from "./use-new-folder-request";
 import { virtualWindow } from "./virtual-window";
 import { FilesPreviewPane } from "./FilesPreviewPane";
 import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from "./FilesViews";
@@ -67,13 +68,15 @@ export interface FilesExplorerProps {
    * A folder another surface asked Files to show ("Open in Files", project
    * folders). Each new request object navigates once; the host clears its own request store.
    */
-  request?: { location: FilesLocation } | null;
+  request?: FilesExplorerRequest | null;
   /** Opens a file in its app (editor, preview window…). */
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
   variant?: "window" | "panel";
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
+  /** Starts a computer that isn't running (Electron's This computer: WS-3 startComputer('local')); no button without it. */
+  onStartComputer?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
   /** `ws9_file_transfer_kill`: Copy/Move to another computer is not offered. */
@@ -313,8 +316,10 @@ function FilesList({
 }
 
 /** Shared folder-error copy for the window and the right-panel tree. */
-export function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+export function errorCopy(code: FilesErrorCode, computer: FilesComputer): { headline: string; body: string } {
   switch (code) {
+    case "excluded":
+      return { headline: "Files doesn't show this folder", body: `It's one of the private folders Files leaves out on ${computer.name}, like keys and passwords.` };
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
     case "no_access":
@@ -399,7 +404,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, onStartComputer, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   // The view picked in this folder. Held in state (not only in the preferences store) so the React
@@ -439,12 +444,6 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     setLocation(next);
     setSelection(EMPTY_SELECTION);
   };
-  // A new navigation request moves here once (adjusting state while rendering, not in an effect).
-  const [handledRequest, setHandledRequest] = useState<{ location: FilesLocation } | null>(null);
-  if (request && request !== handledRequest) {
-    setHandledRequest(request);
-    if (computers.some((candidate) => candidate.id === request.location.computerId)) go(request.location);
-  }
   const back = () => {
     const previous = history.back.at(-1);
     if (!previous) return;
@@ -527,6 +526,23 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     },
     open,
   });
+  const startNewFolder = useNewFolderRequest({
+    computers, location, listing, go, newFolder: actions.newFolder,
+    onFail: actions.showNotice,
+  });
+  // A new request is handled once (adjusting state while rendering, not in an effect): it navigates, or
+  // for New folder resolves the project's folder first and then starts the inline New folder there.
+  const [handledRequest, setHandledRequest] = useState<FilesExplorerRequest | null>(null);
+  if (request && request !== handledRequest) {
+    setHandledRequest(request);
+    if (computers.some((candidate) => candidate.id === request.location.computerId)) {
+      if (request.action === "new-folder") startNewFolder(request);
+      else go(request.location);
+    } else {
+      // Not one of this Files' computers: say so (This computer's provider is Phase 2), never open somewhere else.
+      actions.showNotice(request.location.computerId === "local" ? "This computer's files aren't in Files yet." : "That computer isn't available in Files.");
+    }
+  }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
   const menuItems = selectedEntries.length > 0 ? actions.menuItems(selectedEntries) : actions.backgroundItems;
   // The path row's `…` acts on the shown folder, like right-clicking its background.
@@ -727,6 +743,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                   if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
                 }}
               />
+            ) : computer.provider === null && computer.kind === "this_mac" ? (
+              // This computer reads through its local gateway; when that isn't running, say so (never show another computer).
+              <FilesState icon={<Server size={28} />} headline="This computer isn't running" body="Start This computer to browse its files here."
+                action={onStartComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => onStartComputer(computer)}>Start This computer</Button> : undefined} />
             ) : computer.provider === null && computer.kind === "cloud" ? (
               <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (

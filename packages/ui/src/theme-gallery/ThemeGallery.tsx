@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { ACCENT_SWATCHES, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+import { ACCENT_SWATCHES, THEME_DEFAULT_ACCENT_SWATCH, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 import { ACCENT_NAMES, checkCustomAccent, themeGallerySections } from "./model.js";
 import { ModePreview } from "./ModePreview.js";
 
@@ -57,8 +57,9 @@ function ThemeTile({ theme, selected, disabled, onPick }: { theme: ThemeSummary;
 /** Appearance blocks WS-2 owns (3g.13, spec 2773 T5): Mode, Themes, Custom themes, Accent. */
 export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }: ThemeGalleryProps) {
   const sections = themeGallerySections(themes);
-  const [showMore, setShowMore] = useState(false);
+  const activeOlderTheme = sections.more.find((theme) => theme.id === active?.themeId);
   const [custom, setCustom] = useState("");
+  const [customOpen, setCustomOpen] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
   const disabled = Boolean(offline) || active === null;
   const tile = (theme: ThemeSummary) => (
@@ -95,19 +96,12 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
       </section>
 
       <section>
-        <Heading title="Themes" detail="Data only: base, canvas and accent generate the full palette. Contrast is checked." />
+        <Heading title="Themes" detail="Palette generated from base, canvas, accent." />
         <div className={TILE_GRID}>
           {sections.primary.map(tile)}
+          {activeOlderTheme ? tile(activeOlderTheme) : null}
           {sections.files.map(tile)}
         </div>
-        {sections.more.length > 0 ? (
-          <div className="mt-2">
-            <button type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} className="text-[12px] underline" style={{ color: SECONDARY }}>
-              {showMore ? "Fewer themes" : `More themes (${sections.more.length})`}
-            </button>
-            {showMore ? <div className={`mt-2 ${TILE_GRID}`}>{sections.more.map(tile)}</div> : null}
-          </div>
-        ) : null}
         {sections.rejected.length > 0 ? (
           <ul aria-label="Rejected themes" className="mt-3 flex flex-col gap-1">
             {sections.rejected.map((theme) => (
@@ -128,9 +122,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
           <div>
             <div className="text-[13px] font-medium" style={{ color: PRIMARY }}>Theme files</div>
             <div className="text-[12px]" style={{ color: SECONDARY }}>
-              {sections.files.length + sections.rejected.length === 0
-                ? "No custom themes · Drop a JSON into ~/system/themes"
-                : "Drop a theme JSON into ~/system/themes/ and it appears here."}
+              Drop theme JSON in ~/system/themes/.
               {themes && themes.skipped > 0 ? ` · skipped: too many themes (${themes.skipped})` : ""}
             </div>
           </div>
@@ -139,24 +131,29 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
       </section>
 
       <section>
-        <Heading title="Accent" detail="Buttons, focus rings and selection. Themes set a default; this overrides it." />
+        <Heading title="Accent" detail="Overrides theme accent for buttons and focus." />
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5" style={{ borderColor: LINE }}>
           {ACCENT_SWATCHES.map((hex) => {
-            const selected = active?.accent === hex;
+            const accent = hex === THEME_DEFAULT_ACCENT_SWATCH ? null : hex;
+            const selected = active?.accent === accent;
             return (
               <button
                 key={hex}
                 type="button"
                 aria-pressed={selected}
                 aria-label={`Accent: ${ACCENT_NAMES[hex]}${selected ? ", applied" : ""}`}
+                title={accent === null ? "Use theme accent" : undefined}
                 disabled={disabled}
-                onClick={() => onApply({ accent: selected ? null : hex })}
+                onClick={() => onApply({ accent: selected ? null : accent })}
                 className="h-6 w-6 rounded-full disabled:opacity-60"
                 style={{ background: hex, outline: selected ? `2px solid ${PRIMARY}` : undefined, outlineOffset: 2 }}
               />
             );
           })}
-          <form
+          {/* Figma 3g.13: the row ends in 'Custom…'; the hex field opens from it. */}
+          {!customOpen ? (
+            <button type="button" disabled={disabled} onClick={() => setCustomOpen(true)} className="ml-auto text-[12px]" style={{ color: PRIMARY }}>Custom…</button>
+          ) : <form
             className="ml-auto flex items-center gap-1.5"
             onSubmit={(event) => {
               event.preventDefault();
@@ -168,10 +165,10 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
             }}
           >
             <label className="sr-only" htmlFor="matrix-custom-accent">Custom accent</label>
-            <input id="matrix-custom-accent" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="#hex" disabled={disabled}
+            <input id="matrix-custom-accent" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="#hex" disabled={disabled} autoFocus
               className="w-20 rounded border px-1.5 py-0.5 text-[12px]" style={{ borderColor: LINE }} />
-            <button type="submit" disabled={disabled} className="text-[12px]" style={{ color: PRIMARY }}>Custom…</button>
-          </form>
+            <button type="submit" disabled={disabled} className="text-[12px]" style={{ color: PRIMARY }}>Apply accent</button>
+          </form>}
         </div>
         {customError ? <p role="alert" className="mt-1 text-[12px]" style={{ color: "#dc2626" }}>{customError}</p> : null}
       </section>

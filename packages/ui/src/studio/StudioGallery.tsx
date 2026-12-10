@@ -14,10 +14,15 @@ import { SidebarSearch } from "./primitives/SidebarSearch.js";
 import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
+import { TerminalJumpGallery } from "./gallery/TerminalJumpGallery.js";
+import { FirstRunTerminalLookGallery } from "./gallery/FirstRunTerminalLookGallery.js";
+import { PaneThemeGallery } from "./gallery/PaneThemeGallery.js";
 import { SecretFindingGallery } from "./gallery/SecretFindingGallery.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
+import { AccountPoolFigmaGallery } from "./gallery/AccountPoolFigmaGallery.js";
+import { ConnectAppsGallery, ConnectionExpiredGallery, McpServerFailedGallery } from "./gallery/SettingsConnectGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
@@ -26,7 +31,6 @@ import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
 import { ArchivedGallery } from "./gallery/ArchivedGallery.js";
 import { AccountGallery } from "./gallery/AccountGallery.js";
 import { FirstAgentGallery } from "./gallery/FirstAgentGallery.js";
-import { NewProjectGallery } from "./gallery/NewProjectGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -40,6 +44,7 @@ function Board({ title, note, children }: { title: string; note: string; childre
 
 export interface StudioGalleryProps {
   showAgentFixtures?: boolean;
+  showTerminalFixtures?: boolean;
   /** Extra boards a host or a later layer appends (shell components, sidebar variants). */
   children?: ReactNode;
 }
@@ -48,7 +53,7 @@ export interface StudioGalleryProps {
  * Side-by-side comparison page for Figma 03 Components (`3030:3`). Every primitive variant renders
  * with fixture data, so a reviewer can screenshot it at 1440×900 against the named node.
  */
-export function StudioGallery({ children, showAgentFixtures = false }: StudioGalleryProps) {
+export function StudioGallery({ children, showAgentFixtures = false, showTerminalFixtures = false }: StudioGalleryProps) {
   const [search, setSearch] = useState("");
   const [on, setOn] = useState(true);
   const [tab, setTab] = useState("schedules");
@@ -104,7 +109,7 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
         <MachineChip name="Main computer" kind="matrix" connection="connected" />
         <MachineChip name="build-server" kind="ssh" connection="reconnecting" />
         <MachineChip name="kiki-staging" kind="matrix" connection="offline" />
-        <MachineChip name="This Mac" kind="local" connection="connected" compact />
+        <MachineChip name="This computer" kind="local" connection="connected" compact />
       </Board>
       <Board title="Status bar item" note="3031:635 · default, ok, warn, error, accent.">
         <StatusItem>Main computer</StatusItem>
@@ -114,15 +119,19 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
+      {showTerminalFixtures && <><TerminalJumpGallery /><FirstRunTerminalLookGallery /><PaneThemeGallery /></>}
       {showAgentFixtures && <SecretFindingGallery />}
       <ChatWorkGallery />
       <ArchivedGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
+      <AccountPoolFigmaGallery />
+      <ConnectAppsGallery />
+      <ConnectionExpiredGallery />
+      <McpServerFailedGallery />
       <ExhaustedAccountsGallery />
       <AccountGallery />
       <FirstAgentGallery />
-      <NewProjectGallery />
       <ProviderDefaultsGallery />
       <ProviderComputerGallery />
       <HarnessCatalogGallery />

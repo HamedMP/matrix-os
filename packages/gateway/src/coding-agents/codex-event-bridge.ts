@@ -22,6 +22,7 @@ import { runtimeUnavailable, type RuntimeSupervision } from "./codex-runtime-sup
 import type { ProviderIdleObservation } from "./provider-transcript-recovery.js";
 import type { ProviderObservationResume } from "./provider-transcript-recovery.js";
 import { cleanupProviderTranscripts } from "./provider-transcript-retention.js";
+import { sweepCodexControlSocketsForHome } from "./codex-control-path.mjs";
 
 const SessionIdSchema = z.string().regex(/^sess_[A-Za-z0-9_-]{1,128}$/);
 const WatchInputSchema = z.object({
@@ -175,6 +176,10 @@ export function createCodexEventBridge(options: {
     lastCleanupAt = currentTime;
     await cleanupProviderTranscripts({ directory: eventDir, now: currentTime, hasWatcher: id => watchers.has(id),
       removeUnreferenced: store?.removeUnreferencedProviderTranscript?.bind(store) });
+    // Socket mtimes are wall-clock, so this sweep keeps the real clock.
+    await sweepCodexControlSocketsForHome({ homePath, liveSessionIds: watchers.keys() }).catch((error: unknown) => {
+      console.warn("[coding-agents] Control socket sweep deferred", error instanceof Error ? error.name : "UnknownError");
+    });
   }
 
   async function ingest(entry: WatchEntry, bytes: Buffer, consumedBytes: number): Promise<{ terminal: boolean; ready: boolean }> {

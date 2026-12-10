@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
@@ -42,7 +42,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
     sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
   } : null;
-  const callbacks = (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
+  const callbacks = (openChat: (chatId: string, title?: string) => void, copyText?: (text: string) => Promise<void>): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
       renderMessageAfter: (message: ConversationMessagePresentation) => (
@@ -60,6 +60,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
           onRewind={() => { void branching.rewindTo(message.id); }}
           onAskSide={() => { void btw.ask("", message.id); }}
           onReply={() => { if (chatId) setReply({ chatId, messageId: message.id, label: message.copyText || "this message" }); }}
+          copy={copyText && message.copyText ? <MessageCopyAction onCopy={() => copyText(message.copyText)} /> : undefined}
           busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {

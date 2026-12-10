@@ -1,7 +1,9 @@
 "use client";
 
-import { AgentToastCard, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
+import { AgentToastCard, SidebarAgentArchive, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
+import { currentDocumentSlot } from "@/lib/agent-terminal-open";
 import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
+import { readWebReportedAgentTitle } from "../studio/web-terminal-row-menu";
 import { openWebAgentRow } from "./open-web-agent-row";
 import { ShellNotificationPortal } from "../ShellNotificationPortal";
 import { webAgentsInbox, webAgentsSource } from "./shared";
@@ -28,5 +30,7 @@ function Toasts() {
 /** Remounts when the inventory rebuilds the shared store, so the queue reads the current computers. */
 export function AgentNotificationHost() {
   const generation = useAgentsSourceGeneration(webAgentsSource);
-  return <Toasts key={generation} />;
+  return <><Toasts key={generation} />
+    {typeof window !== "undefined" && <SidebarAgentArchive key={`archive:${generation}`} store={webAgentsInbox.store()}
+      rowComputerId="computer:primary" runtimeSlot={currentDocumentSlot()} readReportedAgentTitle={readWebReportedAgentTitle} />}</>;
 }

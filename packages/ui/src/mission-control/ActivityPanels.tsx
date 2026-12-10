@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import { Lock, Pencil, ShieldCheck, Sparkles, Users } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import { COMMAND_KIND_LABEL, type MissionActivity, type NeedsYouItem, type PendingPermission } from "@matrix-os/contracts/agents-mission";
@@ -103,7 +104,7 @@ function NeedsYouRow({ item, onAct, onMove, onOpenAgent }: { item: NeedsYouItem;
       <span className="sx-meta">{item.detail}</span>
       <div className="sx-row-actions">
         {item.kind === "out_of_usage" && item.actionTarget ? <Button tone="studio" size="sm" onClick={() => onMove([item.nodeId])}>Move to {item.actionTarget}…</Button> : null}
-        {item.kind === "auth" && item.actionTarget ? <span className="sx-meta">Sign in to {item.actionTarget} in Settings › Agents &amp; providers</span> : null}
+        {item.kind === "auth" && item.actionTarget ? <Button tone="studio" size="sm" onClick={() => studioHost.host.openSettings("agents-providers")}>Sign in to {item.actionTarget}</Button> : null}
         {guess ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onAct(item, "dismiss")}>Not blocked</Button> : null}
         {/* A question, stall or deadlock is answered on the agent's own page (its node id is the page's lineage id). */}
         {!guess && onOpenAgent ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenAgent(item.nodeId)}>Open agent</Button> : null}

@@ -6,7 +6,7 @@ import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts, triggerRef, inAccounts = false }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts, onFocusAccount, triggerRef, inAccounts = false }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
   personal: readonly (StudioAccountTarget | null)[];
@@ -15,7 +15,8 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   legacyLogin: boolean;
   disabled: boolean;
   triggerRef?: Ref<HTMLButtonElement>;
-  onAccounts?: (target?: HTMLElement) => void;
+  onAccounts?: () => void;
+  onFocusAccount?: (target: HTMLElement) => void;
   open: (id: string, kind: ProviderHarnessInstance["harness"]) => void;
   /** Rendered on the Accounts page itself: no "Manage accounts and fallback" item. */
   inAccounts?: boolean;
@@ -27,7 +28,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
     const {label, element: action} = target;
     return [{ id: label, label, onSelect: () => {
       if (!action.isConnected || action.matches(":disabled")) return;
-      if (onAccounts) { onAccounts(action); return; }
+      if (onFocusAccount) { onFocusAccount(action); return; }
       const disclosure = action.closest("details");
       if (disclosure) disclosure.open = true;
       action.focus();

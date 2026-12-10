@@ -29,6 +29,13 @@ const MAX_ROWS = 200;
  * Figma 17.8 Session history (`3086:35034`): every agent session on every computer, newest first, searchable.
  * Open jumps to its terminal; an archived session is restored first. Chats join this list with WS-5's history.
  */
+/** Figma 17.8 subline: "matrix-os · Main computer · finished"; a failure without an exit code says "failed", never "exit ?". */
+export function sessionDetail(node: Pick<AgentNode, "state" | "exitCode">, computerName: string, project: string | null): string {
+  const state = node.state === "live" || node.state === "starting" ? "running"
+    : node.exitCode !== null && node.exitCode !== 0 ? `exit ${node.exitCode}` : node.state === "failed" ? "failed" : "finished";
+  return [project, computerName, state].filter(Boolean).join(" · ");
+}
+
 export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   open: boolean;
   onClose(): void;
@@ -112,8 +119,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
     <ul className="agents-history-list" aria-label="Sessions">
       {rows.map((row, index) => {
         const key = `${row.computerId}:${row.node.id}`;
-        const running = row.node.state === "live" || row.node.state === "starting";
-        const detail = [projects?.get(row.computerId)?.get(row.node.workspaceId), row.computerName, running ? "running" : row.node.state === "failed" || (row.node.exitCode ?? 0) !== 0 ? `exit ${row.node.exitCode ?? "?"}` : "finished"].filter(Boolean).join(" · ");
+        const detail = sessionDetail(row.node, row.computerName, projects?.get(row.computerId)?.get(row.node.workspaceId) ?? null);
         return <li key={key} className="agents-history-row" data-first={index === 0 ? "true" : undefined}>
           {row.node.harness && isAgentMarkKind(row.node.harness) ? <span aria-hidden><AgentMark agent={row.node.harness} /></span> : <span className="agents-history-mark" aria-hidden />}
           <span className="agents-history-text">

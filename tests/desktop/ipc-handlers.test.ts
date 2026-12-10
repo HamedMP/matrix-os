@@ -37,6 +37,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
       getStatus: vi.fn(),
       signOut: vi.fn(),
       expireSession: vi.fn(),
+      confirmSessionExpired: vi.fn(),
       selectRuntime: vi.fn(),
     },
     store: {
@@ -167,6 +168,15 @@ describe("registerIpcHandlers", () => {
     } finally { runtime.dispose(); vi.unstubAllGlobals(); }
   });
 
+  // Visual QA 15:59: a renderer's 401 (e.g. an operation an older platform lacks) is a report, not proof; main confirms
+  // with the platform before dropping the session. Fault: the renderer's report dropping a valid session directly.
+  it("routes the renderer's session-expired report through main's confirmation", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:session-expired")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.confirmSessionExpired).toHaveBeenCalledTimes(1);
+    expect(harness.ctx.auth.expireSession).not.toHaveBeenCalled();
+  });
+
   it("returns a generic error when handler implementations throw raw errors", async () => {
     const harness = makeHarness();
     vi.mocked(harness.ctx.auth.signOut).mockRejectedValue(
@@ -187,6 +197,15 @@ describe("registerIpcHandlers", () => {
     await expect(harness.invoke("shell:open-external", { url: "file:///tmp/secret" })).rejects.toThrow(
       "invalid request",
     );
+  });
+
+  // Hamed 16:2x: This computer is named after its device when that means something. Main reads the host name once, at
+  // registration, and gives the renderer only its allowed characters (the device sign-in's rule).
+  // Faults detected: no device name for the local computer; a raw host name with control characters reaching the page.
+  it("returns this computer's host name, read once at registration and reduced to its allowed characters", async () => {
+    const harness = makeHarness({ deviceName: "Hamed-MacBook-Pro.local\u0007" });
+    await expect(harness.invoke("app:get-device-name")).resolves.toEqual({ deviceName: "Hamed-MacBook-Pro.local" });
+    await expect(makeHarness({ deviceName: "\u0000" }).invoke("app:get-device-name")).resolves.toEqual({ deviceName: "" });
   });
 
   it("returns the trusted native app version", async () => {

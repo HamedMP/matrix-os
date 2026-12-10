@@ -39,6 +39,12 @@ describe("CLI map parity", () => {
     expect(checked).toBeGreaterThan(30);
   });
 
+  it("lists sandboxed view installation, removal and undo as shipped", () => {
+    const row = CLI_MAP.find((entry) => entry.paths?.some((path) => path.join(" ") === "views install"));
+    expect(row?.status).toBe("shipped");
+    expect(row?.paths).toEqual(expect.arrayContaining([["views", "uninstall"], ["views", "undo"]]));
+  });
+
   it("every missing or partial row names an owner and the operation it waits for", () => {
     for (const row of CLI_MAP.filter((r) => r.status !== "shipped")) {
       expect(row.owner, row.command).toBeGreaterThanOrEqual(1);

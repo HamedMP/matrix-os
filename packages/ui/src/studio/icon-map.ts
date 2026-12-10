@@ -1,6 +1,6 @@
 import {
   Bot, Brain, CalendarClock, ChevronDown, Circle, CircleAlert, CircleCheck, CircleDashed, CircleX, Cloud, Ellipsis,
-  File, Folder, FolderGit2, Globe, Layers, LayoutGrid, Laptop, LoaderCircle, MessageSquare, Monitor, Rabbit, Search, Server, Settings,
+  File, Folder, FolderGit2, Globe, Inbox, Layers, LayoutGrid, Laptop, LoaderCircle, MessageSquare, Monitor, Rabbit, Search, Server, Settings,
   Terminal, Users, createLucideIcon, type LucideIcon,
 } from "lucide-react";
 
@@ -52,6 +52,7 @@ export const STUDIO_RAIL_ICONS = {
   schedules: CalendarClock,
   apps: LayoutGrid,
   files: Folder,
+  inbox: Inbox,
   more: Ellipsis,
   settings: Settings,
 } as const satisfies Record<string, LucideIcon>;

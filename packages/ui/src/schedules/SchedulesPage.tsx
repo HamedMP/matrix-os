@@ -26,6 +26,8 @@ export interface SchedulesPageProps {
   onOpenRun: (run: ScheduleRun) => void;
   now?: () => Date;
   timeZone?: string;
+  /** A New… › New schedule request (a growing number; 0 for none): the page opens the New schedule dialog once per number. */
+  newRequest?: number;
 }
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -34,7 +36,7 @@ const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
  * Studio Schedules, opened from the rail: Figma 3e.1 (empty with templates), 3e.2 (list), 3e.3 (New
  * schedule) and 3e.4 (runs). Reads the shared schedule model, the same one as Simple Automations.
  */
-export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(), timeZone = localZone() }: SchedulesPageProps) {
+export function SchedulesPage({ client, onBack, onOpenRun, newRequest = 0, now = () => new Date(), timeZone = localZone() }: SchedulesPageProps) {
   const list = useSimpleData(useCallback((signal: AbortSignal) => client.list(signal), [client]));
   const runs = useSimpleData(useCallback((signal: AbortSignal) => client.runs(signal), [client]));
   const templates = useSimpleData(useCallback((signal: AbortSignal) => client.templates(signal), [client]));
@@ -43,6 +45,11 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
   const [filter, setFilter] = useState<ScheduleFilter>("all");
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<{ seed: ScheduleDraftSeed | null } | null>(null);
+  const [seenRequest, setSeenRequest] = useState(0);
+  if (newRequest && newRequest !== seenRequest) {
+    setSeenRequest(newRequest);
+    setEditor({ seed: null });
+  }
   const time: TimeContext = { now, timeZone };
   const refresh = () => { list.reload(); runs.reload(); };
 
@@ -74,6 +81,8 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
       <tbody>{shownRuns.map((r) => <RunRow key={r.runId} run={r} time={time} onOpen={onOpenRun} />)}</tbody>
     </table>
   );
+  const runsEmpty = runs.kind === "ready" && shownRuns.length === 0
+    ? <p className="sch-none">{runItems.length === 0 ? "No runs yet. Runs show here after a schedule fires." : "No runs match."}</p> : null;
 
   return (
     <div className="st-full-page sch-page">
@@ -88,7 +97,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
           trigger={<Button tone="studio" variant="outline" size="sm" data-active={filter !== "all"}><ListFilter size={14} aria-hidden /> Filters</Button>} />
         <Input tone="studio" type="search" className="sch-search" aria-label={tab === "runs" ? "Search runs" : "Search schedules"} placeholder="Search…" value={query} maxLength={120} onChange={(e) => setQuery(e.target.value)} />
       </SchedulePageHeader>
-      {tab === "schedules" ? schedulesView : runsView}
+      {tab === "schedules" ? schedulesView : <>{runsView}{runsEmpty}</>}
       {editor && options.kind === "ready" ? (
         <NewScheduleDialog client={client} options={options.data} seed={editor.seed} now={now} timeZone={timeZone}
           onClose={() => setEditor(null)} onCreated={() => { setEditor(null); refresh(); }} />

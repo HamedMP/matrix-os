@@ -43,7 +43,15 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(within(bar).getByText("localhost:5173/recipes")).toBeTruthy();
     expect(within(bar).getByText("dev server")).toBeTruthy();
     expect(screen.getByText("0 errors · 2 warnings")).toBeTruthy();
-    expect(screen.getByText("Opens in a tab with ⌘↵")).toBeTruthy();
+    // The platform's own key (3b.15 review: '⌘↵' showed on Linux). jsdom isn't a Mac.
+    expect(screen.getByText("Opens in a tab with Ctrl+Enter")).toBeTruthy();
+  });
+
+  it("offers the shortcut only while there is a dev server to open", async () => {
+    const Tab = previewTab(source({ ports: async () => [] }))!.component;
+    render(<Tab context={context} />);
+    expect(await screen.findByText("No dev server is running on this computer.")).toBeTruthy();
+    expect(screen.queryByText(/Opens in a tab with/)).toBeNull();
   });
 
   it("switches to another dev server target", async () => {
@@ -66,6 +74,24 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open in a Browser tab" }));
     expect(preview.onPromote).toHaveBeenCalledTimes(2);
     expect(preview.onPromote).toHaveBeenCalledWith(context, "http://localhost:5173/recipes");
+  });
+
+  // QA 3b.15 (t1jb, ws9-chat7): Figma shows the device/viewport toggle beside open-out on every host. Without a
+  // local simulator it sizes the page to a phone and back.
+  it("toggles the page between desktop and phone width beside open-out when there is no simulator", async () => {
+    const Tab = previewTab(source())!.component;
+    render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
+    const bar = screen.getByRole("toolbar", { name: "Preview" });
+    const buttons = within(bar).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(buttons.slice(-2)).toEqual(["Phone size", "Open in a Browser tab"]);
+    const toggle = within(bar).getByRole("button", { name: "Phone size" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector("[data-preview-viewport]")?.getAttribute("data-preview-viewport")).toBe("desktop");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-preview-viewport]")?.getAttribute("data-preview-viewport")).toBe("phone");
+    expect((await screen.findByTestId("preview-page")).textContent).toBe("http://localhost:5173/recipes");
   });
 
   it("offers the local simulator only when the host injects it, and renders it active", async () => {

@@ -14,6 +14,7 @@ export interface AccountObservation {
   inUseBy?: number;
   harnesses?: readonly PoolHarness[];
   fallbackDetail?: string;
+  fallbackDetailHint?: string;
 }
 
 type Member = AccountPool["members"][number];

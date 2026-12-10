@@ -2,7 +2,7 @@
 
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { ChevronDown, Plug } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { McpServiceLogo } from "./McpServiceLogo.js";
 import { mcpTokens as t, toneColor, type McpStatusTone } from "./mcp-settings-tokens.js";
 import type { McpInventoryEntry } from "./remote-mcp-presets.js";
@@ -12,6 +12,8 @@ export interface McpConnectionInventoryProps {
   /** Surface-owned controls for an MCP server row (authorize, remove, tool policy). */
   renderActions?: (entry: Extract<McpInventoryEntry, { kind: "mcp" }>) => ReactNode;
   renderDetails?: (entry: Extract<McpInventoryEntry, { kind: "mcp" }>) => ReactNode;
+  /** Figma 3g.19 Edit config: open and scroll to this server's row (a new nonce repeats the request). */
+  openRequest?: { id: string; nonce: number } | null;
 }
 
 const LABEL_TONES: Record<string, McpStatusTone> = {
@@ -31,7 +33,7 @@ export function McpStatusPill({ label }: { label: string }) {
 }
 
 /** The user's connections: MCP servers plus read-only legacy connected apps. */
-export function McpConnectionInventory({ entries, renderActions, renderDetails }: McpConnectionInventoryProps) {
+export function McpConnectionInventory({ entries, renderActions, renderDetails, openRequest = null }: McpConnectionInventoryProps) {
   if (entries.length === 0) {
     return (
       <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-8 text-center" role="status" style={{ borderColor: t.border }}>
@@ -44,7 +46,8 @@ export function McpConnectionInventory({ entries, renderActions, renderDetails }
   return (
     <ul aria-label="Connected services" className="space-y-2">
       {entries.map(entry => (
-        <McpConnectionRow key={`${entry.kind}:${entry.id}`} entry={entry} renderActions={renderActions} renderDetails={renderDetails} />
+        <McpConnectionRow key={`${entry.kind}:${entry.id}`} entry={entry} renderActions={renderActions} renderDetails={renderDetails}
+          openNonce={entry.kind === "mcp" && openRequest?.id === entry.id ? openRequest.nonce : null} />
       ))}
     </ul>
   );
@@ -67,14 +70,23 @@ function toolCountLabel(count: number | undefined): string {
 }
 
 /** One compact connection row; an MCP server's tools and diagnostics stay collapsed until asked for. */
-function McpConnectionRow({ entry, renderActions, renderDetails }: { entry: McpInventoryEntry } & Pick<McpConnectionInventoryProps, "renderActions" | "renderDetails">) {
+function McpConnectionRow({ entry, renderActions, renderDetails, openNonce }: { entry: McpInventoryEntry; openNonce: number | null } & Pick<McpConnectionInventoryProps, "renderActions" | "renderDetails">) {
   const [expanded, setExpanded] = useState(false);
+  const rowRef = useRef<HTMLLIElement>(null);
+  // An Edit config request for this row opens it; the scroll follows the commit.
+  const [seenNonce, setSeenNonce] = useState<number | null>(null);
+  if (openNonce !== null && openNonce !== seenNonce) { setSeenNonce(openNonce); setExpanded(true); }
+  useEffect(() => {
+    if (openNonce === null) return;
+    rowRef.current?.scrollIntoView({ block: "nearest",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [openNonce]);
   const needsSignIn = entry.statusLabel === "Sign-in required";
   const mcpEntry = entry.kind === "mcp" ? entry : null;
   const showDetails = Boolean(mcpEntry && renderDetails);
   const toolsLabel = toolCountLabel(mcpEntry?.toolCount);
   return (
-    <li className="rounded-2xl border" style={rowStyle(needsSignIn)}>
+    <li ref={rowRef} className="rounded-2xl border" style={rowStyle(needsSignIn)}>
       <Collapsible.Root open={expanded} onOpenChange={setExpanded}>
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <McpServiceLogo presetId={mcpEntry?.presetId} name={entry.name} size={32} />

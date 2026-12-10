@@ -45,3 +45,31 @@ it("does not replace the person's later Web navigation with a delayed row lookup
   await pending;
   expect(navigate).not.toHaveBeenCalled();
 });
+
+it("hands a remote chat to its own Web slot and consumes it there exactly once", async () => {
+  const { openWebAgentChat, consumeAgentChatHandoff } = await import("@/lib/agent-terminal-open");
+  const navigate = vi.fn();
+  const open = vi.fn();
+  const record = { runtimeSlot: "build", handle: "owner", gatewayPath: "/vm/owner?runtime=build" };
+  await openWebAgentChat("chat_shared", "build", { currentSlot: "primary", navigate, computers: { get: async () => record } }, open);
+  expect(open).not.toHaveBeenCalled();
+  const path = navigate.mock.calls[0]![0];
+  window.history.replaceState(null, "", path);
+  consumeAgentChatHandoff(open);
+  consumeAgentChatHandoff(open);
+  expect(open.mock.calls).toEqual([["chat_shared"]]);
+  window.history.replaceState(null, "", path.replace("runtime=build", "runtime=primary"));
+  consumeAgentChatHandoff(open);
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+it("opens a chat on Electron only after switching to its verified computer", async () => {
+  const { openAgentChat } = await import("@desktop/renderer/src/features/agents/open-agent-terminal");
+  const open = vi.fn();
+  useConnection.setState({ selectRuntime: vi.fn(async slot => { useConnection.setState({ runtimeSlot: slot, api: {} as never }); }) });
+  await openAgentChat("chat_shared", "build", open);
+  expect(open.mock.calls).toEqual([["chat_shared"]]);
+  useConnection.setState({ selectRuntime: vi.fn(async slot => { useConnection.setState({ runtimeSlot: slot, userId: "different" }); }) });
+  await openAgentChat("chat_shared", "primary", open);
+  expect(open).toHaveBeenCalledTimes(1);
+});

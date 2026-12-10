@@ -50,6 +50,8 @@ import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from "./
 import { FUNDED_PROBE_MODELS, type FundedModelProbeService } from "./ai-funded-model-probes.js";
 import type { AiFundedUpstreamPreferenceRepository } from "./ai-funded-upstream-preference.js";
 import { observeFundedModelRoutes } from "./ai-funded-route-observations.js";
+import { CreditUsageIntervalSchema, usageDay } from "@matrix-os/contracts/ai-usage";
+import { readCreditUsage, readDailyCreditSpend } from "./ai-funded-daily-credit-spend.js";
 import { fundedReadinessPhase } from "./ai-funded-readiness-phase.js";
 import { isBoundedPreviewProvisioningClass, readActivePreviewRuntimeAccess } from "./preview-runtime-access.js";
 import { createQualifiedFundedRuntimeRoutes, createQualifiedFundedRelayRoutes } from './ai-funded-qualified-routes.js';
@@ -322,6 +324,23 @@ export function createAiFundedRuntimeRoutes(options: {
       return policyErrorResponse(c, error);
     }
   });
+  app.post("/credit-usage", bodyLimit({ maxSize: RUNTIME_BODY_LIMIT }), async (c) => {
+    c.header("Cache-Control", "no-store");
+    const query = RuntimeQuerySchema.safeParse(c.req.query());
+    if (!query.success || c.req.queries("runtimeSlot")?.length !== 1) return c.json(safeError("invalid_request"), 400);
+    try {
+      const machine = await authenticatedRuntimeMachine(c, options, query.data.runtimeSlot);
+      if (!machine) return c.json(safeError("unauthorized"), 401);
+      const range = CreditUsageIntervalSchema.safeParse(await readStrictJson(c));
+      if (!range.success) return c.json(safeError("invalid_request"), 400);
+      const identity = { ownerId: machine.clerkUserId, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot };
+      const asOf = now().toISOString();
+      if (range.data.fromDay > usageDay(asOf, range.data.timeZone)) return c.json(safeError("invalid_request"), 400);
+      return c.json({ identity, usage: await readCreditUsage(options.db, identity, range.data, asOf) });
+    } catch (error) {
+      return policyErrorResponse(c, error);
+    }
+  });
   app.post("/funding-summary", bodyLimit({ maxSize: RUNTIME_BODY_LIMIT }), async (c) => {
     const query = RuntimeQuerySchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams));
     if (!query.success) return c.json(safeError("invalid_request"), 400);
@@ -383,6 +402,8 @@ export function createAiFundedRuntimeRoutes(options: {
       return c.json(schema.parse({
         contractVersion: 1,
         funding: { ...summary.funding,
+          ...(c.req.header("x-matrix-daily-credit-spend") === "1"
+            ? { spentTodayMicrousd: await readDailyCreditSpend(options.db, identity, summary.funding.asOf) } : {}),
           topUpEnabled: machine.provisioningClass === "customer" && options.topUpEnabled === true },
         policy: { ...summary.policy, allowedModelIds },
         ...(body.data.includeChatAvailability ? { chatAvailability: summary.chatAvailability } : {}),

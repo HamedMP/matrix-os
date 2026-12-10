@@ -5,7 +5,9 @@ import {
   summarizeUsage,
   toUsageStatusSummary,
   usageDay,
+  type UsageAgent,
   type UsageStatusSummary,
+  type UsageTotals,
 } from "@matrix-os/contracts/ai-usage";
 import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { scanUsageRoots, usageRoots } from "@matrix-os/contracts/ai-usage/node";
@@ -65,20 +67,38 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
   }
 
   /** This calendar month's daily spend in micro-USD, oldest first (budgets, spec 2792 LC-20). */
-  async function readMonthDaily(timeZone: string): Promise<{ today: string; daily: Array<{ day: string; microUsd: number }> }> {
+  async function readMonthDaily(timeZone: string) {
     const snapshot = await readSnapshot(timeZone);
     const today = usageDay(now().toISOString(), timeZone);
-    const report31 = snapshot.history?.reports.find((report) => report.id === "30" && report.agent === "");
-    const summary = report31 && !snapshot.events.length
-      ? report31.summary
-      : summarizeUsage(snapshot.events, { timeZone, endDay: today, days: 31 });
-    const month = today.slice(0, 7);
-    return {
-      today,
-      daily: summary.daily
-        .filter((day) => day.day.startsWith(month) && day.day <= today)
-        .map((day) => ({ day: day.day, microUsd: Math.round((day.estimatedUsd ?? 0) * 1_000_000) })),
+    const days = Number(today.slice(-2));
+    const firstDay = today.slice(0, 8) + "01";
+    const agentSpend = new Map<string, number>();
+    const record = (agent: UsageAgent, rows: UsageTotals[]) => {
+      const observed = rows.filter(row => row.requests > 0);
+      if (observed.length && observed.every(row => row.unpriced === 0 && row.estimatedUsd !== null)) {
+        const usd = observed.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0);
+        agentSpend.set(agent, Math.round(usd * 1_000_000));
+      }
     };
+    const agents = ["claude", "codex"] as const;
+    let monthDays;
+    if (snapshot.history && !snapshot.events.length) {
+      // The rolling 30-day report drops day one of a 31-day month. Select
+      // the smallest complete window that includes the owner's local month.
+      const reports = snapshot.history.reports.filter(report => report.endDay === today && report.days >= days)
+        .sort((a, b) => a.days - b.days);
+      const monthFor = (agent: UsageAgent | "") => reports.find(report => report.agent === agent)
+        ?.summary.daily.filter(row => row.day >= firstDay && row.day <= today);
+      monthDays = monthFor("");
+      if (!monthDays) throw new Error("Monthly usage report unavailable");
+      for (const agent of agents) record(agent, monthFor(agent) ?? []);
+    } else {
+      const summary = summarizeUsage(snapshot.events, { timeZone, endDay: today, days });
+      monthDays = summary.daily;
+      for (const agent of agents) record(agent, summary.models.filter(row => row.agent === agent));
+    }
+    const daily = monthDays.map(row => ({ day: row.day, microUsd: Math.round((row.estimatedUsd ?? 0) * 1_000_000) }));
+    return { today, daily, agentSpend, hasUnpriced: monthDays.some(day => day.unpriced > 0) };
   }
 
   async function compute(timeZone: string): Promise<UsageStatusSummary> {

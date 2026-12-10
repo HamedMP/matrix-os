@@ -71,10 +71,10 @@ function NodeCard({ node, open, onToggle, actions }: { node: ComputeNode; open: 
       <div className="cx-card-head">
         <span className="cx-meta">{nodeFooter(node)}</span>
         <span className="cx-spacer" />
-        <Button tone="studio" variant="secondary" size="sm" aria-expanded={open === "configure"} onClick={() => onToggle("configure")}>Configure</Button>
-        <Button tone="studio" variant="secondary" size="sm" disabled={actions.busy || !node.updateAvailable}
+        <Button tone="studio" variant="outline" size="sm" aria-expanded={open === "configure"} onClick={() => onToggle("configure")}>Configure</Button>
+        <Button tone="studio" variant="outline" size="sm" disabled={actions.busy || !node.updateAvailable}
           title={node.updateAvailable ? `Install v${node.updateAvailable}; running sessions keep going.` : "Up to date"} onClick={() => actions.onUpdate(node)}>Update</Button>
-        <Button tone="studio" variant="secondary" size="sm" aria-expanded={open === "remove"} onClick={() => onToggle("remove")}>Remove</Button>
+        <Button tone="studio" variant="outline" size="sm" aria-expanded={open === "remove"} onClick={() => onToggle("remove")}>Remove</Button>
       </div>
       {open === "configure" ? <ConfigureForm key={node.revision} initialName={node.displayName} initialKeepAwake={node.keepAwakeOnAc} busy={actions.busy} onSave={(input) => actions.onSave(node, input)} /> : null}
       {open === "remove" ? <RemoveForm name={node.displayName} busy={actions.busy} onRemove={(confirmName) => actions.onRemove(node, confirmName)} /> : null}
