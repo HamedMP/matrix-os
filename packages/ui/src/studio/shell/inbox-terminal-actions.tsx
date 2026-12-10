@@ -149,7 +149,12 @@ export function useInboxTerminalActions(terminalOps: ((computerId: string) => In
     ];
   }, [terminalOps, openLogs, restart]);
 
-  const close = useCallback(() => { reading.current?.abort(); reading.current = null; setLogs(null); }, []);
-  const panel = logs ? <InboxLogsDialog title={logs.title} state={logs.state} onClose={close} /> : null;
-  return useMemo(() => ({ actionsFor, panel }), [actionsFor, panel]);
+  const close = useCallback(() => {
+    reading.current?.abort();
+    setLogs(null);
+  }, []);
+  return useMemo(() => ({
+    actionsFor,
+    panel: logs ? <InboxLogsDialog title={logs.title} state={logs.state} onClose={close} /> : null,
+  }), [actionsFor, logs, close]);
 }
