@@ -1693,7 +1693,7 @@ export async function createGateway(config: GatewayConfig) {
     ...(botServices?.routineCli && chatRepository ? { routines: { runtime: botServices.routineCli, ownerDb: chatRepository.kysely,
       binPath: fileURLToPath(new URL("../bin/matrix.mjs", import.meta.resolve("@finnaai/matrix"))),
       endpoint: `http://127.0.0.1:${port}/api/routine-cli/execute` } } : {}),
-  });
+  }, publicApiGate);
   retireTerminalRoutineSource = terminalLaunchRuntime.admission.fence;
   preparedTerminalLaunch = input => terminalLaunchRuntime.admission.launchPrepared(input);
   const { shellRouteDeps, terminalWorkspaceProjectAdmission,
@@ -1778,7 +1778,7 @@ export async function createGateway(config: GatewayConfig) {
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
-    credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds,
+    credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds, ...terminalLaunchRuntime.resumeBindings,
     collaborationFailClosedReason, canonicalChatOrchestrator, canonicalChatExecutionRoots, listProjectSetupMcpServices: customMcp.listProjectSetupMcpServices,
     canonicalChatCollaborationGuard, projectOwnerToolOutput, canonicalChatRuntime,
     canonicalChatProviderCatalog, aiProviderService, botServices, chatUsage: chatUsageRuntime,
