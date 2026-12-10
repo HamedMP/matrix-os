@@ -12,7 +12,7 @@ import type { TerminalLooks } from "./use-terminal-looks";
 
 export function TerminalLooksPanel(props: {
   looks: TerminalLooks;
-  /** Electron: apps found on this Mac; Web shows file import only. */
+  /** Electron: apps found on this computer; Web shows file import only. */
   detected?: readonly DetectedThemeSource[];
   fonts?: readonly string[];
 }): ReactElement | null {
