@@ -61,7 +61,7 @@ type ProjectFilesRoot =
 
 /**
  * The project's folder as the computer's Files API addresses it. A gateway takes home-relative paths
- * and only it knows its home, so it is asked (`projectRoot`); a provider without that (This Mac)
+ * and only it knows its home, so it is asked (`projectRoot`); a provider without that (This computer)
  * takes the absolute folder. The gateway's "no such project here" (null) is `unplaced`; a failed
  * lookup (offline, 5xx, timeout) is `failed` and can be retried.
  */

@@ -75,7 +75,7 @@ export interface FilesExplorerProps {
   variant?: "window" | "panel";
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
-  /** Starts a computer that isn't running (Electron's This Mac: WS-3 startComputer('local')); no button without it. */
+  /** Starts a computer that isn't running (Electron's This computer: WS-3 startComputer('local')); no button without it. */
   onStartComputer?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
@@ -537,8 +537,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       if (request.action === "new-folder") startNewFolder(request);
       else go(request.location);
     } else {
-      // Not one of this Files' computers: say so (This Mac's provider is Phase 2), never open somewhere else.
-      actions.showNotice(request.location.computerId === "local" ? "This Mac's files aren't in Files yet." : "That computer isn't available in Files.");
+      // Not one of this Files' computers: say so (This computer's provider is Phase 2), never open somewhere else.
+      actions.showNotice(request.location.computerId === "local" ? "This computer's files aren't in Files yet." : "That computer isn't available in Files.");
     }
   }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
@@ -742,9 +742,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                 }}
               />
             ) : computer.provider === null && computer.kind === "this_mac" ? (
-              // This Mac reads through its local gateway; when that isn't running, say so (never show another computer).
-              <FilesState icon={<Server size={28} />} headline="This Mac isn't running" body="Start This Mac to browse its files here."
-                action={onStartComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => onStartComputer(computer)}>Start This Mac</Button> : undefined} />
+              // This computer reads through its local gateway; when that isn't running, say so (never show another computer).
+              <FilesState icon={<Server size={28} />} headline="This computer isn't running" body="Start This computer to browse its files here."
+                action={onStartComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => onStartComputer(computer)}>Start This computer</Button> : undefined} />
             ) : computer.provider === null && computer.kind === "cloud" ? (
               <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (
