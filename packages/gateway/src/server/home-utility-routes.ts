@@ -36,6 +36,7 @@ export interface HomeUtilityRouteOptions {
   runningVersion?: string;
   /** The owner database's app registry (null without one); the Matrix Store creates app tables through it. */
   appRegistry?: Parameters<typeof registerAppManagementRoutes>[1]["appRegistry"];
+  storeFeatureGate?: Parameters<typeof registerAppManagementRoutes>[1]["storeFeatureGate"];
 }
 
 /** Returns the shutdown of the app management routes (the Matrix Store), for the gateway's close path. */
@@ -208,7 +209,7 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): { c
   });
 
   const appManagement = registerAppManagementRoutes(app, {
-    homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion,
+    homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion, storeFeatureGate: options.storeFeatureGate,
     ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}),
   });
 

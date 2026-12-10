@@ -7,7 +7,8 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
-import { createStoreSwitches, isStoreEnabled, notingPause } from "./feature-gate.js";
+import { createFeatureGate, type FeatureGate } from "../public-api/feature-gate.js";
+import { createStoreSwitches, notingPause } from "./feature-gate.js";
 import { createStoreInstallApproval, createStoreInstallPlans } from "./install-plan.js";
 import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
@@ -28,6 +29,7 @@ export interface StoreRouteOptions {
   homePath: string;
   ownerIds?: readonly string[];
   env?: NodeJS.ProcessEnv;
+  featureGate?: Pick<FeatureGate, "isEnabled">;
   gallery: AppGalleryService;
   /** null: no platform configured (local dev, self-host without a platform). */
   platform?: StorePlatformClient | null;
@@ -106,6 +108,8 @@ export function mapStoreError(c: Context, error: unknown): Response {
 
 export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): StoreRuntime {
   const env = options.env ?? process.env;
+  const featureGate = options.featureGate ?? createFeatureGate({ env });
+  const storeEnabled = () => featureGate.isEnabled("studio_v2_store");
   const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
   const gallery = options.gallery;
   const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
@@ -128,16 +132,16 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     if (!owners.includes(principal.userId)) throw new StoreError("forbidden");
   };
 
-  // swarm-stub: client.flags.get from WS-2. Lets hosts hide the Store entry when the gate is off.
-  app.get("/api/store/flags", c => {
-    try { authorize(c); return c.json({ enabled: isStoreEnabled(env) }); }
+  app.get("/api/store/flags", async c => {
+    try { authorize(c); return c.json({ enabled: await storeEnabled() }); }
     catch (error) { return mapStoreError(c, error); }
   });
 
   app.use("/api/store/*", async (c, next) => {
-    if (!isStoreEnabled(env)) return c.json({ error: "unavailable" }, 503);
-    try { authorize(c); }
-    catch (error) { return mapStoreError(c, error); }
+    try {
+      authorize(c);
+      if (!await storeEnabled()) return c.json({ error: "unavailable" }, 503);
+    } catch (error) { return mapStoreError(c, error); }
     await next();
   });
 
@@ -225,7 +229,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
   // Install and publish are runtime switches: the env capability AND the platform's PostHog answer
   // for this computer's owner, off until the platform has answered once (createStoreSwitches).
-  const switches = createStoreSwitches({ env, platform });
+  const switches = createStoreSwitches({ env, platform, storeEnabled });
   // The org gate (R-OR-2, R-OR-5) is asked again each time: a plan's cached answer starts nothing.
   const approval = createStoreInstallApproval(platform);
   // An install job runs (and, after a restart, resumes) on the org's current answer, not the one it

@@ -29,13 +29,17 @@ function isSafeIconStem(value: unknown): value is string {
 /** Returns the shutdown for what these routes started (the Matrix Store's timers and job runner). */
 export function registerAppManagementRoutes(app: Hono, options: {
   homePath: string; appRemoval?: AppRemoval; appRegistry?: StoreRouteOptions["appRegistry"]; runningVersion?: string;
+  storeFeatureGate?: StoreRouteOptions["featureGate"];
 }): { close(): Promise<void> } {
   const { homePath } = options;
   const removal = options.appRemoval ?? withoutApprovals;
   registerAppGalleryRoutes(app, { homePath });
   const version = options.runningVersion ?? getVersion();
   const computer = { name: storeComputerName(process.env), version };
-  const store = registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer });
+  const store = registerStoreRoutes(app, {
+    homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer,
+    featureGate: options.storeFeatureGate,
+  });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });

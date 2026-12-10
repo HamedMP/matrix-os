@@ -12,6 +12,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/ai-usage/history-db.test.ts',
   'tests/ai-usage/history-refresh-db.test.ts',
   'tests/gateway/app-db-json-arrays-postgres.test.ts',
+  'tests/gateway/app-db-registry-postgres.test.ts',
   'tests/gateway/bots/custom-direct-chat-postgres.test.ts',
   'tests/gateway/bots/deployed-v6-schema-postgres.test.ts',
   'tests/gateway/bots/interactions-repository.test.ts',
@@ -55,6 +56,10 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/sites-publish-admission-postgres.test.ts',
   'tests/platform/sites-recovery-postgres.test.ts',
   'tests/platform/speech-postgres-concurrency.test.ts',
+  'tests/platform/store/artifact-race-postgres.test.ts',
+  'tests/platform/store/kill-list-race-postgres.test.ts',
+  'tests/platform/store/migration-scope.test.ts',
+  'tests/platform/store/ratings-race-postgres.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
 ];
 const testFile = /\.(?:test|integration)\.tsx?$/;

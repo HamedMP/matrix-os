@@ -1,54 +1,5 @@
-/**
- * swarm-stub: featureGate from WS-2 (2773 F1, `packages/gateway/src/public-api/feature-gate.ts`).
- * Mirrors the real contract so the swap is mechanical: `MATRIX_FLAGS` is comma-separated with
- * `all` and `-name` for off, a flag is on only when its whole parent chain is on, and the platform
- * snapshot (absent here) would sit after the dev override. Off answers 503 `unavailable`, never 404.
- *
- * That stub is the Store umbrella only (`isStoreEnabled`, issue #4193). The install and publish
- * mutations are real runtime switches: see `createStoreSwitches` below, where `MATRIX_FLAGS` is
- * only the installed capability and PostHog (through the platform) is the switch.
- */
+import { isKilledByEnv, parseMatrixFlagsEnv, resolveStudioV2Flags } from "@matrix-os/contracts/public-api";
 import { StoreError } from "@matrix-os/contracts/store";
-
-const STORE_FLAG_PARENTS = {
-  studio_v2: null,
-  studio_v2_store: "studio_v2",
-  matrix_store: "studio_v2_store",
-  matrix_store_install: "studio_v2_store",
-  matrix_store_publish: "studio_v2_store",
-} as const;
-
-export type StoreFlag = keyof typeof STORE_FLAG_PARENTS;
-const STORE_FLAG_NAMES = Object.keys(STORE_FLAG_PARENTS) as StoreFlag[];
-const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
-
-export function parseMatrixFlags(value: string | undefined): Partial<Record<StoreFlag, boolean>> {
-  const values: Partial<Record<StoreFlag, boolean>> = {};
-  if (!value) return values;
-  for (const raw of value.slice(0, MAX_MATRIX_FLAGS_ENV_CHARS).split(",")) {
-    const item = raw.trim();
-    if (!item) continue;
-    const off = item.startsWith("-");
-    const name = off ? item.slice(1) : item;
-    // D19: "all" never turns on a kill switch; those need their explicit name.
-    if (name === "all") { for (const flag of STORE_FLAG_NAMES) if (!flag.endsWith("_kill")) values[flag] = !off; }
-    else if (Object.hasOwn(STORE_FLAG_PARENTS, name)) values[name as StoreFlag] = !off;
-  }
-  return values;
-}
-
-export function isStoreFlagEnabled(flag: StoreFlag, env: NodeJS.ProcessEnv = process.env): boolean {
-  const values = parseMatrixFlags(env.MATRIX_FLAGS);
-  for (let current: StoreFlag | null = flag; current; current = STORE_FLAG_PARENTS[current]) {
-    if (values[current] !== true) return false;
-  }
-  return true;
-}
-
-/** The Store umbrella: `studio_v2 && studio_v2_store`. */
-export function isStoreEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return isStoreFlagEnabled("studio_v2_store", env);
-}
 
 export type StoreSwitchName = "install" | "publish";
 /**
@@ -79,7 +30,7 @@ export const STORE_SWITCH_TTL_MS = 60_000;
 
 /**
  * The Store's install and publish runtime switches on a computer. Effective state is
- * **env capability AND PostHog flag** (docs/dev/feature-flags.md):
+ * **Store umbrella AND env capability AND PostHog flag** (docs/dev/feature-flags.md):
  *
  * - Capability: `matrix_store_install` / `matrix_store_publish` in `MATRIX_FLAGS` say the feature
  *   is installed on this computer. Off there is off, and the platform is not asked.
@@ -101,12 +52,17 @@ export function createStoreSwitches(options: {
   env: NodeJS.ProcessEnv;
   /** null: no platform is configured. */
   platform: { storeSwitches?(): Promise<Record<StoreSwitchName, boolean>> } | null | undefined;
+  storeEnabled?: () => Promise<boolean>;
   now?: () => number;
   ttlMs?: number;
 }): StoreSwitches {
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? STORE_SWITCH_TTL_MS;
   const platform = options.platform;
+  const capabilities = parseMatrixFlagsEnv(options.env.MATRIX_FLAGS);
+  const storeEnabled = options.storeEnabled ?? (() => resolveStudioV2Flags({
+    env: options.env, platform: null, devOverride: capabilities,
+  }).studio_v2_store);
   let known: { at: number; value: Record<StoreSwitchName, boolean> } | null = null;
   let refreshing: Promise<boolean> | null = null;
 
@@ -124,8 +80,13 @@ export function createStoreSwitches(options: {
     }
   }
 
+  async function canMutate(name: StoreSwitchName): Promise<boolean> {
+    const flag = `matrix_store_${name}` as const;
+    return capabilities[flag] === true && !isKilledByEnv(flag, options.env) && await storeEnabled();
+  }
+
   async function state(name: StoreSwitchName): Promise<StoreSwitchState> {
-    if (!isStoreFlagEnabled(`matrix_store_${name}`, options.env)) return "off";
+    if (!await canMutate(name)) return "off";
     if (!platform) return "on";
     if (!platform.storeSwitches) return "off";
     if (!known || now() - known.at >= ttlMs) {
@@ -141,7 +102,7 @@ export function createStoreSwitches(options: {
     async enabled(name) { return await state(name) === "on"; },
     state,
     async current(name) {
-      if (!isStoreFlagEnabled(`matrix_store_${name}`, options.env)) return "off";
+      if (!await canMutate(name)) return "off";
       if (!platform) return "on";
       if (!platform.storeSwitches) return "off";
       refreshing ??= refresh(() => platform.storeSwitches!()).finally(() => { refreshing = null; });

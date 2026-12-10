@@ -76,6 +76,22 @@ describe("createStoreSwitches: env capability AND the platform's PostHog answer"
     expect(await createStoreSwitches({ env: {} as NodeJS.ProcessEnv, platform: client }).enabled("publish")).toBe(false);
   });
 
+  it("uses the owner Store gate for a separately installed capability", async () => {
+    const { client, storeSwitches } = platform({ install: true, publish: true });
+    const storeEnabled = vi.fn(async () => false);
+    const switches = createStoreSwitches({
+      env: { MATRIX_FLAGS: "matrix_store_install" } as NodeJS.ProcessEnv,
+      platform: client,
+      storeEnabled,
+    });
+    expect(await switches.enabled("install")).toBe(false);
+    expect(storeSwitches).not.toHaveBeenCalled();
+    storeEnabled.mockResolvedValue(true);
+    expect(await switches.current("install")).toBe("on");
+    expect(await switches.enabled("publish")).toBe(false);
+    expect(storeSwitches).toHaveBeenCalledTimes(1);
+  });
+
   it("with no platform at all the env capability decides; a platform that cannot answer is off", async () => {
     // Local development and self-hosting without a platform: there is no PostHog to ask.
     expect(await createStoreSwitches({ env: ON, platform: null }).enabled("install")).toBe(true);

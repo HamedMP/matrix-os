@@ -1330,6 +1330,7 @@ export async function createGateway(config: GatewayConfig) {
   const homeUtilityRoutes = registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService, cronRuns,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing, appRegistry, runningVersion,
+    storeFeatureGate: publicApiGate,
   });
 
   registerSystemOperatorRoutes({
