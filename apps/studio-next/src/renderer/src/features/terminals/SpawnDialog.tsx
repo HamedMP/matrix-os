@@ -1,13 +1,15 @@
-import { Columns2, Layers, Monitor, PanelTop, Rows2, X, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { ChevronDown, Columns2, Layers, Monitor, PanelTop, Rows2, X, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { create } from "zustand";
 import type { SpawnHarness, SpawnTarget } from "@matrix-os/contracts/agents-orchestration";
 import { useClient } from "@/platform/client";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 import { fixtureActive } from "@/platform/launch";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
-import { Button, cx, Dialog, Field, Icon, Input, Select, Switch } from "@matrix-os/studio-ui";
+import { AgentMark, Button, cx, Dialog, Field, Icon, Input, Kbd, MachineChip, Menu, MenuItem, Switch } from "@matrix-os/studio-ui";
 import { failed, openTerminal, syncTab } from "./actions";
+import { FIXTURE_FACTS } from "./fixtures";
 import { hintKeys } from "./hints";
 import { TERMINAL_KEYS } from "./keymap";
 import { leaves, split, type PaneTarget } from "./layout";
@@ -62,6 +64,9 @@ export function SpawnDialogHost() {
  * its name, labels, folder and computer, and how it lives (background, ends with the parent, kept
  * across restarts, pinned to the side). Spawns through the computer's `agents.spawn`.
  */
+/** DESIGN FIXTURE (80.1 capture only): the values Figma fills in. */
+const FIGMA_SPAWN = { name: "site-redesign", chips: ["frontend", "ENG-812"], cwd: "~/matrix-os/site" } as const;
+
 function SpawnDialog() {
   const client = useClient();
   const from = useSpawnDialog((state) => state.from);
@@ -69,12 +74,13 @@ function SpawnDialog() {
   const { computers } = useComputers();
   const facts = useTerminals((state) => (from ? state.facts[factsKey(from.target.computer, from.target.workspaceId, from.target.tabId)] : undefined));
   const online = useMemo(() => computers.filter((computer) => computer.health === "online" && computer.kind !== "this-mac"), [computers]);
+  const [figma] = useState(() => fixtureActive("figma") && new URLSearchParams(location.search).has("spawn"));
   const [place, setPlace] = useState<SpawnTarget>(from ? "split_right" : "tab");
   const [harness, setHarness] = useState<SpawnHarness>("claude");
-  const [name, setName] = useState("");
-  const [chips, setChips] = useState<string[]>([]);
+  const [name, setName] = useState<string>(figma ? FIGMA_SPAWN.name : "");
+  const [chips, setChips] = useState<string[]>(figma ? [...FIGMA_SPAWN.chips] : []);
   const [chip, setChip] = useState("");
-  const [cwd, setCwd] = useState("");
+  const [cwd, setCwd] = useState<string>(figma ? FIGMA_SPAWN.cwd : "");
   const [computer, setComputer] = useState(from?.target.computer ?? online[0]?.slot ?? "primary");
   const [background, setBackground] = useState(true);
   const [endWithParent, setEndWithParent] = useState(false);
@@ -98,7 +104,8 @@ function SpawnDialog() {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [client, from]);
 
-  const parentName = parent?.name ?? facts?.name ?? null;
+  const fixtureName = figma && from ? FIXTURE_FACTS[from.target.tabId]?.name : undefined;
+  const parentName = parent?.name ?? facts?.name ?? fixtureName ?? null;
   const folderHint = facts ? displayPath(facts.cwd) : "~/";
 
   const addChip = () => {
@@ -115,9 +122,11 @@ function SpawnDialog() {
   const spawn = async () => {
     const trimmed = name.trim();
     if (!validSpawnName(trimmed)) { setProblem("Give it a name (up to 64 characters)."); return; }
+    const ctx = shellContext(client);
+    // The 80.1 capture fixture never starts a real agent.
+    if (figma) { ctx.notify({ tone: "info", title: `${trimmed} started`, body: "Design fixture: nothing was started." }); close(); return; }
     setBusy(true);
     setProblem(null);
-    const ctx = shellContext(client);
     try {
       const labels = labelsFromChips([...chips, chip]);
       const result = await client.computer(computer).agents.spawn({
@@ -155,23 +164,29 @@ function SpawnDialog() {
   };
 
   const options = online.length ? online : computers.filter((candidate) => candidate.health !== "offline");
+  const chosen = options.find((candidate) => candidate.slot === computer) ?? computers.find((candidate) => candidate.slot === computer);
+  // ⌘↵ spawns from anywhere in the picker (Figma's "Spawn ⌘↵").
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && (IS_MAC ? event.metaKey : event.ctrlKey) && !busy) { event.preventDefault(); void spawn(); }
+  };
   return (
     <Dialog
       open
       onClose={close}
-      width={472}
+      width={620}
+      scrim={false}
       label="Open new"
       title="Open new…"
-      lead={parentName ? <span className="type-caption ml-auto text-text-faint">Parent · {parentName}</span> : undefined}
+      aside={parentName ? <span className="type-caption text-text-faint">Parent · {parentName}</span> : undefined}
       footer={(
         <div className="flex w-full items-center gap-2">
-          <span className="type-caption mr-auto text-text-faint">matrix spawn works too</span>
+          <span className="type-caption mr-auto text-text-faint">{formatKeys("mod+k", IS_MAC)} or matrix spawn</span>
           <Button variant="ghost" onClick={close}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={() => void spawn()}>Spawn</Button>
+          <Button variant="primary" loading={busy} onClick={() => void spawn()} trail={<Kbd className="ml-1.5 border-transparent bg-transparent px-0 text-action-primary-fg/70">{formatKeys("mod+enter", IS_MAC)}</Kbd>}>Spawn</Button>
         </div>
       )}
     >
-      <div className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-3.5" onKeyDown={onKeyDown}>
         <div role="radiogroup" aria-label="Open in" className="grid grid-cols-5 gap-2">
           {PLACES.map((option) => {
             const disabled = option.needsPane && !from;
@@ -197,7 +212,7 @@ function SpawnDialog() {
           })}
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Run">{() => <Select<SpawnHarness> label="Run" value={harness} options={SPAWN_HARNESS_OPTIONS} onChange={(next) => setHarness(next)} />}</Field>
+          <Field label="Run">{() => <HarnessPicker value={harness} onChange={setHarness} />}</Field>
           <Field label="Name" {...(problem && !validSpawnName(name.trim()) ? { error: problem } : {})}>
             {(id) => <Input id={id} data-autofocus value={name} maxLength={64} placeholder="site-redesign" onChange={(event) => setName(event.target.value)} invalid={Boolean(problem) && !validSpawnName(name.trim())} />}
           </Field>
@@ -219,19 +234,69 @@ function SpawnDialog() {
         <div className="grid grid-cols-[1fr_auto] gap-3">
           <Field label="Working folder">{(id) => <Input id={id} value={cwd} placeholder={folderHint} onChange={(event) => setCwd(event.target.value)} spellCheck={false} autoComplete="off" />}</Field>
           <Field label="Computer">{() => (
-            <Select label="Computer" value={computer} onChange={(slot) => { setComputer(slot); if (from && slot !== from.target.computer) setPlace("computer"); }}
-              options={options.map((candidate) => ({ value: candidate.slot, label: candidate.label }))} />
+            <ComputerPicker
+              value={computer}
+              label={chosen?.label ?? computer}
+              state={chosen?.health === "offline" ? "offline" : chosen?.health === "reconnecting" ? "reconnecting" : "connected"}
+              options={options.map((candidate) => ({ slot: candidate.slot, label: candidate.label }))}
+              onChange={(slot) => { setComputer(slot); if (from && slot !== from.target.computer) setPlace("computer"); }}
+            />
           )}</Field>
         </div>
         <div className="flex flex-col gap-3 border-t border-border-default pt-3.5">
           <Toggle label="Open in the background" hint="Runs in the background · card in parent." checked={background} onChange={setBackground} />
-          <Toggle label="End with the parent" hint={`Off: keeps running if ${parentName ?? "the parent"} stops.`} checked={endWithParent} onChange={setEndWithParent} disabled={!parent} />
+          <Toggle label="End with the parent" hint={`Off: keeps running if ${parentName ?? "the parent"} stops.`} checked={endWithParent} onChange={setEndWithParent} disabled={!parent && !fixtureName} />
           <Toggle label="Keep and recover" hint="Comes back after a restart or reconnect." checked={keep} onChange={setKeep} />
           <Toggle label="Pin to the side" hint="Opens in the right column." checked={pinSide} onChange={setPinSide} />
         </div>
         {problem && validSpawnName(name.trim()) ? <span className="type-small text-tint-text-failed">{problem}</span> : null}
       </div>
     </Dialog>
+  );
+}
+
+/** The harness each option shows as its mark (Antigravity's id is "agy"). */
+const MARK: Record<SpawnHarness, string> = { claude: "claude", codex: "codex", opencode: "opencode", pi: "pi", agy: "antigravity", hermes: "hermes", shell: "shell" };
+
+/** Figma 80.1 "Run": the agent's mark and name with a chevron, no box; opens the harness menu. */
+function HarnessPicker({ value, onChange }: { value: SpawnHarness; onChange(next: SpawnHarness): void }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const current = SPAWN_HARNESS_OPTIONS.find((option) => option.value === value);
+  return (
+    <>
+      <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Run: ${current?.label ?? value}`} onClick={() => setOpen((was) => !was)}
+        className="type-body inline-flex h-7 items-center gap-1.5 self-start rounded-md pr-1.5 text-text-primary hover:bg-surface-hover">
+        <AgentMark agent={MARK[value] ?? value} />
+        <span>{current?.label ?? value}</span>
+        <Icon icon={ChevronDown} size={14} className="text-text-muted" />
+      </button>
+      <Menu anchor={anchor} open={open} onClose={() => setOpen(false)} label="Run" width={200}>
+        {SPAWN_HARNESS_OPTIONS.map((option) => (
+          <MenuItem key={option.value} lead={<AgentMark agent={MARK[option.value] ?? option.value} />} selected={option.value === value} onSelect={() => { onChange(option.value); setOpen(false); }}>{option.label}</MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+/** Figma 80.1 "Computer": the machine chip of where it runs; opens the list of computers. */
+function ComputerPicker({ value, label, state, options, onChange }: {
+  value: string; label: string; state: "connected" | "reconnecting" | "offline"; options: ReadonlyArray<{ slot: string; label: string }>; onChange(slot: string): void;
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <span ref={anchor} className="flex h-7 items-center">
+        <MachineChip name={label} state={state} onClick={() => setOpen((was) => !was)} />
+      </span>
+      <Menu anchor={anchor} open={open} onClose={() => setOpen(false)} label="Computer" width={200} align="end">
+        {options.map((option) => (
+          <MenuItem key={option.slot} checked={option.slot === value} onSelect={() => { onChange(option.slot); setOpen(false); }}>{option.label}</MenuItem>
+        ))}
+      </Menu>
+    </>
   );
 }
 
