@@ -171,7 +171,8 @@ function SecondaryView({ store, state, nowMs, onOpenApp, toolbarActions }: Pick<
     case "ask":
       return (
         <AskView key={state.ask?.nonce ?? 0} client={store.client} nowMs={nowMs} initialQuestion={state.ask?.question}
-          scope={state.ask?.scope} onOpenNote={open} onOpenApp={onOpenApp} onSearch={() => store.showSearch()} />
+          scope={state.ask?.scope} computerName={state.status?.computerName} toolbarActions={toolbarActions}
+          onOpenNote={open} onOpenApp={onOpenApp} onSearch={() => store.showSearch()} />
       );
     default: return null;
   }
@@ -303,7 +304,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       onRetry={(dir) => void store.loadFolder(dir)}
     />
   );
-  const viewHasToolbar = state.view === "search" || (state.view === "note" && state.note && state.openPath);
+  const viewHasToolbar = state.view === "search" || state.view === "ask" || (state.view === "note" && state.note && state.openPath);
   const showActionsInView = Boolean(sidebarTarget && viewHasToolbar);
   const brainActions = (
     <>

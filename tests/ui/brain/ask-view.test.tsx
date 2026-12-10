@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainAskResult, BrainAskSource } from "../../../packages/contracts/src/brain/index";
 import { AskView } from "../../../packages/ui/src/brain/AskView";
@@ -109,5 +109,32 @@ describe("Brain AskView", () => {
   it("names Google sources the route may not receive", async () => {
     setup(Promise.resolve(result({ scope: { searched: { note: 312 }, droppedGoogle: 2 } })));
     expect(await screen.findByText("Mail sources aren't sent to this model (2).")).toBeInTheDocument();
+  });
+
+  it("reports separate source counts and only counts the sources the gateway reported", async () => {
+    setup(Promise.resolve(result({ scope: { searched: { note: 312, app: 4 }, droppedGoogle: 0 } })));
+    const coverage = screen.getByRole("complementary", { name: "Searching" });
+    expect(await within(coverage).findByText("Apps")).toBeInTheDocument();
+    expect(within(coverage).getByText("312")).toBeInTheDocument();
+    expect(within(coverage).getByText("4")).toBeInTheDocument();
+    expect(screen.getByText("searched 316 items · 2.1 s")).toBeInTheDocument();
+  });
+
+  it("copies only the settled answer as plain text with its citation numbers", async () => {
+    const clipboard = { writeText: vi.fn(async (_text: string) => {}) };
+    vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: clipboard } }));
+    try {
+      const answer = deferred<BrainAskResult>();
+      setup(answer.promise);
+      await screen.findByRole("button", { name: "Source 1: Trip to Lisbon" });
+      expect(screen.queryByRole("button", { name: "Copy answer" })).not.toBeInTheDocument();
+      const final = result({});
+      answer.resolve(final);
+      fireEvent.click(await screen.findByRole("button", { name: "Copy answer" }));
+      expect(clipboard.writeText).toHaveBeenCalledWith(final.answer);
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

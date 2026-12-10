@@ -1,26 +1,44 @@
-import { CheckCircle2, Circle } from "lucide-react";
+import { CalendarDays, CheckCircle2, Circle, FileText, Folder, LayoutGrid, Mail, MessageSquare, Terminal } from "lucide-react";
 import type { BrainAskResult } from "@matrix-os/contracts/brain";
 
 export interface ScopePaneProps {
-  searched: number | null;
+  searched: BrainAskResult["scope"]["searched"] | null;
   result: BrainAskResult | null;
-  scopeLabel: string;
 }
 
-/** What Ask searched and where the snippets went (A5 right pane). Counts are the true ones. */
-export function ScopePane({ searched, result, scopeLabel }: ScopePaneProps) {
+const sources = [
+  { key: "note", label: "Notes", Icon: FileText },
+  { key: "chat", label: "Chats", Icon: MessageSquare },
+  { key: "mail", label: "Mail", Icon: Mail },
+  { key: "terminal", label: "Terminals", Icon: Terminal },
+  { key: "calendar", label: "Calendar", Icon: CalendarDays },
+  { key: "file", label: "Files", Icon: Folder },
+  { key: "app", label: "Apps", Icon: LayoutGrid },
+] as const;
+
+/** Coverage and where the supplied snippets went. Missing totals stay blank. */
+export function ScopePane({ searched, result }: ScopePaneProps) {
   const dropped = result?.scope.droppedGoogle ?? 0;
   return (
     <aside className="mxb-ask__scope" aria-label="Searching">
       <h3 className="mxb-ask__label">Searching</h3>
       <ul className="mxb-ask__scope-list">
-        <li><CheckCircle2 size={15} aria-hidden="true" /> <span>Notes</span><span className="mxb-tree__count">{searched ?? "…"}</span></li>
-        <li className="mxb-ask__scope-off"><Circle size={15} aria-hidden="true" /> <span>Chats, mail and files</span><span className="mxb-tree__count">not yet</span></li>
+        {sources.map(({ key, label, Icon }) => {
+          const count = searched?.[key];
+          const Status = count === undefined ? Circle : CheckCircle2;
+          return (
+            <li key={key}>
+              <Status size={14} className={count === undefined ? "mxb-ask__scope-off" : "mxb-ask__scope-on"} aria-hidden="true" />
+              <Icon size={14} className="mxb-ask__scope-icon" aria-hidden="true" />
+              <span>{label}</span>
+              <span className="mxb-ask__scope-count" title={count === undefined ? "Count unavailable" : undefined}>{count === undefined ? "—" : count.toLocaleString()}</span>
+            </li>
+          );
+        })}
       </ul>
-      <p className="mxb-ask__fine">{scopeLabel}</p>
       {result?.route && <p className="mxb-ask__fine">Answered with {result.route.label}. Only the numbered snippets were sent.</p>}
       {dropped > 0 && <p className="mxb-ask__fine">Mail sources aren't sent to this model ({dropped}).</p>}
-      <p className="mxb-ask__fine">Answers cite every source. If nothing matches, Matrix says so.</p>
+      <p className="mxb-ask__fine">Every answer cites its sources.</p>
     </aside>
   );
 }

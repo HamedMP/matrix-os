@@ -1,6 +1,8 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Sparkles } from "lucide-react";
-import type { BrainAskResult, BrainAskSource } from "@matrix-os/contracts/brain";
+import { ArrowUp, Brain, Monitor, Sparkles } from "lucide-react";
+import { BRAIN_ASK_QUESTION_MAX, type BrainAskResult, type BrainAskSource } from "@matrix-os/contracts/brain";
+import { Button } from "../Button.js";
+import { useCopy } from "../share/use-copy.js";
 import type { BrainClient } from "./brain-client.js";
 import { CitationList } from "./CitationList.js";
 import { ScopePane } from "./ScopePane.js";
@@ -13,6 +15,8 @@ export interface AskViewProps {
   initialQuestion?: string;
   scope?: BrainAskScope;
   nowMs: number;
+  computerName?: string;
+  toolbarActions?: ReactNode;
   onOpenNote(path: string): void;
   /** Opens the app that holds a cited app row (Subscriptions, People, …); omitted, app rows don't open. */
   onOpenApp?: (slug: string, title: string) => void;
@@ -62,11 +66,15 @@ function Turn({ turn, nowMs, onOpenSource, canOpenApps, onRetry, onSearch }: { t
   const showSkeleton = useDelayedFlag(waiting);
   const result = turn.result;
   const sources = turn.sources ?? [];
-  const meta = turn.searched === null ? "searching…" : `searched ${turn.searched} ${turn.searched === 1 ? "note" : "notes"}${result ? ` · ${(result.durationMs / 1000).toFixed(1)} s` : ""}`;
+  const total = Object.values(turn.searched ?? {}).reduce((sum, count) => sum + count, 0);
+  const unit = turn.searched && Object.keys(turn.searched).length === 1 && "note" in turn.searched ? "note" : "item";
+  const meta = turn.searched === null ? (waiting ? "searching…" : "") : `searched ${total.toLocaleString()} ${unit}${total === 1 ? "" : "s"}${result ? ` · ${(result.durationMs / 1000).toFixed(1)} s` : ""}`;
+  const answer = result?.status === "answered" ? result.answer : null;
+  const clipboard = useCopy();
   return (
     <article className="mxb-ask__turn" aria-busy={waiting}>
       <p className="mxb-ask__question">{turn.question}</p>
-      <div className="mxb-ask__by"><Sparkles size={14} aria-hidden="true" /> <strong>Matrix</strong> <span className="mxb-ask__meta">{meta}</span></div>
+      <div className="mxb-ask__by"><span className="mxb-ask__mark" aria-hidden="true"><Sparkles size={12} /></span> <strong>Matrix</strong> <span className="mxb-ask__meta">{meta}</span></div>
       {turn.error && <p className="mxb-ask__status mxb-ask__status--warn" role="alert">{turn.error} · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>}
       {result?.status === "answered" && result.answer && (
         <AnswerText answer={result.answer} sources={result.sources} cited={result.cited} onOpenSource={onOpenSource} />
@@ -74,6 +82,13 @@ function Turn({ turn, nowMs, onOpenSource, canOpenApps, onRetry, onSearch }: { t
       {result && <StatusLine result={result} onRetry={onRetry} onSearch={onSearch} />}
       {waiting && showSkeleton && <div className="mxb-skeleton" aria-label="Answering" />}
       <CitationList sources={sources} cited={result?.cited ?? []} nowMs={nowMs} onOpenSource={onOpenSource} canOpenApps={canOpenApps} />
+      {answer && (
+        <div className="mxb-ask__actions">
+          <Button tone="studio" variant="ghost" size="sm" aria-label="Copy answer" onClick={() => clipboard.copy(answer, answer)}>
+            <span aria-live="polite">{clipboard.label(answer, "Copy")}</span>
+          </Button>
+        </div>
+      )}
     </article>
   );
 }
@@ -85,7 +100,7 @@ function scopeFromKey(key: string): BrainAskScope {
   return key ? { kind: "note", path: key } : ALL_SCOPE;
 }
 
-export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOpenNote, onOpenApp, onSearch }: AskViewProps) {
+export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, computerName, toolbarActions, onOpenNote, onOpenApp, onSearch }: AskViewProps) {
   const openSource = (source: BrainAskSource) => {
     if (source.path) onOpenNote(source.path);
     else if (source.appSlug && onOpenApp) onOpenApp(source.appSlug, source.appLabel ?? source.title);
@@ -105,12 +120,13 @@ export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOp
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
   };
-  const scopeLabel = scope.kind === "note" ? `About ${scope.path.replace(/\.md$/i, "")} and the notes it links with.` : "Your whole brain on this computer.";
+  const scopeLabel = scope.kind === "note" ? `About ${scope.path.replace(/\.md$/i, "")} and linked notes` : "My brain";
   return (
     <section className="mxb-ask" aria-label="Ask your brain">
       <header className="mxb-ask__bar">
         <span className="mxb-header__title">Ask your brain</span>
         <span className="mxb-header__where">Answers only from your sources</span>
+        {toolbarActions && <><span className="mxb-note__spacer" />{toolbarActions}</>}
       </header>
       <div className="mxb-ask__body">
         <div className="mxb-ask__thread">
@@ -119,15 +135,21 @@ export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOp
           ) : (
             <p className="mxb-search__note">Ask a question. Every answer cites the notes it came from.</p>
           )}
-          <div className="mxb-ask__composer">
-            <textarea className="mxb-ask__input" rows={2} value={draft} maxLength={2000} placeholder="Ask your brain anything"
-              aria-label="Ask your brain" onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown} />
-            <button type="button" className="mxb-icon-button mxb-ask__send" aria-label="Ask" disabled={!draft.trim()} onClick={submit}>
-              <ArrowUp size={15} aria-hidden="true" />
-            </button>
+          <div className="mxb-ask__compose-area">
+            <div className="mxb-ask__composer">
+              <textarea className="mxb-ask__input" rows={2} value={draft} maxLength={BRAIN_ASK_QUESTION_MAX} placeholder="Ask your brain anything"
+                aria-label="Ask your brain" onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown} />
+              <button type="button" className="mxb-icon-button mxb-ask__send" aria-label="Ask" disabled={!draft.trim()} onClick={submit}>
+                <ArrowUp size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <footer className="mxb-ask__compose-scope">
+              <span><Brain size={12} aria-hidden="true" /> {scopeLabel}</span>
+              {computerName && <span><Monitor size={12} aria-hidden="true" /> {computerName}</span>}
+            </footer>
           </div>
         </div>
-        <ScopePane searched={turn?.searched ?? null} result={turn?.result ?? null} scopeLabel={scopeLabel} />
+        <ScopePane searched={turn?.searched ?? null} result={turn?.result ?? null} />
       </div>
     </section>
   );

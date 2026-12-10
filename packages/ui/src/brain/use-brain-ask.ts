@@ -9,7 +9,7 @@ export interface BrainAskTurn {
   scope: BrainAskScope;
   /** Retrieval results, shown as soon as they arrive (before the answer). */
   sources: BrainAskSource[] | null;
-  searched: number | null;
+  searched: BrainAskResult["scope"]["searched"] | null;
   result: BrainAskResult | null;
   phase: "sources" | "answer" | "done";
   error: string | null;
@@ -17,10 +17,6 @@ export interface BrainAskTurn {
 
 function errorText(error: unknown): string {
   return brainErrorCopy(error instanceof BrainRequestError ? error.code : undefined);
-}
-
-function sumOf(record: Record<string, number>): number {
-  return Object.values(record).reduce((total, value) => total + value, 0);
 }
 
 /**
@@ -46,7 +42,7 @@ export function useBrainAsk(client: Pick<BrainClient, "ask" | "askSources">) {
     client.askSources(input).then((retrieved) => {
       if (live()) {
         setTurn((current) => current && current.phase !== "done"
-          ? { ...current, sources: retrieved.sources, searched: sumOf(retrieved.searched), phase: "answer" }
+          ? { ...current, sources: retrieved.sources, searched: retrieved.searched, phase: "answer" }
           : current);
       }
     }, (error: unknown) => {
@@ -54,7 +50,7 @@ export function useBrainAsk(client: Pick<BrainClient, "ask" | "askSources">) {
       if (live()) console.debug("[brain] ask sources unavailable:", error instanceof Error ? error.name : typeof error);
     });
     client.ask(input).then((result) => {
-      if (live()) setTurn((current) => current && { ...current, result, sources: result.sources, searched: sumOf(result.scope.searched), phase: "done" });
+      if (live()) setTurn((current) => current && { ...current, result, sources: result.sources, searched: result.scope.searched, phase: "done" });
     }, (error: unknown) => {
       if (live()) setTurn((current) => current && { ...current, phase: "done", error: errorText(error) });
     });

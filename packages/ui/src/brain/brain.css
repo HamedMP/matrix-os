@@ -408,6 +408,7 @@
   background: var(--mxb-sunken); font-size: 14px;
 }
 .mxb-ask__by { display: flex; align-items: center; gap: 6px; }
+.mxb-ask__mark { display: inline-flex; align-items: center; justify-content: center; }
 .mxb-ask__meta { color: var(--mxb-faint); font-size: 11px; }
 .mxb-ask__answer { margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .mxb-ask__status { margin: 0; color: var(--mxb-muted); font-size: 13px; }
@@ -433,18 +434,60 @@
 .mxb-source__text { display: flex; flex-direction: column; min-width: 0; }
 .mxb-source__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mxb-source__meta { color: var(--mxb-faint); font-size: 11px; }
+.mxb-ask__actions { display: flex; align-items: center; }
+.mxb-ask__compose-area { position: sticky; bottom: 0; margin-top: auto; padding-top: 16px; background: var(--mxb-surface); }
 .mxb-ask__composer {
-  position: sticky; bottom: 0; display: flex; align-items: flex-end; gap: 8px; margin-top: auto; padding: 10px 12px;
+  display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px;
   border: 1px solid var(--mxb-border); border-radius: 12px; background: var(--mxb-raised);
 }
-.mxb-ask__thread > .mxb-ask__turn + .mxb-ask__composer, .mxb-ask__thread > p + .mxb-ask__composer { margin-top: auto; }
-.mxb-ask__input { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--mxb-text); font: inherit; font-size: 14px; }
+.mxb-ask__input { flex: 1; min-width: 0; resize: none; border: 0; outline: none; background: transparent; color: var(--mxb-text); font: inherit; font-size: 14px; }
+.mxb-ask__compose-scope { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--mxb-muted); font-size: 11px; padding: 6px 8px 0; }
+.mxb-ask__compose-scope span { display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
+.mxb-ask__compose-scope svg { flex: none; }
 .mxb-ask__scope { width: 220px; flex: none; padding: 14px 12px; border-left: 1px solid var(--mxb-border); background: var(--mxb-sunken); }
 .mxb-ask__scope-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mxb-ask__scope-list li { display: flex; align-items: center; gap: 8px; }
 .mxb-ask__scope-list li span:first-of-type { flex: 1; }
-.mxb-ask__scope-off { color: var(--mxb-faint); }
+.mxb-ask__scope-list svg { flex: none; }
+.mxb-ask__scope-off, .mxb-ask__scope-icon, .mxb-ask__scope-count { color: var(--mxb-muted); }
+.mxb-ask__scope-count { font-size: 11px; }
+.mxb-ask__scope-on { color: var(--mxb-link, var(--mxb-text)); }
 .mxb-ask__fine { margin: 0 0 8px; color: var(--mxb-muted); font-size: 11px; line-height: 1.45; }
+
+[data-studio-v2] .mxb-root--studio .mxb-ask { container: brain-ask / inline-size; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__bar { height: auto; min-height: 48px; line-height: normal; align-items: center; padding: 8px 20px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__bar .mxb-button { height: 24px; padding: 0 8px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__scope { width: 260px; overflow: auto; padding: 14px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__scope-list { gap: 14px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__scope-list li { min-height: 20px; }
+[data-studio-v2] .mxb-root--studio :is(.mxb-ask__label, .mxb-ask__meta, .mxb-source__meta) { color: var(--mxb-muted); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__thread { padding: 32px 24px 18px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__thread > * { width: 100%; max-width: 720px; margin-inline: auto; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__turn { gap: 14px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__turn > :not(.mxb-ask__question) { max-width: 676px; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__question { margin-bottom: 10px; overflow-wrap: anywhere; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__mark { width: 16px; height: 16px; border-radius: 4px; background: var(--studio-tint-done); color: var(--studio-tint-text-done); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__answer { overflow-wrap: anywhere; }
+[data-studio-v2] .mxb-root--studio .mxb-cite { color: var(--mxb-link); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__label { margin-top: 0; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+[data-studio-v2] .mxb-root--studio .mxb-source { min-height: 58px; background: var(--mxb-surface); }
+[data-studio-v2] .mxb-root--studio .mxb-source:hover:not(:disabled) { background: var(--mxb-hover); }
+[data-studio-v2] .mxb-root--studio .mxb-source:disabled { cursor: default; }
+[data-studio-v2] .mxb-root--studio .mxb-source--cited { border-color: var(--mxb-border); }
+[data-studio-v2] .mxb-root--studio .mxb-source__n { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; border-radius: 16px; background: var(--mxb-surface); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__input { grid-column: 1 / -1; line-height: 1.4; }
+[data-studio-v2] .mxb-root--studio .mxb-ask__input::placeholder { color: var(--mxb-muted); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__send { grid-column: 2; width: 28px; height: 28px; border-radius: 50%; background: var(--mxb-primary); color: var(--mxb-on-primary); }
+[data-studio-v2] .mxb-root--studio .mxb-ask__send:disabled { background: var(--mxb-selected); color: var(--mxb-muted); cursor: default; }
+
+@container brain-ask (width < 560px) {
+  [data-studio-v2] .mxb-root--studio .mxb-ask__bar { flex-wrap: wrap; }
+  [data-studio-v2] .mxb-root--studio .mxb-ask__body { flex-direction: column; overflow-y: auto; }
+  [data-studio-v2] .mxb-root--studio .mxb-ask__thread { flex: 1 0 auto; overflow: visible; }
+  [data-studio-v2] .mxb-root--studio .mxb-ask__scope { width: 100%; border-left: 0; border-top: 1px solid var(--mxb-border); }
+}
 
 /* Paused banner (C11) and privacy page (C9). */
 .mxb-banner {
