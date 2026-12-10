@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
@@ -115,6 +115,41 @@ describe("setup import service", () => {
     await service.apply(OWNER, { runId: again.id, baseRevision: again.revision });
     expect((await settled(again.id)).items[0]!.summary).toBe("0 imported · 12 already here");
     expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(12);
+  });
+
+  it("strips inline credentials before writing history and deduplicates the same source on retry", async () => {
+    const sourcePath = join(home, ".codex/sessions/2026/one.jsonl");
+    const fixtureKey = "fixture-provider-value";
+    const fixtureToken = "fixture-auth-value";
+    const fixturePassword = "fixture password with spaces";
+    const fixturePem = "synthetic private key body";
+    const fixtureApiToken = "sk-setup_import_fixture_1234567890";
+    const input = JSON.stringify({
+      sessionId: "fixture-session",
+      cwd: "/home/demo/project",
+      config: { OPENAI_API_KEY: fixtureKey, headers: { Authorization: `Basic ${fixtureToken}` } },
+      message: `PASSWORD="${fixturePassword}"\n-----BEGIN PRIVATE KEY-----\n${fixturePem}\n-----END PRIVATE KEY-----`,
+      providerOutput: fixtureApiToken,
+    }) + "\n";
+    await put(sourcePath, input);
+
+    const run = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    expect(await settled(run.id)).toMatchObject({ status: "completed", counts: { imported: 1 } });
+    const dir = join(matrixHome, "history/codex");
+    const names = await readdir(dir);
+    expect(names).toHaveLength(1);
+    const output = await readFile(join(dir, names[0]!), "utf8");
+    for (const credential of [fixtureKey, fixtureToken, fixturePassword, fixturePem, fixtureApiToken]) {
+      expect(output.includes(credential)).toBe(false);
+    }
+    expect(JSON.parse(output)).toMatchObject({ sessionId: "fixture-session", cwd: "/home/demo/project" });
+    expect(await readFile(sourcePath, "utf8")).toBe(input);
+
+    const retry = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: retry.id, baseRevision: retry.revision });
+    expect((await settled(retry.id)).items[0]!.summary).toBe("0 imported · 1 already here");
+    expect(await readdir(dir)).toEqual(names);
   });
 
   it("undoes an item by removing only the files it wrote, then reports on what is left", async () => {
