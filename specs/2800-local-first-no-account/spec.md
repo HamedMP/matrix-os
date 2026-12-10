@@ -62,7 +62,7 @@ The local computer is the **same TypeScript gateway** every Matrix computer runs
 ### 4.2 Launch contract (one protocol for Electron and matrix-node)
 
 - **Environment:** an allow-list only (profile, data folder, local owner id, runtime slot, harness-home variables), never the parent's environment, so Electron's own env cannot carry dev flags. No secrets in env or argv.
-- **Bootstrap:** a single-use secret on an inherited descriptor; the gateway exits if it is not claimed within 10 s.
+- **Bootstrap:** a single-use secret on an inherited descriptor (line 1 the secret, line 2 the identity); the gateway exits if it is not claimed within 10 s. The claim follows the launch contract §4: `POST /bootstrap` on the private socket, `Host: localhost`, exactly `Content-Type: application/json`, no `Origin` or `Authorization`, body `{"secret":"<43 base64url>"}` of at most 256 bytes, compared in constant time; `200 {"bearer":"<43 base64url>"}` with `Cache-Control: no-store`. Before a successful claim, any wrong claim is `401` with no detail and ends the gateway with exit 3. After it, `/bootstrap` is `401` and the gateway keeps running, so another process of the same user cannot stop a running computer.
 - **Parent death:** the gateway exits when that descriptor reaches EOF (macOS has no parent-death signal; without this an Electron crash leaves a gateway holding the lock).
 - **Health:** `starting`, `migrating`, `ready`, `failing`, so a long first migration is not a failure. The health probe is the only unauthenticated route and exposes no owner state.
 - **Exit codes:** `3` = do not restart (bad flags, lock held, corrupt data), matching matrix-node's supervisor.

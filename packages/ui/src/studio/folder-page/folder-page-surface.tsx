@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ComponentType } from "react";
 import { Folder } from "lucide-react";
-import { isHomeRelativeFolderPath, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, STUDIO_V2_FOLDER_SHARE_FLAG, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { registerTabSurface, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { EmptyState } from "../shell/EmptyState.js";
 import { FolderPage, type FolderLiveItem } from "./FolderPage.js";
+import { requestFolderShare, takeFolderShareRequest, useFolderShareRequestVersion } from "./folder-share-request.js";
 
 /** The folder page's builtin tab path (Figma 99.1; Hamed 14:4x: a project is a folder with metadata). */
 export const FOLDER_PAGE_PATH = "__folder__";
@@ -36,6 +37,13 @@ export interface StudioFolderPageHost {
   showInFiles?(computerId: string, path: string): void;
   startAgent?(computerId: string, path: string): void;
   newChat?(computerId: string, path: string): void;
+  /**
+   * Share… for this folder (ENG-767): registers the exact folder through WS-4's folder-target, then opens the project
+   * share. Never rendered for home itself. `onRegistered` re-reads the folder, whose project tabs then exist.
+   */
+  ShareButton?: ComponentType<{ computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }>;
+  /** The host's Studio flag lookup (a hook). Share shows only while `studio_v2_folder_share` is on. */
+  useFlagLookup(): (flag: string) => boolean;
 }
 
 export const StudioFolderPageContext = createContext<StudioFolderPageHost | null>(null);
@@ -55,12 +63,16 @@ export function isFolderPageRef(ref: StudioTabRef | null | undefined): boolean {
   return folderPageTarget(ref) !== null;
 }
 
-/** Opens (or focuses) a folder's page through the bound Studio host; an unsafe path opens nothing. */
-export function openFolderPage({ computerId, path }: { computerId: string; path: string }): void {
+/**
+ * Opens (or focuses) a folder's page through the bound Studio host; an unsafe path opens nothing. `share: true` also
+ * starts that page's Share… once (never for home); the request stays out of the tab ref, so a restore never repeats it.
+ */
+export function openFolderPage({ computerId, path, share = false }: { computerId: string; path: string; share?: boolean }): void {
   if (!isHomeRelativeFolderPath(path)) {
     console.warn("[studio] folder page: refused an unsafe folder path");
     return;
   }
+  if (share && path !== "") requestFolderShare(computerId, path);
   studioHost.host.openTab({ kind: "builtin", computerId, path: FOLDER_PAGE_PATH, params: { path } }, { title: folderName(path) });
 }
 
@@ -84,7 +96,17 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   const live = host.useFolderLive(computerId, path);
   const [info, setInfo] = useState<FolderPageInfo | null>(null);
   const [tab, setTab] = useState("files");
-  const { readFolder, FilesTab } = host;
+  const [reads, setReads] = useState(0);
+  const [shareRequest, setShareRequest] = useState(0);
+  const shareRequests = useFolderShareRequestVersion();
+  const isFlagOn = host.useFlagLookup();
+  const { readFolder, FilesTab, ShareButton } = host;
+  // ENG-767: hidden until the common picker replaces the legacy org-wide confirmation (studio_v2_folder_share).
+  const shareable = ShareButton !== undefined && path !== "" && isFlagOn(STUDIO_V2_FOLDER_SHARE_FLAG);
+  // A sidebar Share… for this folder (openFolderPage share: true), on mount or while this page is already open.
+  useEffect(() => {
+    if (shareable && takeFolderShareRequest(computerId, path)) setShareRequest((count) => count + 1);
+  }, [shareRequests, shareable, computerId, path]);
   useEffect(() => {
     const controller = new AbortController();
     readFolder(computerId, path, controller.signal).then(
@@ -92,7 +114,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       (error: unknown) => { if (!controller.signal.aborted) console.warn("[studio] folder metadata unavailable", error instanceof Error ? error.name : "UnknownError"); },
     );
     return () => controller.abort();
-  }, [readFolder, computerId, path]);
+  }, [readFolder, computerId, path, reads]);
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
   const onNew = at(host.openNew);
   const onOpenTerminal = at(host.openTerminal);
@@ -120,6 +142,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       {...(onShowInFiles ? { onShowInFiles } : {})}
       {...(onStartAgent ? { onStartAgent } : {})}
       {...(onNewChat ? { onNewChat } : {})}
+      {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
     />
   );
 }

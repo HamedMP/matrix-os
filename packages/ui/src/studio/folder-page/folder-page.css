@@ -41,3 +41,11 @@
 .st-folder-empty-drop { margin: 4px 0 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-folder-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-folder-note svg { width: 14px; height: 14px; flex: none; }
+
+/* ENG-767 Share… (100.1): the registration or share error sits under the header actions. */
+.st-folder-share { position: relative; display: inline-flex; }
+.st-folder-share-alert {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 1; width: 18rem; padding: 10px 12px;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md);
+  background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); color: var(--studio-text-primary); font: var(--studio-text-small);
+}

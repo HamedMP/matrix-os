@@ -13,6 +13,8 @@ import { createChatRunAccountProof } from "./run-account-proof.js";
 import { createChatAccountSwitchBinding } from "./account-switch-binding.js";
 import { createChatAccountSwitchExecutor } from "./account-switch-executor.js";
 import { ChatForkRepository } from "./fork-repository.js";
+import { ChatDefaultsRepository } from "./chat-defaults-repository.js";
+import { createCommitMessageDrafter, type CommitMessageDrafterDependencies } from "./commit-message-draft.js";
 
 /** Agent configuration shares the canonical database lock lifecycle; it owns no pool. */
 export async function createCanonicalChatRuntime(options: Omit<ConstructorParameters<typeof CanonicalChatOrchestrator>[0], "agentContext"> & {
@@ -28,6 +30,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   botChats?: ConstructorParameters<typeof ChatAgentContext>[0]["botChats"];
   /** Saved harness routes: the source of each run's proven account (5.5 mid-task switch). */
   harnessSettings?: HarnessSettingsSnapshotReader;
+  /** Source control's commit message drafts; without it no drafter is offered. */
+  commitMessageDraft?: Pick<CommitMessageDrafterDependencies, "providers" | "fundedCredentialProvider" | "fundedAdmission" | "claude" | "codex">;
 }) {
   const recipes = createChatAgentRecipeResolver({
     skillsRoot: await discoverChatAgentRecipeSkillsRoot({ skillsRoot: options.recipeSkillsRoot }),
@@ -65,7 +69,11 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
     }, owner, source) } : {}) });
   orchestrator = new CanonicalChatOrchestrator({ ...options, agentContext: context, accountLimits: accountSwitch.sink,
     ...(runAccounts ? { runAccounts } : {}), runtimeSlot });
+  const commitMessageDrafter = options.commitMessageDraft ? createCommitMessageDrafter({ ...options.commitMessageDraft,
+    homePath: options.homePath, chatDefaults: new ChatDefaultsRepository(options.repository.kysely as never), catalog: options.catalog,
+  }) : null;
   return {
     agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close, accountSwitch, orchestrator,
+    commitMessageDrafter,
   };
 }

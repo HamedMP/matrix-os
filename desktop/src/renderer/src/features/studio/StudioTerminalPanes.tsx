@@ -8,9 +8,10 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, presencePaneAction, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, openSettings, presencePaneAction, StudioPaneHeader, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
+import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
@@ -20,7 +21,7 @@ import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminal
 import { invoke } from "../../lib/operator";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
-  studioTerminalNames, useStudioPaneTrees,
+  studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
 } from "../../lib/studio-terminal-host";
 
 const GAP_PX = 8;
@@ -142,6 +143,8 @@ export interface StudioTerminalPanesProps {
 }
 
 export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0 }: StudioTerminalPanesProps) {
+  const terminalThemes = useDesktopFlagLookup()("studio_v2_terminals");
+  const { sessions, defaultName, savePaneTheme } = useStudioPaneThemeInputs(followAppTheme);
   const saved = useStudioPaneTrees((state) => state.trees[tabId]);
   const solo = useMemo(() => singlePaneTab(sessionName, newId), [sessionName]);
   const tree = saved?.origin === sessionName ? saved.tab : solo;
@@ -254,13 +257,14 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     }
     return ref;
   }, []);
-  const renderTerminal = (leaf: PaneLeaf, focused: boolean) => {
+  const renderTerminal = (leaf: PaneLeaf, focused: boolean, overrideId?: string | null) => {
     const props = {
       sessionName: leaf.terminal,
       active,
       focused: active && focused,
       visualScale,
       followAppTheme,
+      paneTheme: studioPaneXtermTheme(overrideId),
       controlsHost: splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null,
       findRequest: finds.byTerminal[leaf.terminal] ?? 0,
       onPaneAction: (action: TerminalPaneAction) => onPaneAction(leaf.terminal, action),
@@ -272,6 +276,10 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   return (
     <div ref={area} className="relative min-h-0 min-w-0 flex-1" data-studio-panes={all.length}>
       {all.map((leaf) => {
+        const session = terminalThemes ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
+        const incarnation = session?.incarnation;
+        const revision = session?.revision;
+        const overrideId = session?.themeOverrideId ?? null;
         const focused = leaf.id === tree.focus;
         const zoomed = tree.zoom === leaf.id;
         const hidden = tree.zoom !== null && !zoomed;
@@ -301,8 +309,15 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
               splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),
               splitDown: () => onPaneAction(leaf.terminal, { type: "split", direction: "down" }),
               close: splitTab ? () => onPaneAction(leaf.terminal, { type: "close" }) : undefined,
+              theme: incarnation && revision !== undefined ? {
+                defaultName, choices: studioPaneThemeChoices, overrideId,
+                onSelect: (id) => {
+                  if (id !== overrideId) void savePaneTheme(leaf.terminal, incarnation, revision, id);
+                },
+                onEdit: () => openSettings("appearance"),
+              } : undefined,
             })}>
-              <div className="relative flex min-h-0 min-w-0 flex-1">{renderTerminal(leaf, focused)}</div>
+              <div className="relative flex min-h-0 min-w-0 flex-1">{renderTerminal(leaf, focused, overrideId)}</div>
             </ContextMenu>
           </section>
         );

@@ -130,6 +130,28 @@ describe("terminal workspace gateway routes", () => {
     expect(resolveFolderProject).not.toHaveBeenCalled();
   });
 
+  it("only updates a pane look for its exact incarnation and the terminal owner", async () => {
+    const updateTabUiState = vi.fn(async () => ({}));
+    const runtime = { updateTabUiState } as never;
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions,
+      ...(preview ? {
+        getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }),
+        getPreviewTerminalOwner: () => "user_owner",
+      } : {}),
+    }));
+    const patch = (app: Hono, body: object) => app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const body = { themeOverrideId: "paper", baseRevision: 1 };
+    const scoped = { ...body, expectedIncarnation: `ti_${"1".repeat(32)}` };
+    expect((await patch(mount(), body)).status).toBe(400);
+    expect((await patch(mount(true), scoped)).status).toBe(404);
+    expect(updateTabUiState).not.toHaveBeenCalled();
+    expect((await patch(mount(), scoped)).status).toBe(200);
+    expect(updateTabUiState).toHaveBeenCalledOnce();
+  });
+
   it("authorizes only exact terminal refs in the authenticated owner's runtime", async () => {
     const tabId = "tt_0123456789abcdef0123456789abcdef";
     const runtime = {
@@ -458,6 +480,19 @@ describe("terminal workspace gateway routes", () => {
       { workspaceId: workspace.id, tabId: "tt_0123456789abcdef0123456789abcdef" },
       { pinned: true, baseRevision: 1 },
     );
+
+    for (const themeOverrideId of ["paper", null]) {
+      const changes = { themeOverrideId, baseRevision: 1, expectedIncarnation: `ti_${"1".repeat(32)}` };
+      const response = await app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(changes),
+      });
+      expect(response.status).toBe(200);
+      expect(runtime.updateTabUiState).toHaveBeenLastCalledWith(
+        { workspaceId: workspace.id, tabId: "tt_0123456789abcdef0123456789abcdef" }, changes,
+      );
+    }
 
     expect((await app.request(`/api/terminal/workspaces/${workspace.id}`, {
       method: "DELETE",

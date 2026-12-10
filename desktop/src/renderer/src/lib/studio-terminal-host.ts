@@ -4,18 +4,24 @@
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
 import { useEffect, useState } from "react";
-import { TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { TerminalWorkspaceIdSchema, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
 import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
-import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
+import { safeHomeRelativeFolder, usePaneThemeDrafts, type PaneThemeNotices, type PaneThemeWriteOutcome } from "@matrix-os/ui/studio";
+import { toast } from "sonner";
 import type { ApiClient } from "./api";
 import { matrixClientFor } from "./matrix-client";
 import { AppError } from "./errors";
 import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
 import { useRuntimeComputers } from "../stores/runtime-computers";
-import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
+import { requestShellSessionUiState, useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
+import { useAppearance } from "../stores/appearance";
+import { useTerminalAppearance } from "../stores/terminal-appearance";
+import { resolveTerminalTheme } from "@matrix-os/terminal-themes";
+import { DEFAULT_TERMINAL_APPEARANCE } from "@matrix-os/contracts/terminal-appearance";
+import { getTerminalThemePreset } from "./terminal/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
 import { createComputerTab } from "../features/terminal-window/computer-terminals";
 
@@ -28,6 +34,42 @@ export function useStudioSessionsLoaded(): boolean {
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
+
+const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
+
+export function useStudioPaneThemeInputs(followAppTheme?: boolean) {
+  const sessions = useShellSessions((state) => state.sessions);
+  const accountId = useTerminalAppearance((state) => state.account?.themeId);
+  const localId = useTerminalAppearance((state) => state.themeId);
+  const mode = useAppearance((state) => state.resolvedMode);
+  const defaultName = accountId || followAppTheme
+    ? resolveTerminalTheme({ appearance: DEFAULT_TERMINAL_APPEARANCE, mode, overrideId: accountId }).name
+    : getTerminalThemePreset(localId).label;
+  const themes = usePaneThemeDrafts(sessions, reloadStudioPaneThemes, writeStudioPaneTheme, THEME_NOTICES);
+  return { ...themes, defaultName };
+}
+
+async function reloadStudioPaneThemes() {
+  const api = studioApi();
+  const data = api ? await useShellSessions.getState().load(api) : null;
+  return { data: data ?? undefined, isError: data === null };
+}
+
+async function writeStudioPaneTheme(name: string, patch: TerminalTabUiStatePatch): Promise<PaneThemeWriteOutcome> {
+  const api = studioApi();
+  const session = findStudioSession(name);
+  if (!api || !session || session.incarnation !== patch.expectedIncarnation) return "unavailable";
+  const generation = captureRuntimeGeneration();
+  try {
+    await requestShellSessionUiState(api, session, patch);
+    return isCurrentRuntimeGeneration(generation) ? "saved" : "unavailable";
+  } catch (error: unknown) {
+    if (!isCurrentRuntimeGeneration(generation)) return "unavailable";
+    if (error instanceof AppError && error.httpStatus === 409) return "conflict";
+    console.warn("[studio] pane theme unavailable:", error instanceof Error ? error.name : "UnknownError");
+    return "unavailable";
+  }
+}
 
 /**
  * This device's host name (main reads it once; Hamed 16:2x: the local computer's default name), null until main
@@ -82,10 +124,10 @@ export function createStudioSession(api: ApiClient): Promise<ShellSessionSummary
 }
 
 /** Optimistic `PATCH …/tabs/:tab/ui-state` (pin); false when signed out or the gateway refused it. */
-export async function patchStudioSessionUiState(name: string, patch: ShellUiStatePatch): Promise<boolean> {
+export async function patchStudioSessionUiState(name: string, patch: ShellUiStatePatch, expectedIncarnation?: string): Promise<boolean> {
   const api = studioApi();
   if (!api) return false;
-  return useShellSessions.getState().patchUiState(api, name, patch);
+  return useShellSessions.getState().patchUiState(api, name, patch, expectedIncarnation);
 }
 
 /** POST …/tabs/:tab/interrupt: Esc for an agent, else Ctrl+C (herdr parity `interrupt`). */

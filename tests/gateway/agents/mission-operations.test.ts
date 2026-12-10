@@ -44,7 +44,7 @@ describe("agents mission App OS operations", () => {
     const db = fixture.db as unknown as Kysely<MissionDatabase>;
     await bootstrapAgentsDatabase(fixture.db);
     await bootstrapMissionDatabase(db);
-    const decisions = { decide: vi.fn() };
+    const decisions = { decide: vi.fn(), decideAndStage: vi.fn() };
     const services: MissionServices = {
       ownerId: OWNER,
       board: createBoardService({ db, fleet: localFleetSource("primary") }),

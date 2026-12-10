@@ -22,7 +22,7 @@ const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unkno
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
@@ -45,6 +45,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
         {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
+        {/* The real shared-item surface (spec 2789 §19), with the window's ref, so the host's StudioSharedContext is exercised. */}
+        {win.path === "__shared__" ? <StudioSharedSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
       </div>
     );
   }
@@ -364,6 +366,31 @@ describe("Web Studio", () => {
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
       expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
+  // Spec 2789 §19 (ENG-767). Fault: a restored shared-item window leaving the Computers pane instead of Team (where Shared
+  // with me lives), the window getting no shared host (it would say "Open … in Studio"), or a reopen adding a window.
+  it("a restored __shared__ window selects the Team rail; opening an item re-authorizes it in that one window", async () => {
+    const { openStudioShared, registerRailItem, registerSidebarPane } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    const locator = { scopeId: "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a", runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_Owner", kind: "chat" as const, authorityGeneration: 3 };
+    try {
+      useWindowManager.setState({ windows: [{ id: "s1", title: "Shared item", path: "__shared__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "s1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("region", { name: "Open this shared item in Studio" })).toBeNull();
+      act(() => { openStudioShared(locator, { title: "Design review" }); openStudioShared(locator, { title: "Design review" }); });
+      expect(useWindowManager.getState().windows.filter((win) => win.path === "__shared__")).toHaveLength(1);
+      expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();

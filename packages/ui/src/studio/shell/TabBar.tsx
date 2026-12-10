@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { Plus, X, type LucideIcon } from "lucide-react";
+import { Plus, Share2, X, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
@@ -43,7 +43,9 @@ const KIND_ICON = {
   computer: STUDIO_KIND_ICONS.terminal,
   project: STUDIO_KIND_ICONS.project,
   builtin: STUDIO_KIND_ICONS.file,
-} as const;
+  // ENG-767: a resource another owner shared (its surface may name a better icon).
+  shared: Share2,
+} as const satisfies Record<StudioTabKind, LucideIcon>;
 
 export interface TabProps extends TabView {
   active: boolean;

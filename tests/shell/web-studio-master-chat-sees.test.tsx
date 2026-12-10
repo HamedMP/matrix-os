@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Outcome (Figma 5.1 `3060:17209`, Web Studio): the global master chat shows "Sees" with real counts from Web
-// Studio's own sources (computers, projects; agents only when the agents source is on), and the master chats are
+// Studio's own sources (computers, projects; agents only when the agents source is on) and the signed-in owner's
+// connectors by name (WS-2 source, read only after sign-in, cleared on owner change), and the master chats are
 // reachable from the palette ("Open Matrix chat" plus one per scope) and from New… ("Matrix chat"), with no shortcut.
 // Faults detected: a made-up or missing count, a chip for a source this host does not have, chips on an ordinary
 // chat, palette or New… entries that open nothing or the wrong scope's chat, a keyboard shortcut on them.
@@ -45,6 +46,15 @@ const sdkClient = {
 };
 vi.mock("@/components/chat/web-ws5-chat-client", () => ({ webWs5ChatClient: () => sdkClient }));
 vi.mock("@/components/chat/use-web-studio-v2-chat", () => ({ useWebStudioV2Chat: () => true }));
+// WS-2's connector source, as the Web root builds it (session client + gateway transport); each case answers its reads.
+type ConnectorsAnswer = Awaited<ReturnType<import("@matrix-os/ui/mcp-settings").StudioConnectorsSource["list"]>>;
+const connectorReads: Array<{ resolve(answer: ConnectorsAnswer): void; signal: AbortSignal }> = [];
+const connectorsSource = { list: vi.fn((signal: AbortSignal) => new Promise<ConnectorsAnswer>((resolve) => { connectorReads.push({ resolve, signal }); })) };
+vi.mock("@/components/studio/web-studio-connectors", () => ({ webStudioConnectorsSource: () => connectorsSource }));
+const answer = (index: number, value: ConnectorsAnswer) => act(() => { connectorReads[index]!.resolve(value); });
+const linear = { id: "integration:linear", name: "Linear · ENG", scope: "global" as const, kind: "integration" as const };
+const github = { id: "mcp:github", name: "GitHub", scope: "global" as const, kind: "mcp" as const };
+const owner = (userId: string) => ({ userId, runtimeScope: "runtime", storageKey: `shell:${userId}` });
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -74,6 +84,8 @@ beforeEach(() => {
   useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
   sdkClient.ensureMaster.mockClear();
+  connectorsSource.list.mockClear();
+  connectorReads.length = 0;
 });
 afterEach(() => { cleanup(); });
 
@@ -98,9 +110,41 @@ describe("Web Studio master chat (Figma 5.1)", () => {
     const sees = await screen.findByRole("group", { name: "Master chat sees" });
     // Web Studio serves one computer; its project list has three projects.
     expect(within(sees).getAllByText(/\d/).map((chip) => chip.textContent)).toEqual(["1 computer", "3 projects"]);
-    // The agents source is off on this host (studio_v2_agents) and Studio has no connectors source: no chips for them.
+    // The agents source is off on this host (studio_v2_agents): no chip for it.
     expect(within(sees).queryByText(/agents?$/)).toBeNull();
-    expect(within(sees).queryByText(/connectors?$/)).toBeNull();
+    // No signed-in owner yet: the connector source is not read and no connector chip shows.
+    expect(connectorsSource.list).not.toHaveBeenCalled();
+    expect(within(sees).getAllByText(/./).map((chip) => chip.textContent)).toEqual(["Sees", "1 computer", "3 projects"]);
+  });
+
+  it("names the owner's connectors after the counts once loaded, nothing while loading or with none, and generic copy on failure", async () => {
+    const chat = chatState();
+    const view = render(<WebViewHost chat={chat} cacheScope={owner("user_web")} />);
+    // Chat opens on the global master by itself once per app start; open it here so this case stands alone.
+    await waitFor(() => expect(command("Open Matrix chat")).toBeDefined());
+    act(() => command("Open Matrix chat")!.run());
+    const sees = await screen.findByRole("group", { name: "Master chat sees" });
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(1));
+    // Loading: the counts only.
+    expect(within(sees).getAllByText(/./).map((chip) => chip.textContent)).toEqual(["Sees", "1 computer", "3 projects"]);
+    answer(0, { status: "ready", error: null, connectors: [linear, github] });
+    await waitFor(() => expect(within(sees).getAllByText(/./).map((chip) => chip.textContent))
+      .toEqual(["Sees", "1 computer", "3 projects", "Linear · ENG", "GitHub"]));
+    // A different owner: the prior owner's names go at once and the read starts over.
+    view.rerender(<WebViewHost chat={chat} cacheScope={owner("user_other")} />);
+    await waitFor(() => expect(screen.queryByText("Linear · ENG")).toBeNull());
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(2));
+    expect(connectorReads[0]!.signal.aborted).toBe(true);
+    answer(1, { status: "ready", error: null, connectors: [] });
+    await waitFor(() => expect(screen.queryByText("GitHub")).toBeNull());
+    expect(within(screen.getByRole("group", { name: "Master chat sees" })).getAllByText(/./).map((chip) => chip.textContent))
+      .toEqual(["Sees", "1 computer", "3 projects"]);
+    // A third owner whose inventories both fail: fixed copy, never the error text.
+    view.rerender(<WebViewHost chat={chat} cacheScope={owner("user_third")} />);
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(3));
+    answer(2, { status: "error", error: "Could not load all connections.", connectors: [] });
+    expect(await screen.findByText("Connectors unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load all connections.")).toBeNull();
   });
 
   it("an ordinary chat shows no Sees row", async () => {

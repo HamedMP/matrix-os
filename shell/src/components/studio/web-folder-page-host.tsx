@@ -2,12 +2,20 @@
 
 import { z } from "zod/v4";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount } from "@matrix-os/ui/files-explorer";
-import { folderLiveItems, type FolderLiveItem, type FolderPageInfo, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { CollaborationOrganization, useShellCollaborationApi } from "@/lib/collaboration-organization";
+import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
+import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { getGatewayUrl } from "@/lib/gateway";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
 import { webPanelComputer } from "@/components/studio/web-right-panel";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const READ_TIMEOUT_MS = 10_000;
+const REGISTER_TIMEOUT_MS = 10_000;
+const SHARE_LAYERS = { popover: SHELL_Z_INDEX.popover };
 const FolderMetadataSchema = z.object({ hasMetadata: z.boolean(), tabs: z.array(z.string().max(64)).max(32) });
 
 function folderName(path: string): string {
@@ -30,6 +38,48 @@ export async function readWebFolderInfo(
   if (!response.ok) throw new Error(`Folder metadata failed (${response.status})`);
   const parsed = FolderMetadataSchema.parse(await response.json());
   return { hasMetadata: parsed.hasMetadata, git: parsed.tabs.includes("source-control") };
+}
+
+/**
+ * ENG-767: WS-4's POST /api/projects/folder-target on this page's gateway: reuses or registers the exact folder's own
+ * project (never an enclosing one) and answers its canonical path. Never throws for an HTTP refusal.
+ */
+export async function registerWebShareFolder(
+  path: string,
+  signal: AbortSignal,
+  options: { gatewayUrl?: string; fetchImpl?: typeof fetch } = {},
+): Promise<FolderRegistration> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(`${options.gatewayUrl ?? getGatewayUrl()}/api/projects/folder-target`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ path }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REGISTER_TIMEOUT_MS)]),
+  });
+  let body: unknown = null;
+  try { body = await response.json(); }
+  catch (error: unknown) { console.warn("[studio] folder share: unreadable registration reply", error instanceof Error ? error.name : "UnknownError"); }
+  return folderRegistrationFromResponse(response.status, body);
+}
+
+/** Share… on a folder page: this computer only (Web reaches only its own gateway), when the account has an organization. */
+function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered, shareRequest }: {
+  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number;
+}) {
+  const platformHost = useBrowserOrigin();
+  const { status } = useCollaborationOrganization();
+  const enabled = status !== "none" && computerId === thisComputerId;
+  const api = useShellCollaborationApi(platformHost, enabled);
+  const runtimeId = useWebCollaborationRuntimeId(enabled);
+  if (!enabled || !api) return null;
+  return (
+    <CollaborationOrganization>
+      {(organizationId, organizationName) => (
+        <FolderShareButton api={api} runtimeId={runtimeId} organizationId={organizationId} organizationName={organizationName}
+          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
+      )}
+    </CollaborationOrganization>
+  );
 }
 
 function WebFolderFilesTab({ computerId, path }: { computerId: string; path: string }) {
@@ -76,5 +126,7 @@ export function createWebFolderPageHost(options: {
       requestFilesLocation({ computerId, path });
       options.open("Files", "__file-browser__");
     },
+    ShareButton: (props) => <WebFolderShare thisComputerId={thisComputerId} {...props} />,
+    useFlagLookup: useShellFlagLookup,
   };
 }

@@ -1507,7 +1507,7 @@ export async function createGateway(config: GatewayConfig) {
       providerSettingsStore, chatSeams, chatDriveContext, canonicalChatCollaborationGuard, recordAiGeneration, previewDriveWiring,
       backgroundChatProjection, codingAgentProviderRegistry, codingAgentOwnerIds,
       get codingAgentWorkspaceRuntime() { return codingAgentWorkspaceRuntime; }, codexEventBridge, terminalWorkspaceRuntime,
-      backgroundAgentRuntime,
+      backgroundAgentRuntime, ...(codexExecutable && providerSettingsStore ? { commitMessageDraftCodex: { executable: codexExecutable, environment: nativeCodexRuntime.environment, settings: providerSettingsStore } } : {}),
     }, canonicalChatSlots);
   }
   const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime, credentials: terminalTabCredentials,
@@ -1636,7 +1636,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatSlots.canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatSlots.canonicalChatOrchestrator })
       : undefined,
-    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatSlots.canonicalChatRuntime?.accountSwitch ?? null,
+    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatSlots.canonicalChatRuntime?.accountSwitch ?? null, commitMessageDrafter: canonicalChatSlots.canonicalChatRuntime?.commitMessageDrafter ?? null,
     readApiPublicKey: publicApiGate.apiPublicKey,
     readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
       providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),

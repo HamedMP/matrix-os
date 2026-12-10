@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+// Spec 2789 §19 (ENG-767): Web Studio's shared-item host. A `__shared__` tab re-authorizes through the shell's direct
+// collaboration client with the exact scope-bound owner read, for the live verified organization.
+// Faults detected: the adapter reading another route (a directory hit) or dropping the abort signal; the organization
+// coming from anything but the verified membership state (a loading or non-member state must not authorize); the
+// provider leaving the tab without a host.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const request = vi.fn();
+vi.mock("../../shell/src/lib/collaboration-organization", () => ({
+  useShellCollaborationApi: () => ({ direct: { request } }),
+}));
+
+import { studioSharedRef, StudioSharedSurface } from "@matrix-os/ui/studio";
+import { OrganizationStateProvider } from "../../shell/src/lib/collaboration-organization-state";
+import { readShellSharedScope, WebStudioSharedProvider } from "../../shell/src/lib/studio-shared-host";
+
+afterEach(() => { cleanup(); request.mockReset(); });
+
+const SCOPE_ID = "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a";
+const LOCATOR = { scopeId: SCOPE_ID, runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_owner", kind: "chat" as const, authorityGeneration: 2 };
+const SCOPE = {
+  id: SCOPE_ID, ownerId: "user_owner", organizationId: "org_alpha", kind: "chat", resourceId: "chat_1", membershipMode: "direct",
+  lifecycle: "shared", revision: "1", authEpoch: "1", authorityGeneration: "2", role: "viewer",
+  capabilities: { read: true, discuss: false, manageMembers: false, requestAi: false },
+};
+
+describe("Web Studio shared-item host", () => {
+  it("reads the exact scope route on the owner runtime, with the caller's signal", async () => {
+    request.mockResolvedValue(SCOPE);
+    const signal = new AbortController().signal;
+    await readShellSharedScope({ direct: { request } } as never)(SCOPE_ID, signal);
+    expect(request).toHaveBeenCalledWith(SCOPE_ID, "GET", `/api/collaboration/scopes/${SCOPE_ID}`, undefined, undefined, signal);
+  });
+
+  it("a tab under the provider re-authorizes for the verified organization and opens the kind's placeholder", async () => {
+    request.mockResolvedValue(SCOPE);
+    render(
+      <OrganizationStateProvider value={{ status: "member", organizationId: "org_alpha" }}>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={studioSharedRef(LOCATOR)!} active /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    expect(await screen.findByRole("region", { name: "Opening shared chats in Studio is coming" })).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith(SCOPE_ID, "GET", `/api/collaboration/scopes/${SCOPE_ID}`, undefined, undefined, expect.any(AbortSignal));
+  });
+
+  it("waits, without a request, while the membership is still loading", async () => {
+    render(
+      <OrganizationStateProvider value={{ status: "loading", organizationId: null }}>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={studioSharedRef(LOCATOR)!} active /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["unavailable", "none"] as const)("a %s membership authorizes nothing", async (status) => {
+    request.mockResolvedValue(SCOPE);
+    render(
+      <OrganizationStateProvider value={{ status, organizationId: "org_alpha" }}>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={studioSharedRef(LOCATOR)!} active /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument());
+    expect(request).not.toHaveBeenCalled();
+  });
+});

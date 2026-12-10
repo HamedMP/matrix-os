@@ -1,4 +1,5 @@
 import { Archive, FolderInput, GitFork, Mail, MailOpen, Pencil, Pin, PinOff, Share, Trash2, type LucideIcon } from "lucide-react";
+import { studioRefComputerId } from "@matrix-os/contracts/studio";
 import { registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type RowMenuGroup } from "../studio/registry/registries.js";
 import { chatMenuItems, type ChatMenuHandlers } from "./chat-menu-items.js";
 import type { ChatContextMenuAction } from "./ChatContextMenu.js";
@@ -20,7 +21,7 @@ export function setStudioChatRowHost(next: StudioChatRowHost | null): () => void
   return () => { if (host === next) host = null; };
 }
 
-const rowComputerId = (ctx: RowMenuContext) => ctx.ref?.computerId ?? ctx.computerId;
+const rowComputerId = (ctx: RowMenuContext) => (ctx.ref ? studioRefComputerId(ctx.ref) : null) ?? ctx.computerId;
 
 /** This chat's entry, exactly as the host's own row menu builds it (capabilities, busy rules, labels). */
 function chatAction(ctx: RowMenuContext, label: string): ChatContextMenuAction | undefined {

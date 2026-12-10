@@ -10,6 +10,8 @@ export * from "./InviteList.js";
 export * from "./InvitePeopleDialog.js";
 export * from "./TeamSettingsPanel.js";
 export * from "./TeamSidebar.js";
+export type { TeamShareDirectory, TeamSharedLocator } from "./TeamSharedWithMe.js";
+export * from "./TeamSharePicker.js";
 export * from "./JoinCard.js";
 export * from "./join-model.js";
 export * from "./ViewerCard.js";

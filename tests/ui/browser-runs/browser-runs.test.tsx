@@ -191,7 +191,34 @@ describe("Dark (84.17)", () => {
     expect(css).toContain("@container");
     // Fault: right-panel ControlBar text wraps onto 4 lines beside Observe / Take control / Stop (84.1/84.17).
     expect(css).toMatch(/\.bu-bar-text\s*\{[^}]*white-space:\s*nowrap/);
+    // Fault: at QA's ~385px right-panel width, Observe / Take control / Stop squeeze "codex browsing · Main computer" to "codex browsing · …" (84.1/84.17).
+    expect(css).toMatch(/\.bu-bar\s*\{[^}]*container-type:\s*inline-size/);
+    expect(css).toMatch(/@container\s+bu-bar\s*\(\s*max-width:\s*460px\s*\)/);
+    expect(css).toContain('.bu-bar .st-btn[data-has-icon="true"]:not([data-variant="primary"])');
     expect(css).toMatch(/\.bu-inline-link\s*\{[^}]*padding:\s*0/);
+  });
+
+  // Fault: compacting narrow ControlBar buttons drops accessible names/tooltips or hides labels on iconless actions (Allow / Not now).
+  it("marks icon actions for narrow ControlBar compaction while preserving accessible names and iconless buttons", async () => {
+    const byId = await seeded();
+    render(<ControlBar run={byId["run-flights"]!} onAction={() => undefined} />);
+    const bar = screen.getByTestId("browser-control-bar");
+    const observe = within(bar).getByRole("button", { name: "Observe" });
+    const takeControl = within(bar).getByRole("button", { name: "Take control" });
+    const stop = within(bar).getByRole("button", { name: "Stop" });
+    expect(observe.getAttribute("data-has-icon")).toBe("true");
+    expect(observe.getAttribute("title")).toBe("Observe");
+    expect(observe.querySelector(".bu-btn-label")?.textContent).toBe("Observe");
+    expect(takeControl.getAttribute("data-has-icon")).toBe("true");
+    expect(takeControl.getAttribute("data-variant")).toBe("primary");
+    expect(stop.getAttribute("data-has-icon")).toBe("true");
+    expect(stop.getAttribute("title")).toBe("Stop");
+    cleanup();
+
+    render(<ControlBar run={byId["run-first"]!} accessState="unset" onAction={() => undefined} />);
+    const firstBar = screen.getByTestId("browser-control-bar");
+    expect(within(firstBar).getByRole("button", { name: "Allow" }).getAttribute("data-has-icon")).toBeNull();
+    expect(within(firstBar).getByRole("button", { name: "Not now" }).getAttribute("data-has-icon")).toBeNull();
   });
 });
 

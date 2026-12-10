@@ -13,7 +13,8 @@ vi.mock("sonner", () => ({ toast }));
 vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: terminalHost.createStudioTerminalInFolder }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
-import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
+import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
+import { AppError } from "@desktop/shared/app-error";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
@@ -75,5 +76,21 @@ describe("createDesktopFolderPageHost", () => {
     terminalHost.createStudioTerminalInFolder.mockResolvedValueOnce(null);
     await host.openTerminal?.("local", "code");
     expect(toast.error).toHaveBeenCalledWith("Couldn't start a terminal in this folder. Try again.");
+  });
+});
+
+// ENG-767 TS-02. Fault: Share registering on another computer than the folder's (the current Matrix computer), with a
+// different path, or a refusal's code lost.
+describe("registerDesktopShareFolder", () => {
+  it("posts the exact folder to the current computer's folder-target; other computers are refused", async () => {
+    const post = vi.fn(async () => ({ path: "code/web", projectId: "proj_web", projectSlug: "folder-ab" }));
+    const forRuntime = vi.fn(() => ({ post }));
+    useConnection.setState({ api: { forRuntime } as never, runtimeSlot: "primary" } as never);
+    expect(await registerDesktopShareFolder("computer:primary", "code/web", new AbortController().signal)).toEqual({ ok: true, path: "code/web", projectId: "proj_web" });
+    expect(forRuntime).toHaveBeenCalledWith("primary");
+    expect(post).toHaveBeenCalledWith("/api/projects/folder-target", { path: "code/web" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    post.mockRejectedValueOnce(new AppError("server", { detail: "folder_project_limit", httpStatus: 409 }));
+    expect(await registerDesktopShareFolder("computer:primary", "code", new AbortController().signal)).toEqual({ ok: false, code: "folder_project_limit" });
+    expect(await registerDesktopShareFolder("local", "code", new AbortController().signal)).toEqual({ ok: false, code: "unavailable" });
   });
 });
