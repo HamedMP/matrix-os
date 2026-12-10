@@ -12,7 +12,7 @@ export async function startRestorationRunner(home: string, name: string, options
   await writeFile(fixture, JSON.stringify({ schemaVersion: "0162", historyFile, records, intent: { args: ["list"] }, turns: 99 }));
   await writeFile(executable, `#!${process.execPath}\nif (process.argv.includes('--version')) console.log('codex 0.162.1'); else { process.env.TEST_ROUTINE_NATIVE_FILE=${JSON.stringify(fixture)}; await import(${JSON.stringify(pathToFileURL(resolve("tests/fixtures/codex-routine-process.mjs")).href)}); }\n`);
   await chmod(executable, 0o700); await writeFile(eventPath, "");
-  const config = Buffer.from(JSON.stringify({ ...options, routinePrivate: true, approvalPolicy: "never", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ ...options, controlPath: eventPath.replace(/\.jsonl$/, ".sock"), routinePrivate: true, approvalPolicy: "never", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
   const child = spawn(process.execPath, [resolve("packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), eventPath, "0.162.1", executable, config], { cwd: home, stdio: ["pipe", "pipe", "pipe", "ipc"], serialization: "json", env: { PATH: process.env.PATH, HOME: home, MATRIX_NO_TELEMETRY: "1" } });
   const messages: ManagedShimFrame[] = [], updates = new EventEmitter(); let diagnostic = "";
   child.stdout!.resume(); child.stderr!.on("data", chunk => { diagnostic = (diagnostic + chunk.toString()).slice(-4096); });

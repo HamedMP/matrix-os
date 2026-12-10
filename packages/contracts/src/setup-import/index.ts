@@ -39,7 +39,7 @@ export const ScanResultSchema = z.strictObject({
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 
-/** A computer the owner can scan, with what its last scan found (87.5 "This Mac · 6 tools found"). */
+/** A computer the owner can scan, with what its last scan found (87.5 "This computer · 6 tools found"). */
 export const ScanTargetSchema = z.strictObject({
   computerId: ComputerIdSchema,
   computerName: z.string().max(64),

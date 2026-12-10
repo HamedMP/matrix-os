@@ -7,8 +7,14 @@ const HEX = /^#[\da-f]{6}$/i;
 
 export const WINDOW_APPEARANCE_INVOKE = {
   "window:set-appearance": {
-    request: z.strictObject({ mode: z.enum(["light", "dark"]), background: z.string().regex(HEX) }),
-    response: z.strictObject({ ok: z.boolean() }),
+    request: z.strictObject({
+      mode: z.enum(["light", "dark"]),
+      background: z.string().regex(HEX),
+      /** The per-device translucent sidebar (macOS app only): the native sidebar material shows through. Absent: off. */
+      vibrancy: z.boolean().optional(),
+    }),
+    /** `vibrancy`: whether the material is on now (false off macOS, whatever was asked). */
+    response: z.strictObject({ ok: z.boolean(), vibrancy: z.boolean() }),
   },
 } as const;
 

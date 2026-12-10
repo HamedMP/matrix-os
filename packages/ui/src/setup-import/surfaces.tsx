@@ -12,7 +12,7 @@ const actions = {
 
 /**
  * The `__setup-import__` surface on every host. It scans the computers the server names (today the Matrix
- * computer itself), never a Studio computer id: on Electron Desktop Studio's "local" is this Mac, which
+ * computer itself), never a Studio computer id: on Electron Desktop Studio's "local" is this computer, which
  * the gateway cannot scan until local scanning through the desktop app exists.
  */
 export function BringYourSetupSurface() {

@@ -19,7 +19,7 @@ export async function startCodexStartupRunner(options: {
   const dir = options.homePath ?? await mkdtemp("/tmp/matrix-startup-");
   const eventPath = options.eventPath ?? join(dir, "events.jsonl");
   const requestsPath = join(dir, "requests.jsonl");
-  const config = Buffer.from(JSON.stringify({ prompt: "Reply once", approvalPolicy: "never",
+  const config = Buffer.from(JSON.stringify({ prompt: "Reply once", controlPath: eventPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never",
     sandbox: "workspace-write", writableRoots: [dir],
     ...(options.providerThreadId ? { providerThreadId: options.providerThreadId } : {}),
   })).toString("base64");

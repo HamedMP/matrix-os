@@ -2,6 +2,7 @@ import { Activity, Plug, Terminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "../../Button.js";
 import { MachineChip } from "../primitives/MachineChip.js";
+import { ComputerIdentityMarkButton } from "./ComputerIdentityMarkButton.js";
 import { Status } from "../primitives/Status.js";
 import type { TreeComputer } from "../model/session-tree.js";
 import { EmptyState } from "../shell/EmptyState.js";
@@ -34,6 +35,7 @@ export function ComputerTab({ computer, version, ports, onOpenSession, onReconne
   return (
     <div className="st-root st-overview">
       <header className="st-overview-head">
+        <ComputerIdentityMarkButton computerId={computer.id} name={computer.label} />
         <MachineChip name={computer.label} kind={computer.kind} connection={computer.connection} stale={computer.stale} />
         <span className="st-row-meta">{computer.meta}{version ? ` · ${version}` : ""}</span>
         {computer.connection === "offline" && onReconnect ? <Button tone="studio" variant="outline" size="sm" onClick={onReconnect}>Reconnect</Button> : null}

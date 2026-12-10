@@ -23,6 +23,8 @@ import { DISCOVERY_PUBLIC_SCHEMA_REVISION, migrateDiscoveryPublic } from '../dis
 import { migrateStudioRail, STUDIO_RAIL_SCHEMA_REVISION } from '../studio-rail/migration.js';
 import { migrateStudioUi, STUDIO_UI_SCHEMA_REVISION } from '../studio-ui/migration.js';
 import { COMPUTER_IDENTITIES_SCHEMA_REVISION, migrateComputerIdentities } from '../computer-identities/migration.js';
+import { migrateAcademy } from '../academy/migration.js';
+import { ACADEMY_SCHEMA_REVISION } from '../academy/migration-revision.js';
 
 import { migratePlatformExternalActions } from '../public-api/external-action-log.js';
 import { migrateApiTokenRevocations } from '../api-tokens/revocation-queue.js';
@@ -75,4 +77,6 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   await runPlatformMigration(db, migrateStudioRail, { scope: 'studio-rail', revision: STUDIO_RAIL_SCHEMA_REVISION, deadlockAttempts: 12 });
   await runPlatformMigration(db, migrateStudioUi, { scope: 'studio-ui', revision: STUDIO_UI_SCHEMA_REVISION, deadlockAttempts: 12 });
   await runPlatformMigration(db, migrateComputerIdentities, { scope: 'computer-identities', revision: COMPUTER_IDENTITIES_SCHEMA_REVISION, deadlockAttempts: 12 });
+  // Spec 2796 (WS-18 Academy): independent scope so pre-Academy core-82 databases install Academy tables without bumping core.
+  await runPlatformMigration(db, migrateAcademy, { scope: 'academy', revision: ACADEMY_SCHEMA_REVISION, deadlockAttempts: 12 });
 }

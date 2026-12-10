@@ -21,7 +21,7 @@ export function presenceStale(presence: Pick<TerminalPresence, "observedAt" | "s
 export { presenceActivity } from "@matrix-os/ui/studio/model";
 
 /**
- * A Studio terminal's presence: This Mac / SSH terminals from herdr-core's facts (agent, status, status line,
+ * A Studio terminal's presence: This computer / SSH terminals from herdr-core's facts (agent, status, status line,
  * program), the current computer's from its sessions (agent, live agent status, last action).
  */
 export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[], eventTabs: Readonly<Record<string, TerminalTabFacts>> = {}): TerminalPresence | null {

@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
+import { Check, LoaderCircle, RefreshCw } from "@renderer/lib/hugeicons";
 import { useMemo, useEffect, useState } from "react";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { ComputerDefaultsSchema, UpdateComputerDefaultsSchema } from "@matrix-os/contracts/lifecycle";
@@ -7,7 +7,7 @@ import {
   COMPUTER_DEFAULTS_PATH, ComputerDefaultsCard, OwnedComputersPanel, defaultComputerChoices, type ComputerDefaultsWrite,
 } from "@matrix-os/ui/owned-computers";
 import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
-import { studioHost } from "@matrix-os/ui/studio";
+import { ComputerIdentityMarkButton, studioHost } from "@matrix-os/ui/studio";
 import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
@@ -45,15 +45,8 @@ function ComputerCard({
       }}
     >
       <div className="flex min-w-0 items-center gap-3">
-        <div
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
-          style={{
-            background: selected ? "var(--accent)" : "var(--bg-hover)",
-            color: selected ? "var(--text-on-accent)" : "var(--text-secondary)",
-          }}
-        >
-          <Monitor size={17} aria-hidden="true" />
-        </div>
+        {/* Figma section 89: the computer's mark, as the sidebar shows it, and the way to change it. */}
+        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={computer.label} />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="truncate text-sm font-medium" style={{ color: "var(--text-primary)" }}>

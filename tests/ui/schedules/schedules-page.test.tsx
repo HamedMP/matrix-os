@@ -48,7 +48,7 @@ describe("Schedules list (3e.2)", () => {
     expect(within(release).getByText("Paused")).toBeInTheDocument();
     expect(within(release).getByRole("switch", { name: "Release readiness" })).toHaveAttribute("aria-checked", "false");
     expect(within(await rowFor("Inbox triage")).getByText("Today 08:30 · waiting")).toBeInTheDocument();
-    expect(screen.getByText("This Mac runs while awake. Move to cloud for 24/7.")).toBeInTheDocument();
+    expect(screen.getByText("This computer runs while awake. Move to cloud for 24/7.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(onBack).toHaveBeenCalled();
   });

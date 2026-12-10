@@ -35,7 +35,7 @@ export function AgentsGallery() {
   }, []);
   return <section id="agents-gallery" className="st-gallery-board" aria-label="Agents preview">
     <h3>Agents · Running and Activity</h3>
-    <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
+    <p>3039:4549 · 3039:5283 · fixture computers Main computer, This computer, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
     {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
       {store ? <AgentsPage store={store} device="gallery" computerCount={3} board={{ count: null, content: <MissionControlApp client={missionClient} chrome="board" /> }}

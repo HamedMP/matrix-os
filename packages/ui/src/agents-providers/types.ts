@@ -57,7 +57,7 @@ export interface AgentsProvidersViewProps {
   studioRoutes?: boolean;
   studioAccounts?: import("react").ReactNode;
   studioDefaults?: import("react").ReactNode;
-  /** Figma 93.6 'This Mac' card, above Defaults (t14m). */
+  /** Figma 93.6 computer card ('This computer' locally), above Defaults (t14m). */
   studioComputer?: import("react").ReactNode;
   snapshot: ProviderSettingsSnapshot;
   /** Controller discovery revision; native timestamp-only renewals leave it stable. */

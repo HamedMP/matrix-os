@@ -4,7 +4,7 @@ import { NEW_FOLDER_SHORTCUT } from "../studio/model/shortcuts.js";
 import { createActions, registerCreateAction, registerStudioCommand, studioCommands } from "../studio/registry/registries.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { getActiveContext } from "../studio/registry/top-bar-slots.js";
-import { requestFilesNewFolder } from "./new-folder-slot.js";
+import { requestFilesNewFolder } from "./files-request-slot.js";
 
 const NEW_FOLDER_ID = "files.new-folder";
 const FLAG = "studio_v2_ws9";
@@ -20,12 +20,17 @@ function openFilesBuiltin(computerId: string): void {
  * tab's computer asking for "untitled folder" in that tab's project folder, or the computer's home (t1jb).
  * Idempotent; returns an undo.
  */
-export function registerFilesNewFolderAction(options: { openFiles?: (computerId: string) => void } = {}): () => void {
+export function registerFilesNewFolderAction(options: {
+  openFiles?: (computerId: string) => void;
+  /** The host's toast, for a New folder that can't start (no Files is open yet to say it). */
+  notify?: (message: string) => void;
+} = {}): () => void {
   const openFiles = options.openFiles ?? openFilesBuiltin;
   const run = () => {
     const { computerId, project } = getActiveContext();
     if (!computerId) {
       console.warn("[files] New folder: no active computer");
+      options.notify?.("Open a computer to add a folder.");
       return;
     }
     requestFilesNewFolder({ computerId, project: project ?? null });

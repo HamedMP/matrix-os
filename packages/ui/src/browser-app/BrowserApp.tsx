@@ -51,7 +51,7 @@ export interface BrowserAppProps {
   platform: "web" | "electron";
   /** The streamed browser of one computer. One remote Chrome per computer, shared by its tabs. */
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
-  /** Electron: a routed or This Mac page (a native view in that computer's partition). */
+  /** Electron: a routed or This computer page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
   /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
   agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
@@ -74,7 +74,7 @@ export interface BrowserAppProps {
   onAnnotate?: (tab: BrowserTab, computer: BrowserComputer | undefined) => void;
   /** 34.14: where the last annotation went, shown over the page. */
   annotationNotice?: string | null;
-  /** 83.2: a remote agent driving a This Mac tab (section 84), with Take over and Stop. */
+  /** 83.2: a remote agent driving a This computer tab (section 84), with Take over and Stop. */
   localAgentFor?: (tab: BrowserTab) => LocalTabAgent | null;
   onTakeOverLocal?: (tab: BrowserTab) => void;
   onStopLocal?: (tab: BrowserTab) => void;
@@ -152,7 +152,7 @@ export function OpenOnPicker({
             >
               <ComputerIcon kind={computer.kind} />
               <span className="flex-1">{computer.name}</span>
-              <span className="text-[12px] opacity-60">{reason ?? (platform === "web" ? "Streamed" : computer.kind === "this_mac" ? "This Mac" : "Routed")}</span>
+              <span className="text-[12px] opacity-60">{reason ?? (platform === "web" ? "Streamed" : computer.kind === "this_mac" ? "This computer" : "Routed")}</span>
             </button>
           </li>
         );
@@ -420,7 +420,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
             {computer?.kind === "this_mac" ? (
               <div role="status" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center" data-browser-file-view="this-mac">
                 <p className="text-[14px] font-medium">file:// works on your Matrix computers</p>
-                <p className="max-w-[380px] text-[13px] opacity-60">Choose a computer in Open on to browse its files here. Files on This Mac open in Files.</p>
+                <p className="max-w-[380px] text-[13px] opacity-60">Choose a computer in Open on to browse its files here. Files on This computer open in Files.</p>
               </div>
             ) : (
               <FileDirectoryView

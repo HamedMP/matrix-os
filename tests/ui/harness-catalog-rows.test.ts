@@ -41,6 +41,14 @@ describe("93.7 rows from harness discovery", () => {
     expect(row).toMatchObject({ id: "claude", discovery: { state: "installed", version: "2.0" }, models: { state: "live", count: 3 } });
   });
 
+  // QA 9d3d279865 (owner prefix): discovery found OpenCode but reports no model count; the snapshot's live count stays.
+  it("keeps the snapshot's model count where discovery has none", () => {
+    const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 13 }]]);
+    const found = discovery({ harnesses: [{ id: "claude", displayName: "Claude Code", binary: { state: "found", version: "1.19.6", pathLabel: "Runtime bin", source: "runtime" }, overrideSet: false }] });
+    const [row] = harnessCatalogRows(routeRows.slice(0, 1), facts, found);
+    expect(row).toMatchObject({ discovery: { state: "found", version: "1.19.6", pathLabel: "Runtime bin" }, models: { state: "live", count: 13 } });
+  });
+
   it("falls back to the snapshot when discovery is unavailable", () => {
     const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
     const rows = harnessCatalogRows(routeRows.slice(0, 1), facts, discovery({ state: "unavailable", harnesses: [] }));

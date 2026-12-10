@@ -2,7 +2,7 @@
 
 import { Sparkles } from "lucide-react";
 
-/** A remote agent driving a tab on This Mac (Figma 83.2); supplied by the browser-use run (section 84). */
+/** A remote agent driving a tab on This computer (Figma 83.2); supplied by the browser-use run (section 84). */
 export interface LocalTabAgent {
   agentName: string;
   /** What it is doing right now, e.g. `clicking “Menu”`. */
@@ -11,7 +11,7 @@ export interface LocalTabAgent {
 
 const ACCENT = "var(--brand-accent, var(--studio-brand-accent, #748e59))";
 
-/** The strip above an agent-driven This Mac tab: who drives it, Take over and Stop (Figma 83.2). */
+/** The strip above an agent-driven This computer tab: who drives it, Take over and Stop (Figma 83.2). */
 export function LocalAgentBanner({ agent, onTakeOver, onStop }: { agent: LocalTabAgent; onTakeOver?: () => void; onStop?: () => void }) {
   const label = `${agent.agentName} driving this tab`;
   return (

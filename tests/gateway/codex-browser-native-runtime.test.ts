@@ -38,7 +38,7 @@ for await(const line of createInterface({input:process.stdin})){
  }
 }`);
  const event=codexProviderEventPath(home,'sess_renewal_abort'),attemptId=randomUUID();
- const config=Buffer.from(JSON.stringify({prompt:'First',approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],browserAttemptId:attemptId})).toString('base64');
+ const config=Buffer.from(JSON.stringify({prompt:'First',controlPath:event.replace(/\.jsonl$/,'.sock'),approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],browserAttemptId:attemptId})).toString('base64');
  const child=spawn(process.execPath,[join(process.cwd(),'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'),event,process.version.slice(1),process.execPath,fake,config],{cwd:home,env:{...process.env,SYNTHETIC_TRACE:trace,SYNTHETIC_PHASE:phase,MATRIX_BACKGROUND_AGENT:'1'},stdio:['ignore','pipe','pipe']});
  let diagnostics='';child.stderr?.on('data',chunk=>{diagnostics+=chunk});child.stdout?.resume();
  return{home,trace,child,attemptId,diagnostics:()=>diagnostics};
@@ -89,7 +89,7 @@ for await(const line of createInterface({input:process.stdin})){
 }
 `);
  const event=codexProviderEventPath(home,'sess_browser_native');const nonce=randomUUID();
- const config=Buffer.from(JSON.stringify({prompt:'Synthetic',approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],...(mode!=="restricted"?{browserAttemptId:nonce}:{})})).toString('base64');
+ const config=Buffer.from(JSON.stringify({prompt:'Synthetic',controlPath:event.replace(/\.jsonl$/,'.sock'),approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],...(mode!=="restricted"?{browserAttemptId:nonce}:{})})).toString('base64');
  const child=spawn(process.execPath,[join(process.cwd(),'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'),event,process.version.slice(1),process.execPath,fake,config],{cwd:home,env:{...process.env,SYNTHETIC_TRACE:trace,SYNTHETIC_MCP_CLIENT:clientModule,SYNTHETIC_MCP_TRANSPORT:transportModule,SYNTHETIC_MCP_CLI:mcpCli,SYNTHETIC_TSX:pathToFileURL(require.resolve("tsx")).href,...(mode==='catalog_failed'?{SYNTHETIC_CATALOG_FAILED:'1'}:{}),MATRIX_BACKGROUND_AGENT:'1'},stdio:['ignore','pipe','pipe']});
  let diagnostics='';child.stderr?.on('data',chunk=>{diagnostics+=chunk});child.stdout?.resume();
  const readTrace=()=>readNativeTrace(trace);

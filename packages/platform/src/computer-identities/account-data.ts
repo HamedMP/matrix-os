@@ -7,11 +7,11 @@ async function present(db: Executor): Promise<boolean> {
   return Boolean(row.rows[0]?.present);
 }
 
-/** Account export (spec 2795): the icons and colors the owner chose, one row per computer; empty when none. */
+/** Account export (spec 2795): the icons, colors and names the owner chose, one row per computer; empty when none. */
 export async function exportComputerIdentitiesOwner(db: Executor, owner: string) {
   if (!(await present(db))) return [];
-  const rows = await sql<{ computer_id: string; color: string; emoji: string | null; icon: string | null; revision: number; updated_at: Date }>`
-    SELECT computer_id, color, emoji, icon, revision, updated_at FROM computer_identities WHERE owner = ${owner} ORDER BY computer_id`.execute(db);
+  const rows = await sql<{ computer_id: string; color: string | null; emoji: string | null; icon: string | null; name: string | null; revision: number; updated_at: Date }>`
+    SELECT computer_id, color, emoji, icon, name, revision, updated_at FROM computer_identities WHERE owner = ${owner} ORDER BY computer_id`.execute(db);
   return rows.rows;
 }
 

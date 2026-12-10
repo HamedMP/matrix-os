@@ -9,7 +9,7 @@ export function AccountGallery() {
     <section aria-label="L13 Account" style={{ maxWidth: 720 }}>
       <AccountPage
         identity={{ name: "Ava Example", email: "ava@example.com", signInMethod: "Google" }}
-        deviceLabel="This Mac"
+        deviceLabel="This computer"
         onManageAccount={() => undefined}
         loadReadiness={loadReadiness}
         onSignOut={async () => undefined}

@@ -42,7 +42,7 @@ for await (const line of createInterface({ input: process.stdin })) {
  }
 }
 `);
-  const config = Buffer.from(JSON.stringify({ prompt: "Protocol test", approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Protocol test", controlPath: eventPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
   const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), eventPath,
     process.version.slice(1), process.execPath, fake, config], { cwd: home, stdio: ["ignore", "pipe", "pipe"] });
   try {
@@ -111,7 +111,7 @@ for await (const line of createInterface({ input: process.stdin })) {
  }
 }
 `);
-  const config = Buffer.from(JSON.stringify({ prompt: "Capacity test", approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Capacity test", controlPath: eventPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "read-only", writableRoots: [home] })).toString("base64");
   const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), eventPath,
     process.version.slice(1), process.execPath, fake, config], { cwd: home, stdio: ["ignore", "pipe", "pipe"] });
   try {

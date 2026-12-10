@@ -1,95 +1,114 @@
 // @vitest-environment jsdom
-// Sidebar option A, slice 1 (requests/sidebar-option-a.md): the sidebar is built from a declarative, bounded config
-// that an agent can change later. Faults detected: a corrupt or hostile stored config breaking the sidebar, unknown
-// values (a groupBy the model cannot render) getting through, the pins list growing without bound, one owner's
-// config leaking to another, and a patch mutating the caller's config.
-import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// Sidebar slice 1b: the sidebar renders from the owner-global `sidebar` ui-config (useUiConfig over a source built per
+// signed-in account), not the slice 1 localStorage stand-in. Faults detected: a host without a client (signed out,
+// gallery) crashing instead of rendering the defaults; a Group by change not written through the source; a rejected
+// write ({ok:false}) moving the UI off the current config or throwing; slice 1 section ids hiding zones; pins of scopes
+// and items mixed up; the old localStorage key still read.
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { applyUiConfigPatch, defaultUiConfig, type UiConfig } from "../../packages/contracts/src/studio/ui-config";
 import {
-  applySidebarConfigPatch, DEFAULT_SIDEBAR_CONFIG, MAX_SIDEBAR_PINS, parseSidebarConfig,
+  DEFAULT_SIDEBAR_CONFIG, sidebarPinnedItemKeys, sidebarPinnedScopes, sidebarZones,
 } from "../../packages/ui/src/studio/model/sidebar-config";
+import { buildSidebarModel } from "../../packages/ui/src/studio/model/sidebar-model";
+import { useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient } from "../../packages/ui/src/studio/shell/ui-config";
 
-const KEY = (owner: string) => `matrix.studio.sidebar.config.v1:${owner}`;
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const SOURCES = {
+  computers: [{ id: "computer:main", label: "Main", kind: "matrix" as const, connection: "connected" as const, projects: [{ id: "factory", name: "factory" }], terminals: [
+    { id: "w:t1", title: "factory", status: "working" as const, projectId: "factory" },
+  ] }],
+  now: NOW,
+};
 
-async function load() {
-  vi.resetModules();
-  return import("../../packages/ui/src/studio/model/sidebar-config");
+/** A fake platform: `studio.ui.*` over one stored sidebar config; `reject` makes every write fail. */
+function fakeClient() {
+  let config: UiConfig<"sidebar"> = defaultUiConfig("sidebar");
+  let reject: string | null = null;
+  const client: UiConfigSdkClient = {
+    studio: {
+      ui: {
+        get: vi.fn(async () => structuredClone(config)),
+        patch: vi.fn(async (input) => {
+          if (reject) throw Object.assign(new Error(reject), { code: reject });
+          const result = applyUiConfigPatch("sidebar", config, { baseRevision: input.baseRevision, patch: input.patch });
+          if (!result.ok) throw Object.assign(new Error(result.reason), { code: result.reason === "conflict" ? "conflict" : "invalid_request" });
+          config = result.config;
+          return config;
+        }),
+        undo: vi.fn(async () => config),
+        reset: vi.fn(async () => config),
+      },
+    },
+  };
+  return { client, reject: (code: string | null) => { reject = code; } };
 }
 
-describe("SidebarConfig", () => {
-  beforeEach(() => { localStorage.clear(); });
+function useSidebar(accountId: string | null, getClient: () => UiConfigSdkClient | null) {
+  const source = useAccountUiConfigSource(accountId, getClient);
+  const ui = useUiConfig(source, "sidebar");
+  return { ui, rows: buildSidebarModel(ui.config, SOURCES).rows };
+}
 
-  it("defaults reproduce 95.1b Space: spaces pane, scoped list, chats, every decoration on, no pins", () => {
-    expect(DEFAULT_SIDEBAR_CONFIG).toEqual({
-      version: 1,
-      groupBy: "space",
-      sections: [{ id: "spaces", visible: true }, { id: "scoped", visible: true }, { id: "chats", visible: true }],
-      decorations: { agentIcon: true, status: true, meta: true, badges: true },
-      idleShelfDays: 3,
-      pins: [],
-    });
+describe("sidebar config through the ui-config source", () => {
+  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live/Idle, Idle after 3 days", () => {
+    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 3, pins: [] });
+    expect(sidebarZones(DEFAULT_SIDEBAR_CONFIG)).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }, { zone: "idle", collapsed: true }]);
   });
 
-  it("parses a stored config and falls back field by field on bad values", () => {
-    expect(parseSidebarConfig({ version: 1, groupBy: "folder" }).groupBy).toBe("folder");
-    const odd = parseSidebarConfig({ version: 1, groupBy: "status", idleShelfDays: 9999, decorations: { meta: false, junk: 1 }, pins: ["t:a:b:c", 4] });
-    expect(odd.groupBy).toBe("space");
-    expect(odd.idleShelfDays).toBe(3);
-    expect(odd.decorations).toEqual({ agentIcon: true, status: true, meta: false, badges: true });
-    expect(odd.pins).toEqual(["t:a:b:c"]);
-    expect(parseSidebarConfig("nope")).toEqual(DEFAULT_SIDEBAR_CONFIG);
-    expect(parseSidebarConfig(null)).toEqual(DEFAULT_SIDEBAR_CONFIG);
+  it("no account (signed-out Electron, dev doors) renders the defaults; a change lasts for the session and never reaches the account", async () => {
+    const getClient = vi.fn(() => null);
+    const { result, unmount } = renderHook(() => useSidebar(null, getClient));
+    expect(result.current.ui.config).toEqual(defaultUiConfig("sidebar"));
+    expect(result.current.rows.map((row) => row.type === "group" ? row.label : row.type)).toContain("factory");
+    await act(async () => { await expect(result.current.ui.patch({ groupBy: "project" })).resolves.toEqual({ ok: true }); });
+    expect(result.current.ui.config.groupBy).toBe("project");
+    await act(async () => { await expect(result.current.ui.patch({ groupBy: "bogus" })).resolves.toEqual({ ok: false, reason: "invalid" }); });
+    expect(result.current.ui.config.groupBy).toBe("project");
+    expect(getClient).not.toHaveBeenCalled();
+    unmount();
+    expect(renderHook(() => useSidebar(null, getClient)).result.current.ui.config.groupBy).toBe("space");
   });
 
-  it("keeps each section once, in the stored order, and adds missing ones at the end", () => {
-    const parsed = parseSidebarConfig({ sections: [{ id: "chats", visible: false }, { id: "chats", visible: true }, { id: "bogus", visible: true }] });
-    expect(parsed.sections).toEqual([{ id: "chats", visible: false }, { id: "spaces", visible: true }, { id: "scoped", visible: true }]);
+  it("a gallery with no source at all renders the defaults", () => {
+    const { result } = renderHook(() => useUiConfig(null, "sidebar"));
+    expect(result.current.config).toEqual(defaultUiConfig("sidebar"));
   });
 
-  it("applies a typed patch without mutating the input", () => {
-    const before = structuredClone(DEFAULT_SIDEBAR_CONFIG);
-    const next = applySidebarConfigPatch(DEFAULT_SIDEBAR_CONFIG, { groupBy: "project", decorations: { badges: false }, pins: { add: ["t:c:w:t1"] } });
-    expect(next.groupBy).toBe("project");
-    expect(next.decorations.badges).toBe(false);
-    expect(next.decorations.status).toBe(true);
-    expect(next.pins).toEqual(["t:c:w:t1"]);
-    expect(DEFAULT_SIDEBAR_CONFIG).toEqual(before);
-    expect(applySidebarConfigPatch(next, { pins: { remove: ["t:c:w:t1"] } }).pins).toEqual([]);
+  it("loads the owner's config and writes a Group by change through studio.ui.patch", async () => {
+    const fake = fakeClient();
+    const { result } = renderHook(() => useSidebar("owner_a", () => fake.client));
+    await waitFor(() => expect(result.current.ui.ready).toBe(true));
+    await act(async () => { await result.current.ui.patch({ groupBy: "computer" }); });
+    expect(fake.client.studio.ui.patch).toHaveBeenCalledWith({ surface: "sidebar", baseRevision: 0, patch: { groupBy: "computer" } });
+    expect(result.current.ui.config.groupBy).toBe("computer");
+    expect(result.current.rows.find((row) => row.type === "computer")).toMatchObject({ key: "c:computer:main" });
   });
 
-  it("ignores an invalid patch as a whole", () => {
-    const next = applySidebarConfigPatch(DEFAULT_SIDEBAR_CONFIG, { groupBy: "status" } as never);
-    expect(next).toEqual(DEFAULT_SIDEBAR_CONFIG);
+  it("a rejected write keeps the UI on the current config", async () => {
+    const fake = fakeClient();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { result } = renderHook(() => useSidebar("owner_b", () => fake.client));
+    await waitFor(() => expect(result.current.ui.ready).toBe(true));
+    fake.reject("internal");
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.ui.patch({ groupBy: "status" }); });
+    expect(outcome).toEqual({ ok: false, reason: "failed" });
+    expect(result.current.ui.config.groupBy).toBe("space");
+    warn.mockRestore();
   });
 
-  it("caps pins at MAX_SIDEBAR_PINS, deduplicated, newest kept", () => {
-    let config = DEFAULT_SIDEBAR_CONFIG;
-    for (let i = 0; i < MAX_SIDEBAR_PINS + 10; i += 1) config = applySidebarConfigPatch(config, { pins: { add: [`t:c:w:t${i}`] } });
-    config = applySidebarConfigPatch(config, { pins: { add: [`t:c:w:t${MAX_SIDEBAR_PINS + 9}`] } });
-    expect(config.pins).toHaveLength(MAX_SIDEBAR_PINS);
-    expect(config.pins).not.toContain("t:c:w:t0");
-    expect(config.pins.at(-1)).toBe(`t:c:w:t${MAX_SIDEBAR_PINS + 9}`);
-    expect(parseSidebarConfig({ pins: Array.from({ length: 500 }, (_, i) => `k${i}`) }).pins).toHaveLength(MAX_SIDEBAR_PINS);
+  it("the slice 1 localStorage key is no longer read", () => {
+    localStorage.setItem("matrix.studio.sidebar.config.v1:owner_c", JSON.stringify({ groupBy: "folder" }));
+    const { result } = renderHook(() => useSidebar(null, () => null));
+    expect(result.current.ui.config.groupBy).toBe("space");
   });
 
-  it("persists per owner across a reload, and corrupt storage reads as the default", async () => {
-    const first = await load();
-    const a = renderHook(() => first.useSidebarConfig("owner_a"));
-    act(() => a.result.current[1]({ groupBy: "computer" }));
-    expect(a.result.current[0].groupBy).toBe("computer");
-    expect(JSON.parse(localStorage.getItem(KEY("owner_a")) ?? "{}").groupBy).toBe("computer");
-
-    localStorage.setItem(KEY("owner_b"), "{not json");
-    const reloaded = await load();
-    expect(renderHook(() => reloaded.useSidebarConfig("owner_a")).result.current[0].groupBy).toBe("computer");
-    expect(renderHook(() => reloaded.useSidebarConfig("owner_b")).result.current[0]).toEqual(reloaded.DEFAULT_SIDEBAR_CONFIG);
-    // No owner (dev doors, signed out) still works, under its own key.
-    expect(renderHook(() => reloaded.useSidebarConfig(null)).result.current[0].groupBy).toBe("space");
-  });
-
-  it("refuses an oversized stored record", async () => {
-    localStorage.setItem(KEY("owner_c"), JSON.stringify({ groupBy: "folder", pad: "x".repeat(40_000) }));
-    const mod = await load();
-    expect(renderHook(() => mod.useSidebarConfig("owner_c")).result.current[0].groupBy).toBe("space");
+  it("splits pins into item keys and scopes; slice 1 section ids map to Live", () => {
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, pins: [{ kind: "terminal" as const, id: "t:c:w:t1" }, { kind: "project" as const, id: "factory" }, { kind: "terminal" as const, id: "chat:c1" }] };
+    expect(sidebarPinnedItemKeys(config)).toEqual(["t:c:w:t1", "chat:c1"]);
+    expect(sidebarPinnedScopes(config)).toEqual([{ kind: "project", id: "factory" }]);
+    expect(sidebarZones({ sections: [{ kind: "pinned" }, { kind: "chats" }, { kind: "scoped-list" }] })).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }]);
+    expect(sidebarZones({ sections: [] })).toHaveLength(3);
   });
 });

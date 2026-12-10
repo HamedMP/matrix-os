@@ -10,7 +10,7 @@ const execute = promisify(execFile);
 const dirs: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(dirs.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 const hostile = { OPENAI_API_KEY: "synthetic-key", CODEX_API_KEY: "synthetic-key", OPENAI_BASE_URL: "https://funded.invalid", CODEX_HOME: "/foreign", NODE_OPTIONS: "--trace-warnings", HTTPS_PROXY: "https://proxy.invalid", MATRIX_AI_TOKEN: "synthetic-token" };
-const base = { agent: "codex" as const, cwd: "/tmp", runtimeHome: "/tmp/owner", prompt: "hello", sandbox: { enabled: true, mode: "workspace-write" as const } };
+const base = { agent: "codex" as const, cwd: "/tmp", runtimeHome: "/tmp/owner", providerControlPath: "/tmp/owner/events.sock", prompt: "hello", sandbox: { enabled: true, mode: "workspace-write" as const } };
 describe("native Codex final launch isolation", () => {
   it("pins native auth/config and prevents inherited environment in the verified runner", () => {
     for (const [key, value] of Object.entries(hostile)) vi.stubEnv(key, value);

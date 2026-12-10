@@ -23,7 +23,11 @@ vi.mock("@/hooks/useDesktopConfig", () => ({
   wallpaperUrl: (name: string) => `/w/${name}`,
 }));
 vi.mock("@/components/terminal/TerminalAccountAppearance", () => ({ useShellTerminalLooks: () => ({ state: { status: "unavailable" } }) }));
-vi.mock("../../shell/src/components/settings/sections/StudioThemesBlock", () => ({ StudioThemesBlock: () => <section aria-label="Mode"><h3>Mode</h3></section> }));
+vi.mock("../../shell/src/components/settings/sections/StudioThemesBlock", () => ({
+  StudioThemesBlock: ({ onOpenFolder }: { onOpenFolder?: () => void }) => <section aria-label="Mode"><h3>Mode</h3><button onClick={onOpenFolder}>Open folder</button></section>,
+}));
+const requestFilesLocation = vi.fn();
+vi.mock("@matrix-os/ui/files-explorer", () => ({ requestFilesLocation: (...args: unknown[]) => requestFilesLocation(...args) }));
 vi.mock("../../shell/src/components/settings/sections/AppearanceSection", () => ({ AppearanceSection: () => <h4>Dock</h4> }));
 vi.mock("../../shell/src/components/settings/ThemeSettings", () => ({ ThemeSettings: () => <h4>Typography</h4> }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://computer.example" }));
@@ -45,6 +49,12 @@ it("wires the shared Appearance page to the Web stores", async () => {
   fireEvent.click(within(wallpaper).getByRole("button", { name: "Wallpaper: Dawn" }));
   await waitFor(() => expect(savePatch).toHaveBeenCalledWith({ background: { type: "wallpaper", name: "matrix-dawn.webp" } }));
   expect(screen.getByText("macOS app only")).toBeTruthy();
+  // 3g.13 Open folder (WS-9 requestFilesLocation): ~/system/themes on this computer, then Files opens to claim it.
+  const { studioHost } = await import("@matrix-os/ui/studio");
+  const openTab = vi.spyOn(studioHost.host, "openTab").mockImplementation(() => undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Open folder" }));
+  expect(requestFilesLocation).toHaveBeenCalledWith({ computerId: "computer:primary", path: "system/themes" });
+  expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__file-browser__" }, { title: "Files" });
   fireEvent.click(screen.getByText("More"));
   expect(screen.getByRole("heading", { name: "Typography" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Dock" })).toBeTruthy();

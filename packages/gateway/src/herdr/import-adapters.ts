@@ -28,6 +28,8 @@ export function createHerdrImportAdapters(options: {
   idleMs?: number;
   now?: () => number;
   createAdapter?: CreateAdapter;
+  /** `MATRIX_HERDR_IMPORT_SESSIONS`, when set: only these sessions are opened. */
+  allow?: ReadonlySet<string> | null;
 }) {
   const now = options.now ?? Date.now;
   const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
@@ -49,6 +51,7 @@ export function createHerdrImportAdapters(options: {
   return {
     async get(session: string): Promise<HerdrAdapter | null> {
       if (!SESSION.test(session) || MATRIX_SESSION.test(session)) return null;
+      if (options.allow && !options.allow.has(session)) return null;
       const existing = open.get(session);
       if (existing) {
         existing.lastUsed = now();

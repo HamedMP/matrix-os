@@ -63,7 +63,7 @@ export function closeStudioTab(id: string): void {
 }
 
 interface StudioTarget {
-  /** The sidebar's computer selection: "all", "local" (This Mac), "ssh:<name>" or a Matrix computer id. */
+  /** The sidebar's computer selection: "all", "local" (This computer), "ssh:<name>" or a Matrix computer id. */
   selection: "all" | string;
   setSelection(selection: "all" | string): void;
   /** This window's Matrix computer id (`computer:<slot>`), set by the Studio root. */
@@ -83,14 +83,14 @@ export type NewTerminalTarget = { kind: "matrix" } | { kind: "local"; machine?: 
 
 /**
  * Where a new terminal starts (Hamed P0 item 15): the chosen computer; with All computers, the active tab's
- * computer (a This Mac session → This Mac); otherwise this window's Matrix computer. Another Matrix computer
+ * computer (a This computer session → This computer); otherwise this window's Matrix computer. Another Matrix computer
  * can't be reached from this window, which the caller says instead of starting on the wrong one.
  */
 export function resolveNewTerminalTarget(chosen: string, activeTab: Pick<Tab, "kind" | "sessionName"> | undefined, currentComputerId: string | null = null): NewTerminalTarget {
   if (chosen === "local") return { kind: "local" };
   if (chosen.startsWith("ssh:")) return { kind: "local", machine: chosen.slice("ssh:".length) };
   if (chosen !== "all") return currentComputerId === null || chosen === currentComputerId ? { kind: "matrix" } : { kind: "other", computerId: chosen };
-  // With All computers, the active terminal's machine: This Mac, or the SSH machine its session runs on.
+  // With All computers, the active terminal's machine: This computer, or the SSH machine its session runs on.
   if (activeTab?.kind === "terminal" && activeTab.sessionName?.startsWith(localSessionName(""))) {
     const id = activeTab.sessionName.slice(localSessionName("").length);
     const separator = id.indexOf("/");
@@ -103,7 +103,7 @@ export function resolveNewTerminalTarget(chosen: string, activeTab: Pick<Tab, "k
  * Studio's New terminal (D42, Figma 3b.1): one session opened as a single terminal pane on the target computer,
  * so Studio's sidebar stays the session navigator. `computerId` is a computer row's own "+"; otherwise the
  * sidebar selection decides. A Matrix computer falls back to the Terminals tab and its retry when no session can
- * be created; This Mac and SSH machines retry on the same machine.
+ * be created; This computer and SSH machines retry on the same machine.
  */
 export async function openNewStudioTerminal(computerId?: string): Promise<void> {
   const { tabs, activeTabId } = useTabs.getState();
@@ -194,7 +194,7 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     const active = useTabs.getState().activeTabId;
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
     if (id === "tabs.close" && tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId) {
-      // The mounted pane supplies live facts, including those from This Mac and SSH.
+      // The mounted pane supplies live facts, including those from This computer and SSH.
       const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
       if (window.dispatchEvent(request)) requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
       return true;
@@ -207,7 +207,7 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
 }
 
 /**
- * Opens a sidebar row as a Studio tab: This Mac / SSH terminals through the local engine, the current
+ * Opens a sidebar row as a Studio tab: This computer / SSH terminals through the local engine, the current
  * computer's terminals by address, projects as project tabs. Other computers' sessions open with B4.
  */
 /**

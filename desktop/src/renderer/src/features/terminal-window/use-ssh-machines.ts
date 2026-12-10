@@ -120,7 +120,7 @@ export function useSshMachines() {
     }
   }, []);
 
-  /** This Mac's tailnet peers, read when Add machine opens. */
+  /** This computer's tailnet peers, read when Add machine opens. */
   const tailscalePeers = useCallback(async (): Promise<TailscalePeersState> => {
     try {
       return await invoke("local-terminal:tailscale-peers", {});

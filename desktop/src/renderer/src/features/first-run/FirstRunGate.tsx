@@ -3,7 +3,8 @@ import { MatrixBootScreen } from "@matrix-os/brand";
 import SignIn from "../signin/SignIn";
 import { AddSshServer } from "./AddSshServer";
 import { useStudioRootAttributes } from "@matrix-os/ui/studio";
-import { desktopStudioMaterial, useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useFirstRun } from "./first-run-store";
 import { SignedOutStudio } from "./SignedOutStudio";
 import { Welcome } from "./Welcome";
@@ -25,7 +26,7 @@ export default function FirstRunGate() {
 
   useEffect(() => { void useFirstRun.getState().load(); }, []);
   // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
-  useStudioRootAttributes(flags.firstRun === true, undefined, desktopStudioMaterial());
+  useStudioRootAttributes(flags.firstRun === true, undefined, useDesktopStudioMaterial());
 
   // Approval flips the app to signed-in and unmounts this gate before SignInLater can call onSignedIn, so
   // Studio is chosen when sign-in starts; the signed-in shell's prefs load keeps that choice.

@@ -25,7 +25,7 @@ const deploy = fixture("main", "Main computer", "matrix-os-site", 3, "deploy-che
 const terminals = [
   deploy,
   fixture("build", "Build-server", "site", 1, "preview", "shell", "running", "$ bun run deploy:preview  ✓ 214 files"),
-  fixture("mac", "This Mac", "kiki", 2, "kiki", "zsh", "idle", "fastlane deploy --lane beta"),
+  fixture("mac", "This computer", "kiki", 2, "kiki", "zsh", "idle", "fastlane deploy --lane beta"),
   fixture("nas", "Home-NAS", "main", 1, "backups", "shell", "idle", "deploy-keys rotation"),
 ];
 const release = fixture("main", "Main computer", "matrix-os", 5, "release", "shell", "idle", "./scripts/publish-release.sh 0.1.33 --channel canary");

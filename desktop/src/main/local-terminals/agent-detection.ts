@@ -1,4 +1,4 @@
-// Which coding agents This Mac can start, for the "+" menu's Installed / Not
+// Which coding agents This computer can start, for the "+" menu's Installed / Not
 // found line (Figma 25.1), and where. It asks the same interactive login shell
 // the agent terminal runs in, so PATH from `.zshrc` counts exactly as it will
 // when the agent starts. An agent that shell misses is then looked for in a

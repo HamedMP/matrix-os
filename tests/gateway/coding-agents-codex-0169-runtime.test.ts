@@ -27,7 +27,7 @@ for await (const line of createInterface({input:process.stdin,crlfDelay:Infinity
 }
 `);
     await chmod(provider, 0o700);
-    const config = Buffer.from(JSON.stringify({ prompt: "Compatibility fixture", approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
+    const config = Buffer.from(JSON.stringify({ prompt: "Compatibility fixture", controlPath: events.replace(/\.jsonl$/, ".sock"), approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [home] })).toString("base64");
     const runner = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const child = spawn(process.execPath, [runner, events, process.version.slice(1), process.execPath, provider, config], {cwd:home,stdio:["ignore","pipe","pipe"]});
     let stderr = "";

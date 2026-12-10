@@ -1,0 +1,233 @@
+import type { StudioStatusKind } from "../icon-map.js";
+import { relativeAge } from "./current-computer.js";
+import type { SidebarRow } from "./session-tree.js";
+import { computerForest, forestRow, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
+import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
+import { sidebarChatKey, type SidebarChatSource, type SidebarSources } from "./sidebar-model.js";
+import { sidebarStatusShelf, type SidebarLifecycleFacts } from "./sidebar-shelves.js";
+
+/**
+ * Sidebar slice 1c (Figma 97.9 `3620:2` Home · Inbox; requests/sidebar-option-a.md "UX research CONFIRMED"): the
+ * cross-computer Inbox, built from the SAME sources the sidebar renders (`buildSidebarModel`'s `SidebarSources`), so
+ * the Inbox and the sidebar never disagree. Pure.
+ *
+ * - Needs you: needs-you items, oldest waiting first, then failed items (flagged; their reason shows in red).
+ * - Review: items with an open PR that do not need you.
+ * - Snoozed: items with a future `snoozedUntil` or `snooze: "until-reply"` (no source sends them yet).
+ * - Settled today: done items whose `settledAt` is today (no source sends it yet).
+ * - Archive belongs to the chats/agents owners; the Inbox shows its empty state.
+ * Computer chips show only when the listed items span 2+ computers. Each section is capped (`limit`) and keeps its total.
+ */
+
+export const INBOX_LIMIT = 200;
+export const INBOX_SECTION_IDS = ["needs-you", "review", "snoozed", "settled"] as const;
+export type InboxSectionId = (typeof INBOX_SECTION_IDS)[number];
+export type InboxTabId = InboxSectionId | "archive";
+
+const SECTION_LABELS: Record<InboxSectionId, string> = { "needs-you": "Needs you", review: "Review", snoozed: "Snoozed", settled: "Settled today" };
+
+/** The page tabs (97.9) and the sections each shows; the first tab is the whole inbox. */
+export const INBOX_TABS: readonly { id: InboxTabId; label: string; sections: readonly InboxSectionId[] }[] = [
+  { id: "needs-you", label: "Needs you", sections: ["needs-you", "review", "snoozed"] },
+  { id: "review", label: "Review", sections: ["review"] },
+  { id: "snoozed", label: "Snoozed", sections: ["snoozed"] },
+  { id: "settled", label: "Settled today", sections: ["settled"] },
+  { id: "archive", label: "Archive", sections: [] },
+];
+
+export interface InboxItem {
+  key: string;
+  kind: "terminal" | "agent" | "chat";
+  title: string;
+  status: StudioStatusKind;
+  /** Failed items sit in Needs you with a red mark and their reason. */
+  failed: boolean;
+  reason?: string;
+  /** The sidebar row this item stands for: hosts open it with the same opener as a sidebar click. */
+  row: Extract<SidebarRow, { type: "session" | "chat" }>;
+  /** Nothing to open (an agent whose terminal is not listed). */
+  inert: boolean;
+  computerId: string | null;
+  /** Only when the listed items span 2+ computers. */
+  computerChip?: string;
+  /** "↳ reconnect-fix": the agent or swarm it belongs to. */
+  parent?: string;
+  project?: string;
+  agent?: string | null;
+  /** When it started waiting (its last change), and that as "2m". */
+  since: string | null;
+  age?: string;
+  lifecycle?: SidebarLifecycleFacts;
+}
+
+export interface InboxSection { id: InboxSectionId; label: string; items: readonly InboxItem[]; total: number }
+
+export interface InboxModel {
+  sections: Record<InboxSectionId, InboxSection>;
+  counts: Record<InboxTabId, number>;
+  /** Needs you across every computer (the sidebar Inbox row's badge); never follows the filter. */
+  badge: number;
+  /** The subline: "3 need you · 1 to review · across 4 computers and 3 projects" (waiting items, after the filter). */
+  facts: { needsYou: number; review: number; computers: number; projects: number };
+  /** The computer filter's choices (every computer the sidebar lists). */
+  computers: readonly { id: string; label: string }[];
+  /** The filter in effect; an unknown id reads as All computers (null). */
+  computerId: string | null;
+}
+
+export interface InboxModelOptions {
+  computerId?: string | null;
+  now?: number;
+  limit?: number;
+}
+
+interface Candidate extends Omit<InboxItem, "computerChip" | "age"> {
+  section: InboxSectionId;
+  /** Project identity across computers, for the subline count. */
+  projectKey?: string;
+}
+
+function parseTime(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : null;
+}
+
+function sameDay(a: number, b: number): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}
+
+/** The section an item belongs to, or null when it does not wait on the person. */
+function sectionOf(status: StudioStatusKind, pr: Parameters<typeof sidebarStatusShelf>[1], lifecycle: SidebarLifecycleFacts | null | undefined, now: number): { section: InboxSectionId; failed: boolean } | null {
+  const until = parseTime(lifecycle?.snoozedUntil);
+  if (lifecycle?.snooze === "until-reply" || (until !== null && until > now)) return { section: "snoozed", failed: false };
+  const { shelf, failed } = sidebarStatusShelf(status, pr);
+  if (shelf === "needs-you") return { section: "needs-you", failed };
+  if (shelf === "review") return { section: "review", failed: false };
+  const settled = parseTime(lifecycle?.settledAt);
+  if (shelf === "done" && settled !== null && sameDay(settled, now)) return { section: "settled", failed: false };
+  return null;
+}
+
+/** Oldest first; unknown times last. */
+const byTimeAsc = (pick: (item: Candidate) => number | null) => (a: Candidate, b: Candidate) => (pick(a) ?? Number.MAX_SAFE_INTEGER) - (pick(b) ?? Number.MAX_SAFE_INTEGER);
+
+function sortSection(id: InboxSectionId, items: Candidate[]): Candidate[] {
+  const since = (item: Candidate) => parseTime(item.since);
+  switch (id) {
+    case "needs-you": {
+      const sorted = [...items].sort(byTimeAsc(since));
+      return [...sorted.filter((item) => !item.failed), ...sorted.filter((item) => item.failed)];
+    }
+    case "snoozed": return [...items].sort(byTimeAsc((item) => parseTime(item.lifecycle?.snoozedUntil)));
+    case "settled": return [...items].sort((a, b) => (parseTime(b.lifecycle?.settledAt) ?? 0) - (parseTime(a.lifecycle?.settledAt) ?? 0));
+    default: return [...items].sort(byTimeAsc(since));
+  }
+}
+
+function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
+  const out: Candidate[] = [];
+  // A cross-computer parent (a swarm coordinator on another computer) is named by its node.
+  const nodeTitles = new Map((sources.agents ?? []).map((agent) => [`${agent.runtimeSlot ?? ""}\u0000${agent.nodeId}`, agent.title]));
+  for (const computer of sources.computers) {
+    const projects = new Map(computer.projects.map((project) => [project.id, project.name]));
+    const ctx: ForestRowContext = { looseProjectId: LOOSE_PROJECT_ID, projects };
+    const seenTerminals = new Set<string>();
+    const walk = (item: ForestItem, parent: ForestItem | null) => {
+      // A split is a container (its panes are listed); a discovered Herdr terminal is read-only and never waits.
+      const listed = item.kind !== "split" && item.kind !== "herdr";
+      const terminalId = item.terminal?.id;
+      if (listed && !(terminalId && seenTerminals.has(terminalId))) {
+        if (terminalId) seenTerminals.add(terminalId);
+        const lifecycle = item.node?.lifecycle ?? item.terminal?.lifecycle ?? null;
+        const placed = sectionOf(item.status, item.node?.pr ?? item.terminal?.pr, lifecycle, now);
+        if (placed) {
+          const row = forestRow(item, 0, {}, ctx);
+          const projectId = item.terminal?.projectId ?? null;
+          const crossParent = !parent && item.node?.parentNodeId ? nodeTitles.get(`${item.node.runtimeSlot ?? ""}\u0000${item.node.parentNodeId}`) : undefined;
+          const parentTitle = parent && parent.kind !== "split" ? parent.title : crossParent;
+          const reason = placed.failed ? (item.terminal?.meta ?? item.node?.meta) : undefined;
+          out.push({
+            key: item.key, kind: item.kind === "agent" ? "agent" : "terminal", title: item.title, status: item.status, failed: placed.failed,
+            row: placed.failed ? { ...row, failed: true } : row, inert: row.inert === true, computerId: computer.id,
+            since: item.updatedAt ?? null, section: placed.section,
+            agent: row.session.agent ?? null,
+            ...(reason ? { reason } : {}),
+            ...(parentTitle ? { parent: parentTitle } : {}),
+            ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
+            ...(lifecycle ? { lifecycle } : {}),
+          });
+        }
+      }
+      for (const child of item.children) walk(child, item.kind === "split" ? parent : item);
+    };
+    for (const top of computerForest(computer, sources.agents ?? [])) walk(top, null);
+  }
+  return out;
+}
+
+function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, now: number): Candidate | null {
+  const placed = sectionOf(chat.status, chat.pr, chat.lifecycle, now);
+  if (!placed) return null;
+  const { id, title, status, meta, ref } = chat;
+  const project = chat.projectId ? sources.computers.find((computer) => computer.id === chat.computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
+  return {
+    key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId: chat.computerId ?? null,
+    row: { type: "chat", key: sidebarChatKey(id), depth: 0, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false, ...(placed.failed ? { failed: true as const } : {}) },
+    since: chat.updatedAt ?? null, section: placed.section,
+    ...(placed.failed && meta ? { reason: meta } : {}),
+    ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
+    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}),
+  };
+}
+
+/** Bounds the chats read per build, as the sidebar does. */
+const MAX_CHATS = 5_000;
+
+export function buildInboxModel(sources: SidebarSources, options: InboxModelOptions = {}): InboxModel {
+  const now = options.now ?? sources.now;
+  const limit = Math.max(0, options.limit ?? INBOX_LIMIT);
+  const computers = sources.computers.map((computer) => ({ id: computer.id, label: computer.label }));
+  const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
+  const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
+  const all = [
+    ...nodeCandidates(sources, now),
+    ...(sources.chats ?? []).slice(0, MAX_CHATS).flatMap((chat) => chatCandidate(sources, chat, now) ?? []),
+  ];
+  const badge = all.filter((item) => item.section === "needs-you").length;
+  const visible = computerId ? all.filter((item) => item.computerId === computerId) : all;
+  const spanned = new Set(visible.flatMap((item) => (item.computerId ? [item.computerId] : [])));
+  const chips = spanned.size >= 2;
+  const sectionFor = (id: InboxSectionId): InboxSection => {
+    const sorted = sortSection(id, visible.filter((item) => item.section === id));
+    const items = sorted.slice(0, limit).map(({ section: _section, projectKey: _projectKey, ...item }): InboxItem => {
+      const age = relativeAge(item.since ?? undefined, now);
+      return {
+        ...item,
+        ...(age ? { age } : {}),
+        ...(chips && item.computerId ? { computerChip: labels.get(item.computerId) ?? item.computerId } : {}),
+      };
+    });
+    return { id, label: SECTION_LABELS[id], items, total: sorted.length };
+  };
+  // Spelled out (not Object.fromEntries + a cast) so a new section id fails to compile until it is listed here.
+  const sections: Record<InboxSectionId, InboxSection> = {
+    "needs-you": sectionFor("needs-you"), review: sectionFor("review"), snoozed: sectionFor("snoozed"), settled: sectionFor("settled"),
+  };
+  const waiting = visible.filter((item) => item.section === "needs-you" || item.section === "review");
+  return {
+    sections,
+    counts: {
+      "needs-you": sections["needs-you"].total, review: sections.review.total, snoozed: sections.snoozed.total, settled: sections.settled.total, archive: 0,
+    },
+    badge,
+    facts: {
+      needsYou: sections["needs-you"].total,
+      review: sections.review.total,
+      computers: new Set(waiting.flatMap((item) => (item.computerId ? [item.computerId] : []))).size,
+      projects: new Set(waiting.flatMap((item) => (item.projectKey ? [item.projectKey] : []))).size,
+    },
+    computers,
+    computerId,
+  };
+}

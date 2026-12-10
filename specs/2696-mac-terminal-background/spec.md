@@ -6,7 +6,7 @@ Tracking [ENG-495](https://linear.app/matrix-os/issue/ENG-495/cloud-matrix-contr
 
 ### User flow
 
-In a personal Main worktree Chat on an opt-in macOS Electron development build, the owner selects **Allow background Mac checks**. The native sheet says which Chat and worktree can request `/usr/bin/uname -s` on this Mac and provides Cancel and Approve. One approval permits up to three checks over 15 minutes. The owner can send the staged request, navigate away, and receive the output in the original Chat while Electron stays running. Reopening the Chat during approval shows the active grant and allows the owner to stage another check. The Matrix application menu shows the active permission and allows the owner to stop it while the Chat is closed.
+In a personal Main worktree Chat on an opt-in macOS Electron development build, the owner selects **Allow background Mac checks**. The native sheet says which Chat and worktree can request `/usr/bin/uname -s` on this computer and provides Cancel and Approve. One approval permits up to three checks over 15 minutes. The owner can send the staged request, navigate away, and receive the output in the original Chat while Electron stays running. Reopening the Chat during approval shows the active grant and allows the owner to stage another check. The Matrix application menu shows the active permission and allows the owner to stop it while the Chat is closed.
 
 ### Trust and recovery
 
@@ -76,7 +76,7 @@ strings produce no local execution.
 
 ### Composer actions
 
-The existing `@` menu groups the preview and terminal actions under **This Mac**
+The existing `@` menu groups the preview and terminal actions under **This computer**
 in an eligible Chat and worktree. The draft must contain only the menu query
 and have no references or attachments. Select an action with the mouse or
 keyboard to replace the query with a worktree-bound draft. Starting a terminal

@@ -14,7 +14,7 @@ export const FIXTURE_COMPUTERS: readonly TreeComputer[] = [
       { id: "kiki", name: "kiki", meta: "main", sessions: [{ id: "landing", title: "Landing copy", kind: "chat", status: "idle", meta: "1h" }] },
     ],
   },
-  { id: "local", label: "This Mac", kind: "local", connection: "connected", meta: "local", projects: [
+  { id: "local", label: "This computer", kind: "local", connection: "connected", meta: "local", projects: [
     { id: "site", name: "matrix-os-site", meta: "docs", sessions: [{ id: "docs-sync", title: "docs-sync · opencode", kind: "terminal", status: "working", meta: "2m" }] },
   ] },
   { id: "ssh:build-server", label: "build-server", kind: "ssh", connection: "connected", meta: "ssh", projects: [

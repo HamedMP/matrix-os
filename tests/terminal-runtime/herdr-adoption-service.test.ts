@@ -148,3 +148,47 @@ describe("adopt and un-adopt are serialized per session", () => {
     expect(h.call.mock.calls.map(([, params]) => (params as { terminal: string }).terminal).sort()).toEqual(["t1", "t2"]);
   });
 });
+
+describe("adoption allow-list", () => {
+  it("refuses to adopt from a session outside MATRIX_HERDR_IMPORT_SESSIONS", async () => {
+    const h = await harness([terminal("t1")]);
+    const limited = createHerdrAdoptionService({
+      store: h.store, list: async () => [terminal("t1")], call: () => h.call,
+      makeAdapter: (session) => ({ session }) as never, allowSession: (session) => session === "qa-import",
+    });
+    await expect(limited.adopt({ session: "default", spaceId: SPACE, exclude: [] })).rejects.toThrow();
+    expect(h.call).not.toHaveBeenCalled();
+  });
+});
+
+describe("un-adopting the last tab", () => {
+  it("removes the emptied adopted workspace too, and keeps one that still has tabs", async () => {
+    const h = await harness([terminal("t1"), terminal("t2")]);
+    const { workspace, tabs } = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] });
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[0]!.id] });
+    expect((await h.store.listWorkspaces()).some((entry) => entry.id === workspace.id)).toBe(true);
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[1]!.id] });
+    expect((await h.store.listWorkspaces()).some((entry) => entry.id === workspace.id)).toBe(false);
+  });
+});
+
+describe("un-adopt cleanup race", () => {
+  it("keeps the adopted workspace and its routing when a tab is staged into it while the last tab is released", async () => {
+    const h = await harness([terminal("t1")]);
+    const { workspace, tabs } = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] });
+    const runtime = await h.store.getRuntimeWorkspace(workspace.id);
+    // An ordinary createTab lands right after the last adopted tab's record goes.
+    const removeTab = h.store.removeTab.bind(h.store);
+    let staging: Promise<{ id: string }> | null = null;
+    h.store.removeTab = async (ref) => {
+      await removeTab(ref);
+      // Started, not awaited: it commits between any emptiness read and the removal.
+      staging = h.store.createTab(workspace.id, { name: "staged", cwd: "" });
+    };
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[0]!.id] });
+    const staged = (await staging!).id;
+    const listed = (await h.store.listWorkspaces()).find((entry) => entry.id === workspace.id);
+    expect(listed?.tabs.map((tab) => tab.id)).toEqual([staged]);
+    expect(h.service.herdrFor(runtime!.zellijSessionName)).toEqual({ session: "default" });
+  });
+});

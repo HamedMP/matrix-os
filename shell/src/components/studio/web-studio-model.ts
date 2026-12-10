@@ -53,13 +53,15 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now()): TreeChat[] {
+/** Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle. */
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now()): Array<TreeChat & { updatedAt?: string }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
+      const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
       // Figma 3b.2: each chat row shows how long ago it changed ("1h").
-      const meta = Number.isFinite(c.updatedAt) ? relativeAge(new Date(c.updatedAt).toISOString(), now) : undefined;
+      const meta = updatedAt ? relativeAge(updatedAt, now) : undefined;
       // Figma 3b.2: the row's status (needs you, working, done, failed) from the chat record, idle without one.
       const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
-      return { id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}) };
+      return { id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}) };
     });
 }

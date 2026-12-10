@@ -1,0 +1,86 @@
+.growth-insights-grid {
+  width: min(100%, 1060px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--studio-space-5);
+  margin-inline: auto;
+}
+
+.growth-insights-panel,
+.growth-insights-message {
+  min-width: 0;
+  padding: var(--studio-space-5);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl);
+  background: var(--studio-surface-raised);
+  color: var(--studio-text-primary);
+  font: var(--studio-text-body);
+}
+
+.growth-insights-message {
+  width: min(100%, 520px);
+  margin-inline: auto;
+}
+
+.growth-insights-panel h2 {
+  margin: 0 0 10px;
+  color: var(--studio-text-primary);
+  font: var(--studio-text-heading);
+}
+
+.growth-insights-panel ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.growth-insights-learned h2 { margin-bottom: var(--studio-space-1-5); }
+
+.growth-insights-panel li {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-3);
+  overflow-wrap: anywhere;
+}
+
+.growth-insights-facts { display: grid; gap: var(--studio-space-1-5); }
+.growth-insights-facts li {
+  gap: 10px;
+  padding-block: var(--studio-space-2);
+  border-bottom: 1px solid var(--studio-border-default);
+}
+
+.growth-insights-facts svg { flex: none; color: var(--studio-tint-text-done); }
+.growth-insights-panel li div { flex: 1; min-width: 0; }
+.growth-insights-panel li button { flex: none; }
+.growth-insights-panel small,
+.growth-insights-panel .growth-insights-note {
+  display: block;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-caption);
+}
+.growth-insights-panel .growth-insights-note { margin: var(--studio-space-1-5) 0 0; }
+
+.growth-insights-suggestions { display: grid; gap: 10px; }
+.growth-insights-suggestions li {
+  padding: var(--studio-space-3);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  font: var(--studio-text-body-medium);
+}
+.growth-insights-suggestions img { flex: none; width: 40px; height: 40px; object-fit: contain; }
+.growth-insights-suggestions img[data-rabbit] { width: 64px; height: 64px; }
+
+.growth-insights-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--studio-space-2);
+  margin-top: 10px;
+}
+.growth-insights-panel .growth-insights-error { color: var(--studio-tint-text-failed); margin: var(--studio-space-3) 0 0; }
+
+@media (max-width: 760px) {
+  .growth-insights-grid { max-width: 520px; grid-template-columns: minmax(0, 1fr); }
+}

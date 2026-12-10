@@ -6,7 +6,8 @@ import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
 import { ComputerStatusPill } from "../owned-computers/ComputerStatusPill";
 import { relativeAge } from "../studio/model/current-computer.js";
-import { useComputeNodes } from "./compute-node-tree.js";
+import { COMPUTE_NODE_TREE_PREFIX, useComputeNodes } from "./compute-node-tree.js";
+import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 
 /** Settings deep link to Add a computer's Diagnostics step (87.4), see section-redirects. */
@@ -38,7 +39,8 @@ export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: 
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
-        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        {/* Figma section 89: the node's own mark (the sidebar's), and the way to change it. */}
+        <ComputerIdentityMarkButton computerId={`${COMPUTE_NODE_TREE_PREFIX}${node.id}`} name={node.displayName} />
         <div className="min-w-0 flex-1">
           <span className="truncate text-sm font-medium">{node.displayName}</span>
           <p className="mt-1 truncate text-xs opacity-70">{subtitle(node, connection, now)}</p>

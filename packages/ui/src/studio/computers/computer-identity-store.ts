@@ -1,9 +1,9 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   ComputerIdentityKeySchema, ComputerIdentityListOutputSchema, ComputerIdentitySetOutputSchema, STUDIO_LOCAL_COMPUTER_ID,
   type ComputerIdentityChoice, type ComputerIdentitySetInput,
 } from "@matrix-os/contracts/studio";
-import { COMPUTER_EMOJI, type ComputerIdentity } from "./computer-identity.js";
+import { assignComputerIdentities, COMPUTER_EMOJI, type ComputerIdentity } from "./computer-identity.js";
 
 /** The root SDK's `client.computers.identity` (Figma section 89), on the authenticated platform transport. */
 export interface ComputerIdentityClient {
@@ -18,9 +18,16 @@ interface State {
   entries: ReadonlyMap<string, StoredEntry>;
   /** The computer whose picker is open (a Studio sidebar id). */
   editing: { computerId: string } | null;
+  /**
+   * The computers in use (Studio id -> name), published by the sidebar, so every surface resolves identities against
+   * the same set and shows the same defaults; a mark button adds its own computer when it opens the picker.
+   */
+  known: ReadonlyMap<string, string>;
 }
 
-const EMPTY: State = { entries: new Map(), editing: null };
+/** Computers Studio can list (STUDIO_MAX_COMPUTERS 85) plus paired nodes. */
+const MAX_KNOWN = 128;
+const EMPTY: State = { entries: new Map(), editing: null, known: new Map() };
 
 function errorCode(err: unknown): string | undefined {
   return typeof err === "object" && err !== null && "code" in err && typeof err.code === "string" ? err.code : undefined;
@@ -49,6 +56,16 @@ function createComputerIdentityStore() {
   function keyFor(computerId: string): string | null {
     const key = computerId === STUDIO_LOCAL_COMPUTER_ID ? deviceKey : computerId;
     return key && ComputerIdentityKeySchema.safeParse(key).success ? key : null;
+  }
+
+  function storedFor(ids: readonly string[], entries: ReadonlyMap<string, StoredEntry>): Map<string, ComputerIdentity> {
+    const result = new Map<string, ComputerIdentity>();
+    for (const id of ids) {
+      const key = keyFor(id);
+      const identity = key ? entries.get(key)?.identity : null;
+      if (identity) result.set(id, identity);
+    }
+    return result;
   }
 
   async function refresh(): Promise<void> {
@@ -96,18 +113,25 @@ function createComputerIdentityStore() {
     refresh,
     save,
     /** Stored identities for these Studio computer ids (only the ones the owner changed), from `entries` (a snapshot). */
-    stored(ids: readonly string[], entries: ReadonlyMap<string, StoredEntry> = state.entries): Map<string, ComputerIdentity> {
-      const result = new Map<string, ComputerIdentity>();
-      for (const id of ids) {
-        const key = keyFor(id);
-        const identity = key ? entries.get(key)?.identity : null;
-        if (identity) result.set(id, identity);
-      }
-      return result;
-    },
+    stored: (ids: readonly string[], entries: ReadonlyMap<string, StoredEntry> = state.entries) => storedFor(ids, entries),
     /** Whether this computer can be given an identity here (This Mac needs a device key). */
     editable: (computerId: string) => Boolean(getClient) && keyFor(computerId) !== null,
-    open(computerId: string) { publish({ ...state, editing: { computerId } }); },
+    /** The sidebar's computers (id -> name), replacing the previous list; unchanged lists publish nothing. */
+    setKnown(computers: ReadonlyArray<{ id: string; name: string }>) {
+      const next = new Map(computers.slice(0, MAX_KNOWN).map((computer) => [computer.id, computer.name]));
+      if (next.size === state.known.size && [...next].every(([id, name]) => state.known.get(id) === name)) return;
+      publish({ ...state, known: next });
+    },
+    /** Identities as every surface shows them: the owner's choice, else the default among the known computers. */
+    resolve: (ids: readonly string[], snapshot: State = state): Map<string, ComputerIdentity> => {
+      const all = [...new Set([...snapshot.known.keys(), ...ids])];
+      return assignComputerIdentities(all, storedFor(all, snapshot.entries));
+    },
+    /** Open the picker; `name` names a computer the sidebar doesn't list (a Settings row, a paired node). */
+    open(computerId: string, name?: string) {
+      const known = name && !state.known.has(computerId) && state.known.size < MAX_KNOWN ? new Map(state.known).set(computerId, name) : state.known;
+      publish({ ...state, known, editing: { computerId } });
+    },
     close() { publish({ ...state, editing: null }); },
     /** Tests and sign-out. */
     reset() { generation++; getClient = null; deviceKey = null; publish({ ...EMPTY }); },
@@ -138,4 +162,10 @@ export function useComputerIdentitySync(accountId: string | null, getClient: () 
     document.addEventListener("visibilitychange", onVisible);
     return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [accountId, deviceKey]);
+}
+
+/** One computer's identity as shown everywhere (stored, else the default among the known computers). */
+export function useComputerIdentity(computerId: string): ComputerIdentity {
+  const snapshot = useComputerIdentityState();
+  return useMemo(() => computerIdentityStore.resolve([computerId], snapshot).get(computerId)!, [computerId, snapshot]);
 }

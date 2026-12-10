@@ -42,7 +42,7 @@ async function start(requests: unknown[], env: Record<string, string> = {}) {
       }
     }
   `);
-  const config = Buffer.from(JSON.stringify({ prompt: "Check inventory", approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [dir] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Check inventory", controlPath: events.replace(/\.jsonl$/, ".sock"), approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [dir] })).toString("base64");
   const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), events, process.version.slice(1), process.execPath, fake, config], {
     cwd: dir, env: { ...process.env, ...env }, stdio: ["pipe", "ignore", "pipe"],
   });

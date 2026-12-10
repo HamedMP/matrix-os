@@ -80,7 +80,7 @@ for await (const line of createInterface({input:process.stdin})) {
  } else if(m.method==='turn/interrupt') send({});
 }
 `);
-    const config = { prompt: 'Synthetic human control', approvalPolicy: 'on-request', sandbox: 'workspace-write', writableRoots: [home], ...(mode === 'non-native' ? {} : { nativeSubscription: true, expectedNativePrincipal: fingerprint, expectedNativeConsent: { revision: 1, harnessInstanceId: row.id, accountId: row.selectedAccountId, configurationFingerprint: nativeCodexConfigurationFingerprint(row) } }) };
+    const config = { prompt: 'Synthetic human control', controlPath: join(home, 'events.sock'), approvalPolicy: 'on-request', sandbox: 'workspace-write', writableRoots: [home], ...(mode === 'non-native' ? {} : { nativeSubscription: true, expectedNativePrincipal: fingerprint, expectedNativeConsent: { revision: 1, harnessInstanceId: row.id, accountId: row.selectedAccountId, configurationFingerprint: nativeCodexConfigurationFingerprint(row) } }) };
     const child = spawn(process.execPath, [join(process.cwd(), 'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'), events, process.version.slice(1), process.execPath, fake, Buffer.from(JSON.stringify(config)).toString('base64')], { cwd: home, detached: true, env: { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex') }, stdio: ['ignore', 'pipe', 'pipe'] });
     owned = ownRunner(child);
     child.stdout.resume(); child.stderr.resume();

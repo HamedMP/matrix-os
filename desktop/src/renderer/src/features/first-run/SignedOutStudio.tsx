@@ -13,7 +13,8 @@ import type { AttachManager } from "../terminal/attach-manager";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useFirstRun } from "./first-run-store";
 import { localStudioComputers } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
@@ -92,7 +93,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const [search, setSearch] = useState("");
   const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
   const [startingAgent, setStartingAgent] = useState<LocalTerminalAgent | null>(null);
-  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, useDesktopStudioMaterial());
   useStudioActiveViewMarker(true);
 
   const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
@@ -140,7 +141,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const serviceDown = local.state.status !== "ready" && local.state.status !== "loading";
   const failure = startFailed
     ? { text: startFailed, retry: () => void newTerminal(lastMachine.current) }
-    : serviceDown ? { text: "Couldn't reach this Mac's terminal service. Try again.", retry: local.retry } : null;
+    : serviceDown ? { text: "Couldn't reach This computer's terminal service. Try again.", retry: local.retry } : null;
   const closeTab = (id: string) => {
     const next = openIds.filter((x) => x !== id);
     setOpenIds(next);
@@ -202,7 +203,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
               {wantsAgentPrompt && firstAgents ? (
                 <FirstAgentPrompt
                   computerLabel={computers[0]!.label}
-                  description={`Runs free on ${computers[0]!.label}. Sign in for cloud sync.`}
+                  description="Runs free on this computer. Sign in for cloud sync."
                   agents={firstAgents}
                   starting={startingAgent}
                   onStart={(id) => void startAgent(id as LocalTerminalAgent)}

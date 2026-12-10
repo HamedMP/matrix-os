@@ -144,7 +144,7 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     registerStudioCommand({
       id: "source-control.open", title: "Source control", group: "Navigate", icon: GitBranch, flag: SOURCE_CONTROL_FLAG,
       keywords: ["changes", "diff", "commit", "git", "branch", "pull request"],
-      // The focused computer's changes; This Mac only when nothing is focused (Web cannot reach This Mac).
+      // The focused computer's changes; This computer only when nothing is focused (Web cannot reach This computer).
       run: () => host.openTab({
         kind: "builtin",
         computerId: (getActiveContext().computerId ?? STUDIO_LOCAL_COMPUTER_ID) as StudioComputerId,

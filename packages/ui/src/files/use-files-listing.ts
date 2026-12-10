@@ -50,10 +50,19 @@ export function clearFilesListingCacheForTests(): void {
   cacheScope = null;
 }
 
-export type FilesListingState =
+export type FilesListingState = (
   | { status: "loading"; showSkeleton: boolean; entries: FileEntry[] }
   | { status: "ready"; entries: FileEntry[]; truncated: boolean }
-  | { status: "error"; code: FilesErrorCode; cached: FileEntry[] | null };
+  | { status: "error"; code: FilesErrorCode; cached: FileEntry[] | null }
+) & {
+  /** The computer and folder this state is for (filesListingKey); absent before the first load starts. */
+  key?: string;
+};
+
+/** The `key` of a listing of this folder on this computer. */
+export function filesListingKey(computerId: string, path: string): string {
+  return cacheKey(computerId, path);
+}
 
 /**
  * Loads one folder, page by page (500 at a time), up to 10k entries. A computer
@@ -71,7 +80,7 @@ export function useFilesListing(
     if (!provider) return;
     const controller = new AbortController();
     const key = cacheKey(computerId, path);
-    setState({ status: "loading", showSkeleton: false, entries: [] });
+    setState({ status: "loading", showSkeleton: false, entries: [], key });
     const skeleton = setTimeout(() => {
       setState((current) => current.status === "loading" ? { ...current, showSkeleton: true } : current);
     }, FILES_SKELETON_DELAY_MS);
@@ -81,12 +90,12 @@ export function useFilesListing(
           max: FILES_LISTING_CAP,
           signal: controller.signal,
           // Paint the first pages while the rest stream in.
-          onPartial: (collected) => setState({ status: "loading", showSkeleton: false, entries: sortFileEntries(collected) }),
+          onPartial: (collected) => setState({ status: "loading", showSkeleton: false, entries: sortFileEntries(collected), key }),
         });
         clearTimeout(skeleton);
         const entries = sortFileEntries(listing.entries);
         remember(key, entries);
-        setState({ status: "ready", entries, truncated: listing.truncated });
+        setState({ status: "ready", entries, truncated: listing.truncated, key });
       } catch (error: unknown) {
         clearTimeout(skeleton);
         if (controller.signal.aborted) return;
@@ -94,7 +103,7 @@ export function useFilesListing(
         if (!(error instanceof FilesProviderError)) {
           console.warn("[files] Listing failed:", error instanceof Error ? error.name : "UnknownError");
         }
-        setState({ status: "error", code, cached: listingCache.get(key) ?? null });
+        setState({ status: "error", code, cached: listingCache.get(key) ?? null, key });
       }
     })();
     return () => {

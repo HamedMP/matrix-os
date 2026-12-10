@@ -2,7 +2,7 @@ import { CodexBrowserLeaseSchema, CodexBrowserBindSchema, CodexBrowserStartSchem
 import { recordChatSendStage, startChatSendStage, timeChatSendStage } from "../chat/send-timing.js";
 import { lstat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { extname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { z } from "zod/v4";
 import {
   AgentModelOptionSchema,
@@ -12,7 +12,7 @@ import {
   RequestIdSchema,
   UserInputAnswerRequestSchema,
 } from "@matrix-os/contracts";
-import { codexProviderEventPath } from "./codex-event-bridge.js";
+import { resolveCodexControlPath, type CodexControlRuntimeOptions } from "./codex-control-path.mjs";
 import { CodexHibernateControlSchema } from "./codex-idle-hibernation.mjs";
 import { CodexDeferredInputControlSchema } from "./codex-deferred-input.mjs";
 import { CodexExecutionIdleControlSchema } from "./codex-idle-hibernation.mjs";
@@ -121,16 +121,26 @@ export interface CodexControlClient {
   }): Promise<void>;
 }
 
-export function codexProviderControlPath(homePath: string, sessionId: string): string {
-  const eventPath = codexProviderEventPath(resolve(homePath), SessionIdSchema.parse(sessionId));
-  return `${eventPath.slice(0, -extname(eventPath).length)}.sock`;
+export type CodexControlPathOptions = Pick<CodexControlRuntimeOptions, "env" | "tmpRoot">;
+
+/**
+ * The single source of truth for a Codex session's control socket. Launch
+ * passes `create: true` so a long home gets its private runtime directory;
+ * every reader (control client, deletion, sweep) resolves without creating.
+ */
+export function codexProviderControlPath(
+  homePath: string, sessionId: string, options: CodexControlPathOptions & { create?: boolean } = {},
+): Promise<string> {
+  return resolveCodexControlPath({ ...options, homePath: resolve(homePath), sessionId: SessionIdSchema.parse(sessionId) });
 }
 
 export function createCodexControlClient(options: {
   homePath: string;
   timeoutMs?: number;
+  controlPath?: CodexControlPathOptions;
 }): CodexControlClient & Required<Pick<CodexControlClient, "hibernate" | "isExecutionIdle">> {
   const homePath = resolve(options.homePath);
+  const controlPathOptions = { ...options.controlPath, create: false };
   const requestedTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timeoutMs = Number.isFinite(requestedTimeoutMs)
     ? Math.max(1, Math.min(Math.trunc(requestedTimeoutMs), MAX_TIMEOUT_MS))
@@ -143,10 +153,11 @@ export function createCodexControlClient(options: {
     operationTimeoutMs = timeoutMs,
   ): Promise<void> {
     const frame = ControlFrameSchema.parse(input);
-    const path = codexProviderControlPath(homePath, sessionId);
+    const parsedSessionId = SessionIdSchema.parse(sessionId);
     let sent = false;
     let rejected = false;
     try {
+      const path = await codexProviderControlPath(homePath, parsedSessionId, controlPathOptions);
       const info = await lstat(path);
       if (!info.isSocket() || info.isSymbolicLink()) throw new Error("control_unavailable");
       const line = `${JSON.stringify(frame)}\n`;

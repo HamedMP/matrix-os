@@ -2,7 +2,7 @@ import { Cloud, Laptop, Server } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { LucideIcon } from "lucide-react";
 import { desktopPalette } from "@matrix-os/brand";
-import { localComputerLabel, Pill, Titlebar } from "@matrix-os/ui/studio";
+import { Pill, Titlebar } from "@matrix-os/ui/studio";
 import matrixLogoUrl from "../../assets/matrix-logo.svg";
 
 interface ChoiceProps { icon: LucideIcon; title: string; body: string; note: string; badge?: string; recommended?: boolean; onClick: () => void }
@@ -36,7 +36,6 @@ const markStyle = { "--st-welcome-mark-light": desktopPalette.forest, maskImage:
 
 /** Figma 3a.1 Welcome `3040:5965` / 4.6 Dark welcome `3064:24559`. Only the third choice asks for an account (R31). */
 export function Welcome({ version, platform, onUseThisMac, onAddSsh, onGetMatrixComputer, onSignIn }: WelcomeProps) {
-  const local = localComputerLabel(platform);
   return (
     <div className="st-root st-welcome">
       <Titlebar signedIn={false} trafficLights={/darwin|mac/i.test(platform) ? "native" : "none"} />
@@ -47,7 +46,7 @@ export function Welcome({ version, platform, onUseThisMac, onAddSsh, onGetMatrix
           <p className="st-welcome-lede">Pick where to run.</p>
         </div>
         <div className="st-welcome-choices" role="group" aria-label="Where to run">
-          <Choice icon={Laptop} title={local === "This Mac" ? "Use this Mac" : "Use this computer"} badge="Fastest" recommended body="Local terminals and files." note="No account · works offline" onClick={onUseThisMac} />
+          <Choice icon={Laptop} title="Use this computer" badge="Fastest" recommended body="Local terminals and files." note="No account · works offline" onClick={onUseThisMac} />
           <Choice icon={Server} title="Add an SSH server" body="Connect via SSH." note="No account · local keys" onClick={onAddSsh} />
           <Choice icon={Cloud} title="Get a Matrix computer" body="Free cloud computer · starter credit." note="Account · always on from $20/mo" onClick={onGetMatrixComputer} />
         </div>

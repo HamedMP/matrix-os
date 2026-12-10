@@ -21,6 +21,8 @@ describe("ui-config schemas", () => {
     // Lenses (Figma 97.2): group by status; the earlier section ids still load.
     expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { groupBy: "status", thenBy: "none", sections: [{ kind: "spaces" }] } }))
       .toMatchObject({ ok: true, config: { groupBy: "status", thenBy: "none" } });
+    expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { thenBy: "folder", groupBy: "folder" } }))
+      .toMatchObject({ ok: true, config: { thenBy: "folder", groupBy: "folder" } });
     expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 7 } })).toMatchObject({ ok: true, config: { idleShelfDays: 7 } });
     expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 31 } })).toMatchObject({ ok: false, reason: "invalid" });
   });

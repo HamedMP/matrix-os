@@ -28,15 +28,6 @@ export function DesktopStudioFlagsBridge(): null {
   return null;
 }
 
-/**
- * Flat everywhere for now: "vibrancy" makes the rail, titlebar and status bar transparent so the native
- * window material shows through, but no BrowserWindow enables vibrancy, so on macOS they showed the
- * window's plain (light) background next to dark content. Return "vibrancy" once the main process sets it.
- */
-export function desktopStudioMaterial(): "vibrancy" | "flat" {
-  return "flat";
-}
-
 /** The macOS window keeps its traffic lights over Studio's titlebar, which must leave room for them. */
 export function desktopTrafficLights(): "native" | "none" {
   return typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "native" : "none";

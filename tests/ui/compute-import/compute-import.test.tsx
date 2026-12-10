@@ -253,7 +253,7 @@ describe("87.5 Bring your setup", () => {
     const client = createSetupImportFixtureClient({ now });
     const create = vi.spyOn(client.runs, "create");
     render(<BringYourSetupView client={client} computerId="local" />);
-    expect(await screen.findByRole("button", { name: "This Mac · 6 tools found" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "This computer · 6 tools found" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "old-thinkpad · 3 tools" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Pick folder…" }) as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findAllByTestId("detected-tool")).toHaveLength(12);
@@ -393,12 +393,12 @@ describe("87.9 Studio ready", () => {
     const onDetach = vi.fn();
     render(<>
       <ImportDoneBanner summary={{ tools: 5, livePanes: 6, skills: 28, sessions: 1970 }} onReport={onReport} onUndo={vi.fn()} />
-      <AdoptedPaneHeader multiplexer="tmux" computerName="This Mac" cwd="~/projects/billing-api" onMove={onMove} onDetach={onDetach} />
+      <AdoptedPaneHeader multiplexer="tmux" computerName="This computer" cwd="~/projects/billing-api" onMove={onMove} onDetach={onDetach} />
     </>);
     expect(screen.getByText("Imported 5 tools · 6 live panes · 28 skills · 1,970 sessions.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report" }));
     expect(screen.getByText("Attached · tmux")).toBeTruthy();
-    expect(screen.getByText("This Mac · ~/projects/billing-api")).toBeTruthy();
+    expect(screen.getByText("This computer · ~/projects/billing-api")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move engine" }));
     fireEvent.click(screen.getByRole("button", { name: "Detach" }));
     expect([onReport, onMove, onDetach].every((fn) => fn.mock.calls.length === 1)).toBe(true);

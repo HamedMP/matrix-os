@@ -94,10 +94,10 @@ describe("85.20 Memory pressure caught early · reclaim with one tap", () => {
     const fixture = createMissionFixtureClient({ now, story: "pressure" });
     const reclaim = vi.spyOn(fixture.capacity, "reclaim");
     render(<MissionControlApp client={fixture} now={NOW} initialTab="activity" />);
-    expect(await screen.findByText("Memory pressure · This Mac")).toBeTruthy();
+    expect(await screen.findByText("Memory pressure · This computer")).toBeTruthy();
     expect(screen.getByText("PSI 14% · swap +2.1 GB · 1.2/16 GB free · placements paused.")).toBeTruthy();
     const panel = screen.getByTestId("reclaim");
-    expect(within(panel).getByText("Reclaim 6.2 GB · This Mac")).toBeTruthy();
+    expect(within(panel).getByText("Reclaim 6.2 GB · This computer")).toBeTruthy();
     expect(within(panel).getByText("0.2 GB · Trash 24h")).toBeTruthy();
     expect(screen.getByText("2 unsaved editors")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Choose…" }));

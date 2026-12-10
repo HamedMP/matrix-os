@@ -7,7 +7,7 @@ it("a raw native routine call has no source and receives a safe unavailable resu
   const dir = await mkdtemp("/tmp/codex-routine-denied-");
   const records = join(dir, "native.jsonl"), fixture = join(dir, "fixture.json"), events = join(dir, "events.jsonl");
   await writeFile(fixture, JSON.stringify({ records }));
-  const config = Buffer.from(JSON.stringify({ prompt: "Fixture", approvalPolicy: "never", sandbox: "workspace-write", writableRoots: [dir] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Fixture", controlPath: join(dir, "events.sock"), approvalPolicy: "never", sandbox: "workspace-write", writableRoots: [dir] })).toString("base64");
   const child = spawn(process.execPath, [resolve("packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), events, process.version.slice(1), process.execPath, resolve("tests/fixtures/codex-routine-process.mjs"), config], {
     cwd: dir, env: { ...process.env, TEST_ROUTINE_NATIVE_FILE: fixture }, stdio: ["ignore", "pipe", "pipe"],
   });

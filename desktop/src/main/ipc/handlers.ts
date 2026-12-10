@@ -47,7 +47,8 @@ export interface HandlerContext {
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
   /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
-  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => void;
+  /** Returns whether the translucent sidebar material is on (false off macOS). */
+  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => boolean;
   getWhatsNew: () => Promise<{
     release: DesktopReleaseNotes | null;
     shouldOpen: boolean;
@@ -266,8 +267,9 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.signOut();
     return { ok: true };
   });
+  // A renderer 401 is a report: main confirms with the platform before dropping the session (Visual QA 15:59).
   handle("auth:session-expired", async () => {
-    await ctx.auth.expireSession();
+    await ctx.auth.confirmSessionExpired();
     return { ok: true };
   });
   handle("support:get-identity", () => ctx.fetchSupportIdentity());
@@ -359,9 +361,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     return { ok: true };
   });
   handle("window:set-appearance", (appearance) => {
-    if (!ctx.setWindowAppearance) return { ok: false };
-    ctx.setWindowAppearance(appearance);
-    return { ok: true };
+    if (!ctx.setWindowAppearance) return { ok: false, vibrancy: false };
+    return { ok: true, vibrancy: ctx.setWindowAppearance(appearance) };
   });
   handle("state:get", async ({ key }) => ({
     value: await ctx.store.get(key as LocalStoreKey),

@@ -5,7 +5,7 @@ import { useAppearance } from "../../../stores/appearance";
 import { accountThemeWriter } from "../../../stores/appearance-account-sync";
 import { matrixClientFor, useDesktopStudioFlag } from "../../../lib/matrix-client";
 
-export default function StudioThemesBlock({ children }: { children?: (hideLocalPickers: boolean) => ReactNode }) {
+export default function StudioThemesBlock({ children, onOpenFolder }: { children?: (hideLocalPickers: boolean) => ReactNode; onOpenFolder?: () => void }) {
   const studio = useDesktopStudioFlag("studio_v2");
   const themeApi = useDesktopStudioFlag("studio_v2_api");
   const api = useConnection(state => state.api);
@@ -20,5 +20,5 @@ export default function StudioThemesBlock({ children }: { children?: (hideLocalP
       repaint: () => { void refresh(); },
     };
   }, [studio, themeApi, api, refresh]);
-  return <AccountThemeGallery binding={binding}>{children}</AccountThemeGallery>;
+  return <AccountThemeGallery binding={binding} onOpenFolder={onOpenFolder}>{children}</AccountThemeGallery>;
 }
