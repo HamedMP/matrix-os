@@ -40,6 +40,16 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
 export const BROWSER_RESERVED_SHORTCUTS: readonly string[] = ["Mod+W", "Mod+T", "Mod+Shift+T", "Mod+N"];
 
 /**
+ * Figma L7.1 New… keys (Hamed via t14m, Dec 10, superseding program decision 41). Registrations use these tokens; the
+ * New… menu, the sheet and dispatch show and bind them per platform (platformShortcut): off macOS New agent session is
+ * Ctrl+Alt+Shift+N on both hosts (Ctrl+Shift+N is the browser's private window), New folder Ctrl+Alt+N, Open in new
+ * window Ctrl+Alt+O.
+ */
+export const NEW_AGENT_SESSION_SHORTCUT = "Mod+Shift+N";
+export const NEW_FOLDER_SHORTCUT = "Mod+Alt+N";
+export const OPEN_IN_NEW_WINDOW_SHORTCUT = "Mod+Alt+O";
+
+/**
  * A registered command's key on this platform. macOS keeps it as written; elsewhere bare Ctrl stays the shell's, so
  * Herdr's forms apply: Mod+X → Ctrl+Shift+X, Mod+Alt+X → Ctrl+Alt+X, Mod+Shift+X → Ctrl+Alt+Shift+X.
  */

@@ -1,6 +1,9 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import type { ClientViewMode, StudioLayoutPrefsV1 } from "@matrix-os/contracts/studio";
 import { isTypingTarget, useStudioChordKeys } from "@matrix-os/ui/studio";
+import { SHORTCUT_ACTION_IDS } from "@matrix-os/contracts/keyboard-shortcuts";
+
+const CATALOG_ACTION_IDS: ReadonlySet<string> = new Set(SHORTCUT_ACTION_IDS);
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useUi } from "../../stores/ui";
 import type { Tab } from "../../stores/tabs";
@@ -59,9 +62,11 @@ export function useStudioKeys({ onViewChange, setLayout, openSheet, isFlagOn }: 
   isFlagOn: (flag: string) => boolean;
 }): void {
   // Sidebar, right panel, view switch and registered command keys win over a focused terminal (t14m). The palette
-  // is the menu's catalog key (nav.palette) and tab N the catalog's, so they are not bound twice here.
+  // is the menu's catalog key (nav.palette) and tab N the catalog's, so they are not bound twice here; nor is a
+  // registered command whose id the catalog binds (brain.capture), which the catalog already runs.
   useStudioChordKeys({
     isFlagOn,
+    boundElsewhere: (commandId) => CATALOG_ACTION_IDS.has(commandId),
     sidebar: () => setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed }),
     rightPanel: () => {
       const rp = useStudioShell.getState().layout.rightPanel;
