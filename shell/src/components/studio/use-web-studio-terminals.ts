@@ -3,18 +3,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { dispatchStudioOpenBeside, STUDIO_TERMINAL_CREATED_EVENT } from "@/components/terminal/studio-client-panes";
 import { useCallback, useEffect } from "react";
+import { toast } from "sonner";
+import { usePaneThemeDrafts, type PaneThemeNotices } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
-import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab } from "@/lib/studio-terminal-host";
+import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions, type WebTerminalSession } from "./web-studio-terminals";
-import { useWebPaneThemes } from "./use-web-pane-themes";
 
 const SESSIONS_REFRESH_MS = 5_000;
 const PROJECTS_REFRESH_MS = 30_000;
 const NO_TERMINALS: WebTerminalSession[] = [];
+const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
 
 /** This computer's terminal tabs and projects for the Studio sidebar, refreshed while the page is visible. */
 export function useWebStudioTerminals() {
@@ -40,7 +42,7 @@ export function useWebStudioTerminals() {
     retry: 1,
   });
   const refresh = useCallback(() => { void reloadSessions(); }, [reloadSessions]);
-  const themes = useWebPaneThemes(sessions.data ?? NO_TERMINALS, reloadSessions);
+  const themes = usePaneThemeDrafts(sessions.data ?? NO_TERMINALS, reloadSessions, writeStudioPaneTheme, THEME_NOTICES);
   return {
     ...themes,
     projects: projects.data ?? [],

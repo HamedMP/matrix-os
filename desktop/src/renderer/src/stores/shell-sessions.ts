@@ -2,7 +2,7 @@ import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/termin
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { terminalNameForFolder } from "@matrix-os/contracts";
+import { terminalNameForFolder, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
 import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
 
@@ -301,6 +301,14 @@ export async function readShellSessions(api: ApiClient): Promise<ShellSessionSum
   return parseShellSessions(response.workspaces);
 }
 
+export function requestShellSessionUiState(
+  api: ApiClient,
+  session: Pick<ShellSessionSummary, "workspaceId" | "tabId">,
+  patch: TerminalTabUiStatePatch,
+): Promise<{ tab?: unknown }> {
+  return api.patch(`/api/terminal/workspaces/${session.workspaceId}/tabs/${session.tabId}/ui-state`, patch);
+}
+
 export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
   sessions: [],
   loading: false,
@@ -538,7 +546,7 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
       error: null,
     });
     try {
-      const response = await api.patch<{ tab?: unknown }>(`/api/terminal/workspaces/${previousSession.workspaceId}/tabs/${previousSession.tabId}/ui-state`, {
+      const response = await requestShellSessionUiState(api, previousSession, {
         ...patch,
         ...(expectedIncarnation ? { expectedIncarnation } : {}),
         baseRevision: previousSession.revision,

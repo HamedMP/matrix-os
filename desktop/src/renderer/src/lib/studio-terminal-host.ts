@@ -4,17 +4,18 @@
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
 import { useEffect, useState } from "react";
-import { TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { TerminalWorkspaceIdSchema, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
 import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
-import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
+import { safeHomeRelativeFolder, usePaneThemeDrafts, type PaneThemeNotices, type PaneThemeWriteOutcome } from "@matrix-os/ui/studio";
+import { toast } from "sonner";
 import type { ApiClient } from "./api";
 import { matrixClientFor } from "./matrix-client";
 import { AppError } from "./errors";
 import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
 import { useRuntimeComputers } from "../stores/runtime-computers";
-import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
+import { requestShellSessionUiState, useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
 import { useAppearance } from "../stores/appearance";
 import { useTerminalAppearance } from "../stores/terminal-appearance";
@@ -34,6 +35,8 @@ export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
 
+const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
+
 export function useStudioPaneThemeInputs(followAppTheme?: boolean) {
   const sessions = useShellSessions((state) => state.sessions);
   const accountId = useTerminalAppearance((state) => state.account?.themeId);
@@ -42,7 +45,30 @@ export function useStudioPaneThemeInputs(followAppTheme?: boolean) {
   const defaultName = accountId || followAppTheme
     ? resolveTerminalTheme({ appearance: DEFAULT_TERMINAL_APPEARANCE, mode, overrideId: accountId }).name
     : getTerminalThemePreset(localId).label;
-  return { sessions, defaultName };
+  const themes = usePaneThemeDrafts(sessions, reloadStudioPaneThemes, writeStudioPaneTheme, THEME_NOTICES);
+  return { ...themes, defaultName };
+}
+
+async function reloadStudioPaneThemes() {
+  const api = studioApi();
+  const data = api ? await useShellSessions.getState().load(api) : null;
+  return { data: data ?? undefined, isError: data === null };
+}
+
+async function writeStudioPaneTheme(name: string, patch: TerminalTabUiStatePatch): Promise<PaneThemeWriteOutcome> {
+  const api = studioApi();
+  const session = findStudioSession(name);
+  if (!api || !session || session.incarnation !== patch.expectedIncarnation) return "unavailable";
+  const generation = captureRuntimeGeneration();
+  try {
+    await requestShellSessionUiState(api, session, patch);
+    return isCurrentRuntimeGeneration(generation) ? "saved" : "unavailable";
+  } catch (error: unknown) {
+    if (!isCurrentRuntimeGeneration(generation)) return "unavailable";
+    if (error instanceof AppError && error.httpStatus === 409) return "conflict";
+    console.warn("[studio] pane theme unavailable:", error instanceof Error ? error.name : "UnknownError");
+    return "unavailable";
+  }
 }
 
 /**
