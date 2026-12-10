@@ -12,6 +12,7 @@ export * from "./TeamSettingsPanel.js";
 export * from "./TeamSidebar.js";
 export type { TeamShareDirectory, TeamSharedLocator } from "./TeamSharedWithMe.js";
 export * from "./TeamSharePicker.js";
+export * from "./TeamSharePeople.js";
 export * from "./pending-shares.js";
 export * from "./JoinCard.js";
 export * from "./join-model.js";
