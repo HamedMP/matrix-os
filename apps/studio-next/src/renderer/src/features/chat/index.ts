@@ -3,7 +3,7 @@ import { formatKeys, IS_MAC } from "@/platform/keys";
 import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
-import { ChatChangesPanel } from "./ChangesPanel";
+import { ChatChangesPanel, useChatChangesCount } from "./ChangesPanel";
 import { openAttachPicker } from "./ChatComposer";
 import { ChatSurface } from "./ChatSurface";
 import { ChatHistoryPanel, ChatSync, useChatSessionRows } from "./history";
@@ -89,7 +89,7 @@ export default defineFeature({
   sessions: { id: "chat", useRows: useChatSessionRows },
   rightPanels: [
     { id: "chat.history", title: "Chats", component: ChatHistoryPanel },
-    { id: "chat.changes", title: "Changes", component: ChatChangesPanel },
+    { id: "chat.changes", title: "Changes", component: ChatChangesPanel, useCount: useChatChangesCount },
   ],
   newTab: [
     { id: "chat.new-tab", label: "Chat", icon: MessageSquare, order: 20, hint: formatKeys("mod+n", IS_MAC), run: (ctx, computer) => { openNewChat(ctx, computer); } },

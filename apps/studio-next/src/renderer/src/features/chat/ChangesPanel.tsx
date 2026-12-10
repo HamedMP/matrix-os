@@ -28,13 +28,23 @@ export function changedFiles(detail: Pick<ChatDetail, "runs" | "activities">): C
   return files;
 }
 
-export function ChatChangesPanel() {
+function useActiveChatChanges(): { chatId: string | undefined; files: ChangedFile[] } {
   const chatId = useWorkspace((state) => {
     const tab = state.tabs.find((candidate) => candidate.id === state.activeTabId);
     return tab?.kind === "chat" && typeof tab.params.chatId === "string" ? tab.params.chatId : undefined;
   });
   const detail = useChatStore((state) => (chatId ? state.details[chatId]?.detail : undefined));
   const files = useMemo(() => (detail ? changedFiles(detail) : []), [detail]);
+  return { chatId, files };
+}
+
+/** The right panel strip's count on Changes (3b.14): files the active chat changed. */
+export function useChatChangesCount(): number | null {
+  return useActiveChatChanges().files.length || null;
+}
+
+export function ChatChangesPanel() {
+  const { chatId, files } = useActiveChatChanges();
   if (!chatId || files.length === 0) {
     return (
       <div className="p-2">

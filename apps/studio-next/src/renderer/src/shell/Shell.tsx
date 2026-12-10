@@ -1,5 +1,5 @@
-import { X } from "lucide-react";
-import { memo, Suspense, useRef } from "react";
+import { PanelRight } from "lucide-react";
+import { memo, Suspense, useRef, type KeyboardEvent } from "react";
 import { useClient } from "@/platform/client";
 import type { Tab } from "@/platform/feature";
 import { registry } from "@/platform/registry";
@@ -7,10 +7,12 @@ import { SessionRowsHost } from "@/platform/session-rows";
 import { useThemeController } from "@/platform/theme";
 import { useComputersRefresher } from "@/platform/use-computers";
 import { configureTakeoverRails, useWorkspace } from "@/platform/workspace";
-import { IconButton } from "@matrix-os/studio-ui";
+import { GlyphIcon, IconButton } from "@matrix-os/studio-ui";
 import { CommandPalette } from "./CommandPalette";
 import { useCommandKeys } from "./commands";
 import { ConfirmHost } from "./confirm";
+import { useHostBridge } from "./host-bridge";
+import { badgeText, panelWidth, resolvePanel, stripPanels, type StripPanel } from "./right-panels";
 import { NotificationStack } from "./NotificationStack";
 import { Rail } from "./Rail";
 import { ShortcutSheet } from "./ShortcutSheet";
@@ -32,6 +34,7 @@ export function Shell() {
   useThemeController();
   useComputersRefresher();
   useCommandKeys(client);
+  useHostBridge(client);
   const sidebarOpen = useWorkspace((state) => state.sidebarOpen);
 
   return (
@@ -144,21 +147,74 @@ function MissingSurface({ kind }: { kind: string }) {
   );
 }
 
+const STRIP = stripPanels(registry.rightPanels);
+
+/**
+ * The right panel (Figma 3b.14 `3097:51342`, 340 px): the icon strip of panel tabs (labels as
+ * tooltips, a count on Changes) and the collapse button; panels outside the strip (Chat history)
+ * show their title instead.
+ */
 function RightPanel() {
   const panelId = useWorkspace((state) => state.rightPanel);
   const toggle = useWorkspace((state) => state.toggleRightPanel);
-  if (!panelId) return null;
-  const panel = registry.rightPanels.find((candidate) => candidate.id === panelId) ?? registry.rightPanels[0];
-  const Panel = panel?.component;
+  const show = useWorkspace((state) => state.showRightPanel);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const panel = resolvePanel(registry.rightPanels, panelId);
+  if (!panelId || !panel) return null;
+  const Panel = panel.component;
+  const inStrip = STRIP.some((entry) => entry.id === panel.id);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = STRIP.findIndex((entry) => entry.id === panel.id);
+    const next = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? STRIP.length - 1 : null;
+    if (next === null || STRIP.length === 0) return;
+    event.preventDefault();
+    const target = STRIP[(next + STRIP.length) % STRIP.length]!;
+    show(target.id);
+    tabsRef.current?.querySelector<HTMLElement>(`[data-panel="${target.id}"]`)?.focus();
+  };
+
   return (
-    <aside aria-label={panel?.title ?? "Panel"} className="flex w-[320px] shrink-0 flex-col border-l border-border-default bg-surface-base">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-default pr-1.5 pl-3">
-        <span className="type-small-medium min-w-0 flex-1 truncate text-text-primary">{panel?.title ?? "Details"}</span>
-        <IconButton icon={X} label="Close panel" onClick={() => toggle()} />
+    <aside aria-label={panel.title} style={{ width: panelWidth(panel) }} className="flex shrink-0 flex-col border-l border-border-default bg-surface-base">
+      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border-default px-1.5">
+        {inStrip ? (
+          <div ref={tabsRef} role="tablist" aria-label="Panels" onKeyDown={onKeyDown} className="flex items-center gap-0.5">
+            {STRIP.map((entry) => <StripTab key={entry.id} panel={entry} selected={entry.id === panel.id} onSelect={() => show(entry.id)} />)}
+          </div>
+        ) : (
+          <span className="type-small-medium min-w-0 truncate pl-1.5 text-text-primary">{panel.title}</span>
+        )}
+        <span className="flex-1" />
+        <IconButton icon={PanelRight} label="Hide panel" onClick={() => toggle()} />
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {Panel ? <Suspense fallback={null}><Panel /></Suspense> : <div className="type-small p-3 text-text-muted">Nothing to show here yet.</div>}
+      <div role={inStrip ? "tabpanel" : undefined} aria-label={inStrip ? panel.title : undefined} className="min-h-0 flex-1 overflow-auto">
+        <Suspense fallback={null}><Panel /></Suspense>
       </div>
     </aside>
+  );
+}
+
+function StripTab({ panel, selected, onSelect }: { panel: StripPanel; selected: boolean; onSelect(): void }) {
+  const count = panel.useCount?.() ?? null;
+  const label = count ? `${panel.title} · ${count}` : panel.title;
+  return (
+    <IconButton
+      label={label}
+      role="tab"
+      aria-selected={selected}
+      aria-pressed={undefined}
+      tabIndex={selected ? 0 : -1}
+      data-panel={panel.id}
+      active={selected}
+      onClick={onSelect}
+      className="relative"
+    >
+      <GlyphIcon glyph={panel.icon} size={14} />
+      {count ? (
+        <span aria-hidden className="type-overline absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-text-primary px-[3px] text-[9px] leading-none text-surface-base">
+          {badgeText(count)}
+        </span>
+      ) : null}
+    </IconButton>
   );
 }

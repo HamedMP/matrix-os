@@ -107,7 +107,24 @@ export interface SessionSource { id: string; useRows(): readonly SessionRow[] }
 export interface StatusItem { icon?: ReactNode; label: string; title?: string; onClick?(ctx: ShellContext): void }
 export interface StatusItemDefinition { id: string; side: "left" | "right"; order: number; useItem(): StatusItem | null }
 
-export interface RightPanelDefinition { id: string; title: string; component: ComponentType }
+/**
+ * A right-panel tab. Panels with an `order` sit in the icon strip (Figma 3b.14: Files 10, Changes 20,
+ * Search 30, Preview 40, Agent browser 45, Tests & CI 300), the title as tooltip; well-known ids get
+ * their Figma icon and order from the shell. `strip: false` panels (Chat history) open on their own
+ * with a title header instead.
+ */
+export interface RightPanelDefinition {
+  id: string;
+  title: string;
+  component: ComponentType;
+  icon?: Glyph;
+  order?: number;
+  strip?: boolean;
+  /** Panel width in px while this tab shows (Figma: 340 default, Tests & CI 400, Preview 480). */
+  width?: number;
+  /** A count on the strip icon (Changes: files changed). Null or 0 hides it. */
+  useCount?(): number | null;
+}
 
 /** An entry in the "+" picker: what a new tab on a computer can be. */
 export interface NewTabAction {

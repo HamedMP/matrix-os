@@ -12,6 +12,8 @@ interface WorkspaceState {
   railTabs: Record<string, string | null>;
   sidebarOpen: boolean;
   rightPanel: string | null;
+  /** The right-panel tab last shown; opening the panel without naming one returns to it. */
+  lastRightPanel: string | null;
   paletteOpen: boolean;
   /** "computers": the palette lists computers to switch to (⌘⇧C). */
   paletteMode: "all" | "computers";
@@ -33,6 +35,8 @@ interface WorkspaceState {
   updateTab(id: string, patch: Partial<Omit<Tab, "id">>): void;
   toggleSidebar(): void;
   toggleRightPanel(panelId?: string): void;
+  /** Shows that right-panel tab (a click in the strip), never closing the panel. */
+  showRightPanel(panelId: string): void;
   setPaletteOpen(open: boolean, mode?: "all" | "computers"): void;
   setShortcutsOpen(open: boolean): void;
 }
@@ -99,6 +103,7 @@ export interface SavedWorkspace {
   activeTabId: string | null;
   sidebarOpen: boolean;
   rightPanel: string | null;
+  lastRightPanel?: string | null;
   closed: Tab[];
   recent: Tab[];
 }
@@ -117,6 +122,7 @@ export function restoreWorkspace(value: unknown): Partial<SavedWorkspace> {
     : out.tabs[0]?.id ?? null;
   if (typeof saved.sidebarOpen === "boolean") out.sidebarOpen = saved.sidebarOpen;
   out.rightPanel = typeof saved.rightPanel === "string" && KIND.test(saved.rightPanel) ? saved.rightPanel : null;
+  out.lastRightPanel = typeof saved.lastRightPanel === "string" && KIND.test(saved.lastRightPanel) ? saved.lastRightPanel : null;
   out.closed = restoreTabs(saved.closed, MAX_CLOSED);
   out.recent = restoreTabs(saved.recent, MAX_RECENT);
   return out;
@@ -136,6 +142,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   railTabs: {},
   sidebarOpen: restored.sidebarOpen ?? true,
   rightPanel: launchParams.panel ?? restored.rightPanel ?? null,
+  lastRightPanel: launchParams.panel ?? restored.lastRightPanel ?? restored.rightPanel ?? null,
   paletteOpen: false,
   paletteMode: "all",
   shortcutsOpen: false,
@@ -224,8 +231,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   toggleRightPanel(panelId) {
     const current = get().rightPanel;
-    const target = panelId ?? "default";
-    set({ rightPanel: current === target || (panelId === undefined && current) ? null : target });
+    // No id (⌘J, the tab bar button): the tab you picked last, else Files (3b.14).
+    const target = panelId ?? get().lastRightPanel ?? "default";
+    const next = current === target || (panelId === undefined && current) ? null : target;
+    set({ rightPanel: next, ...(next ? { lastRightPanel: next } : {}) });
+  },
+  showRightPanel(panelId) {
+    set({ rightPanel: panelId, lastRightPanel: panelId });
   },
   setPaletteOpen(open, mode = "all") {
     set({ paletteOpen: open, paletteMode: mode, ...(open ? { shortcutsOpen: false } : {}) });
@@ -281,7 +293,7 @@ if (restoring && typeof window !== "undefined") {
   useWorkspace.subscribe((state) => {
     const next: SavedWorkspace = {
       rail: state.rail, tabs: state.tabs, activeTabId: state.activeTabId, sidebarOpen: state.sidebarOpen,
-      rightPanel: state.rightPanel, closed: state.closed, recent: state.recent,
+      rightPanel: state.rightPanel, lastRightPanel: state.lastRightPanel, closed: state.closed, recent: state.recent,
     };
     if (previous && (Object.keys(next) as (keyof SavedWorkspace)[]).every((key) => previous![key] === next[key])) return;
     previous = next;
