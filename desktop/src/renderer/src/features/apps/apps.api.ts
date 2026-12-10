@@ -13,6 +13,8 @@ export interface MatrixApp {
   category?: string;
   appIdentity?: string;
   iconUrl?: string;
+  /** Matrix ships it (manifest author "system"). */
+  builtIn?: true;
 }
 
 const SAFE_APP_IDENTITY = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
@@ -42,7 +44,7 @@ export function parseApps(value: unknown): MatrixApp[] {
   const apps: MatrixApp[] = [];
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
-    const app = raw as Partial<MatrixApp> & { file?: unknown; path?: unknown };
+    const app = raw as Partial<MatrixApp> & { file?: unknown; path?: unknown; author?: unknown };
     if (typeof app.slug !== "string" || app.slug.trim().length === 0) continue;
     const slug = app.slug.trim();
     const name = typeof app.name === "string" && app.name.trim().length > 0 ? app.name.trim() : slug;
@@ -65,6 +67,7 @@ export function parseApps(value: unknown): MatrixApp[] {
       ...(category ? { category } : {}),
       ...(appIdentity ? { appIdentity } : {}),
       ...(iconUrl ? { iconUrl } : {}),
+      ...(app.author === "system" ? { builtIn: true as const } : {}),
     });
   }
   return apps;
