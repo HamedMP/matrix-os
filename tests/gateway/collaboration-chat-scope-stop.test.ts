@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CollaborationScopeStopReceiptSchema } from "@matrix-os/contracts";
+import { jsonb } from "../../packages/gateway/src/collaboration/repository-shared.js";
 import {
   actors,
   chatId,
@@ -185,6 +186,14 @@ describe("owner stops sharing a standalone Chat", () => {
     const replay = await signedJson({ actorId: actors.owner, scopeId, method: "POST", path: stopPath, body });
     expect([first.status, replay.status]).toEqual([200, 200]);
     expect(await replay.json()).toEqual(firstBody);
+    expect(await fixture.db.selectFrom("collaboration_audit").select("action").execute()).toHaveLength(1);
+    expect(delivered).toHaveLength(1);
+
+    await fixture.db.updateTable("collaboration_operations").set({ result_ref: jsonb(firstBody) })
+      .where("client_request_id", "=", body.clientRequestId).execute();
+    const legacy = await signedJson({ actorId: actors.owner, scopeId, method: "POST", path: stopPath, body });
+    expect(legacy.status).toBe(200);
+    expect(await legacy.json()).toEqual(firstBody);
     expect(await fixture.db.selectFrom("collaboration_audit").select("action").execute()).toHaveLength(1);
     expect(delivered).toHaveLength(1);
 

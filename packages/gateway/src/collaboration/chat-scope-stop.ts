@@ -387,10 +387,6 @@ export async function hasPendingStopDrain(
   return Boolean(row);
 }
 
-export function parseStoredStop(value: unknown): z.infer<typeof StoredStopSchema> {
-  return StoredStopSchema.parse(typeof value === "string" ? JSON.parse(value) as unknown : value);
-}
-
 /** Same request and payload: the original receipt, whatever happened to the scope since. */
 async function readStopReplay(
   trx: Transaction<OwnerCollaborationDatabase>,
@@ -410,7 +406,12 @@ async function readStopReplay(
   if (row.status === "failed" || row.result_ref === null) {
     throw new CollaborationRepositoryError("conflict", "Operation has not completed");
   }
-  return { receipt: parseStoredStop(row.result_ref).receipt, drainPending: row.status === "accepted" };
+  const stored: unknown = typeof row.result_ref === "string" ? JSON.parse(row.result_ref) : row.result_ref;
+  const current = StoredStopSchema.safeParse(stored);
+  if (current.success) return { receipt: current.data.receipt, drainPending: row.status === "accepted" };
+  // Completed operations persisted before the drain was added stored the receipt directly.
+  if (row.status === "completed") return { receipt: CollaborationScopeStopReceiptSchema.parse(stored), drainPending: false };
+  throw new CollaborationRepositoryError("conflict", "Operation has not completed");
 }
 
 async function revokeMembers(
