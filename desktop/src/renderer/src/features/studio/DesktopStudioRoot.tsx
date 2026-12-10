@@ -372,7 +372,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
-  useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
+  useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
   const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {
