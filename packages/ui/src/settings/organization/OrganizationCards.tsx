@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "../../Button.js";
 import { SettingsCard, SettingsRow } from "../SettingsRow.js";
+import { StudioInfoTip } from "../../studio/primitives/InfoTip.js";
 
 interface OrganizationCardProps {
   name: string;
@@ -33,10 +34,16 @@ export function OrganizationCard({ name, memberCount, mark, switcher, management
 export function OrganizationSharingCard() {
   return (
     <section className="mx-org-sharing" aria-label="Sharing">
-      <h3>Sharing</h3>
+      <header>
+        <h3>Sharing</h3>
+        <span className="mx-org-sharing__availability">Not available yet</span>
+        <StudioInfoTip label="About organization sharing policies">
+          Organization sharing policies arrive with team sharing.
+        </StudioInfoTip>
+      </header>
       <SettingsCard>
-        <SettingsRow label="Members can see shared rabbits" control="Unavailable" />
-        <SettingsRow label="Members can start agents on shared computers" control="Unavailable" />
+        <SettingsRow label="Members can see shared rabbits" />
+        <SettingsRow label="Members can start agents on shared computers" />
       </SettingsCard>
     </section>
   );

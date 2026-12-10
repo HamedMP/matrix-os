@@ -65,8 +65,9 @@
 .mx-org-card__identity p { margin: 3px 0 0; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
 .mx-org-card .mx-org-card__mark { width: 40px; height: 40px; padding: 0; }
 .mx-org-sharing { margin-top: 28px; }
+.mx-org-sharing > header { display: flex; align-items: center; gap: 6px; }
+.mx-org-sharing__availability { margin-left: auto; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
 .mx-org-sharing .mx-settings-card { margin-top: 8px; }
-.mx-org-sharing .mx-settings-row__control { font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }

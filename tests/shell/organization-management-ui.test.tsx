@@ -161,6 +161,8 @@ describe("web organization settings", () => {
     expect(screen.getByText("MD")).toBeTruthy();
     expect(screen.getByText("4 members · shared rabbits and apps")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Sharing" })).toBeTruthy();
+    expect(screen.getByText("Not available yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "About organization sharing policies" })).toBeTruthy();
     expect(screen.getByText("Members can see shared rabbits")).toBeTruthy();
     expect(screen.getByText("Members can start agents on shared computers")).toBeTruthy();
     expect(screen.getByText(/Nima Boscarino/)).toBeTruthy();
