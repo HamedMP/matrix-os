@@ -79,8 +79,10 @@ export function harnessCatalogRows(
     if (entry.binary.state === "not_found_on_path" && fact?.installState === "installed") {
       return { ...snapshotRow(row, fact), id: entry.id, discovery: { state: "installed", ...(fact.version ? { version: fact.version } : {}) } };
     }
-    // The discovery id is what Set path writes to.
-    return { id: entry.id, name: row.name, mark: { harness: row.harness }, ...discoveredColumns(entry), status: row.status };
+    // The discovery id is what Set path writes to. Without a discovered count, the snapshot's live count stays.
+    const columns = discoveredColumns(entry);
+    const models = !entry.models && fact?.modelCount != null ? { state: "live" as const, count: fact.modelCount } : columns.models;
+    return { id: entry.id, name: row.name, mark: { harness: row.harness }, discovery: columns.discovery, models, status: row.status };
   });
   const extra = entries.filter((entry) => !used.has(entry.id)).map((entry): HarnessCatalogRow => ({
     id: entry.id, name: entry.displayName, mark: discoveredMark(entry), ...discoveredColumns(entry), status: discoveredStatus(entry),
