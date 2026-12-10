@@ -3,6 +3,7 @@
 import { useId, useMemo, useState, type KeyboardEvent, type ReactElement } from "react";
 import { Search, Terminal } from "lucide-react";
 import type { TerminalSearchHit } from "@matrix-os/contracts/terminal-search";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { compactAge, isStatusStale, terminalStatusLabel } from "./address-status";
 import { useFanoutSearch, type SearchComputer } from "./use-fanout-search";
 
@@ -124,7 +125,7 @@ export function QuickTerminalSearch(props: {
       </div>
       {result && result.matches > 0 ? <div className="matrix-quick-terminal-search__header">{result.header}</div> : null}
       {body}
-      <div className="matrix-quick-terminal-search__footer">↵ open · ⌘↵ open in split · esc close</div>
+      <div className="matrix-quick-terminal-search__footer">↵ open · {formatShortcut("Mod+Enter")} open in split · esc close</div>
     </div>
   );
 }
