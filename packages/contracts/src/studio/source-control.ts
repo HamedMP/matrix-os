@@ -14,8 +14,15 @@ const ProjectPath = z.string().min(1).max(1024).refine((value) => value.startsWi
 const RepoPath = z.string().min(1).max(1024).refine((value) => !value.startsWith("/") && !value.includes("\0"), "Repository-relative path");
 const Count = z.number().int().min(0).max(10_000_000);
 
-export const StudioSourceControlProjectQuerySchema = z.strictObject({ project: ProjectPath });
-export const StudioSourceControlDiffQuerySchema = z.strictObject({ project: ProjectPath, path: RepoPath });
+/** Same rule as the gateway's project registry (`PROJECT_SLUG_REGEX`). */
+const ProjectSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+/** A request names its project once: by folder path (the right panel) or by slug (studio-next). */
+const ProjectRef = { project: ProjectPath.optional(), slug: ProjectSlug.optional() };
+const oneProject = (value: { project?: string; slug?: string }) => (value.project === undefined) !== (value.slug === undefined);
+const ONE_PROJECT = "Name the project by path or slug, not both";
+
+export const StudioSourceControlProjectQuerySchema = z.strictObject(ProjectRef).refine(oneProject, ONE_PROJECT);
+export const StudioSourceControlDiffQuerySchema = z.strictObject({ ...ProjectRef, path: RepoPath }).refine(oneProject, ONE_PROJECT);
 
 export const StudioSourceControlFileSchema = z.strictObject({
   path: RepoPath,
@@ -51,13 +58,14 @@ export const StudioSourceControlDiffSchema = z.strictObject({
 });
 
 export const StudioSourceControlCommitRequestSchema = z.strictObject({
-  project: ProjectPath,
+  ...ProjectRef,
   message: z.string().trim().min(1).max(STUDIO_SOURCE_CONTROL_MESSAGE_MAX),
   paths: z.array(RepoPath).min(1).max(STUDIO_SOURCE_CONTROL_MAX_FILES).optional(),
-});
+}).refine(oneProject, ONE_PROJECT);
 export const StudioSourceControlCommitResponseSchema = z.strictObject({ commitId: z.string().regex(/^[0-9a-f]{7,64}$/) });
 
-export const StudioSourceControlRemoteRequestSchema = z.strictObject({ project: ProjectPath });
+export const StudioSourceControlRemoteRequestSchema = z.strictObject(ProjectRef).refine(oneProject, ONE_PROJECT);
+export type StudioSourceControlProjectRef = { project?: string; slug?: string };
 
 /** Error codes the client may show; anything else reads as "Source control is unavailable". */
 export const StudioSourceControlErrorCodeSchema = z.enum([

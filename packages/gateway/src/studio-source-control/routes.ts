@@ -11,6 +11,7 @@ import {
   StudioSourceControlRemoteRequestSchema,
   StudioSourceControlStatusSchema,
   type StudioSourceControlErrorCode,
+  type StudioSourceControlProjectRef,
 } from "@matrix-os/contracts/studio";
 import { createProjectManager } from "../project-manager.js";
 import { ownerScopeFromPrincipal, type RequestPrincipal } from "../request-principal.js";
@@ -31,15 +32,22 @@ const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 429
   unavailable: 503,
 };
 
-/** The registered, eligible project whose folder is `projectPath`; never a folder the registry doesn't name. */
-export type ProjectResolver = (projectPath: string, principal: RequestPrincipal) => Promise<string>;
+/** The registered, eligible project named by slug or folder path; never a folder the registry doesn't name. */
+export type ProjectResolver = (ref: StudioSourceControlProjectRef, principal: RequestPrincipal) => Promise<string>;
 
 export function createProjectResolver(options: { homePath: string }): ProjectResolver {
   const projects = createProjectManager({ homePath: options.homePath });
-  return async (projectPath, principal) => {
-    const wanted = resolve(projectPath);
-    const { projects: list } = await projects.listManagedProjects({ ownerScope: ownerScopeFromPrincipal(principal) });
-    const project = list.find((candidate) => resolve(candidate.localPath) === wanted);
+  return async (ref, principal) => {
+    const ownerScope = ownerScopeFromPrincipal(principal);
+    let project: Awaited<ReturnType<typeof projects.listManagedProjects>>["projects"][number] | undefined;
+    if (ref.slug !== undefined) {
+      const found = await projects.getProject(ref.slug, ownerScope);
+      project = found.ok ? found.project : undefined;
+    } else if (ref.project !== undefined) {
+      const wanted = resolve(ref.project);
+      const { projects: list } = await projects.listManagedProjects({ ownerScope });
+      project = list.find((candidate) => resolve(candidate.localPath) === wanted);
+    }
     if (!project) throw new SourceControlError("not_a_project");
     const dir = await projects.resolveProjectWorkingDirectory(project);
     if (!dir) throw new SourceControlError("not_a_project");
@@ -103,7 +111,7 @@ export function createStudioSourceControlRoutes(options: {
     const query = StudioSourceControlProjectQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "invalid_request" }, 400);
     try {
-      const dir = await options.resolveProject(query.data.project, principal);
+      const dir = await options.resolveProject(query.data, principal);
       return c.json(StudioSourceControlStatusSchema.parse(await options.sourceControl.status(dir)));
     } catch (error: unknown) {
       return failure(c, error);
@@ -116,7 +124,7 @@ export function createStudioSourceControlRoutes(options: {
     const query = StudioSourceControlDiffQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "invalid_request" }, 400);
     try {
-      const dir = await options.resolveProject(query.data.project, principal);
+      const dir = await options.resolveProject(query.data, principal);
       return c.json(StudioSourceControlDiffSchema.parse(await options.sourceControl.diff(dir, query.data.path)));
     } catch (error: unknown) {
       return failure(c, error);
@@ -129,7 +137,7 @@ export function createStudioSourceControlRoutes(options: {
     const request = await body(c, StudioSourceControlCommitRequestSchema);
     if (!request) return c.json({ error: "invalid_request" }, 400);
     try {
-      const dir = await options.resolveProject(request.project, principal);
+      const dir = await options.resolveProject(request, principal);
       return c.json(StudioSourceControlCommitResponseSchema.parse(await options.sourceControl.commit(dir, request.message, request.paths)));
     } catch (error: unknown) {
       return failure(c, error);
@@ -143,7 +151,7 @@ export function createStudioSourceControlRoutes(options: {
       const request = await body(c, StudioSourceControlRemoteRequestSchema);
       if (!request) return c.json({ error: "invalid_request" }, 400);
       try {
-        const dir = await options.resolveProject(request.project, principal);
+        const dir = await options.resolveProject(request, principal);
         await options.sourceControl[action](dir);
         return c.json({ ok: true });
       } catch (error: unknown) {

@@ -219,6 +219,20 @@ describe("source control routes", () => {
     expect((await app(s).request(`/api/studio/source-control/status?project=relative`)).status).toBe(400);
   });
 
+  // Fault (studio-next asks per slug): a slug-addressed client can't reach a project, or one request names two projects.
+  it("also takes a project slug, but never a slug and a path together", async () => {
+    const s = setup(); seedRepo(s);
+    writeFileSync(join(s.project, "a.ts"), "x\n");
+    const bySlug = await app(s).request("/api/studio/source-control/status?slug=demo");
+    expect(bySlug.status).toBe(200);
+    expect((await bySlug.json()).files).toHaveLength(1);
+    expect((await app(s).request("/api/studio/source-control/status?slug=missing")).status).toBe(404);
+    expect((await app(s).request("/api/studio/source-control/status?slug=..%2Fetc")).status).toBe(400);
+    expect((await app(s).request(`/api/studio/source-control/status${q(s.project)}&slug=demo`)).status).toBe(400);
+    const commit = await app(s).request("/api/studio/source-control/commit", { method: "POST", body: JSON.stringify({ slug: "demo", message: "By slug" }), headers: { "content-type": "application/json" } });
+    expect(commit.status).toBe(200);
+  });
+
   it("commits, diffs, bounds the body and maps errors without details", async () => {
     const s = setup(); seedRepo(s);
     writeFileSync(join(s.project, "a.ts"), "x\n");
