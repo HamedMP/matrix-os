@@ -2,11 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BrainOnboardingStateSchema, brainErrorCopy, type BrainNotedChip, type BrainOnboardingState, type BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 import { OnboardingRequestError, type OnboardingClient } from "./onboarding-client.js";
 
+type CompletionPhase = { kind: "summary"; failed: boolean } | { kind: "done"; summary: BrainOnboardingSummary };
+
 export type HerPhase =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "session"; session: BrainOnboardingState }
-  | { kind: "done"; summary: BrainOnboardingSummary };
+  | CompletionPhase;
+
+async function readSummary(client: OnboardingClient): Promise<CompletionPhase> {
+  try {
+    return { kind: "done", summary: await client.summary() };
+  } catch (failure: unknown) {
+    console.warn("[brain] onboarding summary unavailable:", failure instanceof Error ? failure.name : typeof failure);
+    return { kind: "summary", failed: true };
+  }
+}
 
 /**
  * Her onboarding state: resumes the active session at its stage (O-8), applies every write with the
@@ -46,8 +57,11 @@ export function useHerOnboarding(client: OnboardingClient) {
       const saved = await client.get();
       if (cancelled) return;
       if (saved?.stage === "done") {
-        const summary = await client.summary();
-        if (!cancelled) setPhase({ kind: "done", summary });
+        const completion = await readSummary(client);
+        if (!cancelled) {
+          sessionRef.current = completion.kind === "done" ? null : saved;
+          setPhase(completion);
+        }
         return;
       }
       const session = saved ?? await client.start();
@@ -106,9 +120,12 @@ export function useHerOnboarding(client: OnboardingClient) {
       }
     },
     finish: () => run(async (s) => {
-      await client.complete(s.id, s.revision);
-      sessionRef.current = null;
-      setPhase({ kind: "done", summary: await client.summary() });
+      const completed = s.stage === "done" ? s : await client.complete(s.id, s.revision);
+      sessionRef.current = completed;
+      setPhase({ kind: "summary", failed: false });
+      const completion = await readSummary(client);
+      if (completion.kind === "done") sessionRef.current = null;
+      setPhase(completion);
     }),
   };
 }

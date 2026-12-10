@@ -198,6 +198,26 @@ describe("Her onboarding (typed path)", () => {
     expect(await screen.findByText("Your Brain is ready.")).toBeInTheDocument();
   });
 
+  it("retries the setup summary after completion without repeating the completed write", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "suggestions");
+    await client.decide("22222222-2222-4222-8222-222222222222", "accept", 1);
+    const summary = vi.spyOn(client, "summary").mockRejectedValueOnce(new OnboardingRequestError(503, "unavailable"));
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    const next = await screen.findByRole("button", { name: "Continue" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await act(async () => { fireEvent.click(next); });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your setup summary.");
+    expect(client.complete).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "You're all set" })).toBeVisible();
+    expect(screen.getByText("Apps: People")).toBeVisible();
+    expect(summary).toHaveBeenCalledTimes(2);
+    expect(client.complete).toHaveBeenCalledOnce();
+  });
+
   it("shows the model route instead of 'on your computer' when chips come from a model", async () => {
     render(<HerOnboarding client={fakeClient({ notedBy: { kind: "model", label: "Matrix AI" } })} onClose={vi.fn()} onAsk={vi.fn()} />);
     expect(await screen.findByText("Noting with Matrix AI")).toBeInTheDocument();

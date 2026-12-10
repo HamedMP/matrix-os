@@ -117,7 +117,10 @@
 .her-suggestion__actions { display: flex; align-items: center; gap: 8px; }
 .her-badge { padding: 1px 6px; border-radius: 4px; background: var(--her-sunken); color: var(--her-muted); font-size: 11px; }
 .her-badge--ok { background: var(--her-ok-muted); color: var(--her-ok-text); }
-.her-done { width: 100%; max-width: 440px; text-align: left; background: var(--her-surface); border: 1px solid var(--her-border); border-radius: 12px; padding: 20px 24px; display: flex; flex-direction: column; gap: 10px; }
+.her-root--complete .her-body { align-items: safe center; }
+.her-done { width: 100%; max-width: 460px; text-align: left; background: var(--her-surface); border: 1px solid var(--her-border); border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--studio-shadow-panel, 0 16px 40px color-mix(in srgb, var(--her-text) 18%, transparent)); }
+.her-done__head { display: flex; align-items: center; gap: 18px; }
+.her-done__badge { flex: none; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--her-ok-muted); color: var(--her-ok-text); }
 .her-done__title { font-size: 18px; margin: 0; }
 .her-done__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .her-done__list li { display: flex; align-items: center; gap: 8px; }

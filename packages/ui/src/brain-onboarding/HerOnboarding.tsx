@@ -75,7 +75,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
 
   const phase = her.phase;
   const session = phase.kind === "session" ? phase.session : null;
-  const stage = phase.kind === "done" || emptyDone ? "done" : session?.stage ?? "hello";
+  const stage = phase.kind === "done" || phase.kind === "summary" || emptyDone ? "done" : session?.stage ?? "hello";
   const sourceStage = stage === "sources" || stage === "analysing";
   const reviewStage = stage === "learned" || stage === "suggestions";
   const steps = sources || sourceStage ? VISIBLE_STAGES : VISIBLE_STAGES.filter(entry => entry !== "sources" && entry !== "analysing");
@@ -132,7 +132,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   ) : onboarding;
 
   return (
-    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "") + (reviewStage ? " her-root--review" : "")} role="region" aria-label="Meet your brain">
+    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "") + (reviewStage || stage === "done" ? " her-root--review" : "") + (stage === "done" ? " her-root--complete" : "")} role="region" aria-label="Meet your brain">
       <header className="her-topbar">
         <span className="her-brand">Matrix</span>
         <ol className="her-progress" aria-label={`Step ${progress + 1} of ${steps.length}`}>
@@ -198,6 +198,14 @@ interface HerBodyProps {
 function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources, voice, onClose, onAsk, onAfterSuggestions, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
   if (phase.kind === "loading") return <p className="her-subtitle" aria-busy="true">Waking up your Brain…</p>;
   if (phase.kind === "error") return <p className="her-error" role="alert">{phase.message}</p>;
+  if (phase.kind === "summary") return (
+    <section className="her-stage" aria-label="Setup summary">
+      {phase.failed ? <>
+        <p className="her-error" role="alert">Couldn't load your setup summary.</p>
+        <button type="button" className="her-button" disabled={her.busy} onClick={() => { void her.finish(); }}>Retry</button>
+      </> : <p className="her-subtitle" role="status">Loading your setup summary…</p>}
+    </section>
+  );
   if (phase.kind === "done") return <DoneView summary={phase.summary} onClose={onClose} onAsk={onAsk} onSeeSuggestions={onClose} />;
   if (emptyDone) return <DoneView summary={emptyDone} onClose={() => { void her.finish().then(onClose); }} onAsk={onAsk} onSeeSuggestions={onSeeSuggestionsAgain} />;
   if (ExtraStep) return <ExtraStep onDone={onExtraDone} />;

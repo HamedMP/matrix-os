@@ -18,10 +18,14 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
   return (
     <div className="her-stage">
       <section className="her-done" aria-label="Brain setup finished">
-        <h1 className="her-done__title">{nothing ? "Your Brain is ready." : "You're all set"}</h1>
-        {nothing ? (
-          <p className="her-subtitle">Nothing else was set up. You can add apps whenever you like.</p>
-        ) : (
+        <header className="her-done__head">
+          <span className="her-done__badge" aria-hidden="true"><Check size={26} /></span>
+          <div>
+            <h1 className="her-done__title">{nothing ? "Your Brain is ready." : "You're all set"}</h1>
+            {nothing && <p className="her-subtitle">Nothing else was set up. You can add apps whenever you like.</p>}
+          </div>
+        </header>
+        {!nothing && (
           <>
             <div className="her-column__label">Set up for you</div>
             <ul className="her-done__list">
