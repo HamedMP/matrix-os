@@ -31,6 +31,7 @@ export interface TeamSharePickerProps {
   /** Revalidate and publish. Reject with AbortError on deliberate cancellation of the host's review. */
   onConfirm(selection: TeamShareSelection): Promise<void>;
   onDismiss?(): void;
+  confirmationError?(error: unknown): string | undefined;
 }
 
 const MAX_RECIPIENTS = 32;
@@ -55,8 +56,9 @@ export function TeamSharePicker(props: TeamSharePickerProps) {
   return <ShareChoice key={version} {...props} />;
 }
 
-function useShareConfirmation(onConfirm: TeamSharePickerProps["onConfirm"]) {
+function useShareConfirmation(onConfirm: TeamSharePickerProps["onConfirm"], confirmationError: TeamSharePickerProps["confirmationError"]) {
   const [status, setStatus] = useState<"idle" | "pending" | "shared" | "error">("idle");
+  const [failureMessage, setFailureMessage] = useState<string>();
   const inFlight = useRef(false);
 
   const submit = async (selection: TeamShareSelection) => {
@@ -72,20 +74,21 @@ function useShareConfirmation(onConfirm: TeamSharePickerProps["onConfirm"]) {
         return;
       }
       console.warn("[team] share could not be confirmed", error instanceof Error ? error.name : "UnknownError");
+      setFailureMessage(confirmationError?.(error));
       setStatus("error");
     } finally { inFlight.current = false; }
   };
 
-  return { status, submit };
+  return { status, submit, failureMessage };
 }
 
-function ShareChoice({ organization, resource, members, ready, onConfirm, onDismiss }: TeamSharePickerProps) {
+function ShareChoice({ organization, resource, members, ready, onConfirm, onDismiss, confirmationError }: TeamSharePickerProps) {
   const titleId = useId();
   const [audience, setAudience] = useState<TeamShareSelection["audience"]["kind"]>("people");
   const [role, setRole] = useState<TeamShareSelection["role"]>("viewer");
   const [terminalConsent, setTerminalConsent] = useState(false);
   const [actors, setActors] = useState<string[]>([]);
-  const { status, submit } = useShareConfirmation(onConfirm);
+  const { status, submit, failureMessage } = useShareConfirmation(onConfirm, confirmationError);
   const selected = new Set(actors);
   const actorIds = members.filter(({ actorId }) => selected.has(actorId)).map(({ actorId }) => actorId);
   const locked = !ready || status === "pending" || status === "shared";
@@ -134,7 +137,7 @@ function ShareChoice({ organization, resource, members, ready, onConfirm, onDism
       </div>
       <footer>
         {!ready ? <p role="status">Sharing is unavailable for this resource.</p> : null}
-        {status === "error" ? <p role="alert">Couldn’t share this resource. Review the audience and try again.</p> : null}
+        {status === "error" ? <p role="alert">{failureMessage ?? "Couldn’t share this resource. Review the audience and try again."}</p> : null}
         {onDismiss ? <Button tone="studio" variant="outline" size="md" disabled={status === "pending"} onClick={onDismiss}>Cancel</Button> : null}
         <Button tone="studio" size="md" disabled={!canShare} onClick={confirm}>
           {status === "pending" ? "Sharing…" : status === "shared" ? "Shared" : "Share"}

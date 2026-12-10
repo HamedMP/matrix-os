@@ -16,8 +16,8 @@ type TeamTerminalPreparationApi = {
 };
 
 export class TeamShareError extends Error {
-  constructor(public readonly code: "unavailable" | "not_shareable") {
-    super("Team terminal sharing is unavailable");
+  constructor(public readonly code: "unavailable" | "not_shareable" | "partial", options?: ErrorOptions) {
+    super("Team terminal sharing is unavailable", options);
     this.name = "TeamShareError";
   }
 }
@@ -82,6 +82,7 @@ export async function prepareStudioTeamTerminalShare(api: TeamTerminalPreparatio
 
 const ActiveGrants = z.array(CollaborationGrantSchema).max(100)
   .transform((grants) => grants.filter(({ state }) => state === "pending" || state === "active"));
+const ContributorTypingEnabled = z.object({ contributorControl: z.literal(true) });
 
 /** Commits the picker's explicit audience on the owner scope prepared from its captured tab version. */
 export async function publishStudioTeamTerminalShare(api: TeamTerminalPreparationApi & {
@@ -96,25 +97,38 @@ export async function publishStudioTeamTerminalShare(api: TeamTerminalPreparatio
   const preset = selection.role === "editor" ? "contributor" : "viewer";
   const grants = ActiveGrants.parse(await api.get(`${base}/grants`));
 
-  for (const recipient of audience) {
-    const previous = grants.find(({ audience: bound }) => bound.kind === "organization"
-      ? recipient.kind === "organization" : recipient.kind === "member" && bound.actorId === recipient.actorId);
-    if (previous?.preset === preset) continue;
-    // Each grant changes the scope revision. Read it again before the next write.
-    const current = CollaborationScopeSchema.parse(await api.get(base));
-    if (current.id !== scope.id || current.kind !== "terminal" || current.role !== "owner" || current.lifecycle !== "shared"
-      || current.resourceId !== scope.resourceId || current.organizationId !== scope.organizationId) throw new TeamShareError("not_shareable");
-    const revision = { clientRequestId: randomUUID(), expectedRevision: current.revision };
-    const written = CollaborationGrantSchema.parse(previous
-      ? await api.patch(`${base}/grants/${encodeURIComponent(previous.id)}`, { ...revision, expectedGrantRevision: previous.revision, preset })
-      : await api.post(`${base}/grants`, { ...revision, audience: recipient, preset }));
-    if (written.scopeId !== scope.id || written.organizationId !== scope.organizationId || written.preset !== preset
-      || (written.state !== "pending" && written.state !== "active")
-      || written.audience.kind !== recipient.kind
-      || (written.audience.kind === "member" && recipient.kind === "member" && written.audience.actorId !== recipient.actorId)) {
-      throw new TeamShareError("not_shareable");
+  let accessMayBeSaved = false;
+  try {
+    for (const recipient of audience) {
+      const previous = grants.find(({ audience: bound }) => bound.kind === "organization"
+        ? recipient.kind === "organization" : recipient.kind === "member" && bound.actorId === recipient.actorId);
+      if (previous?.preset === preset) {
+        accessMayBeSaved = true;
+        continue;
+      }
+      // Each grant changes the scope revision. Read it again before the next write.
+      const current = CollaborationScopeSchema.parse(await api.get(base));
+      if (current.id !== scope.id || current.kind !== "terminal" || current.role !== "owner" || current.lifecycle !== "shared"
+        || current.resourceId !== scope.resourceId || current.organizationId !== scope.organizationId) throw new TeamShareError("not_shareable");
+      const revision = { clientRequestId: randomUUID(), expectedRevision: current.revision };
+      accessMayBeSaved = true;
+      const written = CollaborationGrantSchema.parse(previous
+        ? await api.patch(`${base}/grants/${encodeURIComponent(previous.id)}`, { ...revision, expectedGrantRevision: previous.revision, preset })
+        : await api.post(`${base}/grants`, { ...revision, audience: recipient, preset }));
+      if (written.scopeId !== scope.id || written.organizationId !== scope.organizationId || written.preset !== preset
+        || (written.state !== "pending" && written.state !== "active")
+        || written.audience.kind !== recipient.kind
+        || (written.audience.kind === "member" && recipient.kind === "member" && written.audience.actorId !== recipient.actorId)) {
+        throw new TeamShareError("not_shareable");
+      }
     }
+    // Viewing is a grant change only. An explicit editor confirmation opts the scope into input.
+    if (preset === "contributor") {
+      ContributorTypingEnabled.parse(await api.patch(`${base}/terminal`, { contributorControl: true }));
+    }
+  } catch (error: unknown) {
+    // A previous write may have committed even if the request lost its response.
+    if (accessMayBeSaved) throw new TeamShareError("partial", { cause: error });
+    throw error;
   }
-  // Viewing is a grant change only. An explicit editor confirmation opts the scope into input.
-  if (preset === "contributor") await api.patch(`${base}/terminal`, { contributorControl: true });
 }

@@ -58,11 +58,13 @@ beforeEach(() => {
     ] };
     if (path === "/api/organizations/org_acme/members") return { members: [
       { actorId: "user_riley", displayName: "Riley Hart", role: "org:member", joinedAt: "2026-11-24T10:00:00.000Z" },
+      { actorId: "user_morgan", displayName: "Morgan Bell", role: "org:member", joinedAt: "2026-11-24T10:00:00.000Z" },
     ] };
     if (path === scopeRoute) return scope;
     if (path === `${scopeRoute}/grants`) return grants;
     throw new Error(`Unexpected GET ${path}`);
   });
+  fixture.api.patch.mockResolvedValue({ contributorControl: true });
   fixture.api.post.mockImplementation(async (path: string, body: { audience: object; preset: string }) => {
     if (path === preflightRoute) return { eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64), existingScopeId: scopeId };
     if (path === `${scopeRoute}/grants`) {
@@ -99,6 +101,45 @@ describe("Studio owner terminal Share on both hosts", () => {
     }));
     expect(fixture.api.post).toHaveBeenCalledTimes(2);
     expect(fixture.api.patch).not.toHaveBeenCalled();
+  });
+
+  it("says when only part of the organization directory is shown", async () => {
+    const get = fixture.api.get.getMockImplementation()!;
+    fixture.api.get.mockImplementation((path: string) => path.startsWith("/api/organizations/org_acme/members")
+      ? Promise.resolve({ members: [], nextCursor: "fixture_cursor" }) : get(path));
+    render(<StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />);
+    fireEvent.click(screen.getByRole("button", { name: "Share…" }));
+    expect(await screen.findByText("Only part of this organization directory is shown.")).toBeTruthy();
+    expect(fixture.api.get.mock.calls.filter(([path]) => path.includes("/members"))).toHaveLength(20);
+  });
+
+  it("reports partial sharing and retries only the recipient whose grant failed", async () => {
+    const post = fixture.api.post.getMockImplementation()!;
+    fixture.api.post.mockImplementationOnce(post).mockImplementationOnce(post)
+      .mockRejectedValueOnce(new Error("second recipient failed"));
+    render(<StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />);
+    fireEvent.click(await openPicker());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Morgan Bell" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
+    expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
+    expect(fixture.api.post).toHaveBeenCalledTimes(5);
+    expect(fixture.api.post).toHaveBeenLastCalledWith(`${scopeRoute}/grants`, expect.objectContaining({
+      audience: { kind: "member", actorId: "user_morgan" }, preset: "viewer",
+    }));
+  });
+
+  it("reports incomplete sharing when the runtime leaves Editor typing disabled", async () => {
+    fixture.api.patch.mockResolvedValue({ contributorControl: false });
+    render(<StudioDesktopTerminalSharing {...tab} />);
+    fireEvent.click(await openPicker());
+    fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
+    expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
   });
 
   it("discards the open picker after a replacement and requires confirmation for a team Editor", async () => {
