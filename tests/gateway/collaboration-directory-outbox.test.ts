@@ -132,6 +132,37 @@ describe("CollaborationDirectoryOutbox", () => {
     await worker.shutdown();
   });
 
+  // Spec 2789 §19 Stop sharing: the platform must withdraw every recipient of the scope, including
+  // organization-grant members who never had an entry of their own, not only the listed recipients.
+  it("marks a Stop sharing event scope-wide and falls back for a platform that predates the field", async () => {
+    await fixture.db.updateTable("collaboration_directory_outbox").set({
+      discovery_state: "revoked",
+      recipient_actor_ids: JSON.stringify([{ actorId: collaborationActors.owner }, { actorId: collaborationActors.editor }]),
+    }).execute();
+    await fixture.db.updateTable("collaboration_events").set({ event_type: "scope.sharing_stopped" }).execute();
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      bodies.push(body);
+      return new Response(null, { status: "scopeRevoked" in body ? 422 : 204 });
+    });
+    const worker = new CollaborationDirectoryOutbox({
+      db: fixture.db, platformBaseUrl: "https://platform.internal", runtimeId: collaborationIds.runtime,
+      serviceToken: "runtime-service-secret-0123456789abcdef", fetchImpl: fetchImpl as unknown as typeof fetch,
+      now: () => now, startTimer: false,
+    });
+    expect(await worker.runOnce()).toBe(1);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toMatchObject({ scopeRevoked: true, recipients: [
+      { actorId: collaborationActors.owner, status: "revoked" }, { actorId: collaborationActors.editor, status: "revoked" },
+    ] });
+    expect(bodies[1]).not.toHaveProperty("scopeRevoked");
+    expect(bodies[1]).toMatchObject({ recipients: bodies[0]!.recipients });
+    expect((await fixture.db.selectFrom("collaboration_directory_outbox").select("delivered_at")
+      .executeTakeFirstOrThrow()).delivered_at).not.toBeNull();
+    await worker.shutdown();
+  });
+
   it("does not publish a private project to the organization from a historical grant", async () => {
     await fixture.db.updateTable("collaboration_scopes").set({
       kind: "project",

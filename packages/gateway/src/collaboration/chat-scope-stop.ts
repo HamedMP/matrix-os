@@ -34,12 +34,20 @@ import {
 } from "./repository-shared.js";
 
 const OPERATION_KIND = "scope.stop";
-const STOP_ACTION = "scope.sharing_stopped";
+/**
+ * Event type of every Stop sharing event. The directory outbox sends these as scope-wide revocations
+ * (`scopeRevoked`), so the platform withdraws every entry of the scope, listed or not.
+ */
+export const SCOPE_SHARING_STOPPED_EVENT = "scope.sharing_stopped";
+const STOP_ACTION = SCOPE_SHARING_STOPPED_EVENT;
 /** `CollaborationDirectoryEventSchema` carries at most eight recipients per event. */
 const DIRECTORY_EVENT_RECIPIENT_LIMIT = 8;
 /** Grants are capped at 100 per scope by creation; this bounds the recipient read only. */
 const MAX_LISTED_GRANTS = 100;
-/** Organization-wide activations listed for Team withdrawal; revocation itself is set-based and unbounded. */
+/**
+ * Organization-wide activations also listed by name, for platforms that predate scope-wide revocation.
+ * Completeness does not depend on it: revocation is set-based and the directory withdrawal is scope-wide.
+ */
 const MAX_NOTIFIED_ACTIVATIONS = 1_000;
 
 export type ChatScopeStopErrorCode = "not_found" | "already_stopped" | "stale_revision" | "project_access";

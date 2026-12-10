@@ -914,7 +914,16 @@ export const CollaborationDirectoryEventSchema = z.object({
    * the parent project's membership, so it carries no recipients or audience of its own.
    */
   parentScopeId: CollaborationIdSchema.optional(),
+  /**
+   * Spec 2789 §19 Stop sharing: withdraw every entry of the scope, listed here or not (organization-grant
+   * members, audiences past the per-event recipient cap). Carries only revoked recipients and nothing to publish.
+   */
+  scopeRevoked: z.literal(true).optional(),
 }).strict().superRefine((event, context) => {
+  if (event.scopeRevoked && (event.audience || event.organizationGrantId || event.parentScopeId || event.app
+    || event.recipients.some((recipient) => recipient.status !== "revoked" || recipient.grantId))) {
+    context.addIssue({ code: "custom", path: ["scopeRevoked"], message: "A scope-wide revocation publishes nothing" });
+  }
   if (event.parentScopeId
     && !(event.kind === "chat" && event.recipients.length === 0 && !event.audience && !event.organizationGrantId
       && event.organizationId !== undefined && event.parentScopeId !== event.scopeId)) {
