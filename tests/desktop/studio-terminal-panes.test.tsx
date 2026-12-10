@@ -39,7 +39,9 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import type { Tab } from "@desktop/renderer/src/stores/tabs";
+import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
+import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
+import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
 const WS = `tws_${hex(1)}`;
@@ -178,6 +180,31 @@ describe("Studio terminal panes", () => {
     await waitFor(() => expect(sessionsShown()).toEqual(["local:t1", "local:t2"]));
     expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("asks in the SSH split pane and ends only its named terminal", async () => {
+    const source = tab("local:box/t1");
+    const onClose = vi.fn();
+    const computer = { name: "box", kind: "ssh" as const, connection: "connected" as const };
+    useTabs.setState({ tabs: [source], activeTabId: source.id });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<StudioTerminalPane tabId={source.id} computer={computer} title="shell" onClose={onClose}
+        describe={(name) => ({ title: name, program: name.endsWith("/t2") ? { name: "vim" } : null })}>
+        <InStudioPaneContext.Provider value><TabPane tab={source} active /></InStudioPaneContext.Provider>
+      </StudioTerminalPane>);
+      vi.mocked(invoke).mockResolvedValueOnce({ status: "ready", id: "box/t2" } as never);
+      await act$("local:box/t1", { type: "split", direction: "right" });
+      act(() => { runStudioShortcut("tabs.close"); });
+      const second = paneOf("local:box/t2");
+      expect(within(second).getByRole("alertdialog")).toHaveTextContent("vim is still running.");
+      expect(within(paneOf("local:box/t1")).queryByRole("alertdialog")).toBeNull();
+      vi.mocked(invoke).mockResolvedValueOnce({ ok: true });
+      fireEvent.click(within(second).getByRole("button", { name: "End" }));
+      await waitFor(() => expect(sessionsShown()).toEqual(["local:box/t1"]));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "box/t2" });
+      expect(onClose).not.toHaveBeenCalled();
+    } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
   it("an SSH terminal splits on the same machine", async () => {

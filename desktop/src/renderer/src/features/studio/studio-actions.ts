@@ -6,8 +6,7 @@ import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
-import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
 
 const MAX_HIDDEN = 50;
 
@@ -194,13 +193,10 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
-    // Herdr Cmd+W ends a current-computer terminal after asking; Cmd+Shift+W (studio terminal keys) only hides it.
-    const session = tab?.kind === "terminal" && tab.sessionName ? useShellSessions.getState().sessions.find((candidate) => candidate.name === tab.sessionName) : undefined;
-    if (id === "tabs.close" && tab && session) {
-      // Herdr: ask only while a program runs; an idle shell just ends.
-      const program = runningProgram(session);
-      if (program) useEndTerminalRequest.getState().request({ tabId: tab.id, sessionName: session.name, title: session.subtitle || tab.title, program });
-      else void endTerminal(session.name).then((ok) => { if (ok) closeStudioTab(tab.id); });
+    if (id === "tabs.close" && tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId) {
+      // The mounted pane supplies live facts, including those from This Mac and SSH.
+      const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
+      if (window.dispatchEvent(request)) requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
       return true;
     }
     if (active) closeStudioTab(active);

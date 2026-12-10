@@ -351,7 +351,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
+                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
