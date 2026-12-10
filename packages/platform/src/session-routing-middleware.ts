@@ -5,6 +5,7 @@ import {
 } from './api-tokens/access-keys.js';
 import { recordProxyComputerDenial } from './public-api/external-action-log.js';
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
+import { isRabbitTemplateSessionPath } from '@matrix-os/contracts/rabbits';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
@@ -800,6 +801,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     // No session/JWT -- serve Clerk auth directly from the platform.
     if (!identity) {
       console.log(`[${isCodeDomain ? 'code' : 'app'}] no token path=${path}`);
+      if (isAppDomain && isRabbitTemplateSessionPath(c.req.method, explicitVmRoute?.upstreamPath ?? path)) {
+        applyNoStoreHeaders(c);
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
       const routineChatTarget = isAppDomain && (c.req.method === 'GET' || c.req.method === 'HEAD')
         ? routineChatAuthReturnPath(c.req.url) : null;
       if (isAppDomain && allowAuthShellUnroutedIdentity && !routineChatTarget) {

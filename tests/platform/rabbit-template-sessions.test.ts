@@ -107,6 +107,49 @@ describe('rabbit template session proof on the internal platform route', () => {
     expect((await verify(proof, expected)).status).toBe(200);
   });
 
+  it('returns a non-cacheable REST 401 for unsigned or expired template requests on a selected runtime', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_rabbit_fixture');
+    const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: secret,
+      clerkAuth: createClerkAuth({ verifyToken: async () => { throw new Error('Expired test session'); } }) });
+    const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ upstream: 'fixture' }));
+    const prefix = `/vm/${machine.handle}/~runtime/primary`;
+    const exportPath = '/api/rabbits/bot_matrixrabbit/template';
+    const routes = [
+      ['GET', exportPath],
+      ['POST', `${exportPath}/publish`],
+      ['POST', `${tuple.path}${tuple.query}`],
+      ['POST', '/api/rabbits/templates/import-link'],
+    ] as const;
+    try {
+      for (const cookie of ['', '__session=expired-browser-session']) {
+        const headers = { host: 'app.matrix-os.com', accept: 'application/json', cookie };
+        for (const routePrefix of [prefix, '']) {
+          for (const [method, path] of routes) {
+            const response = await app.request(`${routePrefix}${path}`, { method, headers });
+            expect(response.status, `${method} ${routePrefix}${path}`).toBe(401);
+            expect(response.headers.get('cache-control')).toContain('no-store');
+            expect(await response.json()).toEqual({ error: 'Unauthorized' });
+          }
+        }
+      }
+
+      for (const [method, path] of [
+        ['GET', '/'],
+        ['GET', `${exportPath}/extra`],
+        ['POST', exportPath],
+      ]) {
+        const response = await app.request(`${prefix}${path}`, { method, headers: { host: 'app.matrix-os.com' } });
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/html');
+      }
+      expect(upstream).not.toHaveBeenCalled();
+    } finally {
+      upstream.mockRestore();
+      await app.shutdownPostHog();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('mints through the real selected-runtime and implicit routes and verifies through the platform mount', async () => {
     const jwtSecret = 'synthetic-signed-routing-secret-for-rabbit-fixture';
     vi.stubEnv('PLATFORM_JWT_SECRET', jwtSecret);
