@@ -25,6 +25,9 @@ import { PluginsHooksPage } from "./pages/PluginsHooks";
 import { ViewsPluginsPage } from "./pages/ViewsPlugins";
 import { OrganizationPage } from "./pages/Organization";
 import { SystemPage } from "./pages/System";
+import { ConnectAgentPage } from "./pages/ConnectAgent";
+import { SessionSearchPage } from "./pages/SessionSearch";
+import { SkillsPage } from "./pages/Skills";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -140,6 +143,14 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <CredentialsPage />;
     case "autonomy":
       return <AutonomyPage />;
+    case "skills":
+      return <SkillsPage />;
+    case "session-search":
+      return <SessionSearchPage />;
+    case "connect-agent":
+      return <ConnectAgentPage />;
+    case "rabbits-approvals":
+      return <Elsewhere page={page} body="Each rabbit's approvals, autonomy and budget are on its own page in Rabbits." open="Open Rabbits" rail="rabbits" />;
     case "schedules":
       return <Elsewhere page={page} body="Schedules have their own page: what runs when, the last runs and what fires next." open="Open Schedules" rail="schedules" />;
     case "installed-apps":
