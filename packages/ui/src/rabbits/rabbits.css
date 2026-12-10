@@ -342,6 +342,8 @@
 @keyframes matrix-hatch-wobble-wait { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell, .matrix-hatch-egg[data-pending] .matrix-hatch-egg-shell { animation: none; } }
 @container rabbit-hatch (max-width: 760px) {
+  .matrix-hatch-stepper { gap: 8px; }
+  .matrix-hatch-stepper ol { flex-wrap: wrap; gap: 4px 8px; }
   .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); }
   .matrix-hatch-preview { display: none; }
   .matrix-hatch-body:has(.matrix-hatch-preview[data-template]) { grid-template-rows: minmax(0, 1fr) auto; }
