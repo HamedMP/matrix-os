@@ -100,6 +100,10 @@ export * from "./shell/scope-page-open.js";
 export * from "./shell/sidebar-selected-folder.js";
 export * from "./shell/scope-page-register.js";
 export * from "./shell/studio-attention.js";
+// Spec 2789 §19 (ENG-767): the shared-item tab (`__shared__`), its opener and the re-authorization contract.
+export * from "./shell/shared-open.js";
+export * from "./shell/shared-access.js";
+export * from "./shell/StudioShared.js";
 export * from "./shell/attention-actions.js";
 export * from "./shell/attention-row-menu.js";
 export { localMidnightIso, useInboxHistory } from "./shell/inbox-history.js";
