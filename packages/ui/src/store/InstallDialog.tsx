@@ -32,9 +32,10 @@ export interface InstallDialogProps {
   onInstalled(job: StoreInstallJob): void;
   onOpen(path: string, name: string): void;
   /** `pendingJobId` names an install still running when the dialog is hidden, so the page can keep following it. */
-  onClose(pendingJobId?: string | null): void;
+  /** `last` is the newest status the dialog read for that job, so a follower can settle it if the gateway loses it. */
+  onClose(pendingJobId?: string | null, last?: StoreInstallJob | null): void;
   /** A job that started after the dialog was closed (the start request was still pending). */
-  onBackgroundJob?(jobId: string): void;
+  onBackgroundJob?(jobId: string, last?: StoreInstallJob | null): void;
 }
 
 type ConnectState = { service: string; status: "connecting" } | { service: string; status: "failed"; reason: StoreConnectFailure } | null;
@@ -414,7 +415,7 @@ export function InstallDialog({ listing, source, client, port, inventory, refres
       next => {
         if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
         if (closedRef.current) {
-          if (!isTerminal(next)) onBackgroundJob?.(next.id);
+          if (!isTerminal(next)) onBackgroundJob?.(next.id, next);
           return;
         }
         setJob(next); setStep("progress"); setStarting(false);
@@ -423,7 +424,7 @@ export function InstallDialog({ listing, source, client, port, inventory, refres
     );
   };
 
-  const close = () => { closedRef.current = true; onClose(job && !isTerminal(job) ? job.id : null); };
+  const close = () => { closedRef.current = true; onClose(job && !isTerminal(job) ? job.id : null, job && !isTerminal(job) ? job : null); };
   const steps = plan ? installSteps(plan) : [];
   return (
     <Dialog open onClose={close} aria-label={`Install ${listing.name}`} className="matrix-store mxst-dialog" style={{ maxWidth: 560 }}>

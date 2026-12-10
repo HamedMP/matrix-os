@@ -360,7 +360,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
           refreshInventory={refreshInventory}
           onInstalled={onInstalled}
           onOpen={(path, name) => port.openApp(path, name)}
-          onClose={pendingJobId => { if (pendingJobId) trackInstall(pendingJobId); setInstalling(null); }}
+          onClose={(pendingJobId, last) => { if (pendingJobId) trackInstall(pendingJobId, last); setInstalling(null); }}
           onBackgroundJob={trackInstall}
         />
       ) : null}

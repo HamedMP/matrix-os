@@ -7,8 +7,13 @@ const POLL_MS = 1000;
 /** Installs hidden mid-way are few; the oldest is dropped past this (its app still installs). */
 const MAX_TRACKED = 4;
 
-/** `last` is the newest status read, kept to tell which listing a job that later expires was installing. */
-interface Tracked { id: string; failures: number; last: StoreInstallJob | null }
+/**
+ * `last` is the newest status read (the dialog hands over its own), kept to tell which listing a
+ * job that later expires was installing. `unread` counts installed lists in a row that could not
+ * be read while the job was lost: past JOB_POLL_MAX_FAILURES its outcome stays unknown and it is no
+ * longer followed.
+ */
+interface Tracked { id: string; failures: number; last: StoreInstallJob | null; unread: number }
 type Checked = { entry: Tracked; job: StoreInstallJob } | { entry: Tracked; job: null; lost: boolean };
 
 /**
@@ -19,9 +24,9 @@ type Checked = { entry: Tracked; job: StoreInstallJob } | { entry: Tracked; job:
  * that app is not settled yet (`pendingPublication`), the lost job stays followed: it is reported
  * when the app is settled as installed, and dropped when it is taken back.
  */
-export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: StoreInstallJob) => void): (jobId: string) => void {
+export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: StoreInstallJob) => void): (jobId: string, last?: StoreInstallJob | null) => void {
   const [tracked, setTracked] = useState<Tracked[]>([]);
-  const track = useCallback((jobId: string) => setTracked(list => (list.some(entry => entry.id === jobId) ? list : [...list, { id: jobId, failures: 0, last: null }].slice(-MAX_TRACKED))), []);
+  const track = useCallback((jobId: string, last: StoreInstallJob | null = null) => setTracked(list => (list.some(entry => entry.id === jobId) ? list : [...list, { id: jobId, failures: 0, last, unread: 0 }].slice(-MAX_TRACKED))), []);
   useEffect(() => {
     if (tracked.length === 0) return;
     const controller = new AbortController();
@@ -52,6 +57,7 @@ export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: St
         for (const result of checked) if (result.job?.state === "installed") onInstalled(result.job);
         // Lost jobs whose app is on the computer and not settled yet: the answer is still open.
         const undecided = new Set<string>();
+        const unreadable = installed === null && lost.length > 0;
         for (const job of lost) {
           // The list could not be read: how the install ended is unknown, so keep following it.
           if (!installed) { undecided.add(job.id); continue; }
@@ -64,9 +70,13 @@ export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: St
         setTracked(list => list.flatMap(entry => {
           const result = byId.get(entry.id);
           if (!result) return [entry];
-          if (result.job) return isTerminal(result.job) ? [] : [{ id: entry.id, failures: 0, last: result.job }];
-          // Still followed (at the backed-off pace) until the computer says how the install ended.
-          return result.lost && !undecided.has(entry.id) ? [] : [{ ...entry, failures: entry.failures + 1 }];
+          if (result.job) return isTerminal(result.job) ? [] : [{ id: entry.id, failures: 0, last: result.job, unread: 0 }];
+          if (!result.lost) return [{ ...entry, failures: entry.failures + 1 }];
+          if (!undecided.has(entry.id)) return [];
+          // Still followed (at the backed-off pace) until the computer says how the install ended,
+          // but not through an outage that never ends.
+          const unread = unreadable ? entry.unread + 1 : 0;
+          return unread >= JOB_POLL_MAX_FAILURES ? [] : [{ ...entry, failures: entry.failures + 1, unread }];
         }));
       })();
     }, jobPollDelay(POLL_MS, Math.min(...tracked.map(entry => entry.failures))));

@@ -236,6 +236,38 @@ describe("install status polling: the page, after Hide", () => {
     expect(onInstalled).toHaveBeenCalledWith(expect.objectContaining({ id: JOB_ID, state: "installed", launchPath: "apps/notes" }));
   });
 
+  // Fault (Codex r12, r9 P1-7 carry-over): a job the gateway lost before the follower's first
+  // status had only its id, so it was dropped without asking what is installed. The dialog hands
+  // over the last status it read.
+  it("a job lost before the follower's first status is settled from the status the dialog handed over", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const h = harness(async () => { throw new StoreRequestError("not_found"); }, async () => installedPage(true));
+    const onInstalled = vi.fn();
+    const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
+    act(() => hook.result.current(JOB_ID, running));
+    await advance(10 * 60_000);
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+    expect(onInstalled).toHaveBeenCalledWith(expect.objectContaining({ id: JOB_ID, state: "installed", launchPath: "apps/notes" }));
+  });
+
+  // Fault (Codex r12 P3-2): with the job gone and the installed list unreadable, the follower
+  // asked both endpoints for as long as the Store stayed open.
+  it("stops following a lost job after a bounded number of unreadable installed lists", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const h = harness(lostAfterOneAnswer(), async () => { throw new StoreRequestError("offline"); });
+    const onInstalled = vi.fn();
+    const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
+    act(() => hook.result.current(JOB_ID));
+    await advance(30 * 60_000);
+    const reads = vi.mocked(h.port.installed).mock.calls.length;
+    await advance(30 * 60_000);
+    expect(vi.mocked(h.port.installed).mock.calls.length).toBe(reads);
+    expect(reads).toBeLessThanOrEqual(10);
+    expect(onInstalled).not.toHaveBeenCalled();
+  });
+
   it("backs off during an outage and gives up after a bounded number of tries", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
