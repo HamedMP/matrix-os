@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ReferralRow } from "../../../packages/ui/src/growth/ReferralRow.js";
 import { attachReferralFromFirstTouch } from "../../../packages/ui/src/growth/referral-attach.js";
@@ -22,11 +22,12 @@ describe("ReferralRow (81.13)", () => {
   it("shows the link and the exact counts", async () => {
     render(<ReferralRow client={{ getReferral: vi.fn(async () => SUMMARY) }} />);
     expect(await screen.findByText("https://matrix-os.com/r/k3x9q2-7Q2")).toBeInTheDocument();
-    expect(screen.getByText("Give a friend $5 of credit")).toBeInTheDocument();
-    expect(screen.getByText(/up to \$50 a month/)).toBeInTheDocument();
-    expect(screen.getByText("4")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
-    expect(screen.getByText("$5.00")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Give $5, get $5" })).toBeVisible();
+    expect(screen.getByText(/up to \$50 a month/i)).toBeVisible();
+    const activity = within(screen.getByLabelText("Referral activity"));
+    expect(activity.getByText("4")).toBeVisible();
+    expect(activity.getByText("2")).toBeVisible();
+    expect(activity.getByText("$5.00")).toBeVisible();
   });
 
   it("shows a generic error when the summary is unavailable", async () => {
