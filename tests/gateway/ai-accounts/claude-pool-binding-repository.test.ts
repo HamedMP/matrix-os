@@ -1,9 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
+import { AccountPoolRepository, PoolFull } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { ClaudePoolBindingRepository, claudePoolInstanceId } from "../../../packages/gateway/src/ai-accounts/claude-pool-binding-repository.js";
 import { inspectClaudePoolProfile, resolveHarnessAccountEnv } from "../../../packages/gateway/src/ai-accounts/profile-dirs.js";
 import { createClaudeNativeAccountMetadataReader } from "../../../packages/gateway/src/ai-providers/claude-native-account-metadata.js";
@@ -51,6 +52,62 @@ async function observe(memberId: string, patch: Record<string, unknown> = {}) {
 }
 
 describe("durable Claude pool binding", () => {
+  it("adds a verified native sign-in and its pool member atomically, with a stable receipt for retries", async () => {
+    const repository = new ClaudePoolBindingRepository(db, runtime, home);
+    const memberId = randomUUID();
+    await resolveHarnessAccountEnv(home, "claude", memberId);
+    const input = {
+      memberId, baseRevision: 1, label: "Isolated Work", metadata: await observe(memberId),
+    };
+    expect(await repository.addVerifiedProfile({ ...input, baseRevision: 0 })).toEqual({ status: "conflict" });
+    expect((await pool.get("claude")).members).toHaveLength(2);
+    const added = await repository.addVerifiedProfile(input);
+    expect(added).toMatchObject({ status: "bound", binding: {
+      memberId, instanceId: claudePoolInstanceId(memberId), kind: "team_seat", generation: 1,
+    } });
+    expect(await repository.addVerifiedProfile(input)).toEqual(added);
+    const saved = await pool.get("claude");
+    expect(saved).toMatchObject({ revision: 2, onLimit: "ask" });
+    expect(saved.members).toHaveLength(3);
+    expect(saved.members[2]).toMatchObject({ id: memberId, label: "Isolated Work", kind: "team_seat", position: 2, enabled: true });
+
+    const duplicate = randomUUID();
+    await resolveHarnessAccountEnv(home, "claude", duplicate);
+    expect(await repository.addVerifiedProfile({
+      memberId: duplicate, baseRevision: 2, label: "Same work account", metadata: await observe(duplicate),
+    })).toEqual({ status: "duplicate_identity" });
+    expect(await pool.get("claude")).toEqual(saved);
+  });
+
+  it("keeps the owner-wide member limit when Claude sign-in races a different harness edit", async () => {
+    const repository = new ClaudePoolBindingRepository(db, runtime, home);
+    await pool.update({ harness: "claude", baseRevision: 1, onLimit: "ask", autoContinue: false,
+      members: Array.from({ length: 7 }, (_, index) => ({ ...accounts[0], accountRef: `claude_${index}` })) });
+    await pool.update({ harness: "codex", baseRevision: 0, onLimit: "ask", autoContinue: false,
+      members: Array.from({ length: 8 }, (_, index) => ({
+        ...accounts[0], provider: "openai", accountRef: `codex_${index}`,
+      })) });
+    const memberId = randomUUID();
+    await resolveHarnessAccountEnv(home, "claude", memberId);
+    const metadata = await observe(memberId);
+    const [claude, other] = await Promise.allSettled([
+      repository.addVerifiedProfile({ memberId, baseRevision: 2, label: "Profile at capacity", metadata }),
+      pool.update({ harness: "pi", baseRevision: 0, onLimit: "ask", autoContinue: false,
+        members: [{ ...accounts[0], accountRef: "pi_capacity", provider: "anthropic", kind: "api_key" }] }),
+    ]);
+    expect(claude.status).toBe("fulfilled");
+    if (claude.status !== "fulfilled") throw claude.reason;
+    if (claude.value.status === "bound") {
+      expect(other).toEqual({ status: "rejected", reason: expect.any(PoolFull) });
+      expect(await repository.readBinding(claudePoolInstanceId(memberId))).toMatchObject({ generation: 1 });
+    } else {
+      expect(claude.value).toEqual({ status: "pool_full" });
+      expect(other.status).toBe("fulfilled");
+      expect(await repository.readBinding(claudePoolInstanceId(memberId))).toBeNull();
+    }
+    expect(await pool.listMembers()).toHaveLength(16);
+  });
+
   it("only exposes the verified binding on its configured computer while the platform grant is fresh", async () => {
     const repository = new ClaudePoolBindingRepository(db, runtime, home);
     const [memberId] = memberIds;

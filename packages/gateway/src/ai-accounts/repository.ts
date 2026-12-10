@@ -1,7 +1,7 @@
 import { bootstrapMemberLimits } from "./member-limit.js";
 import { migrateClaudePoolBindings } from "./claude-pool-binding-schema.js";
 import { randomUUID } from "node:crypto";
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type QueryExecutorProvider } from "kysely";
 import {
   MAX_POOL_MEMBERS,
   isAutoSwitchTarget,
@@ -23,6 +23,11 @@ export class PoolRevisionConflict extends Error {
 }
 export class PoolFull extends Error {
   constructor() { super("pool_full"); this.name = "PoolFull"; }
+}
+
+// The owner database's membership limit spans every harness policy row.
+export async function lockAccountPoolMembership(db: QueryExecutorProvider): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:ai-account-pool-membership', 0))`.execute(db);
 }
 
 interface MemberRow {
@@ -98,6 +103,7 @@ export class AccountPoolRepository {
   async update(input: AccountPoolUpdate): Promise<AccountPool> {
     const midTask = input.onLimit === "ask" ? false : input.midTaskAutoSwitch;
     await this.db.transaction().execute(async (tx) => {
+      await lockAccountPoolMembership(tx);
       // The revision check is in the write: a first write inserts revision 1 only if no row exists.
       if (input.baseRevision === 0) {
         const inserted = await sql`
@@ -143,6 +149,7 @@ export class AccountPoolRepository {
   /** Removes one member and bumps its harness revision, in one transaction. */
   async remove(memberId: string): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
+      await lockAccountPoolMembership(tx);
       const removed = await tx.deleteFrom("ai_account_pool_members").where("id", "=", memberId)
         .returning("harness").executeTakeFirst() as { harness: string } | undefined;
       if (!removed) return false;
