@@ -538,6 +538,22 @@ describe("Web Studio", () => {
     expect(openNewWebTerminal).toHaveBeenCalledOnce();
   });
 
+  it("Alt+Shift+W sends a pane close to the active terminal without removing its window", () => {
+    useWindowManager.setState({ windows: [{ id: "split-window", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "split-window" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const requested: string[] = [];
+    const onRequest = (event: Event) => requested.push((event as CustomEvent<string>).detail);
+    window.addEventListener("matrix:studio-close-focused-pane", onRequest);
+    try {
+      fireEvent.keyDown(window, { code: "KeyW", key: "W", altKey: true, shiftKey: true });
+      expect(useWindowManager.getState().windows.map((w) => w.id)).toContain("split-window");
+      expect(requested).toEqual(["split-window"]);
+    } finally {
+      window.removeEventListener("matrix:studio-close-focused-pane", onRequest);
+    }
+  });
+
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.
   it("right-clicking a terminal row opens its menu on the first try", async () => {
     useWebStudioShell.setState({ active: true });
