@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, InfoTip, Kbd, Pill, SegmentedControl, Select, SettingsRow, Switch, type SelectOption } from "@matrix-os/studio-ui";
 import { formatKeys, IS_MAC } from "@/platform/keys";
 import { fixtureActive } from "@/platform/launch";
+import { allCommands } from "@/shell/commands";
 import { notify } from "@/platform/notifications";
 import { SettingsRequestError } from "../data/api";
 import { useLocalP1 } from "../data/local-p1";
@@ -95,9 +96,15 @@ export function VoicePage() {
     .map((persona) => ({ value: persona.id, label: `${persona.label} · ${persona.tone}` }));
   const onDevice = prefs.speech.engine === "on_device";
 
+  // Talk and dictation run where voice is registered (Matrix on the web and phone today); this app adds a mic once it registers voice.dictate.
+  const voiceHere = fixture || allCommands().some((command) => command.id === "voice.dictate");
+
   return (
     <div className="flex flex-col gap-7">
-      <Section title="Talk mode">
+      <Section
+        title="Talk mode"
+        action={voiceHere ? undefined : <span className="flex items-center gap-2"><Pill tone="neutral">Not in this app yet</Pill><InfoTip label="About voice here">These settings are kept on your Main computer and used wherever you talk to Matrix. This app gets a mic in chat once voice arrives here.</InfoTip></span>}
+      >
         <Card label="Talk mode">
           <SettingsRow title="Talk shortcut" description="Works anywhere in Matrix." control={<Select label="Talk shortcut" value={local.talkShortcut} options={TALK_KEYS} onChange={(value) => local.set("talkShortcut", value)} />} />
           <SettingsRow title="Mode" description="Hands-free or hold to talk." control={<Select label="Talk mode" value={prefs.talk.turnMode} options={TURN} onChange={(turnMode) => void change({ talk: { turnMode } })} />} />
