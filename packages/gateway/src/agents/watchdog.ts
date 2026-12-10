@@ -1,4 +1,5 @@
 import type { Kysely } from "kysely";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import type { AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
 import type { InboxService } from "./inbox-service.js";
@@ -29,7 +30,9 @@ export function startWatchdog(options: {
   now?: () => Date;
   intervalMs?: number;
   autostart?: boolean;
+  analytics?: AgentsAnalytics;
 }): Watchdog {
+  const capture = safeAnalytics(options.analytics);
   const { db, inbox, ownerId } = options;
   const now = options.now ?? (() => new Date());
   let running: Promise<unknown> | null = null;
@@ -51,6 +54,7 @@ export function startWatchdog(options: {
       });
       if (item?.revision === 1) {
         stalled += 1;
+        capture("agents_watchdog_stall", { harness: node.harness ?? "unknown" });
         await db.transaction().execute((trx) => appendAgentEvent(trx, { ownerId, type: "watchdog.stall", subjectKind: "node", subjectId: node.id, revision: node.revision, payload: { nodeId: node.id, name: node.name }, at: now() }));
       }
     }

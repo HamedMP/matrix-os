@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
   AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, DEFAULT_APPROVAL_OPTIONS,
@@ -62,7 +63,9 @@ export function createApprovalsService(options: {
   computerId: string | null;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
 }): ApprovalsService {
+  const capture = safeAnalytics(options.analytics);
   const { db, inbox } = options;
   const now = options.now ?? (() => new Date());
   const waiters = new Map<string, Set<() => void>>();
@@ -151,7 +154,10 @@ export function createApprovalsService(options: {
         await event(trx, ownerId, inserted, "approval.requested");
         return { row: inserted, fresh: true };
       });
-      if (result.fresh) changed(ownerId);
+      if (result.fresh) {
+        changed(ownerId);
+        capture("agents_approval_decided", { harness: result.row.harness, outcome: "applied" });
+      }
       return approvalFromRow(result.row);
     },
 
@@ -318,7 +324,10 @@ export function createApprovalsService(options: {
         }
         return resolved;
       });
-      for (const row of rows) wake(row.id);
+      for (const row of rows) {
+        wake(row.id);
+        capture("agents_approval_decided", { harness: row.harness, outcome: "resolved_elsewhere" });
+      }
       if (rows.length > 0) changed(ownerId);
       return rows.length;
     },
@@ -332,6 +341,7 @@ export function createApprovalsService(options: {
         if (expired) {
           count += 1;
           wake(row.id);
+          capture("agents_approval_decided", { harness: row.harness, outcome: "expired" });
         }
       }
       // A decision the bridge never applied (the hook died) stops being handed out: decided → stale.
@@ -340,9 +350,10 @@ export function createApprovalsService(options: {
           .where("owner_id", "=", ownerId).where("state", "=", "decided").where("expires_at", "<=", now())
           .returningAll().execute();
         for (const row of rows) await event(trx, ownerId, row, "approval.expired");
-        return rows.length;
+        return rows;
       });
-      count += abandoned;
+      for (const row of abandoned) capture("agents_approval_decided", { harness: row.harness, outcome: "stale" });
+      count += abandoned.length;
       if (count > 0) changed(ownerId);
       return count;
     },

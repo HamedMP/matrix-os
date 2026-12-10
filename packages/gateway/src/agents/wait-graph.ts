@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { RegisterWaitEdgeRequest, WaitEdge, WaitGraph } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
@@ -62,7 +63,9 @@ export function createWaitGraphService(options: {
   computerId: string | null;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
 }): WaitGraphService {
+  const capture = safeAnalytics(options.analytics);
   const { db, inbox } = options;
   const now = options.now ?? (() => new Date());
   const changed = (ownerId: string) => {
@@ -111,6 +114,7 @@ export function createWaitGraphService(options: {
         const cycle = waiter === target ? [waiter, waiter] : findCycle(rows.map((row) => ({ from: vertex(row.waiter_kind, row.waiter_id), to: vertex(row.target_kind, row.target_id) })), waiter, target);
         if (cycle) {
           // Names only (spec LIV-4); the new wait is refused and nothing is stored.
+          capture("agents_wait_cycle", { length: Math.max(1, cycle.length - 1) });
           throw new AgentsError("wait_cycle", { cycle: cycle.map((entry) => names.get(entry) ?? "agent") });
         }
         const row = await trx.insertInto("agent_wait_edges").values({

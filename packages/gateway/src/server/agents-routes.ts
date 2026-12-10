@@ -23,9 +23,12 @@ import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHand
 
 /** WS-2 provides featureGate on this port (D25); same id and shape as its token. */
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
+/** Product analytics (PostHog through the gateway's tracker); none until someone provides it. */
+const PRODUCT_ANALYTICS_PORT = defineStudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }>("gateway.productAnalytics");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
+import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
@@ -75,6 +78,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
    * present, services start unless the host kill switch is off, and each request asks it.
    */
   featureGate?: () => { isEnabled(flag: string): Promise<boolean> } | null;
+  /** Spec 2782 product events; read at capture time. */
+  analytics?: AgentsAnalytics;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
@@ -128,6 +133,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
       ...(worktrees ? { worktrees } : {}),
+      ...(options.analytics ? { analytics: options.analytics } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -190,6 +196,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
     getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
     deferRoutes: true, featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
+    analytics: (event, properties) => ctx.ports.get(PRODUCT_ANALYTICS_PORT)?.capture(event, properties),
   });
   // Fallible steps first (schema bootstrap, services), routes last (composer contract).
   await mount.started();

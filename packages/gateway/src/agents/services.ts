@@ -9,6 +9,7 @@ import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import type { AgentsAnalytics } from "./analytics.js";
 import { createProjectTestsService, type ProjectTestsService } from "./project-tests/service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
@@ -59,6 +60,8 @@ export async function createAgentOrchestrationServices(options: {
   worktrees?: RaceWorktrees;
   git?: RaceGit;
   testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
+  /** Spec 2782 product events (enums and counts only); none when absent. */
+  analytics?: AgentsAnalytics;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -69,10 +72,10 @@ export async function createAgentOrchestrationServices(options: {
   await bootstrapAgentsDatabase(db);
   const stream = createAgentsStreamHub({ db, ...(options.now ? { now: () => options.now!().getTime() } : {}) });
   const inbox = createInboxService({ db, ...(options.now ? { now: options.now } : {}), onChange: (change) => stream.notify(change.ownerId) });
-  const approvals = createApprovalsService({
+  const approvals = createApprovalsService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
-  const spawn = createSpawnService({
+  const spawn = createSpawnService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     onChange: (owner) => stream.notify(owner),
     runner: options.runner ?? { run: async () => { throw new AgentsError("unavailable"); } },
@@ -83,12 +86,12 @@ export async function createAgentOrchestrationServices(options: {
     ...(options.interrupt ? { interrupt: options.interrupt } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
-  const waitGraph = createWaitGraphService({ db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
-  const watchdog = startWatchdog({
+  const waitGraph = createWaitGraphService({ ...(options.analytics ? { analytics: options.analytics } : {}), db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
+  const watchdog = startWatchdog({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     ...(options.watchdogAutostart === false ? { autostart: false } : {}),
   });
-  const races = createRaceService({
+  const races = createRaceService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
     ...(options.homePath ? { homePath: options.homePath } : {}),
     ...(options.testRunner ? { testRunner: options.testRunner } : {}),
