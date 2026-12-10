@@ -12,6 +12,7 @@ export const STAGING_SLOTS = 4;
 export const STAGING_MAX_AGE_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 10 * 60_000;
 const SWEEP_MAX_ENTRIES = 500;
+const NAME_SCAN_FACTOR = 20;
 const JOB_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // Early update attempts used a millisecond timestamp instead of a UUID.
 const INSTALL_STAGE_NAME = new RegExp(`^(?:${JOB_UUID}|update-[a-z][a-z0-9-]{0,47}-(?:${JOB_UUID}|[0-9]{13}))$`);
@@ -269,23 +270,33 @@ export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boo
 }
 
 /**
- * The checkpoints on disk (at most 50). A file that is not a readable checkpoint is reported with
- * `checkpoint: null` (SavedInstallCheckpoint). Read-only: a temporary file may be another
- * install's checkpoint between its write and its rename, and is left alone
- * (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
+ * The checkpoints on disk: at most 50 this build reads, then at most 50 it does not. A file that
+ * is not a readable checkpoint is reported with `checkpoint: null` (SavedInstallCheckpoint).
+ * Read-only: a temporary file may be another install's checkpoint between its write and its
+ * rename, and is left alone (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
+ *
+ * The two kinds are counted apart, and the readable ones come first. A journal in an unknown
+ * format is kept for as long as no build decides it, so it is found again by every pass: counted
+ * together, fifty of them that sort ahead would fill every pass and a checkpoint that can be
+ * decided would never be read. Bounded all the same: at most 500 checkpoint names are looked at
+ * (a crash's temporary files do not use them up), each file is read alone and is at most 5 MiB.
  */
 export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
-  // A checkpoint past the entries looked at stays on disk, and its app stays undecided (every
+  // A checkpoint past the names looked at stays on disk, and its app stays undecided (every
   // reader of one app's checkpoint still finds it) until a later start reaches it.
-  const names = await inCheckpointFolder(homePath, "checkpoints", false, directory => firstNames(directory.path, SWEEP_MAX_ENTRIES)) ?? [];
-  const found: ({ slug: string } & SavedInstallCheckpoint)[] = [];
+  const names = await inCheckpointFolder(homePath, "checkpoints", false,
+    directory => firstNames(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name))) ?? [];
+  const readable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
+  const unreadable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
-    const slug = CHECKPOINT_FILE.exec(name)?.[1];
-    if (!slug || found.length >= MAX_CHECKPOINTS) continue;
+    if (readable.length >= MAX_CHECKPOINTS) break;
+    const slug = CHECKPOINT_FILE.exec(name)![1]!;
     const saved = await readCheckpointFile(homePath, slug);
-    if (saved !== undefined) found.push({ slug, ...saved });
+    if (saved === undefined) continue;
+    if (saved.checkpoint) readable.push({ slug, ...saved });
+    else if (unreadable.length < MAX_CHECKPOINTS) unreadable.push({ slug, ...saved });
   }
-  return found;
+  return [...readable, ...unreadable];
 }
 
 /**
@@ -313,17 +324,20 @@ export async function sweepInstallCheckpointTemporaries(homePath: string): Promi
 
 /**
  * The first `max` names in a folder (none when it is absent), read one entry at a time: a folder
- * that grew very large is never held in memory whole.
+ * that grew very large is never held in memory whole. With `wanted`, the first `max` names it
+ * accepts: other names are passed over without using the budget up, for at most
+ * NAME_SCAN_FACTOR times `max` entries in all.
  */
-async function firstNames(dir: string, max: number): Promise<string[]> {
+async function firstNames(dir: string, max: number, wanted?: (name: string) => boolean): Promise<string[]> {
   let entries: Awaited<ReturnType<typeof opendir>>;
   try { entries = await opendir(dir); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const names: string[] = [];
+  let seen = 0;
   // Leaving the loop closes the folder.
   for await (const entry of entries) {
-    names.push(entry.name);
-    if (names.length >= max) break;
+    if (!wanted || wanted(entry.name)) names.push(entry.name);
+    if (names.length >= max || (seen += 1) >= max * NAME_SCAN_FACTOR) break;
   }
   return names;
 }
