@@ -44,10 +44,12 @@ describe.each([["Web", WebStudioGallery], ["Electron", DesktopStudioGalleryGate]
       fireEvent.click(await screen.findByRole("button", { name: "Preview chat import" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Bring your chat history" }));
       expect(dialog.getByRole("radio", { name: "ChatGPT", checked: true })).toBeTruthy();
+      expect(dialog.getByRole<HTMLProgressElement>("progressbar", { name: "Sample archive progress" }).value).toBe(62);
       expect(dialog.getByRole("radio", { name: "Claude" })).toBeTruthy();
       fireEvent.click(dialog.getByRole("radio", { name: "Gemini" }));
       expect(dialog.getByRole("radio", { name: "Gemini", checked: true })).toBeTruthy();
       expect(dialog.getByText("Google Takeout › Gemini apps")).toBeTruthy();
+      expect(dialog.getByText("gemini-takeout.zip")).toBeTruthy();
       fireEvent.click(dialog.getByRole("button", { name: "Skip for now" }));
       expect(screen.queryByRole("dialog", { name: "Bring your chat history" })).toBeNull();
     });
