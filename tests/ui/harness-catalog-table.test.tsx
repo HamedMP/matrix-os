@@ -52,6 +52,15 @@ it("labels a blocked harness and offers Set path for it", () => {
   expect(within(row).getByRole("button", { name: "Set path for OpenCode" })).toBeInTheDocument();
 });
 
+// ui-review t22n: where Set path isn't offered, the fix tip doesn't mention it.
+it("leaves Set path out of the fix tip where it isn't offered", async () => {
+  render(<HarnessCatalogTable rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  fireEvent.focus(screen.getByRole("button", { name: "How to fix OpenCode's location" }));
+  const tip = await screen.findByRole("tooltip");
+  expect(tip.textContent).toBe("Install it in a folder only you can change, then Refresh.");
+});
+
 it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   const onSetPath = vi.fn();
   render(<HarnessCatalogTable rows={rows} onSetPath={onSetPath} />);

@@ -24,7 +24,7 @@ export interface HarnessCatalogRow {
 const MAX_PATH = 512;
 
 /** Figma 93.7 status tones: Ready green, Sign in orange, Discovering working with a spinner, the rest neutral. */
-function found(row: HarnessCatalogRow): ReactNode {
+function found(row: HarnessCatalogRow, canSetPath: boolean): ReactNode {
   const { discovery } = row;
   if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
   if (discovery.state === "not_found_on_path") return <span className="matrix-ap-catalog__muted">Not found on PATH</span>;
@@ -34,7 +34,9 @@ function found(row: HarnessCatalogRow): ReactNode {
       <span className="matrix-ap-catalog__muted matrix-ap-catalog__blocked">
         Found, but not used: the file or its folder can be changed by other users.
         <InfoTip label={`How to fix ${row.name}'s location`}>
-          Install it in a folder only you can change, or use Set path to pick a copy that is. Then Refresh.
+          {canSetPath
+            ? "Install it in a folder only you can change, or use Set path to pick a copy that is. Then Refresh."
+            : "Install it in a folder only you can change, then Refresh."}
         </InfoTip>
       </span>
     );
@@ -88,7 +90,7 @@ export function HarnessCatalogTable({ rows, onSetPath, onRefresh, refreshing = f
                       {row.name}
                     </span>
                   </th>
-                  <td>{found(row)}</td>
+                  <td>{found(row, onSetPath !== undefined)}</td>
                   <td>{models(row)}</td>
                   <td>
                     {missing && onSetPath ? (
