@@ -11,6 +11,7 @@ vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => false }));
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: null, email: null, canSignOut: false }) }));
 vi.mock("../../shell/src/lib/shell-account.js", () => ({ useShellAccount: () => null }));
+vi.mock("../../shell/src/hooks/useMatrixBillingAccess.js", () => ({ useMatrixBillingAccess: () => ({ entitlement: null }) }));
 vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "light" }, resolvedMode: "light", loaded: true, loadError: false, busy: false, error: null, change: async () => undefined }) }));
 let mockOwnerToken: string | null = "clerk-owner";
 vi.mock("../../shell/src/lib/shell-auth-identity.js", () => ({
