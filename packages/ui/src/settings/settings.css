@@ -386,6 +386,14 @@
 .mx-pool__section { margin-top: 24px; }
 .mx-pool__section > .mx-pool__rules-head h3, .mx-pool__section-title { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-pool__section-title { margin-bottom: 8px; }
+/* Figma 5.5 'When a limit is hit mid-task' at the foot of the Accounts card. */
+.mx-limit-choice { padding: 12px 16px 14px; border-top: 1px solid var(--border, #e4e4e4); }
+.mx-limit-choice__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__head a { font-size: 12px; font-weight: 400; color: var(--muted-foreground, #6b6b6b); text-decoration: underline; text-underline-offset: 2px; }
+.mx-limit-choice__option { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.mx-limit-choice__option .st-radio { margin-top: 2px; }
+.mx-limit-choice__option strong { display: block; font-size: 13px; font-weight: 500; }
+.mx-limit-choice__option small { display: block; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__harness-picker {
   display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; margin-inline-start: -4px; border: 0; border-radius: 4px;
   background: none; color: inherit; font: inherit; cursor: pointer;

@@ -69,13 +69,15 @@ function Bar({ label, percent, caption, warn }: { label: string; percent: number
  * state, plus Matrix AI credit (Figma 5.5 `3063:19360`; Hamed 2026-12-09). Read-only: the fallback order and
  * auto-switch live in the pool card below. `ranks` marks accounts in that order.
  */
-export function AccountsOverview({ snapshot, observations, now, ranks = {}, actions, rowMenu }: {
+export function AccountsOverview({ snapshot, observations, now, ranks = {}, actions, rowMenu, footer }: {
   snapshot: ProviderSettingsSnapshot;
   observations?: Readonly<Record<string, AccountObservation>>;
   now: number;
   ranks?: Readonly<Record<string, number>>;
   actions?: ReactNode;
   rowMenu?: (account: ProviderAccount) => ReactNode;
+  /** The card's last part (Figma 5.5: 'When a limit is hit mid-task'). */
+  footer?: ReactNode;
 }) {
   const signIn = useContext(AccountSignInContext);
   const addAccount = useContext(AccountAddContext);
@@ -123,6 +125,7 @@ export function AccountsOverview({ snapshot, observations, now, ranks = {}, acti
             caption={`${money(creditLeft)} left`} />}
           status={ranks[credit.id] ? <Pill tone="brand">{`Fallback ${ranks[credit.id]}`}</Pill> : null} />
       ) : null}
+      {footer}
     </section>
   );
 }

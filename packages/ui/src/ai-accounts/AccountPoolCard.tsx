@@ -17,6 +17,41 @@ import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { ChevronDown, Ellipsis, Plus } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "../RadioGroup.js";
+
+type LimitPolicy = AccountPool["onLimit"];
+const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string }> = [
+  { value: "ask", label: "Ask me", description: "Pause and let me choose." },
+  { value: "switch", label: "Switch account, same model", description: "Continue on the next account in the order." },
+  { value: "handoff", label: "Switch agent with a handoff", description: "Hand off to another agent with a summary." },
+];
+
+/**
+ * Figma 5.5 'When a limit is hit mid-task' (t14m: on the Accounts card, wired to the pool's onLimit; Ask me is the
+ * default, so auto-switch stays opt-in). The pool list below is the fallback order.
+ */
+function LimitChoice({ value, onChange }: { value: LimitPolicy; onChange(value: LimitPolicy): void }) {
+  const titleId = useId();
+  return (
+    <div className="mx-limit-choice">
+      <div className="mx-limit-choice__head">
+        <span id={titleId}>When a limit is hit mid-task</span>
+        <a href="#account-pool-order">Fallback order</a>
+      </div>
+      <RadioGroup aria-labelledby={titleId} value={value} onValueChange={(next) => onChange(next as LimitPolicy)}>
+        {LIMIT_CHOICES.map((choice) => {
+          const id = `${titleId}-${choice.value}`;
+          return (
+            <label key={choice.value} htmlFor={id} className="mx-limit-choice__option">
+              <RadioGroupItem tone="studio" id={id} value={choice.value} aria-label={`${choice.label}. ${choice.description}`} />
+              <span><strong>{choice.label}</strong><small>{choice.description}</small></span>
+            </label>
+          );
+        })}
+      </RadioGroup>
+    </div>
+  );
+}
 
 export const POOL_UNDO_MS = 5_000;
 
@@ -184,13 +219,15 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         </p>
       ) : null}
       {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
-        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))} />
+        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))}
+        footer={pool ? <LimitChoice value={pool.onLimit} onChange={(onLimit) => void save(members, { onLimit })} /> : null} />
       : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
+      {!provider && pool ? <LimitChoice value={pool.onLimit} onChange={(onLimit) => void save(members, { onLimit })} /> : null}
       {/* Figma 34.11 (revised 3148:94294, Hamed 15:10): an order for new runs; a running session never switches. */}
-      <div className="mx-pool__section">
+      <div className="mx-pool__section" id="account-pool-order">
       <header className="mx-pool__rules-head">
         <div>
           {/* Orchestrator 34.11: Figma's "Account pool · Claude"; the harness name is a compact picker, not a tab row. */}

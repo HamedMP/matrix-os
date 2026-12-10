@@ -180,6 +180,20 @@ describe("AccountPoolCard", () => {
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
   });
 
+  // t14m 5.5 vs 34.11: the Accounts card carries Figma 5.5's 'When a limit is hit mid-task' choice, wired to the pool's
+  // onLimit (auto-switch stays opt-in: Ask me is the default); the pool list below is the fallback order.
+  // Fault: a choice that doesn't save, or one out of step with the Behavior card's auto-switch.
+  it("chooses what happens at a limit and saves it as the pool's onLimit", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const group = await screen.findByRole("radiogroup", { name: "When a limit is hit mid-task" });
+    expect(within(group).getByRole("radio", { name: /Ask me/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(group).getByRole("radio", { name: /Switch agent with a handoff/ }));
+    await vi.waitFor(() => expect(api.updates.at(-1)).toMatchObject({ onLimit: "handoff", baseRevision: 3 }));
+    expect(screen.getByRole("switch", { name: "Auto-switch for new runs" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("link", { name: "Fallback order" }).getAttribute("href")).toBe("#account-pool-order");
+  });
+
   // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
   it("labels a Matrix AI credit row and explains when its daily spending period starts", async () => {
     const credit = pool(3, ["key-a"]);
