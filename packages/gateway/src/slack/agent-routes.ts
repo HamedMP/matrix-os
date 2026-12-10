@@ -1,14 +1,20 @@
 import { sql, type QueryExecutorProvider } from "kysely";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { SlackAgentChannel, RoutedSlackEvent } from "@matrix-os/contracts/slack-bridge";
+import { SlackAgentChannelSchema, type SlackAgentChannel, type RoutedSlackEvent, type SlackWorkspaceChannelAccessRequest, type SlackWorkspaceIdentity } from "@matrix-os/contracts/slack-bridge";
+import type { SlackRuleDefinition } from "@matrix-os/contracts";
 import type { BotStateTransactions } from "../bots/events.js";
 import { BotResourceScopeSchema } from "../bots/resource-grant-scope.js";
 import { hasNonPrivateChatScopeSql, hasOtherBotBindingSql } from "../chat/private-routine-authority.js";
+import { readWorkspaceRule } from "./workspace-rules.js";
+import { findSlackRule, type SlackRule, type SlackRuleTarget } from "./rules.js";
 
 export type { RoutedSlackEvent };
 export type SlackAgentRouteSnapshot = Omit<SlackAgentChannel, "name"> & {
   agentId: string; chatId: string; routeId: string; revision: number; kind: "summary" | "review";
   github?: { repositoryId: string; fullName: string; connectionId: string; grantId: string; revision: number };
+  workspace?: { source: SlackWorkspaceIdentity; definition: SlackRuleDefinition; bindingCreatedAt: string };
+  scopedRule?: Pick<SlackRule, "ruleId" | "revision" | "definition">;
 };
 type Address = Pick<SlackAgentChannel, "ownerId" | "runtimeId" | "appId" | "teamId" | "channelId" | "installationGeneration" | "sourceId">;
 
@@ -16,6 +22,11 @@ export function attestsSlackAgentRoute(snapshot: SlackAgentRouteSnapshot, channe
   return channels.some(c => c.ownerId === snapshot.ownerId && c.runtimeId === snapshot.runtimeId
     && c.appId === snapshot.appId && c.teamId === snapshot.teamId && c.channelId === snapshot.channelId
     && c.installationGeneration === snapshot.installationGeneration && c.sourceId === snapshot.sourceId && c.senderId === snapshot.senderId);
+}
+
+export function matchesSlackRouteSender(route: SlackAgentRouteSnapshot, event: RoutedSlackEvent) {
+  return route.kind === "summary" && route.workspace !== undefined
+    || route.senderId === event.userId && !event.botId;
 }
 
 type RouteChannel = Pick<SlackAgentChannel, "appId" | "teamId" | "channelId">;
@@ -93,8 +104,76 @@ async function readRoute(db: QueryExecutorProvider, address: Address) {
   return { snapshot, enabledAt: new Date(row.created_at).getTime() };
 }
 
-export async function routedSlackPublicationCurrent(db: QueryExecutorProvider, snapshot: SlackAgentRouteSnapshot): Promise<boolean> {
+function scopedRuleGrantId(route: SlackAgentRouteSnapshot) {
+  // Keep the existing rule grant format, with a distinct namespace and exact Agent grant revision.
+  return createHash("sha256").update(`agent-slack-summary:${route.routeId}:${route.revision}`).digest("hex");
+}
+
+function scopedRuleSourceId(grantId: string) {
+  return "slack_enrolled_" + grantId.slice(0, 32);
+}
+
+export function supportsScopedSlackRule(definition: SlackRuleDefinition): boolean {
+  // This signed route carries one event and no attestation of a mention of the owner.
+  return definition.trigger === "new_message" && definition.cadence.kind === "immediate";
+}
+
+export type ScopedSlackRuleChannels = (signal: AbortSignal, channelId: string) => Promise<readonly SlackAgentChannel[]>;
+
+/** Match an already assigned channel with the current narrow Platform attestation. */
+export async function discoverScopedSlackRuleSource(
+  db: QueryExecutorProvider, target: SlackRuleTarget, list: ScopedSlackRuleChannels, signal: AbortSignal,
+) {
+  const { rows: [row] } = await sql<{ scope: unknown }>`SELECT scope FROM bot_resource_grants
+    WHERE owner_id=${target.ownerId} AND bot_id=${target.botId} AND chat_id=${target.chatId}
+      AND kind='slack_channel' AND revoked_at IS NULL`.execute(db);
+  const scope = BotResourceScopeSchema.safeParse(row?.scope);
+  if (!scope.success || scope.data.kind !== "slack_channel" || scope.data.route?.kind !== "summary"
+    || scope.data.route.ownerId !== target.ownerId || scope.data.route.runtimeId !== target.runtimeId || signal.aborted) return;
+  const { channelId, teamId, route } = scope.data;
+  const live = await readRoute(db, { ...route, teamId, channelId });
+  if (!live || live.snapshot.kind !== "summary" || live.snapshot.agentId !== target.botId
+    || live.snapshot.chatId !== target.chatId || signal.aborted) return;
+  const channels = await list(signal, channelId);
+  if (signal.aborted) return;
+  const attested = channels.filter(channel => SlackAgentChannelSchema.safeParse(channel).success
+    && attestsSlackAgentRoute(live.snapshot, [channel]));
+  if (attested.length !== 1) return;
+  const grantId = scopedRuleGrantId(live.snapshot);
+  return { route: live.snapshot, source: {
+    sourceId: scopedRuleSourceId(grantId), grantId, appId: route.appId, teamId, channelId,
+    source: "#" + attested[0]!.name, scoped: true as const,
+  } };
+}
+
+export async function scopedSlackRuleGrantCurrent(db: QueryExecutorProvider, snapshot: SlackAgentRouteSnapshot): Promise<boolean> {
   const current = await readRoute(db, snapshot);
+  return Boolean(current && isDeepStrictEqual(current.snapshot, snapshot));
+}
+
+async function readAgentRuleRoute(db: QueryExecutorProvider, address: Address) {
+  const route = await readRoute(db, address);
+  if (!route || route.snapshot.kind !== "summary") return route;
+  const { snapshot } = route;
+  const grantId = scopedRuleGrantId(snapshot);
+  const rule = await findSlackRule(db, { ...snapshot, botId: snapshot.agentId }, grantId);
+  if (!rule) return route;
+  const enabledAt = Date.parse(rule.enabledAfter);
+  // Once saved, this exact grant uses the rule for every job, including a pause or delete.
+  if (rule.status !== "active" || rule.chatId !== snapshot.chatId || rule.runtimeId !== snapshot.runtimeId
+    || rule.channelId !== snapshot.channelId || rule.sourceId !== scopedRuleSourceId(grantId)
+    || !Number.isFinite(enabledAt) || !supportsScopedSlackRule(rule.definition)) return null;
+  const { ruleId, revision, definition } = rule;
+  return { snapshot: { ...snapshot, scopedRule: { ruleId, revision, definition } },
+    enabledAt: Math.max(route.enabledAt, enabledAt) };
+}
+
+export async function routedSlackPublicationCurrent(db: QueryExecutorProvider, snapshot: SlackAgentRouteSnapshot): Promise<boolean> {
+  if (snapshot.workspace) {
+    const current = await readWorkspaceRoute(db, snapshot, snapshot.workspace.source);
+    return Boolean(current && isDeepStrictEqual(snapshot, current.snapshot));
+  }
+  const current = await readAgentRuleRoute(db, snapshot);
   return Boolean(current && isDeepStrictEqual(snapshot, current.snapshot));
 }
 
@@ -102,9 +181,11 @@ export function createSlackAgentRouteResolver(deps: { ownerId: string; runtimeId
   isActiveManagedAgent(ownerId: string, agentId: string): Promise<boolean> }) {
   return {
     async resolve(event: RoutedSlackEvent, tx: QueryExecutorProvider): Promise<SlackAgentRouteSnapshot | null> {
-      if (event.ownerId !== deps.ownerId || event.runtimeId !== deps.runtimeId) return null;
-      const found = await readRoute(tx, event);
-      if (!found || found.snapshot.senderId !== event.userId || Number(event.ts) * 1000 < found.enabledAt
+      if (event.workspace || event.ownerId !== deps.ownerId || event.runtimeId !== deps.runtimeId) return null;
+      const found = await readAgentRuleRoute(tx, event);
+      const eventAt = Number(event.ts) * 1000;
+      if (!found || found.snapshot.senderId !== event.userId || eventAt < found.enabledAt
+        || found.snapshot.scopedRule && eventAt === found.enabledAt
         || !await deps.isActiveManagedAgent(deps.ownerId, found.snapshot.agentId)) return null;
       return found.snapshot;
     },
@@ -112,6 +193,59 @@ export function createSlackAgentRouteResolver(deps: { ownerId: string; runtimeId
       if (deps.ownerId !== snapshot.ownerId || deps.runtimeId !== snapshot.runtimeId
         || !await deps.isActiveManagedAgent(deps.ownerId, snapshot.agentId)) return false;
       return tx ? routedSlackPublicationCurrent(tx, snapshot) : deps.transact(deps.ownerId, t => routedSlackPublicationCurrent(t.db, snapshot));
+    },
+  };
+}
+
+async function readWorkspaceRoute(db: QueryExecutorProvider, address: Address, source: SlackWorkspaceIdentity) {
+  const rule = await readWorkspaceRule(db, address);
+  if (!rule || rule.status !== "active" || rule.definition.cadence.kind !== "immediate" || !isDeepStrictEqual(rule.source, source)
+    || rule.source.installationGeneration !== address.installationGeneration) return null;
+  const selection = rule.selection;
+  const eligible = selection.kind === "all_eligible"
+    ? !selection.exclude.some(channel => channel.id === address.channelId)
+    : selection.channels.some(channel => channel.id === address.channelId);
+  if (!eligible) return null;
+  const snapshot: SlackAgentRouteSnapshot = {
+    ownerId: source.ownerId, runtimeId: source.runtimeId, appId: source.appId, teamId: source.teamId,
+    installationGeneration: source.installationGeneration, sourceId: rule.sourceId, channelId: address.channelId,
+    agentId: rule.botId, chatId: rule.chatId, routeId: rule.ruleId, revision: rule.revision,
+    kind: "summary", senderId: source.slackUserId,
+    workspace: { source, definition: rule.definition, bindingCreatedAt: rule.bindingCreatedAt },
+  };
+  return { snapshot, enabledAt: Date.parse(rule.enabledAfter) };
+}
+
+export function createSlackWorkspaceRouteResolver(deps: {
+  ownerId: string; runtimeId: string; transact: BotStateTransactions;
+  isActiveManagedAgent(ownerId: string, agentId: string): Promise<boolean>;
+  verifyChannel(input: SlackWorkspaceChannelAccessRequest, signal: AbortSignal): Promise<boolean>;
+}) {
+  const belongsToRuntime = (input: { ownerId: string; runtimeId: string }) =>
+    input.ownerId === deps.ownerId && input.runtimeId === deps.runtimeId;
+  return {
+    async resolve(event: RoutedSlackEvent, tx: QueryExecutorProvider): Promise<SlackAgentRouteSnapshot | null> {
+      if (!event.workspace || !belongsToRuntime(event)) return null;
+      const found = await readWorkspaceRoute(tx, event, event.workspace);
+      if (!found || !(Number(event.ts) * 1000 > found.enabledAt)
+        || !await deps.isActiveManagedAgent(deps.ownerId, found.snapshot.agentId)) return null;
+      if (found.snapshot.workspace!.definition.trigger === "owner_mention"
+        && !event.workspaceOwnerMention) return null;
+      return found.snapshot;
+    },
+    async current(route: SlackAgentRouteSnapshot, tx?: QueryExecutorProvider): Promise<boolean> {
+      if (!route.workspace || !belongsToRuntime(route) || !await deps.isActiveManagedAgent(deps.ownerId, route.agentId)) return false;
+      if (!tx) return deps.transact(deps.ownerId, t => routedSlackPublicationCurrent(t.db, route));
+      // Serialize job admission and inference claims with Save/Pause on the same private Chat.
+      const chat = await sql`SELECT id FROM chats WHERE id=${route.chatId} AND owner_id=${route.ownerId}
+        AND owner_type='personal' FOR NO KEY UPDATE`.execute(tx);
+      if (!chat.rows.length) return false;
+      return routedSlackPublicationCurrent(tx, route);
+    },
+    async verifySource(route: SlackAgentRouteSnapshot, signal: AbortSignal): Promise<boolean> {
+      return Boolean(route.workspace && belongsToRuntime(route) && await deps.verifyChannel({
+        source: route.workspace.source, sourceId: route.sourceId, channelId: route.channelId,
+      }, signal));
     },
   };
 }

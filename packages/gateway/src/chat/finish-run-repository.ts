@@ -1,5 +1,6 @@
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
+import { slackReviewPublicationReady, slackSummarySourceFooter } from "../slack/summary-source-footer.js";
 import { ownerSharedProjection } from "./owner-shared-projection.js";
 import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, chatMessageContentParts, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
 import { sql } from "kysely";
@@ -49,6 +50,19 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
         .orderBy("seq")
         .forUpdate()
         .execute();
+      if (pendingRows.length > 0 && input.outcome === "completed") await assertPrivateRoutineRun(trx, owner, input.chatId, input.runId);
+      if (expectedState === "committed" && (pendingRows.length > 0 || output)
+        && !await slackReviewPublicationReady(trx, owner.ownerId, input.chatId, current.client_request_id)) {
+        throw new ChatConflictError(input.chatId, Number(chat.revision));
+      }
+      const footer = expectedState === "committed" && (pendingRows.length > 0 || output)
+        ? await slackSummarySourceFooter(trx, owner.ownerId, input.chatId, current.client_request_id)
+        : undefined;
+      const hasAssistantText = (message: CanonicalChatMessage) => message.parts.some(part => part.type === "text" && part.text.trim());
+      const finalParts = (message: CanonicalChatMessage) => {
+        const parts = chatMessageContentParts(message.parts);
+        return footer && hasAssistantText(message) ? [...parts, { type: "text" as const, text: footer }] : parts;
+      };
       let finalizedOutput: CanonicalChatMessage | undefined;
       let publishedDraft: { messageId: string; text: string } | undefined;
       let insertedOutput = false;
@@ -69,10 +83,13 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
           && !interview && (finalPending.id === followUpSuggestion.messageId
             || (current.driver_kind === "matrix_pi" && canonicalAssistantOutputRootId(finalPending.id) === followUpSuggestion.messageId))
           && chat.collaboration === null && !await ownerSharedProjection(trx, owner, undefined, input.chatId, chat.project_id);
+        const sourceMessage = footer ? pendingMessages.findLast(pending => hasAssistantText(output?.id === pending.id ? output : pending)) : undefined;
         for (const pending of pendingMessages) {
           const message = output?.id === pending.id ? output : pending;
           const finalized = CanonicalChatMessageSchema.parse({
-            ...message, state: expectedState, parts: chatMessageContentParts(message.parts),
+            ...message,
+            parts: pending === sourceMessage ? finalParts(message) : chatMessageContentParts(message.parts),
+            state: expectedState,
           });
           const projected = canStoreDraft && finalPending.id === pending.id
             ? withChatFollowUpSuggestion(finalized, followUpSuggestion.text) : finalized;
@@ -100,6 +117,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
         if (output.seq !== Number(latest?.seq ?? 0) + 1) {
           throw new ChatConflictError(input.chatId, Number(chat.revision));
         }
+        finalizedOutput = CanonicalChatMessageSchema.parse({ ...output, parts: finalParts(output) });
         await trx.insertInto("chat_messages").values({
           id: output.id,
           chat_id: output.chatId,
@@ -108,13 +126,12 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
           state: output.state,
           turn_id: output.turnId ?? null,
           run_id: output.runId ?? null,
-          parts: jsonb(output.parts),
-          byte_count: encoded.encode(JSON.stringify(output)).byteLength,
-          search_text: interview ? "" : messageSearchText(output),
+          parts: jsonb(finalizedOutput.parts),
+          byte_count: encoded.encode(JSON.stringify(finalizedOutput)).byteLength,
+          search_text: interview ? "" : messageSearchText(finalizedOutput),
           ...messageAttribution(output),
           created_at: output.createdAt,
         }).execute();
-        finalizedOutput = output;
         insertedOutput = true;
       }
       const updated = await trx.updateTable("chat_runs").set({
