@@ -20,7 +20,7 @@ export interface StudioTeamTerminalTarget {
 type UnavailableCode = Parameters<DirectTerminalHandlers["onUnavailable"]>[0];
 
 export interface StudioTeamTerminalState {
-  status: "connecting" | "connected" | "reconnecting" | "offline" | "unavailable";
+  status: "connecting" | "connected" | "reconnecting" | "offline" | "unreachable" | "unavailable";
   projection?: TeamTerminalProjection;
   presence?: CollaborationTeamTerminalPresenceFrame;
   canType: boolean;
@@ -144,7 +144,7 @@ export function connectStudioTeamTerminal(
     } catch (error: unknown) {
       if (abort.signal.aborted) return;
       if (error instanceof CollaborationDirectError && (error.code === "host_offline" || error.code === "unavailable")) {
-        sendState({ status: "offline" });
+        sendState({ status: error.code === "host_offline" ? "offline" : "unreachable" });
       } else unavailable("unavailable");
     }
   };

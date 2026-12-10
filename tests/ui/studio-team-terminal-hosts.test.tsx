@@ -109,6 +109,30 @@ async function attach(world: ReturnType<typeof fakeDirectWorld>) {
 }
 
 describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]] as const)("mounted %s Team terminal", (_host, Host) => {
+  it("labels an offline computer only when the owner route reports it and rebinds on retry", async () => {
+    const { world, target } = fixture("viewer");
+    world.platform.offlineScopes.add(scopeId);
+    render(<Host scopeId={scopeId} team={target} />);
+    expect(await screen.findByText("The owner’s computer is offline.")).toBeTruthy();
+    expect(world.sockets).toHaveLength(0);
+    world.platform.offlineScopes.delete(scopeId);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    const { actions } = await attach(world);
+    expect(actions()).toContainEqual(expect.objectContaining({ type: "presence_subscribe", incarnation }));
+    expect(actions().map((action) => action.type)).toEqual(["handshake", "presence_subscribe"]);
+    expect(screen.queryByText("The owner’s computer is offline.")).toBe(null);
+  });
+
+  it("offers Retry when the terminal is unreachable without declaring its computer offline", async () => {
+    const { world, target } = fixture("viewer");
+    world.home.offline = true;
+    render(<Host scopeId={scopeId} team={target} />);
+    expect(await screen.findByText("Can’t reach this shared terminal.")).toBeTruthy();
+    expect(screen.queryByText("The owner’s computer is offline.")).toBe(null);
+    expect(world.sockets).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   it("uses the viewer's terminal appearance and keeps its attachment while changing the look", async () => {
     const { world, target } = fixture("viewer");
     const props = { scopeId, team: target };
