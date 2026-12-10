@@ -1,0 +1,74 @@
+.st-dialog.growth-import-dialog {
+  width: min(540px, calc(100vw - 32px));
+  display: grid;
+  gap: 14px;
+}
+.growth-import-heading h2 {
+  margin: 0;
+  font: var(--studio-text-heading);
+}
+.growth-import-dialog .growth-import-heading p {
+  margin: var(--studio-space-1) 0 0;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+.growth-import-choice,
+.growth-import-progress {
+  padding: var(--studio-space-3);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+}
+.growth-import-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: var(--studio-text-body-medium);
+}
+.growth-import-choice[data-selected="true"] {
+  border-color: var(--studio-border-strong);
+  background: var(--studio-tint-info);
+}
+.growth-import-choice > svg { color: var(--studio-tint-text-info); }
+[data-studio-theme="dark"] .growth-import-choice[data-source="chatgpt_export"] img { filter: invert(1); }
+.growth-import-choice-text { min-width: 0; flex: 1; }
+.growth-import-choice small,
+.growth-import-progress small {
+  display: block;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-caption);
+}
+.growth-import-choice .st-radio.growth-import-choice-hit {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.growth-import-choice-hit .st-radio-indicator { display: none; }
+.growth-import-choice:has(button:disabled) { opacity: 0.6; }
+.growth-import-progress { display: grid; gap: var(--studio-space-2); }
+.growth-import-progress > div {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-2);
+  font: var(--studio-text-small-medium);
+}
+.growth-import-progress span:first-of-type { flex: 1; overflow-wrap: anywhere; }
+.growth-import-progress span:last-of-type { color: var(--studio-text-muted); }
+.growth-import-progress img { flex: none; }
+.growth-import-progress progress {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--studio-radius-full);
+  overflow: hidden;
+  background: var(--studio-surface-sunken);
+}
+.growth-import-progress progress::-webkit-progress-bar { background: var(--studio-surface-sunken); }
+.growth-import-progress progress::-webkit-progress-value { background: var(--studio-tint-text-done); }
+.growth-import-progress progress::-moz-progress-bar { background: var(--studio-tint-text-done); }
+.growth-import-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--studio-space-2); }

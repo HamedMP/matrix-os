@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../Button.js";
+import { ChatImportOnboardingGallery } from "./ChatImportOnboardingGallery.js";
 import { ImportInsightsStep, type ImportInsightsClient, type ImportInsightsReview } from "./ImportInsightsStep.js";
 
 const review: ImportInsightsReview = {
@@ -28,11 +29,18 @@ const fixtureClient: ImportInsightsClient = {
 /** Figma 81.11 (3210:185972). The gallery uses a synthetic import and all choices are local. */
 export function ImportInsightsGallery() {
   const [finished, setFinished] = useState(false);
+  const reviewPanel = useRef<HTMLElement>(null);
   return (
-    <section className="st-gallery-board" aria-label="81.11 Chat import review">
-      {finished
-        ? <Button tone="studio" variant="outline" onClick={() => setFinished(false)}>Review sample import again</Button>
-        : <ImportInsightsStep jobId="studio-gallery-import" client={fixtureClient} onContinue={() => setFinished(true)} />}
-    </section>
+    <>
+      <ChatImportOnboardingGallery onContinue={() => {
+        setFinished(false);
+        reviewPanel.current?.scrollIntoView?.({ block: "center" });
+      }} />
+      <section ref={reviewPanel} className="st-gallery-board" aria-label="81.11 Chat import review">
+        {finished
+          ? <Button tone="studio" variant="outline" onClick={() => setFinished(false)}>Review sample import again</Button>
+          : <ImportInsightsStep jobId="studio-gallery-import" client={fixtureClient} onContinue={() => setFinished(true)} />}
+      </section>
+    </>
   );
 }
