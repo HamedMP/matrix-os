@@ -52,16 +52,44 @@ export function QuotaBar({ percent, caption, label, tone = quotaTone(percent), w
 /**
  * Settings/Choice tile (3g.13 `3050:12976`): a selectable card with a preview on top and a label
  * underneath (Mode, Themes, Wallpaper). Selected gets the strong outline and a check.
+ * With `description` (the Skins cards), the tag sits on its own line under the label and the
+ * description follows in caption text.
  */
-export function ChoiceTile({ label, preview, selected, onSelect, tag, width, className }: {
+export function ChoiceTile({ label, preview, selected, onSelect, tag, description, width, className }: {
   label: string;
   preview: ReactNode;
   selected: boolean;
   onSelect(): void;
   tag?: ReactNode;
+  description?: ReactNode;
   width?: number;
   className?: string;
 }) {
+  if (description !== undefined) {
+    return (
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onSelect}
+        style={width ? { width } : undefined}
+        className={cx(
+          "flex flex-col gap-1.5 rounded-lg border bg-surface-base p-1.5 text-left transition-colors duration-100",
+          selected ? "border-text-primary shadow-[0_0_0_0.5px_var(--text-primary)]" : "border-border-default hover:border-border-strong",
+          className,
+        )}
+      >
+        <span className="block overflow-hidden rounded-md">{preview}</span>
+        <span className="flex flex-col items-start gap-1 px-0.5 pb-0.5">
+          <span className="flex w-full items-center gap-1">
+            <span className="type-small min-w-0 flex-1 truncate text-text-primary">{label}</span>
+            {selected ? <span className="text-text-primary"><Icon icon={Check} size={12} /></span> : null}
+          </span>
+          {tag}
+          <span className="type-caption line-clamp-2 text-text-muted">{description}</span>
+        </span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"

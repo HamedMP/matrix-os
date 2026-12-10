@@ -274,6 +274,7 @@ function SettingsParts({ notify }: { notify(message: string): void }) {
         {[["light", "Light", "bg-surface-sunken"], ["dark", "Dark", "bg-action-primary"], ["system", "System", "bg-sidebar-hover"]].map(([id, label, tone]) => (
           <ChoiceTile key={id} width={140} label={label!} preview={preview(tone!)} selected={mode === id} onSelect={() => { setMode(id!); notify(`mode ${id}`); }} />
         ))}
+        <ChoiceTile width={180} label="XP Classic" preview={preview("bg-tint-info")} selected={false} onSelect={() => notify("skin")} tag={<Pill tone="info">View · first-party</Pill>} description="Taskbar, Start menu and classic windows" />
       </Row>
       <Row className="gap-2">
         {[["green", "var(--brand-accent)"], ["blue", "var(--status-info)"], ["orange", "var(--status-needs-you)"], ["red", "var(--status-failed)"]].map(([id, color]) => (
