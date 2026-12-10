@@ -14,6 +14,8 @@ import {
   ChatFollowUpEditor,
   useChatFollowUpDraft,
   ChatPromptInput,
+  ChatSteerQueueSwitch,
+  type ChatFollowUpMode,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -132,6 +134,10 @@ export function ChatInput({
   // queues only @-referenced drafts.
   const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
   const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
+  const steerAvailable = Boolean(studio?.steerAvailable);
+  // Which action the Send button takes while a run is active; ↵ always queues and ⌘↵ always steers.
+  const [followUpMode, setFollowUpMode] = useState<ChatFollowUpMode>("queue");
+  const sendSteers = queueWhileRunning && steerAvailable && followUpMode === "steer";
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -253,9 +259,9 @@ export function ChatInput({
     onDraftConsumed?.(draftRequest.id);
   }, [draftRequest, onDraftConsumed, resources, setDraft]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!canSend) return;
+  /** `steer`: Figma 5.12 Steer now, only while a run is active and that run takes same-run steering. */
+  const handleSubmit = async (steer = false) => {
+    if (!canSend || (steer && !(queueWhileRunning && steerAvailable))) return;
     const attachmentError = !setupAnswer && attachmentPolicy?.(attachments.map(item => item.file));
     if (attachmentError) { setError(attachmentError); return; }
     const text = input.trim();
@@ -274,6 +280,7 @@ export function ChatInput({
     const submissionOptions = {
       resources, clientRequestId: composer.requestId || randomUUID(), permissionMode: permission.permissionMode,
       ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
+      ...(steer ? { steerActiveRun: true } : {}),
     };
     let retry: FailedChatSend | undefined;
     const settleSubmission = () => {
@@ -467,12 +474,12 @@ export function ChatInput({
         <ChatPromptInput
           value={input}
           onChange={setInput}
-          onSubmit={() => void handleSubmit()}
+          onSubmit={() => void handleSubmit(sendSteers)}
           onAbort={canAbort ? onAbortCurrent : undefined}
           busy={busy}
           submitWhileBusy={mayQueue}
           canSubmit={canSend}
-          sendLabel={busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={sendSteers ? "Steer the run" : busy && mayQueue ? "Queue next" : "Send"}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -501,7 +508,8 @@ export function ChatInput({
                         return;
                       }
                     }
-                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit() });
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(),
+                      ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
                   }}
                   placeholder={suggestion ? "" : editorPlaceholder}
                   rows={setupAnswer ? 1 : 2}
@@ -543,6 +551,7 @@ export function ChatInput({
         />
       </div>
       {studio?.contextRow}
+      {queueWhileRunning ? <ChatSteerQueueSwitch mode={followUpMode} onModeChange={setFollowUpMode} steerAvailable={steerAvailable} /> : null}
     </div>
   );
 }

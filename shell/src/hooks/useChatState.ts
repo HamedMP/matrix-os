@@ -151,6 +151,11 @@ export interface ChatSubmitOptions {
   accessSourceId?: string;
   /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
   replyToMessageId?: string;
+  /**
+   * Figma 5.12 Steer now: queue behind the active run, then move the queued turn into that run when it takes
+   * same-run steering. If steering is refused the turn stays queued.
+   */
+  steerActiveRun?: boolean;
 }
 
 export function useChatState(): ChatState {

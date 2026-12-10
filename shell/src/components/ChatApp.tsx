@@ -538,6 +538,7 @@ function ChatAppContent({
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
       ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
+      ...(mentionOptions?.steerActiveRun ? { steerActiveRun: true } : {}),
       modelOptions: providerState.selected.selectedOptions,
     });
   };
@@ -651,7 +652,7 @@ function ChatAppContent({
   const chatProject = webProjects.projects.find(project => project.id === chatProjectId || project.slug === chatProjectId);
   const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
-    ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+    ...(studioTab ? { studio: { steerAvailable: canSteerQueuedTurns && Boolean(onSteerQueuedTurn), contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
       computerControl={collaborationView ? undefined : <WebRunOnControl chatStarted={messages.length > 0 || busy} catalog={providerState.catalog} currentLabel={studioTab.computerLabel} />}
       providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
   const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
