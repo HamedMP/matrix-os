@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { HarnessIdSchema } from "#growth/milestones";
+import { ShareLinkSchema } from "#team-org";
 
 /**
  * Public run share pages (spec 2793 R-SHR-1..5; Figma 81.12 `3210:186937`).
@@ -15,6 +16,19 @@ export const RUN_SHARE_MAX_ACTIVE = 50;
 /** `<slug>-<10 random base62>`: readable, and unguessable by its random part. */
 export const RUN_SHARE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[A-Za-z0-9]{10}$/;
 export const RunShareIdSchema = z.string().regex(RUN_SHARE_ID_PATTERN);
+
+const RunShareTitleSchema = z.string().min(1).max(120);
+const RunShareLinkSchema = ShareLinkSchema.extend({
+  kind: z.literal("run_page"),
+  id: RunShareIdSchema,
+  title: RunShareTitleSchema,
+  access: z.literal("Anyone with the link"),
+  expiresAt: z.null(),
+  views: z.int().nonnegative(),
+}).omit({ subtitle: true });
+
+export const RunShareLinksSchema = z.strictObject({ links: z.array(RunShareLinkSchema).max(RUN_SHARE_MAX_ACTIVE) });
+export type RunShareLinks = z.infer<typeof RunShareLinksSchema>;
 
 export const REMOVAL_KINDS = ["path", "repository", "name", "email", "token", "host", "ip"] as const;
 export const RemovalKindSchema = z.enum(REMOVAL_KINDS);
@@ -38,7 +52,7 @@ export type RemovalSummary = z.infer<typeof RemovalSummarySchema>;
 const StepSchema = z.string().min(1).max(RUN_SHARE_MAX_STEP_CHARS);
 
 export const RunShareSnapshotSchema = z.strictObject({
-  title: z.string().min(1).max(120),
+  title: RunShareTitleSchema,
   harness: HarnessIdSchema,
   outcome: z.enum(["completed"]),
   durationSeconds: z.number().int().min(0).max(86_400 * 7),

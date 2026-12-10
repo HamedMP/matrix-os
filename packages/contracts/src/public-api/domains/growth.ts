@@ -1,0 +1,26 @@
+import { z } from "zod/v4";
+import type { AppOsOperation } from "#app-os/operations";
+import type { AppOsScopeDefinition } from "#app-os/scopes";
+import type { PublicApiBinding } from "#public-api/bindings";
+import { RunShareIdSchema, RunShareLinksSchema } from "#growth/run-share";
+
+export const SCOPES = {
+  "growth.runShares.read": { tier: "ordinary", title: "Read your public run links", warning: "", humanOnly: true },
+  "growth.runShares.revoke": { tier: "ordinary", title: "Revoke a public run link", warning: "", humanOnly: true },
+} as const satisfies Record<string, AppOsScopeDefinition>;
+
+export const OPERATIONS = {
+  "growth.runShares.list": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.runShares.read",
+    input: z.strictObject({}), output: RunShareLinksSchema,
+  },
+  "growth.runShares.revoke": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "growth.runShares.revoke",
+    input: z.strictObject({ id: RunShareIdSchema }), output: z.strictObject({ revoked: z.literal(true) }),
+  },
+} as const satisfies Record<string, AppOsOperation & { scope: string }>;
+
+export const BINDINGS = {
+  "growth.runShares.list": { title: "List your public run links", stability: "beta", grantableTo: [], http: true },
+  "growth.runShares.revoke": { title: "Revoke a public run link", stability: "beta", grantableTo: [], http: true },
+} as const satisfies Record<string, PublicApiBinding>;
