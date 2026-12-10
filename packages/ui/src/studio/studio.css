@@ -93,7 +93,7 @@
 /* Safety net for rules not yet on the token: thin, Studio-coloured, keyboard only. */
 [data-studio-v2] body :focus-visible { outline-width: 1px; outline-color: var(--studio-focus-color); }
 [data-studio-v2] body :focus:not(:focus-visible) { outline: none; }
-[data-studio-v2] body :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):focus-visible {
+[data-studio-v2] body :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):focus-visible:where(:not([aria-invalid="true"])) {
   outline: none;
   border-color: var(--studio-focus-color);
 }
@@ -111,7 +111,8 @@
 .st-icon-btn:focus-visible,
 .st-switch:focus-visible,
 .st-page-tab:focus-visible,
-.st-select:focus-visible {
+.st-select:focus-visible,
+.st-identity-swatch:focus-visible {
   outline: var(--studio-focus-outline);
   outline-offset: var(--studio-focus-offset);
 }
@@ -365,8 +366,8 @@
   font-size: 12px; color: var(--studio-text-primary); white-space: nowrap; text-overflow: ellipsis;
 }
 .st-identity-swatches { display: flex; gap: 8px; }
-.st-identity-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--st-computer-accent); cursor: pointer; }
-.st-identity-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--studio-surface-raised), 0 0 0 4px var(--st-computer-accent); }
+.st-identity-swatch { width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: var(--st-computer-accent); cursor: pointer; }
+.st-identity-swatch[aria-checked="true"] { border-color: var(--studio-text-primary); }
 .st-identity-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--studio-surface-sunken); }
 .st-identity-tab { flex: 1; padding: 3px 0; border: 0; border-radius: 5px; background: transparent; font-size: 12px; color: var(--studio-text-muted); cursor: pointer; }
 .st-identity-tab[aria-selected="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
