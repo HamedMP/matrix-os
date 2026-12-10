@@ -19,7 +19,7 @@ export const SOURCE_CONTROL_STATUS_COLOR: Record<SourceControlFileStatus, string
   U: WARNING_TEXT_COLOR,
 };
 
-const HARNESS_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", matrix: "Matrix AI", opencode: "OpenCode", pi: "Pi", hermes: "Hermes" };
+const HARNESS_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", matrix: "Matrix AI", opencode: "OpenCode", pi: "Pi", hermes: "Hermes", openclaw: "OpenClaw" };
 
 /** The disabled "Ask … to write the message" hint, from the lookup's reason (fixed copy; never server text). */
 export function draftNotReadyCopy(reason: StudioSourceControlDraftNotReady | null, harness: string | null): string {

@@ -124,6 +124,8 @@ it.each([
   [{ reason: "not_funded", harness: "matrix" }, "Add Matrix AI credit to draft messages."],
   [{ reason: "no_default", harness: null }, "Choose a default AI in Settings to draft messages."],
   [{ reason: "unsupported", harness: "pi" }, "Pi can't draft messages yet. Choose another default in Settings."],
+  [{ reason: "unsupported", harness: "openclaw" }, "OpenClaw can't draft messages yet. Choose another default in Settings."],
+  [{ reason: "sign_in", harness: "hermes" }, "Sign in to Hermes to draft messages."],
   [{ reason: "unavailable", harness: null }, "Drafting messages is unavailable right now."],
 ] as const)("says why drafting is off: %o", async (why, copy) => {
   render(<SourceControlView port={{ ...createFixtureSourceControlPort(), getDraftAgent: async () => ({ ready: false, label: null, ...why }) }} />);
