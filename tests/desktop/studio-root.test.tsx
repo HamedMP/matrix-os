@@ -605,6 +605,24 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    it("All computers opens the chooser for the focused local terminal's computer", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "all" });
+        useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
+        expect(localCalls()).toHaveLength(0);
+        await act(async () => { fireEvent.click(shell); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30 }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t9");
+      } finally { restore(); }
+    });
+
     it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockClear();
@@ -627,6 +645,20 @@ describe("Electron Studio root", () => {
         await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
         expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
         expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("the tab-bar New terminal keeps the SSH host's shell action", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "build-server/t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menuitem", { name: /^Shell/ })).toBeNull();
       } finally { restore(); }
     });
 
@@ -955,6 +987,39 @@ describe("Electron Studio root", () => {
     } finally {
       unbind();
       useConnection.setState({ api: null });
+    }
+  });
+
+  // ui-review (569a1f8c41). Fault: a folder page tab leaves the sidebar with nothing selected, because Electron's
+  // selectedKey only knew terminal tabs; the project group whose root the page shows must read as selected.
+  it("a folder page tab for a project's root folder selects that project's group in the Project lens", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { openFolderPage, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useBoard } = await import("@desktop/renderer/src/stores/board");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const projectsBefore = useBoard.getState().projects;
+    useConnection.setState({ api: { forRuntime: () => ({ get: vi.fn(async () => ({ hasMetadata: false, tabs: ["files"] })) }) } as never });
+    try {
+      useBoard.setState({ projects: [{ id: "p1", slug: "kiki", name: "kiki", localPath: "code/kiki" }] } as never);
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1, projectId: "kiki" }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      const group = () => screen.getByRole("treeitem", { name: /^kiki/ });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki" }); });
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ path: "__folder__", params: { path: "code/kiki" } });
+      expect(group()).toHaveAttribute("aria-selected", "true");
+      // Another folder's page selects no project group.
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/other" }); });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+    } finally {
+      unbind();
+      useConnection.setState({ api: null });
+      useShellSessions.setState({ sessions: [] } as never);
+      useBoard.setState({ projects: projectsBefore } as never);
     }
   });
 

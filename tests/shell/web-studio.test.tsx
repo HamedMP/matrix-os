@@ -67,6 +67,9 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   openNewWebTerminal: () => openNewWebTerminal(),
   openWebTerminalInFolder: vi.fn(async () => true),
 }));
+// The inline New folder's exclusive mkdir (POST /api/projects/mkdir), mocked at the host call; the real module otherwise.
+const createWebFolder = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web-new-project", async (load) => ({ ...(await load<object>()), createWebFolder }));
 // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
 vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
 vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<object>()), useAuth: () => ({ userId: "user_web", sessionId: "sess_web" }) }));
@@ -867,6 +870,29 @@ describe("Web Studio", () => {
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
     expect(within(git).getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
+  });
+
+  // ui-review (8d7fd812c4). Fault: a folder made in the inline row is created but nothing opens, so the user has to
+  // find it in the sidebar; Web must open the new folder's page (one __folder__ window, titled and keyed by its path).
+  it("a computer row's New folder, named and confirmed with Enter, opens the new folder's page", async () => {
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    createWebFolder.mockReset();
+    createWebFolder.mockResolvedValue({ ok: true, folder: "projects/kiki-notes" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await groupByComputer();
+    const plus = screen.getByRole("button", { name: "New in Main computer" });
+    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "New folder" })); });
+    const input = within(screen.getByRole("group", { name: "New in Main computer" })).getByRole("textbox", { name: "Folder name" });
+    fireEvent.change(input, { target: { value: "kiki-notes" } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    await waitFor(() => expect(useWindowManager.getState().windows.some((win) => win.path === "__folder__")).toBe(true));
+    expect(createWebFolder).toHaveBeenCalledWith(expect.objectContaining({ name: "kiki-notes" }), expect.anything());
+    const folderWindow = useWindowManager.getState().windows.find((win) => win.path === "__folder__")!;
+    expect(folderWindow.title).toBe("kiki-notes");
+    expect(useWindowManager.getState().focusedWindowId).toBe(folderWindow.id);
+    expect(webWindowRef(folderWindow.path, "computer:staging")).toMatchObject({ kind: "builtin", path: "__folder__", params: { path: "projects/kiki-notes" } });
   });
 
   // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).

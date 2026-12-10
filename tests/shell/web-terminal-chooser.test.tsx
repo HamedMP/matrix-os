@@ -13,7 +13,7 @@ const toastError = vi.fn();
 vi.mock("@/components/agents/open-web-agent-row", () => ({ openWebAgentRow: (...args: unknown[]) => openWebAgentRow(...args) }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: (...args: unknown[]) => toastError(...args) }) }));
 
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBinding } from "@matrix-os/ui/computers";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBinding, type ComputerTransport } from "@matrix-os/ui/computers";
 import { Menu } from "@matrix-os/ui/studio";
 import { useWebTerminalChooser } from "../../shell/src/components/studio/use-web-terminal-chooser";
 
@@ -66,6 +66,45 @@ describe("Web 25.1 chooser", () => {
     await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Installed"));
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Claude/ })); });
     await waitFor(() => expect(openWebAgentRow).toHaveBeenCalledWith({ computerId: "computer:owned-9a7e0001", runtimeSlot: "owned-9a7e0001", workspaceId, tabId }, "owned-9a7e0001"));
+  });
+
+  it("discards a late inventory from the old binding and opens only the second computer's shell", async () => {
+    const firstLifetime = new AbortController();
+    const firstTarget = { ownerId: "owner", machineId: "machine-main", runtimeSlot: "primary" as const };
+    let reply: ((response: Response) => void) | undefined;
+    const firstTransport = vi.fn<ComputerTransport>(() => new Promise<Response>((resolve) => { reply = resolve; }));
+    const first: ComputerBinding = {
+      kind: "hosted", computerId: "computer:primary", generation: 1, signal: firstLifetime.signal, target: firstTarget,
+      request: createBindingRequest({ signal: firstLifetime.signal, target: firstTarget, transport: firstTransport }),
+    };
+    const store = createComputerBindingStore({ status: "bound", binding: first });
+    const secondLifetime = new AbortController();
+    const secondTarget = { ownerId: "owner", machineId: "machine-laptop", runtimeSlot: "owned-9a7e0001" as const };
+    const secondTransport = vi.fn<ComputerTransport>(async (path) => {
+      if (path === "/api/agents") return Response.json({ agents: [{ id: "claude", installState: "missing" }] });
+      if (path === "/api/terminal/workspaces/ensure") return Response.json({ workspace: { id: workspaceId } });
+      return Response.json({ tab: { id: tabId } }, { status: 201 });
+    });
+    const second: ComputerBinding = {
+      kind: "hosted", computerId: "computer:owned-9a7e0001", generation: 2, signal: secondLifetime.signal, target: secondTarget,
+      request: createBindingRequest({ signal: secondLifetime.signal, target: secondTarget, transport: secondTransport }),
+    };
+    render(<ComputerBindingContext.Provider value={store}><Harness onManage={vi.fn()} /></ComputerBindingContext.Provider>);
+    await pickNewTerminal();
+    await waitFor(() => expect(firstTransport).toHaveBeenCalledOnce());
+    fireEvent.keyDown(screen.getByText("New terminal on"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("New terminal on")).toBeNull());
+    act(() => { firstLifetime.abort(); store.set({ status: "bound", binding: second }); });
+    await pickNewTerminal();
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Not installed"));
+    await act(async () => { reply?.(Response.json({ agents: [{ id: "claude", installState: "installed" }] })); });
+    expect(firstTransport.mock.calls[0]?.[1].signal.aborted).toBe(true);
+    expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Not installed");
+    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
+    await waitFor(() => expect(openWebAgentRow).toHaveBeenCalledWith({ computerId: second.computerId, runtimeSlot: secondTarget.runtimeSlot, workspaceId, tabId }, secondTarget.runtimeSlot));
+    expect(firstTransport.mock.calls.map(([path]) => path)).toEqual(["/api/agents"]);
+    expect(secondTransport.mock.calls.map(([path]) => path)).toEqual(["/api/agents", "/api/terminal/workspaces/ensure", `/api/terminal/workspaces/${workspaceId}/tabs`]);
+    secondLifetime.abort();
   });
 
   it("says so when the launch fails, and Manage agents opens Settings", async () => {
