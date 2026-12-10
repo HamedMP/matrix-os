@@ -40,12 +40,14 @@ import { useWebTerminalControls } from "../../shell/src/components/terminal/useW
 import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
+import { dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
 
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
 const TAB_ID = "tt_00000000000000000000000000000001";
 const NEW_TAB_ID = "tt_00000000000000000000000000000002";
 const REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
 const NEW_REF_KEY = `${WORKSPACE_ID}:${NEW_TAB_ID}`;
+const OTHER_REF_KEY = `${WORKSPACE_ID}:tt_00000000000000000000000000000003`;
 
 const chrome = { computer: { name: "Main computer", kind: "matrix" as const, connection: "connected" as const }, titleOf: () => null };
 
@@ -100,6 +102,28 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     const added = (lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string };
     expect(grid.props.at(-1)!.focusedPaneId).toBe(added.id);
     expect(serverPaneCalls()).toEqual([]);
+  });
+
+  // Lead (L10.2 on QA): a terminal row's "Open to the side" shows that terminal beside the focused pane (Figma
+  // L10.2; Studio splits are client-side views). Faults detected: it starting a new terminal, opening a new tab, or
+  // splitting again when the terminal is already on screen.
+  it("Open to the side splits the focused pane with that terminal; a second request only focuses it", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "studio-terminal"));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "split", direction: "horizontal", children: [{ id: paneId, sessionId: REF_KEY }, { type: "pane", sessionId: OTHER_REF_KEY }] });
+    const beside = ((lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string }).id;
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(beside);
+    expect(tabPosts()).toEqual([]);
+    act(() => lastRun()!(beside, { type: "focus", direction: "left" }));
+    await settle();
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "studio-terminal"));
+    await settle();
+    expect((lastTree() as { children: unknown[] }).children).toHaveLength(2);
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(beside);
+    act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "another-terminal-tab"));
+    await settle();
+    expect((lastTree() as { children: unknown[] }).children).toHaveLength(2);
   });
 
   it("Split down puts the new pane below", async () => {

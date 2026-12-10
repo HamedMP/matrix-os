@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
 
 const openWebTerminalRef = vi.fn();
-vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ openWebTerminalRef: (ref: string) => openWebTerminalRef(ref) }));
+const openWebTerminalBeside = vi.fn();
+vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ openWebTerminalRef: (ref: string) => openWebTerminalRef(ref), openWebTerminalBeside: (ref: string) => openWebTerminalBeside(ref) }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
 
 import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../shell/src/components/studio/web-terminal-row-menu";
@@ -20,16 +21,16 @@ afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
 describe("Web terminal row menu", () => {
   it("a running agent offers Stop agent but not Delete", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
-    expect(labels()).toEqual(["Open in new tab", "Rename", "Stop agent"]);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Stop agent"]);
   });
 
   // Figma L10.2: the row's actions in one group, then Stop agent / Archive / Delete (one divider, not one per item).
   it("groups like Figma: actions, then stop and delete", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
     const sections = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => section.items.map((item) => item.label));
-    expect(sections()).toEqual([["Open in new tab", "Rename"], ["Stop agent"]]);
+    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Stop agent"]]);
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
-    expect(sections()).toEqual([["Open in new tab", "Rename"], ["Delete"]]);
+    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Delete"]]);
   });
 
   // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
@@ -39,9 +40,16 @@ describe("Web terminal row menu", () => {
     expect(sidebarRowMenus.get("web.session.delete")!.destructive ?? true).toBe(true);
   });
 
+  // Lead (L10.2 on QA): Open to the side exists now that Studio splits panes; it shows the terminal beside the focused pane.
+  it("Open to the side opens that terminal beside the focused pane", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
+    sidebarRowMenus.get("web.session.open-side")!.run(ctx);
+    expect(openWebTerminalBeside).toHaveBeenCalledWith("tws_a:tt_1");
+  });
+
   it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
-    expect(labels()).toEqual(["Open in new tab", "Rename", "Delete"]);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     sidebarRowMenus.get("web.session.delete")!.run(ctx);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1", expect.objectContaining({ method: "DELETE" })));
