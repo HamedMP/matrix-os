@@ -44,3 +44,4 @@ export {
   prepareStudioTeamTerminalShare, prepareTeamTerminal, publishStudioTeamTerminalShare, readTeamTerminalSharePreflight, TeamShareError,
   type TeamTerminalPreparationApi, type TeamTerminalShareResource, type TeamTerminalShareSelection,
 } from "./collaboration/team-terminal-share.js";
+export { createRabbitTemplateLinks } from "./account/rabbit-template-links.js";
