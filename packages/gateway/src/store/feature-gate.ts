@@ -1,5 +1,6 @@
 import { isKilledByEnv, parseMatrixFlagsEnv, resolveStudioV2Flags } from "@matrix-os/contracts/public-api";
 import { StoreError } from "@matrix-os/contracts/store";
+import type { FeatureGate } from "../public-api/feature-gate.js";
 
 export type StoreSwitchName = "install" | "publish";
 /**
@@ -7,6 +8,20 @@ export type StoreSwitchName = "install" | "publish";
  * reads that as off (fail closed); work that is already saved waits for an answer instead.
  */
 export type StoreSwitchState = "on" | "off" | "unknown";
+export function createStoreGateState(env: NodeJS.ProcessEnv, featureGate: Pick<FeatureGate, "snapshot">): () => Promise<StoreSwitchState> {
+  const override = parseMatrixFlagsEnv(env.MATRIX_FLAGS);
+  const explicitlyOff = (["studio_v2", "studio_v2_store"] as const)
+    .some(flag => override[flag] === false || isKilledByEnv(flag, env));
+
+  return async () => {
+    const snapshot = await featureGate.snapshot();
+    if (snapshot.flags.studio_v2_store) return "on";
+    // Catalog reads and new mutations still fail closed. Only saved work waits for a first answer.
+    if (env.PLATFORM_INTERNAL_URL && snapshot.source === "none" && !explicitlyOff) return "unknown";
+    return "off";
+  };
+}
+
 export interface StoreSwitches {
   enabled(name: StoreSwitchName): Promise<boolean>;
   state(name: StoreSwitchName): Promise<StoreSwitchState>;
@@ -52,7 +67,7 @@ export function createStoreSwitches(options: {
   env: NodeJS.ProcessEnv;
   /** null: no platform is configured. */
   platform: { storeSwitches?(): Promise<Record<StoreSwitchName, boolean>> } | null | undefined;
-  storeEnabled?: () => Promise<boolean>;
+  storeState?: () => StoreSwitchState | Promise<StoreSwitchState>;
   now?: () => number;
   ttlMs?: number;
 }): StoreSwitches {
@@ -60,9 +75,9 @@ export function createStoreSwitches(options: {
   const ttlMs = options.ttlMs ?? STORE_SWITCH_TTL_MS;
   const platform = options.platform;
   const capabilities = parseMatrixFlagsEnv(options.env.MATRIX_FLAGS);
-  const storeEnabled = options.storeEnabled ?? (() => resolveStudioV2Flags({
+  const storeState = options.storeState ?? (() => resolveStudioV2Flags({
     env: options.env, platform: null, devOverride: capabilities,
-  }).studio_v2_store);
+  }).studio_v2_store ? "on" : "off");
   let known: { at: number; value: Record<StoreSwitchName, boolean> } | null = null;
   let refreshing: Promise<boolean> | null = null;
 
@@ -80,13 +95,15 @@ export function createStoreSwitches(options: {
     }
   }
 
-  async function canMutate(name: StoreSwitchName): Promise<boolean> {
+  function admissionState(name: StoreSwitchName): StoreSwitchState | Promise<StoreSwitchState> {
     const flag = `matrix_store_${name}` as const;
-    return capabilities[flag] === true && !isKilledByEnv(flag, options.env) && await storeEnabled();
+    if (capabilities[flag] !== true || isKilledByEnv(flag, options.env)) return "off";
+    return storeState();
   }
 
   async function state(name: StoreSwitchName): Promise<StoreSwitchState> {
-    if (!await canMutate(name)) return "off";
+    const admission = await admissionState(name);
+    if (admission !== "on") return admission;
     if (!platform) return "on";
     if (!platform.storeSwitches) return "off";
     if (!known || now() - known.at >= ttlMs) {
@@ -102,7 +119,8 @@ export function createStoreSwitches(options: {
     async enabled(name) { return await state(name) === "on"; },
     state,
     async current(name) {
-      if (!await canMutate(name)) return "off";
+      const admission = await admissionState(name);
+      if (admission !== "on") return admission;
       if (!platform) return "on";
       if (!platform.storeSwitches) return "off";
       refreshing ??= refresh(() => platform.storeSwitches!()).finally(() => { refreshing = null; });

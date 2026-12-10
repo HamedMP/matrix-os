@@ -78,15 +78,16 @@ describe("createStoreSwitches: env capability AND the platform's PostHog answer"
 
   it("uses the owner Store gate for a separately installed capability", async () => {
     const { client, storeSwitches } = platform({ install: true, publish: true });
-    const storeEnabled = vi.fn(async () => false);
+    const storeState = vi.fn(async (): Promise<"off" | "on" | "unknown"> => "unknown");
     const switches = createStoreSwitches({
       env: { MATRIX_FLAGS: "matrix_store_install" } as NodeJS.ProcessEnv,
       platform: client,
-      storeEnabled,
+      storeState,
     });
     expect(await switches.enabled("install")).toBe(false);
     expect(storeSwitches).not.toHaveBeenCalled();
-    storeEnabled.mockResolvedValue(true);
+    expect(await switches.state("install")).toBe("unknown");
+    storeState.mockResolvedValue("on");
     expect(await switches.current("install")).toBe("on");
     expect(await switches.enabled("publish")).toBe(false);
     expect(storeSwitches).toHaveBeenCalledTimes(1);

@@ -18,7 +18,8 @@ import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTimi
 import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, reconcileInterruptedInstalls, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
-import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createFeatureGate, FLAG_SNAPSHOT_RETRY_MS } from "../../../packages/gateway/src/public-api/feature-gate.js";
+import { registerStoreRoutes, type StoreRouteOptions } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 
 const placeholder = "__MATRIX_APP_DEFINITION__";
@@ -43,7 +44,7 @@ afterEach(async () => {
 });
 
 type AppTables = { register(app: { slug: string; name: string; tables: Record<string, never> }, beforeCommit?: () => Promise<void>): Promise<void> };
-type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming; flags?: string; platform?: StorePlatformClient };
+type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming; flags?: string; platform?: StorePlatformClient; env?: NodeJS.ProcessEnv; featureGate?: StoreRouteOptions["featureGate"] };
 
 /** A platform whose only moving part is its switches answer: an answer, or null for an outage. */
 function switchPlatform(answer: { current: { install: boolean; publish: boolean } | null }): StorePlatformClient {
@@ -64,7 +65,8 @@ function buildRuntime(options: BuildOptions = {}) {
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const runtime = registerStoreRoutes(app, {
     // A runtime these tests leave hanging is closed in afterEach: do not wait five seconds for it.
-    installJobTiming: { shutdownMs: 50, ...options.installJobTiming }, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: options.platform ?? null,
+    installJobTiming: { shutdownMs: 50, ...options.installJobTiming }, homePath, ownerIds: ["owner"], env: options.env ?? { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: options.platform ?? null,
+    featureGate: options.featureGate,
     gallery: options.gallery ?? realGallery(), namespaceExists: options.namespaceExists,
     appRegistry: options.appRegistry === undefined ? { register: async () => undefined } : options.appRegistry as never,
     computer: { name: "Maya's Matrix", version: "2026.12.1" },
@@ -548,6 +550,41 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       answer.current = { install: true, publish: true };
       expect(await waitForState(restarted.app, id, "installed")).toMatchObject({ launchPath: "apps/notes", errorCode: null });
       vi.restoreAllMocks();
+    });
+
+    it.each([
+      { ownerStoreEnabled: true, finalState: "installed", errorCode: null },
+      { ownerStoreEnabled: false, finalState: "failed", errorCode: "paused" },
+    ] as const)("keeps a saved install queued during a cold owner snapshot outage, then becomes $finalState", async ({ ownerStoreEnabled, finalState, errorCode }) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const platform = switchPlatform({ current: { install: true, publish: true } });
+        const never = new Promise<never>(() => undefined);
+        const reached = Promise.withResolvers<void>();
+        const stopped = buildRuntime({ platform, appRegistry: { register: async () => { reached.resolve(); await never; } } });
+        const { id } = await startJob(stopped.app, "notes");
+        await reached.promise;
+        await stopped.runtime.close();
+        expect(await savedJob(id)).toMatchObject({ state: "planned" });
+
+        let time = 0;
+        const env = { MATRIX_FLAGS: "matrix_store_install", PLATFORM_INTERNAL_URL: "http://platform.test" } as NodeJS.ProcessEnv;
+        const featureGate = createFeatureGate({
+          env, handle: "maya", upgradeToken: "test-token", platformInternalUrl: env.PLATFORM_INTERNAL_URL,
+          now: () => time,
+          fetch: async () => time === 0 ? new Response(null, { status: 503 })
+            : Response.json({ flags: { studio_v2: true, studio_v2_store: ownerStoreEnabled } }),
+        });
+        const restarted = buildRuntime({ env, featureGate, platform, installJobTiming: { retryMs: 20 } });
+        await restarted.runtime.ready;
+        expect(await savedJob(id)).toMatchObject({ state: "planned", errorCode: null });
+        expect((await post(restarted.app, "/api/store/installs/plan", { listingId: "matrix:folio" })).status).toBe(503);
+
+        time = FLAG_SNAPSHOT_RETRY_MS;
+        await vi.waitFor(async () => expect(await savedJob(id)).toMatchObject({ state: finalState, errorCode }));
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it("after an outage at the start, a definite 'installs are off' still ends the saved install, as paused", async () => {
