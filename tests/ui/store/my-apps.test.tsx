@@ -614,4 +614,27 @@ describe("an update the organization has not approved", () => {
     rerender(<UpdatesPanel client={client} updates={[{ ...stale[0]!, newAccess: ["gmail.read"] }]} onUpdated={() => undefined} onRefresh={() => undefined} />);
     expect(screen.getByRole("button", { name: "Allow and update" })).toBeTruthy();
   });
+
+  // Fault (Codex r12 P2-3): after Check again on the org form, an update whose commit reply was
+  // lost came back as a pending row, but the old form stayed on top and its button could send
+  // another update.
+  it("a pending row replaces the org form once the update is unsettled", async () => {
+    let unsettled = false;
+    let calls = 0;
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: [{ slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], ...(unsettled ? { pending: true as const } : {}) }] }),
+      updateApp: async () => {
+        calls += 1;
+        if (calls === 1) throw new StoreRequestError("org_approval_required", block);
+        unsettled = true;
+        throw new StoreRequestError("unavailable");
+      } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    const garden = (await screen.findByText("Garden")).closest("li")!;
+    fireEvent.click(within(garden).getByRole("button", { name: "Update" }));
+    const ask = await screen.findByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Finishing the last install or update")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" })).toBeNull();
+  });
 });
