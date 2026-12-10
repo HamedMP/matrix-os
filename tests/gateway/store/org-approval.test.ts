@@ -133,9 +133,9 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
   it("an org check that does not answer in time publishes nothing and frees the owner-file lock", async () => {
     const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] }, authorizeMs: 40 };
     const never = new Promise<void>(() => undefined);
-    // Checks 1 to 3 are the plan, the start and the job before it waits for the lock. The fourth
-    // is made with the lock held, and never gets an answer.
-    answer.onGateCheck = nth => nth >= 4 ? never : undefined;
+    // Checks 1 to 4 are the plan, the start, the job when it runs and the job before it waits for
+    // the lock. The fifth is made with the lock held, and never gets an answer.
+    answer.onGateCheck = nth => nth >= 5 ? never : undefined;
     const { app } = build(answer);
     expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "failed", launchPath: null });
     expect(await installedApps()).toEqual([]);

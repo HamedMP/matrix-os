@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { StoreCommitPendingError, assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, firstPartyInstallWrites, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { StoreCommitPendingError, authorizePublication, assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, firstPartyInstallWrites, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -137,6 +137,14 @@ export function createStoreInstallJobs(options: {
    * stays when the database still cannot answer. Absent: only a start decides.
    */
   decideCommit?: (slug: string) => Promise<void>;
+  /**
+   * Whether a Made by Matrix app may be installed right now (the install switch, the org's
+   * approval): it rejects when not. Asked when the job runs, before anything is provisioned or
+   * written; again before the publication waits for the owner-file lock; and a last time by the
+   * gallery with that lock held (bounded by `timing.authorizeMs`), right before it copies. A
+   * rejection installs nothing; `paused` is the job's result as it is.
+   */
+  authorizeStarter?: (listing: { id: string; slug: string; version: string; worksWith: StoreListingView["worksWith"] }) => Promise<void>;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void;
   /** After the result is saved. `source` is the entry point the install was started from (`other` when it named none). */
@@ -483,6 +491,10 @@ export function createStoreInstallJobs(options: {
       const launchPath = `apps/${slug}`;
       const target = resolveWithinHome(homePath, launchPath);
       if (!target) throw new StoreError("invalid_request");
+      // The job may have waited in the queue (or through a restart) since it was accepted.
+      const authorize = options.authorizeStarter ? () => options.authorizeStarter!(listing) : undefined;
+      await authorize?.();
+      signal.throwIfAborted();
       const alreadyInstalled = async (claimNamespace = false) => {
         signal.throwIfAborted();
         const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
@@ -552,7 +564,10 @@ export function createStoreInstallJobs(options: {
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
       await transition(id, { state: "publishing", stepsDone: 3 });
       signal.throwIfAborted();
-      const result = await options.gallery.install(slug);
+      // Known before the wait for the lock, and asked a last time with the lock held.
+      await authorize?.();
+      signal.throwIfAborted();
+      const result = await options.gallery.install(slug, authorize ? { authorize: () => authorizePublication(authorize, options.timing?.authorizeMs) } : undefined);
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") {

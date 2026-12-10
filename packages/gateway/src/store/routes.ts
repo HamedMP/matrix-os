@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock, type StoreInstallSource } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock, type StoreInstallSource } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -18,7 +18,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { authorizePublication, createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
+import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 import { storeComputerName } from "./computer-name.js";
 
@@ -233,20 +233,27 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // is published (`authorize`): an approval can be revoked, or never have covered this release,
   // while it was downloaded, staged and migrated. A refusal or an unreadable policy fails the job
   // with nothing installed. A starter is asked about once more by the gallery itself, with the
-  // owner-file lock held, right before it copies (`authorize`, bounded: the lock is held across
-  // it): an approval revoked while the publication waited for that lock publishes nothing. The
-  // first question stays, so a refusal is known before the wait.
-  const approvedGallery: AppGalleryService = {
-    list: () => gallery.list(),
-    install: async id => {
-      const allowed = () => approval.require(firstPartyListingId(id));
-      await allowed();
-      return gallery.install(id, { authorize: () => authorizePublication(allowed, options.installJobTiming?.authorizeMs) });
-    },
-    ...(gallery.recoverIncomplete ? { recoverIncomplete: (id: string) => gallery.recoverIncomplete!(id) } : {}),
+  // owner-file lock held, right before it copies (bounded: the lock is held across it): an
+  // approval revoked while the publication waited for that lock publishes nothing. The first
+  // question stays, so a refusal is known before the wait.
+  //
+  // A starter downloads nothing, so the platform has no request of its to refuse when installs
+  // are paused. Each of its questions therefore also asks the platform for the install switch as
+  // it is now (not the answer of up to a minute ago that admitted the install): a definite "off"
+  // is `paused`, and no answer is `unavailable`. Nothing is published on either.
+  const requireInstallNow = async (): Promise<void> => {
+    const state = await switches.current("install");
+    if (state === "off") throw new StoreError("paused");
+    if (state === "unknown") throw new StoreError("unavailable");
+  };
+  const authorizeStarter = async (listing: { id: string }): Promise<void> => {
+    // Both are asked at once: the lock may be held, and each is bounded by the platform client.
+    const [install, org] = await Promise.allSettled([requireInstallNow(), approval.require(listing.id)]);
+    if (install.status === "rejected") throw install.reason;
+    if (org.status === "rejected") throw org.reason;
   };
   const jobs = createStoreInstallJobs({
-    gallery: approvedGallery,
+    gallery, authorizeStarter,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
     namespaceExists,
