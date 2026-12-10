@@ -41,7 +41,7 @@ export default function StudioSettingsIndex() {
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const plan = billing.data?.plan ?? null;
   const detail = profileDetail(email, plan);
-  const ready = providers.data?.harnesses.filter((harness) => harness.status === "Ready").length;
+  const ready = providers.data?.harnesses.filter((harness) => harness.ready).length;
   const computerCount = computers.data?.computers.length;
 
   return (
