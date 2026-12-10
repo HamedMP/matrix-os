@@ -40,12 +40,13 @@ afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(ro
  * are scripted. `beforeInstall` runs when the Store hands the starter to the gallery, before the
  * gallery takes the owner-file lock. `gate` may answer with a promise (a platform that is slow).
  */
-function build(answer: { gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number }) {
+function build(answer: { gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number; onAction?(action: unknown): Response }) {
   let gateChecks = 0;
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
-    fetchImpl: async url => {
+    fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
+      if (path.endsWith("/store/actions") && answer.onAction) return answer.onAction(JSON.parse(String(init?.body)));
       if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
       if (path.endsWith("/store/gate")) { gateChecks += 1; await answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
@@ -140,6 +141,22 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
     expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "failed", launchPath: null });
     expect(await installedApps()).toEqual([]);
     expect(await withOwnerFileMutation(homePath, async () => "next")).toBe("next");
+  });
+});
+
+// Codex r9 P1-2. Outcome: the platform can tell an admin's stale list from a current one.
+// Fault: the computer's action had no revision, so nothing reached the platform to check.
+describe("org approval toggle through the computer", () => {
+  const instant: Decision = { decision: "instant", risk: "low", reasons: [] };
+  it("passes on the revision the admin saw, and the platform's conflict comes back as conflict", async () => {
+    const sent: unknown[] = [];
+    const { app } = build({ gate: instant, onAction: action => { sent.push(action); return sent.length === 1 ? Response.json({ error: "conflict" }, { status: 409 }) : Response.json({ ok: true, revision: 5 }); } });
+    const toggle = { type: "set_approval", listingId: "abc123:garden", enabled: true, baseRevision: 2 };
+    const stale = await post(app, "/api/store/orgs/org_acme/actions", toggle);
+    expect({ status: stale.status, body: await stale.json() }).toEqual({ status: 409, body: { error: "conflict" } });
+    const current = await post(app, "/api/store/orgs/org_acme/actions", { ...toggle, baseRevision: 4 });
+    expect(current.status).toBe(200);
+    expect(sent).toEqual([toggle, { ...toggle, baseRevision: 4 }]);
   });
 });
 

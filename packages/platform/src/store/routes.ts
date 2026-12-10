@@ -328,7 +328,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
         case 'set_policy': return c.json({ revision: await setOrgPolicy(options.db!, machine.ownerId, id, a.policy, a.baseRevision) });
         case 'request': return c.json(await requestOrgApproval(options.db!, { userId: machine.ownerId, userName: machine.handle, orgId: id, listingId: a.listingId, reason: a.reason, ...(a.versionId === undefined ? {} : { versionId: a.versionId }) }));
         case 'decide': return c.json(await decideOrgRequest(options.db!, { userId: machine.ownerId, orgId: id, requestId: a.requestId, baseRevision: a.baseRevision, decision: a.decision, ...(a.versionId === undefined ? {} : { versionId: a.versionId }), ...(a.scopesDigest === undefined ? {} : { scopesDigest: a.scopesDigest }) }));
-        case 'set_approval': await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled); return c.json({ ok: true });
+        case 'set_approval': return c.json({ ok: true, revision: await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled, a.baseRevision) });
         default: { const exhaustive: never = a; throw new StoreError('invalid_request', exhaustive); }
       }
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }

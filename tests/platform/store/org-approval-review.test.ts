@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
-import { StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index.js';
+import { StoreOrgActionSchema, StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from '../../../packages/platform/src/store/org-store.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
@@ -44,6 +44,8 @@ const approve = async (requestId: string, orgId = 'org_acme') => {
 };
 const gate = (listingId: string, orgId = 'org_acme', userId = 'user_maya') => orgInstallGate(db, userId, orgId, listingId);
 const approvalRow = (listingId: string, orgId = 'org_acme') => db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'version_id', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
+/** The revision an admin's approved list shows for a listing right now. */
+const shownRevision = async (listingId: string, orgId = 'org_acme') => (await store(orgId)).approved.find(a => a.listingId === listingId)!.revision;
 const statusOf = async (id: string) => (await db.executor.selectFrom('org_store_requests').select('status').where('id', '=', id).executeTakeFirstOrThrow()).status;
 
 beforeAll(async () => {
@@ -71,7 +73,7 @@ afterAll(async () => { await destroyTestPlatformDb(db); });
 describe('the approval toggle only turns a reviewed approval on or off', () => {
   it('refuses to allow a listing that has no reviewed approval, and stores nothing', async () => {
     await listing('mail-blast', MAIL);
-    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true, 1)).rejects.toMatchObject({ code: 'conflict' });
     expect(await approvalRow('mail-blast')).toBeUndefined();
     expect((await gate('mail-blast')).decision).toBe('approval_required');
   });
@@ -79,14 +81,14 @@ describe('the approval toggle only turns a reviewed approval on or off', () => {
   it('switching off a listing that has no approval stores no scopes for a later switch on', async () => {
     await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', false)).rejects.toMatchObject({ code: 'conflict' });
     expect(await approvalRow('mail-blast')).toBeUndefined();
-    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true, 1)).rejects.toMatchObject({ code: 'conflict' });
     expect((await gate('mail-blast')).decision).toBe('approval_required');
   });
 
   it('does not switch on a row that was never bound to a reviewed release', async () => {
     // A row from before approvals named a release: no release, no scopes.
     await db.executor.insertInto('org_store_listing_approvals').values({ org_id: 'org_acme', listing_id: 'mail-blast', enabled: false, version_id: null, scopes: '[]' }).execute();
-    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-blast', true, 1)).rejects.toMatchObject({ code: 'conflict' });
     expect((await approvalRow('mail-blast'))?.enabled).toBe(false);
   });
 
@@ -97,9 +99,46 @@ describe('the approval toggle only turns a reviewed approval on or off', () => {
     expect((await gate('mail-digest')).decision).toBe('approval_required');
     // A broader release goes live while it is off: switching on restores what was reviewed, no more.
     await release('mail-digest', 2, [{ id: 'gmail', actions: ['send_email', 'list_messages'] }]);
-    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-digest', true);
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-digest', true, await shownRevision('mail-digest'));
     expect(await approvalRow('mail-digest')).toMatchObject({ enabled: true, version_id: 'mail-digest@1', scopes: ['gmail.send_email'] });
     expect((await gate('mail-digest')).decision).toBe('approval_required');
+  });
+
+  // Codex r9 P1-2. Outcome: an approval one admin took away stays off until an admin who has seen
+  // that switches it on. Fault: the toggle named only the listing and the wanted state, so an
+  // admin whose list still showed an old "off" row re-enabled it over a newer revocation.
+  it('refuses to switch on from a list that is older than another admin\'s revocation', async () => {
+    await listing('mail-relay', MAIL);
+    await approve((await ask('mail-relay')).id);
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', false);
+    // Rosa's list shows the row off at this revision.
+    const seen = await shownRevision('mail-relay');
+    // Another admin switches it on, looks again, and takes it away.
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', true, seen);
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', false, await shownRevision('mail-relay'));
+
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', true, seen)).rejects.toMatchObject({ code: 'conflict' });
+    expect((await approvalRow('mail-relay'))?.enabled).toBe(false);
+    expect((await gate('mail-relay')).decision).toBe('approval_required');
+    // After reviewing the current row the same admin can switch it on.
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', true, await shownRevision('mail-relay'));
+    expect((await gate('mail-relay')).decision).toBe('instant');
+  });
+
+  it('never switches on without the revision the admin saw; switching off needs none, and checks one that is given', async () => {
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', false);
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', true)).rejects.toMatchObject({ code: 'invalid_request' });
+    expect((await approvalRow('mail-relay'))?.enabled).toBe(false);
+    const seen = await shownRevision('mail-relay');
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', true, seen);
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-relay', false, seen)).rejects.toMatchObject({ code: 'conflict' });
+    expect((await approvalRow('mail-relay'))?.enabled).toBe(true);
+  });
+
+  it('the action a computer sends carries the revision of the row it showed', () => {
+    const action = { type: 'set_approval', listingId: 'mail-relay', enabled: true, baseRevision: 3 };
+    expect(StoreOrgActionSchema.parse(action)).toEqual(action);
+    expect(StoreOrgActionSchema.safeParse({ ...action, baseRevision: 0 }).success).toBe(false);
   });
 
   it('is for admins only', async () => {
@@ -161,7 +200,7 @@ describe('the org queue and approvals show only listings the org can be served',
     expect(await statusOf(waiting.id)).toBe('pending');
     // Taking the approval away is always allowed; giving it back needs a listing they can be shown.
     await setOrgApproval(db, 'user_rosa', 'org_acme', 'approved-then-private', false);
-    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'approved-then-private', true)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'approved-then-private', true, 1)).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('a listing that is taken down leaves the queue too', async () => {
@@ -247,7 +286,7 @@ describe('an approval nobody reviewed counts for nothing', () => {
   it('does not switch a toggle-created approval back on', async () => {
     await listing('mail-legacy-off', MAIL);
     await legacyRow('mail-legacy-off', false, ['gmail.send_email']);
-    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-legacy-off', true)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-legacy-off', true, 1)).rejects.toMatchObject({ code: 'conflict' });
     expect((await approvalRow('mail-legacy-off'))?.enabled).toBe(false);
     expect((await gate('mail-legacy-off')).decision).toBe('approval_required');
   });

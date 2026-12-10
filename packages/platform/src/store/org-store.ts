@@ -322,18 +322,28 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
  * is stored, so no scope set is captured for a later switch on. So is switching on a row that
  * names no reviewed release (from before approvals did). The first approval of a listing, and
  * access a newer release adds, go through a request.
+ *
+ * `baseRevision` is the revision of the row the admin was shown (getOrgStore `approved`). Switching
+ * on always needs it (`invalid_request` without): the row must still be the one they saw, or it is
+ * `conflict` and they review the current row first, so a list that predates another admin's
+ * revocation cannot undo it. Switching off takes access away and is allowed without one (a
+ * computer from before the revision was sent can still revoke); when given, it is checked too.
+ * The check is in the UPDATE itself, under the org lock. Returns the row's new revision.
  */
-export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean): Promise<void> {
+export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean, baseRevision?: number): Promise<number> {
   await requireRole(db, userId, orgId, true);
-  await db.transaction(async trx => {
+  if (enabled && baseRevision === undefined) throw new StoreError('invalid_request');
+  return db.transaction(async trx => {
     await lockOrgStore(trx, orgId);
     let update = trx.executor.updateTable('org_store_listing_approvals').set({ enabled, revision: sql`revision + 1` })
       .where('org_id', '=', orgId).where('listing_id', '=', listingId);
+    if (baseRevision !== undefined) update = update.where('revision', '=', baseRevision);
     // Switching on needs a listing the org may be served now; switching off is always allowed.
     if (enabled) update = update.where(reviewedApproval('org_store_listing_approvals'))
       .where(sql<boolean>`EXISTS (SELECT 1 FROM store_listings l WHERE l.id = org_store_listing_approvals.listing_id AND ${servedToOrg(orgId)})`);
-    const switched = await update.returning('listing_id').executeTakeFirst();
+    const switched = await update.returning('revision').executeTakeFirst();
     if (!switched) throw new StoreError('conflict');
+    return switched.revision;
   });
 }
 

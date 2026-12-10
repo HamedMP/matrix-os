@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { StoreInstallPlan, StoreOrgAction, StoreOrgStore } from "../../../packages/contracts/src/store/index.js";
 import { OrgStore } from "../../../packages/ui/src/store/OrgStore.js";
@@ -76,6 +76,40 @@ describe("Org store approvals name the release and its whole scope set (Codex r7
     render(<OrgStore client={client} orgId="org_acme" />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Approved 1.0.0. The live version asks for more, so it still needs approval.")).toBeTruthy();
+  });
+});
+
+// Codex r9 P1-2. Outcome: an admin cannot switch an approval back on from a list that is older than
+// another admin's revocation. Fault: the Allowed toggle sent the listing and the wanted state only,
+// so the platform had nothing to tell a stale list from a current one.
+describe("The Allowed toggle sends the revision of the row it shows", () => {
+  it("a list that is behind is refused, says so, and reloads; the reloaded row can then be switched", async () => {
+    // The platform's row: switched on and taken away again by another admin since this list loaded.
+    let server = { listingId: "abc:mail-zero", name: "Mail Zero", enabled: false, revision: 4 };
+    let shown: StoreOrgStore = { org: { id: "org_acme", name: "Acme Studio" }, role: "admin", memberCount: 12, policy: "low_risk_instant", policyRevision: 3, queue: [], approved: [{ ...server, revision: 2 }] };
+    const actions: StoreOrgAction[] = [];
+    const port = {
+      orgStore: async () => { const now = shown; shown = { ...shown, approved: [server] }; return now; },
+      orgAction: async (_org: string, action: StoreOrgAction) => {
+        actions.push(action);
+        if (action.type !== "set_approval" || action.baseRevision !== server.revision) throw new StoreRequestError("conflict");
+        server = { ...server, enabled: action.enabled, revision: server.revision + 1 };
+        shown = { ...shown, approved: [server] };
+        return { ok: true };
+      },
+    } as unknown as StorePort;
+    render(<OrgStore client={createStoreClient(port)} orgId="org_acme" />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Allowed" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Changed elsewhere · Review");
+    expect(actions).toEqual([{ type: "set_approval", listingId: "abc:mail-zero", enabled: true, baseRevision: 2 }]);
+    expect(server.enabled).toBe(false);
+
+    // The list was read again, so the next switch names the current row.
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Allowed" }) as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Allowed" }));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Allowed" }) as HTMLInputElement).checked).toBe(true));
+    expect(actions[1]).toEqual({ type: "set_approval", listingId: "abc:mail-zero", enabled: true, baseRevision: 4 });
   });
 });
 

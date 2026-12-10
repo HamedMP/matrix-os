@@ -166,8 +166,13 @@ export const StoreOrgActionSchema = z.discriminatedUnion("type", [
   /**
    * Switches an approval the org already has (a row of `approved`) off or back on. It never gives
    * a first approval: a listing without one answers `conflict`. First approvals are `decide`.
+   *
+   * `baseRevision` is the `revision` of the row the admin was shown. Send it always. The platform
+   * refuses to switch on without it (`invalid_request`) and answers `conflict` when the row has
+   * changed since (another admin switched it): reload the list and let the admin decide again.
+   * Optional only so a computer from before it was sent can still switch an approval off.
    */
-  z.strictObject({ type: z.literal("set_approval"), listingId: StoreListingIdSchema, enabled: z.boolean() }),
+  z.strictObject({ type: z.literal("set_approval"), listingId: StoreListingIdSchema, enabled: z.boolean(), baseRevision: z.number().int().min(1).optional() }),
 ]);
 export type StoreOrgAction = z.infer<typeof StoreOrgActionSchema>;
 
