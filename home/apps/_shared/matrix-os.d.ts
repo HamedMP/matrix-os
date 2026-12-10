@@ -210,6 +210,23 @@ export interface MatrixOSDbFilterOperators {
 export type MatrixOSDbFilter = Record<string, MatrixOSDbComparable | MatrixOSDbFilterOperators>;
 export type MatrixOSDbRow = Record<string, unknown>;
 
+export interface MatrixOSPeopleMergeSnapshot {
+  id: string;
+  name: string | null;
+  relation: string | null;
+  last_contact_on: string | null;
+  last_contact_channel: string | null;
+  rhythm_days: number | null;
+  birthday: string | null;
+  since: string | null;
+  notes: string | null;
+}
+
+export interface MatrixOSChoreAssignmentSnapshot {
+  id: string;
+  assignee: string | null;
+}
+
 export interface MatrixOSDbFindOptions {
   where?: MatrixOSDbFilter;
   orderBy?: Record<string, "asc" | "desc">;
@@ -229,6 +246,17 @@ export interface MatrixOSDb {
   compareAndSwap(table: string, id: string, expectedPayload: MatrixOSDbRow, data: MatrixOSDbRow): Promise<{ ok: boolean }>;
   /** At most 200 updates. */
   bulkUpdate(table: string, updates: Array<{ id: string; data: MatrixOSDbRow }>): Promise<{ ok: true }>;
+  /** Checks the deployed producer for the current personal app and owner. */
+  personalWritesAvailable?(): Promise<boolean>;
+  /** People only. Pass the original bridge values for both displayed rows, including nulls. */
+  mergePeople?(input: { keep: MatrixOSPeopleMergeSnapshot; duplicate: MatrixOSPeopleMergeSnapshot }): Promise<
+    { ok: true; person: MatrixOSPeopleMergeSnapshot; removedId: string } | { ok: false; reason: "stale" | "notes_too_long" }
+  >;
+  /** Chores only. Pass the raw assignments in the order referenced by the pending swap. */
+  acceptChoreSwap?(input: { swapId: string; chore: MatrixOSChoreAssignmentSnapshot; withChore: MatrixOSChoreAssignmentSnapshot }): Promise<
+    { ok: true; outcome: "accepted"; swapId: string; assignments: [MatrixOSChoreAssignmentSnapshot, MatrixOSChoreAssignmentSnapshot] }
+    | { ok: true; outcome: "already_accepted"; swapId: string } | { ok: false; reason: "stale" }
+  >;
   delete(table: string, id: string): Promise<{ ok: true }>;
   count(table: string, filter?: MatrixOSDbFilter): Promise<number>;
   appInfo(): Promise<{ installedVersion: string | null }>;

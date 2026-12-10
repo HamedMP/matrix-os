@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { AcceptChoreSwapActionSchema, MergePeopleActionSchema, PersonalWritesAvailableSchema } from "@matrix-os/contracts/app-data";
 import { isSafeName, normalizeAppStorageSlug } from "./app-db-types.js";
 
 const SafeNameSchema = z.string().refine(isSafeName, { message: "invalid app database name" });
@@ -39,7 +40,17 @@ const AppTableSchema = {
   table: SafeNameSchema,
 };
 
-/** Complete route-boundary contract for the sandboxed app database bridge. */
+/** Owner-personal actions are excluded from the collaboration bridge's query union. */
+export const PersonalBridgeQueryBodySchema = z.discriminatedUnion("action", [
+  MergePeopleActionSchema.extend({ app: z.literal("brain-people") }),
+  AcceptChoreSwapActionSchema.extend({ app: z.literal("chores") }),
+  PersonalWritesAvailableSchema.extend({ app: z.enum(["brain-people", "chores"]) }),
+  // Keep the deployed Chores decline call working through the guarded state transition.
+  z.strictObject({ action: z.literal("update"), app: z.literal("chores"), table: z.literal("swaps"), id: z.uuid(),
+    data: z.strictObject({ status: z.literal("declined") }) }),
+]);
+
+/** Shared legacy query contract for the sandboxed app database bridge. */
 export const BridgeQueryBodySchema = z.discriminatedUnion("action", [
   z.object({
     ...AppTableSchema,

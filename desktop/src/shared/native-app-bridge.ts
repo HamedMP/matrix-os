@@ -1,5 +1,10 @@
 import { z } from "zod/v4";
 import { MAX_APP_DATABASE_REQUEST_BYTES } from "@matrix-os/contracts";
+import {
+  AcceptChoreSwapActionSchema, AcceptChoreSwapResultSchema, MergePeopleActionSchema, MergePeopleResultSchema,
+  PersonalWritesAvailabilitySchema, PersonalWritesAvailableSchema, type AcceptChoreSwapInput,
+  type AcceptChoreSwapResult, type MergePeopleInput, type MergePeopleResult,
+} from "@matrix-os/contracts/app-data";
 
 export const NATIVE_APP_QUERY_CHANNEL = "native-app:query";
 export const MAX_NATIVE_APP_QUERY_BYTES = MAX_APP_DATABASE_REQUEST_BYTES;
@@ -26,6 +31,9 @@ const DataSchema = z.record(SafeNameSchema, z.json()).refine(
 );
 
 const queryUnion = z.discriminatedUnion("action", [
+  AcceptChoreSwapActionSchema,
+  MergePeopleActionSchema,
+  PersonalWritesAvailableSchema,
   z.strictObject({
     action: z.literal("find"),
     table: SafeNameSchema,
@@ -59,6 +67,9 @@ export const NativeAppQuerySchema = queryUnion.refine((value) => {
 }, { message: "query payload too large" });
 
 export type NativeAppQuery = z.infer<typeof NativeAppQuerySchema>;
+export function isPersonalAppQuery(query: NativeAppQuery): boolean {
+  return query.action === "personalWritesAvailable" || query.action === "mergePeople" || query.action === "acceptChoreSwap";
+}
 export type NativeAppQueryInvoke = (query: NativeAppQuery) => Promise<unknown>;
 
 export interface NativeAppDatabase {
@@ -74,6 +85,9 @@ export interface NativeAppDatabase {
   update(table: string, id: string, data: Record<string, unknown>): Promise<unknown>;
   compareAndSwap(table: string, id: string, expectedPayload: Record<string, unknown>, data: Record<string, unknown>): Promise<{ ok: boolean }>;
   bulkUpdate(table: string, updates: Array<{ id: string; data: Record<string, unknown> }>): Promise<unknown>;
+  personalWritesAvailable(): Promise<boolean>;
+  mergePeople(input: MergePeopleInput): Promise<MergePeopleResult>;
+  acceptChoreSwap(input: AcceptChoreSwapInput): Promise<AcceptChoreSwapResult>;
   delete(table: string, id: string): Promise<unknown>;
   count(table: string, filter?: Record<string, unknown>): Promise<number>;
   schema(): Promise<unknown>;
@@ -131,6 +145,27 @@ export function createNativeAppDatabase(invoke: NativeAppQueryInvoke): NativeApp
       return result;
     },
     bulkUpdate: (table, updates) => mutate(table, { action: "bulkUpdate", table, updates }),
+    personalWritesAvailable: async () => {
+      try {
+        return PersonalWritesAvailabilitySchema.parse(await validatedInvoke(invoke, { action: "personalWritesAvailable" })).available;
+      } catch (error: unknown) {
+        console.warn("[native-app-bridge] personal writes unavailable:", error instanceof Error ? error.name : "UnknownError");
+        return false;
+      }
+    },
+    async mergePeople(input) {
+      const result = MergePeopleResultSchema.parse(await validatedInvoke(invoke, { ...input, action: "mergePeople" }));
+      if (result.ok) notify("people");
+      return result;
+    },
+    async acceptChoreSwap(input) {
+      const result = AcceptChoreSwapResultSchema.parse(await validatedInvoke(invoke, { ...input, action: "acceptChoreSwap" }));
+      if (result.ok && result.outcome === "accepted") {
+        notify("chores");
+        notify("swaps");
+      }
+      return result;
+    },
     delete: (table, id) => mutate(table, { action: "delete", table, id }),
     count: async (table, filter) => {
       const value = await validatedInvoke(invoke, {
