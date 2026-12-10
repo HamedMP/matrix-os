@@ -9,6 +9,7 @@ import {
   TerminalWorkspaceSchema,
   type TerminalPaneAction,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -226,12 +227,7 @@ export class TerminalRuntimeSocketClient {
     await this.call("WriteInput", { ...ref, data, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
   }
 
-  async updateTabUiState(ref: { workspaceId: string; tabId: string }, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab> {
+  async updateTabUiState(ref: { workspaceId: string; tabId: string }, input: TerminalTabUiStatePatch): Promise<TerminalTab> {
     return TerminalTabSchema.parse(await this.call("UpdateTabUiState", { ...ref, ...input }));
   }
 
