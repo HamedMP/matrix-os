@@ -15,7 +15,9 @@ type Checked = { entry: Tracked; job: StoreInstallJob } | { entry: Tracked; job:
  * Keeps following installs whose dialog was hidden, so Get turns into Open when they finish
  * (onInstalled) even though the dialog that polled them is gone. A job is followed until it ends,
  * the gateway no longer has it, or its status stayed unreadable for a bounded number of tries;
- * a job that was lost is settled from what is installed on the computer.
+ * a job that was lost is settled from what is installed on the computer. While the computer says
+ * that app is not settled yet (`pendingPublication`), the lost job stays followed: it is reported
+ * when the app is settled as installed, and dropped when it is taken back.
  */
 export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: StoreInstallJob) => void): (jobId: string) => void {
   const [tracked, setTracked] = useState<Tracked[]>([]);
@@ -48,9 +50,12 @@ export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: St
         const installed = lost.length > 0 ? await installedApps() : null;
         if (controller.signal.aborted) return;
         for (const result of checked) if (result.job?.state === "installed") onInstalled(result.job);
+        // Lost jobs whose app is on the computer and not settled yet: the answer is still open.
+        const undecided = new Set<string>();
         for (const job of lost) {
           const settled = installed ? settleLostJob(job, installed) : null;
           if (settled?.state === "installed") onInstalled(settled);
+          else if (settled && !isTerminal(settled)) undecided.add(job.id);
         }
         const byId = new Map(checked.map(result => [result.entry.id, result]));
         // A new list every time, so the effect arms the next check.
@@ -58,7 +63,8 @@ export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: St
           const result = byId.get(entry.id);
           if (!result) return [entry];
           if (result.job) return isTerminal(result.job) ? [] : [{ id: entry.id, failures: 0, last: result.job }];
-          return result.lost ? [] : [{ ...entry, failures: entry.failures + 1 }];
+          // Still followed (at the backed-off pace) until the computer says how the install ended.
+          return result.lost && !undecided.has(entry.id) ? [] : [{ ...entry, failures: entry.failures + 1 }];
         }));
       })();
     }, jobPollDelay(POLL_MS, Math.min(...tracked.map(entry => entry.failures))));

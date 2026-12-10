@@ -179,8 +179,15 @@ export function createStoreInstallJobs(options: {
   let closed = false;
   let closing: Promise<void> | undefined;
 
+  /**
+   * False until the start has looked at every saved job (recover). A job saved as `stalled` at
+   * its publishing step is not final before that: the start may find its app installed, or its
+   * publication still undecided. Until then it does not age out, however old it is.
+   */
+  let savedJobsExamined = false;
+
   function prune(entries: Map<string, JobEntry>): void {
-    const finished = [...entries.values()].filter(entry => terminal(entry.job))
+    const finished = [...entries.values()].filter(entry => terminal(entry.job) && (savedJobsExamined || !stalledWhilePublishing(entry.job)))
       .sort((a, b) => a.job.updatedAt.localeCompare(b.job.updatedAt));
     for (const { job } of finished) {
       if (entries.size > MAX_RETAINED_JOBS || now() - Date.parse(job.updatedAt) >= JOB_RETENTION_MS) entries.delete(job.id);
@@ -291,7 +298,8 @@ export function createStoreInstallJobs(options: {
     if (!checkpoint?.commit || checkpoint.listingId !== entry.job.listingId || checkpoint.commit.versionId !== entry.artifactVersionId) return;
     const job = await save(entries => {
       const current = entries.get(entry.job.id);
-      if (!current || terminal(current.job)) return undefined;
+      // `stalled` at the publishing step was a watchdog's guess; the checkpoint says it published.
+      if (!current || (terminal(current.job) && !stalledWhilePublishing(current.job))) return undefined;
       const next: StoreInstallJob = { ...current.job, state: "publishing", stepsDone: 4, errorCode: null, failedStep: null, launchPath: null, revision: current.job.revision + 1, updatedAt: new Date(now()).toISOString() };
       entries.set(entry.job.id, { ...current, job: next, awaitingCommit: true });
       return next;
@@ -497,16 +505,20 @@ export function createStoreInstallJobs(options: {
           if (job) await reportInstalled(job);
           continue;
         }
-        if (terminal(entry.job)) continue;
+        // Saved as `stalled` while it was publishing (see above); otherwise not finished.
+        const stalledJob = terminal(entry.job);
         // `options.recovered` has asked the database about every checkpoint. One that is still
         // there for this job's release is a publication nobody could decide: the job waits for
-        // that answer, whether or not the gateway that published it got to save that it waits.
-        const waiting = entry.awaitingCommit ? entry : await waitingForCommit(entry);
+        // that answer, whether or not the gateway that published it got to save that it waits
+        // (and even when its watchdog saved it as stalled meanwhile).
+        const waiting = entry.awaitingCommit && !stalledJob ? entry : await waitingForCommit(entry);
         if (waiting) {
           // The checkpoint is gone (taken back: not installed), or still undecided.
           if (!await settleAwaitingCommit(waiting, false)) scheduleRetry();
           continue;
         }
+        // Not on the computer and nothing left to decide: `stalled` was the answer.
+        if (stalledJob) continue;
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
         // back, so it runs again from its saved inputs. Not while installs are paused; and while
         // nobody can say whether they are (no switch answer yet), it stays saved as it is.
@@ -516,6 +528,10 @@ export function createStoreInstallJobs(options: {
       pump();
     } catch (error) {
       console.warn("[store] install progress recovery failed", error instanceof Error ? error.name : "UnknownError");
+    } finally {
+      // Every saved job was looked at (or could not be read): from here `stalled` jobs age out too.
+      savedJobsExamined = true;
+      await save(() => undefined).catch((error: unknown) => console.warn("[store] install progress sweep failed", error instanceof Error ? error.name : "UnknownError"));
     }
   }
   /**

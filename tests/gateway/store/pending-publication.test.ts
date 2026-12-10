@@ -449,6 +449,32 @@ describe.skipIf(process.platform !== "linux")("a gateway that stops before it sa
     expect(await myApps()).toEqual([{ slug: "garden", pendingPublication: undefined }]);
   });
 
+  // Outcome: the same for a job an earlier gateway's watchdog saved as stalled while it was
+  // publishing: the publication is still undecided, so the job is still someone's question.
+  // Fault (Codex r10, r9 P1-7 partial): that job is "finished", so the day-old prune erased it
+  // before the start looked at what is on the computer; and a start that did look left it failed
+  // while its checkpoint still waited.
+  it("a day-old job saved as stalled while it was publishing waits for the undecided publication, and is settled by it", async () => {
+    const { id } = await publishedWithoutAnAnswer();
+    await runtime!.close();
+    const saved = JSON.parse(await readFile(JOBS(), "utf8")) as { job: StoreInstallJob; awaitingCommit?: boolean }[];
+    for (const entry of saved) {
+      delete entry.awaitingCommit;
+      entry.job = { ...entry.job, state: "failed", errorCode: "stalled", failedStep: 4, stepsDone: 4, launchPath: null, updatedAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() };
+    }
+    await writeFile(JOBS(), JSON.stringify(saved));
+
+    const restarted = gateway();
+    await runtime!.ready;
+    const status = await restarted.request(`/api/store/installs/${id}`);
+    expect(status.status).toBe(200);
+    expect(StoreInstallJobSchema.parse(await status.json())).toMatchObject({ state: "publishing", errorCode: null });
+
+    answer.committed = true;
+    expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden" });
+    await vi.waitFor(() => expect(installReports).toEqual(["installed"]));
+  });
+
   it("a finished job older than a day is still dropped at a start", async () => {
     const { app, id } = await publishedWithoutAnAnswer();
     answer.committed = true;

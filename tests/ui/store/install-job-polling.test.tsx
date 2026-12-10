@@ -183,18 +183,40 @@ describe("install status polling: the page, after Hide", () => {
     expect(onInstalled).not.toHaveBeenCalled();
   });
 
-  it("a lost job whose app is not settled yet is not reported as installed (Codex r9 P1-7)", async () => {
+  // Codex r9 P1-7, and its remainder in r10. Outcome: after Hide, Get still turns into Open when
+  // an install whose job the gateway lost is settled later. Fault: the follower asked the
+  // computer once, was told the app is not settled yet, and stopped following: nothing was ever
+  // reported, whatever the computer decided afterwards.
+  const pendingPage = (): StoreInstalledPage => ({ ...installedPage(true), items: installedPage(true).items.map(item => ({ ...item, pendingPublication: true as const })) });
+  const lostAfterOneAnswer = () => {
+    const answers: (() => Promise<StoreInstallJob>)[] = [async () => running];
+    return () => (answers.shift() ?? (async () => { throw new StoreRequestError("not_found"); }))();
+  };
+
+  it("a lost job whose app is not settled yet is followed, not reported, until the computer settles it as installed", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const answers: (() => Promise<StoreInstallJob>)[] = [async () => running];
-    const pendingPage = installedPage(true);
-    const h = harness(() => (answers.shift() ?? (async () => { throw new StoreRequestError("not_found"); }))(),
-      async () => ({ ...pendingPage, items: pendingPage.items.map(item => ({ ...item, pendingPublication: true as const })) }));
+    const pages = [pendingPage(), pendingPage()];
+    const h = harness(lostAfterOneAnswer(), async () => pages.shift() ?? installedPage(true));
     const onInstalled = vi.fn();
     const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
     act(() => hook.result.current(JOB_ID));
     await advance(10 * 60_000);
-    expect(h.port.installed).toHaveBeenCalledTimes(1);
+    expect(h.port.installed).toHaveBeenCalledTimes(3);
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+    expect(onInstalled).toHaveBeenCalledWith(expect.objectContaining({ id: JOB_ID, state: "installed", launchPath: "apps/notes" }));
+  });
+
+  it("a lost job whose unsettled app is then taken back stops being followed, and no install is reported", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pages = [pendingPage(), pendingPage()];
+    const h = harness(lostAfterOneAnswer(), async () => pages.shift() ?? installedPage(false));
+    const onInstalled = vi.fn();
+    const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
+    act(() => hook.result.current(JOB_ID));
+    await advance(10 * 60_000);
+    expect(h.port.installed).toHaveBeenCalledTimes(3);
     expect(onInstalled).not.toHaveBeenCalled();
   });
 

@@ -300,6 +300,22 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(await savedJob(id)).toMatchObject({ state: "installed" });
     });
 
+    // Outcome: the Store says "installed" about an app that is installed, however long the
+    // computer was off in between.
+    // Fault (Codex r10, r9 P1-7 partial): a start dropped every finished job older than a day
+    // before it looked at this one, so the job was gone (404) and never corrected.
+    it("is installed at the next start even when that start is more than a day later", async () => {
+      const id = await savedAsStalled();
+      const entries = JSON.parse(await readFile(statePath(), "utf8")) as { job: StoreInstallJob }[];
+      for (const entry of entries) entry.job.updatedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+      await writeFile(statePath(), JSON.stringify(entries));
+      const restarted = buildRuntime();
+      await restarted.runtime.ready;
+      const status = await restarted.app.request(`/api/store/installs/${id}`);
+      expect(status.status).toBe(200);
+      expect(StoreInstallJobSchema.parse(await status.json())).toMatchObject({ state: "installed", launchPath: "apps/folio", errorCode: null });
+    });
+
     it("stays failed when the app is not there", async () => {
       const id = await savedAsStalled();
       await rm(join(homePath, "apps/folio"), { recursive: true });
