@@ -3,10 +3,11 @@ import { Hono } from 'hono';
 import type { Kysely } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  HatchDraftListResponseSchema, HatchDraftResponseSchema, RABBIT_TEMPLATE_LINK_PREFIX,
+  canonicalRabbitTemplateJson, HatchDraftListResponseSchema, HatchDraftResponseSchema, RABBIT_TEMPLATE_LINK_PREFIX,
   RABBIT_TEMPLATE_SESSION_HEADER, RabbitProfileResponseSchema, RabbitTemplatePublishResponseSchema,
   RabbitTemplateVersionSchema, type RabbitTemplateLink,
 } from '@matrix-os/contracts/rabbits';
+import { createRabbitTemplateTransferClient } from '../../../packages/client/src/rabbits/template-transfer.js';
 import { authMiddleware } from '../../../packages/gateway/src/auth.js';
 import { requireRequestPrincipal } from '../../../packages/gateway/src/request-principal.js';
 import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
@@ -266,5 +267,39 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
     await delay(Math.max(0, expiry.getTime() - Date.now() + 25));
     await rejectLink(await importLink(recipient, expiring.slug, 'req_import_expired'));
     expect(await draftIds(recipient)).toEqual(before);
+  });
+
+  it('uses the typed REST client from export and publish to the pinned destination drafts', async () => {
+    const source = createRabbitTemplateTransferClient((path, init) => routed(publisher, path, init));
+    const destination = createRabbitTemplateTransferClient((path, init) => routed(recipient, path, init));
+    const before = await draftIds(recipient);
+    const version = await source.exportTemplate(rabbitId);
+    const link = await source.publish(rabbitId, { clientRequestId: 'req_adapter_publish', audience: { kind: 'public' } });
+    expect(link.version).toEqual(version);
+
+    const file = new Blob([`  ${canonicalRabbitTemplateJson(version.template)}\r\n`]);
+    const fileInput = { clientRequestId: 'req_adapter_file_import', file };
+    const fileDraft = await destination.importFile(fileInput);
+    const device = await issueSyncJwt({ secret: jwtSecret, clerkUserId: recipient.clerkUserId, handle: recipient.handle,
+      gatewayUrl: 'https://app.matrix-os.com', runtimeSlot: recipient.runtimeSlot, expiresInSec: 300,
+      sessionProvenance: 'clerk-device', client: 'matrix-os-desktop', verified_human_device: true });
+    const nativeDestination = createRabbitTemplateTransferClient((path, init) => routed(recipient, path, init, `Bearer ${device.token}`));
+    expect(await nativeDestination.importFile(fileInput)).toEqual(fileDraft);
+
+    const linkInput = { clientRequestId: 'req_adapter_link_import', url: `${RABBIT_TEMPLATE_LINK_PREFIX}${link.slug}` };
+    const linkDraft = await destination.importLink(linkInput);
+    expect(await destination.importLink(linkInput)).toEqual(linkDraft);
+    expect(linkDraft.draftId).not.toBe(fileDraft.draftId);
+    for (const draft of [linkDraft, fileDraft]) {
+      const target = `/api/rabbits/drafts/${draft.draftId}`;
+      expect(HatchDraftResponseSchema.parse(await (await routed(recipient, target)).json()).draft).toEqual(draft);
+      expect((await routed(publisher, target)).status).toBe(404);
+    }
+
+    const revokePath = `${inventoryPath}/${link.slug}`;
+    expect((await app.request(revokePath, { method: 'DELETE', headers: headersFor(OWNER) })).status).toBe(204);
+    await expect(destination.importLink(linkInput)).rejects.toMatchObject({ code: 'not_found' });
+    expect(await draftIds(recipient)).toHaveLength(before.length + 2);
+    expect(await draftIds(publisher)).toEqual([]);
   });
 });
