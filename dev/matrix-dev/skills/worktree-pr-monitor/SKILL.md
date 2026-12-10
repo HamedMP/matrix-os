@@ -1,6 +1,6 @@
 ---
 name: worktree-pr-monitor
-description: Take one Matrix OS change from a manual git worktree to a merge-ready PR - verify the Linear ticket, implement and validate, open a draft PR, get Greptile to 5/5 on the current head, mark it ready, and watch CI until it passes. Use when asked to ship a change as a PR, run the worktree to PR to monitor workflow, or get a PR to Greptile 5/5 plus green CI.
+description: Take one Matrix OS change from a manual git worktree to a merge-ready PR - verify the Linear ticket, implement and validate, open a draft PR, request a Greptile review of the current head and resolve any findings, mark it ready, and watch CI until it passes. Use when asked to ship a change as a PR, run the worktree to PR to monitor workflow, or get a PR through Greptile review plus green CI.
 ---
 
 # Worktree PR Monitor
@@ -30,20 +30,26 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
   leave unrelated changes alone.
 - Do not merge unless asked. A merge request authorizes only that merge; every
   gate below still applies.
-- Approval is risk-tiered (`docs/dev/review-pipeline.md#risk-tiered-merge-approval`):
-  a `5/5` with Greptile's own approval (Low/Medium risk) can merge; a `5/5`
-  without it (High/Critical) needs a human approval. Report which applies;
-  never self-approve or use admin bypass.
+- Every merge needs a human approval (`docs/dev/review-pipeline.md#merge-approval`):
+  an `APPROVED` review from a repository writer (a person, not the Greptile app
+  or another bot) on the current head. A Greptile approval never counts, even
+  though GitHub's ruleset accepts it. Without a human approval, report "needs
+  human approval" and wait; never self-approve or use admin bypass.
+- Greptile's confidence score is advisory, not a merge or readiness gate. Do
+  not block, loop, or wait on a particular score.
 - Greptile reviews only when asked. After every push, post
-  `@greptileai please review` once, unless a review already names the new head
-  or `node scripts/review/review-carryover.mjs check <pr>` accepts the earlier
-  one.
-- Read the score and `Last reviewed commit` from the comment that contains
-  `greptile_summary`, and compare that SHA with the PR's `headRefOid`. A score
-  for an older head is not a score for this one. Follow the stale-review table
+  `@greptileai please review` once, unless a review already names the new head.
+- Greptile is best-effort. When no review names the current head within 15
+  minutes, or Greptile is unavailable (for example out of credits), continue
+  without it and report "no Greptile review".
+- Read the findings and `Last reviewed commit` from the comment that contains
+  `greptile_summary`, and compare that SHA with the PR's `headRefOid`. A review
+  of an older head, and an approval of an older head, does not count for
+  this one; after a rebase or new work, request a fresh review. Follow the stale-review table
   in `AGENTS.md`.
 - Unresolved human review threads, Codex review comments, and Greptile findings
-  are blockers until fixed, answered, or explicitly deferred by the requester.
+  are blockers until fixed, answered, or explicitly deferred in the PR body
+  with a linked follow-up issue.
 - If feedback conflicts with the task, reply with the reason and ask before
   changing behavior.
 - A failed check is a finding, not noise. Read the log before calling it
@@ -87,13 +93,13 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
    - A user-visible change needs the surface matrix and live evidence gate from
      `AGENTS.md`. Missing evidence is a readiness blocker; report it.
 
-7. **Get Greptile to 5/5 on the current head.**
-   - Request the review (see Rules) and wait; a review usually lands within a
-     few minutes.
+7. **Request a Greptile review of the current head.**
+   - Request the review (see Rules) and wait up to 15 minutes; a review
+     usually lands within a few minutes. If none lands, continue to step 8.
    - Read findings from the summary comment and from the inline review
      comments. Fix valid ones test-first, push, and request again.
-   - Repeat until the current head, or a head the carry-over check accepts, is
-     `5/5`.
+   - Repeat until every finding on the current head is fixed or deferred, or
+     no review arrived. The score itself does not gate this step.
 
 8. **Mark ready and watch CI.**
    - `gh pr ready` starts full PR CI. Watch it with `gh pr checks --watch`.
@@ -105,8 +111,8 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
 9. **Report.**
    - PR URL, branch, worktree path, and head SHA.
    - Checks run and their result, including anything skipped.
-   - Greptile score and the commit it reviewed.
-   - Approval state: Greptile-approved, or waiting on a human.
+   - Greptile findings (open or deferred) and the commit it reviewed.
+   - Approval state: human-approved or needs human approval.
    - If blocked: the exact blocker and the next action.
 
 10. **After the merge.** Stop here. Do not remove the worktree, delete
@@ -123,7 +129,6 @@ pnpm exec vitest run <path>
 bun run typecheck && bun run check:patterns
 gh pr create --draft
 gh pr comment <n> --body "@greptileai please review"
-node scripts/review/review-carryover.mjs check <n>
 gh pr ready
 gh pr checks <n> --watch
 gh run view --job <job-id> --log-failed

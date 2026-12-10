@@ -163,7 +163,7 @@ update manifests, `desktop-release-manifest.json`, and `SHA256SUMS.txt`.
 
 ## Publish
 
-1. Confirm the desktop PR stack is merged and Greptile was 5/5 on every PR.
+1. Confirm the desktop PR stack is merged and every PR had its review findings resolved and an approval.
 2. Ensure `desktop/package.json` has the intended stable version.
 3. Create and push a tag:
 

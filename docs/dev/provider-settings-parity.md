@@ -543,8 +543,8 @@ schemas and upgraded schemas without a column default; generic health checks
 do not exercise this write contract.
 
 Land this work in independently reviewable GitHub native stack layers, each with tests
-first, applicable build/pattern gates, current visual evidence, and Greptile
-5/5:
+first, applicable build/pattern gates, current visual evidence, and resolved
+review findings:
 
 1. canonical V3 snapshot and compatibility projections;
 2. shared read-only **Agents & providers** surface and cross-shell parity;
