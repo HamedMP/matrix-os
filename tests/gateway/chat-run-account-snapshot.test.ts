@@ -31,7 +31,7 @@ describe("run admission account snapshot", () => {
     world = await createChatSwitchWorld({ settings: accountSettings({ codex: "owner_openai_profile" }), catalog, drivers: ["codex", "pi", "matrix_pi"] });
     const admitted = await admit("codex_default", "gpt-5.6-sol");
     expect(await world.runRow(admitted.run.id)).toMatchObject({
-      account_ref: "owner_openai_profile", project_id: "project_alpha", runtime_slot: "primary",
+      account_ref: "owner_codex", project_id: "project_alpha", runtime_slot: "primary",
     });
   });
 
@@ -66,15 +66,24 @@ describe("account proof", () => {
   it("proves nothing when the selected account no longer matches the route's account", () => {
     const settings = accountSettings({ codex: "owner_openai_profile" });
     const stale = { ...settings, harnesses: settings.harnesses.map((harness) => ({ ...harness, selectedAccountId: "owner_openai" })) };
-    expect(runAccountView(settings).accountFor({ driverKind: "codex", id: "codex_default" })).toBe("owner_openai_profile");
+    expect(runAccountView(settings).accountFor({ driverKind: "codex", id: "codex_default" })).toBe("owner_codex");
     expect(runAccountView(stale).accountFor({ driverKind: "codex", id: "codex_default" })).toBeNull();
     // Only the default instance follows the saved harness route.
     expect(runAccountView(settings).accountFor({ driverKind: "codex", id: "codex_other" })).toBeNull();
   });
 
+  it("proves the native Codex login only while it is authenticated and its consent is ready", () => {
+    const settings = accountSettings({ codex: "owner_openai_profile" });
+    const unauthenticated = { ...settings, harnesses: settings.harnesses.map((harness) => ({ ...harness, authState: "unauthenticated" as const })) };
+    const consentPending = { ...settings, accessSources: settings.accessSources.map((source) => source.id !== "owner_openai_profile" ? source
+      : { ...source, readiness: { state: "auth_required" as const, checkedAt: null, staleAfter: null, action: "connect" as const, safeReason: "auth" as const } }) };
+    expect(runAccountView(unauthenticated).accountFor({ driverKind: "codex", id: "codex_default" })).toBeNull();
+    expect(runAccountView(consentPending).accountFor({ driverKind: "codex", id: "codex_default" })).toBeNull();
+  });
+
   it("classifies the actual account kind from the login method, never a team seat", () => {
     const view = runAccountView(accountSettings({}));
-    expect([view.kindOf("owner_claude_profile"), view.kindOf("owner_openai_profile"), view.kindOf("owner_anthropic"),
+    expect([view.kindOf("owner_claude_profile"), view.kindOf("owner_codex"), view.kindOf("owner_anthropic"),
       view.kindOf("matrix-ai-credit"), view.kindOf("unknown_account")])
       .toEqual(["personal_subscription", "personal_subscription", "api_key", "matrix_credit", null]);
   });
