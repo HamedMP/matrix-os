@@ -4,6 +4,7 @@ import type { BrainIndexState } from "@matrix-os/contracts/brain";
 import type { BrainConnection, BrainFolderState, BrainView } from "./brain-store.js";
 import { VaultTree } from "./VaultTree.js";
 import { formatAgo } from "./brain-format.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 
 export interface BrainSidebarProps {
   folders: Readonly<Record<string, BrainFolderState>>;
@@ -65,7 +66,7 @@ export function BrainSidebar(props: BrainSidebarProps) {
     // Studio portals the vault tree outside the replay-blocked Brain surface.
     <aside className="mxb-sidebar ph-no-capture" aria-label="Brain">
       <nav className="mxb-sidebar__nav" aria-label="Brain views">
-        <NavItem active={props.view === "search"} onClick={props.onSearch} title="Search your brain (⌘⇧F or /)" icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
+        <NavItem active={props.view === "search"} onClick={props.onSearch} title={`Search your brain (${formatShortcut("Mod+Shift+F")} or /)`} icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
         <NavItem active={props.view === "daily"} onClick={props.onToday} title="Today's daily note" icon={<CalendarDays size={15} aria-hidden="true" />} label="Today" />
         <NavItem active={props.view === "graph"} onClick={props.onGraph} title="How your notes link together" icon={<Network size={15} aria-hidden="true" />} label="Graph" />
         <NavItem active={props.view === "ask"} onClick={props.onAsk} title="Ask your brain" icon={<Sparkles size={15} aria-hidden="true" />} label="Ask" />

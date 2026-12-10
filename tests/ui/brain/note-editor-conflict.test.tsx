@@ -153,6 +153,9 @@ describe("Brain note editor conflicts", () => {
       const note = await main.findByText("first draft");
       expect.soft(leaf.closest(".ph-no-capture")).not.toBeNull();
       expect.soft(note.closest(".ph-no-capture")).not.toBeNull();
+      const ask = main.getByRole("button", { name: "Ask about this note" });
+      const capture = main.getByRole("button", { name: /^Capture/ });
+      expect.soft(capture.closest("header")).toBe(ask.closest("header"));
       expect(main.queryByRole("navigation", { name: "Brain views" })).not.toBeInTheDocument();
       fireEvent.click(rail.getByRole("button", { name: "Memory" }));
       expect(openMemory).toHaveBeenCalledOnce();
@@ -176,13 +179,21 @@ describe("Brain note editor conflicts", () => {
     }
   });
 
-  it("uses the Linux capture shortcut hint in the Brain toolbar", async () => {
+  it("uses the Linux shortcut hints for capture, search and note editing", async () => {
     const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     try {
       render(<BrainSurface client={vault.client} computerName="Main computer" />);
       const capture = await screen.findByRole("button", { name: "Capture Ctrl+Shift+C" });
       expect(capture).toHaveAttribute("title", "Capture to Brain (Ctrl+Shift+C)");
+      const sidebar = within(await screen.findByRole("navigation", { name: "Brain views" }));
+      expect.soft(sidebar.getByRole("button", { name: /Search/ })).toHaveAttribute("title", "Search your brain (Ctrl+Shift+F or /)");
+      fireEvent.click(await screen.findByRole("treeitem", { name: /Inbox/ }));
+      fireEvent.click(await screen.findByRole("treeitem", { name: /Idea/ }));
+      const edit = await screen.findByRole("button", { name: "Edit" });
+      expect.soft(edit).toHaveAttribute("title", "Edit the Markdown (Ctrl+Shift+E)");
+      fireEvent.click(edit);
+      expect.soft(await screen.findByRole("button", { name: "Preview" })).toHaveAttribute("title", "Show the rendered note (Ctrl+Shift+E)");
     } finally {
       platform.mockRestore();
     }

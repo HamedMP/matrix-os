@@ -104,7 +104,9 @@ function BrainGate({ state, name, className, onRetry }: { state: BrainState; nam
   );
 }
 
-function EditorFor({ store, state, nowMs }: { store: BrainStore; state: BrainState; nowMs: number }) {
+function EditorFor({ store, state, nowMs, toolbarActions, aside }: {
+  store: BrainStore; state: BrainState; nowMs: number; toolbarActions?: ReactNode; aside?: ReactNode;
+}) {
   const note = state.note;
   const links = useWikiLinks(store.client, state.draft, state.changeSeq);
   if (!note) return null;
@@ -128,6 +130,7 @@ function EditorFor({ store, state, nowMs }: { store: BrainStore; state: BrainSta
       onRename={(name) => void store.renameNote(name)}
       onAsk={() => store.showAsk("", { kind: "note", path: note.path })}
       onOpenLink={openLink} linkStatus={links.status}
+      toolbarActions={toolbarActions} aside={aside}
     />
   );
 }
@@ -149,7 +152,7 @@ function loadFacts(store: BrainStore) {
 interface MainPaneProps {
   onMeet?: () => void;
   onOpenApp?: (slug: string, title: string) => void;
-  searchActions?: ReactNode;
+  toolbarActions?: ReactNode;
   store: BrainStore;
   state: BrainState;
   nowMs: number;
@@ -159,12 +162,12 @@ interface MainPaneProps {
 }
 
 /** Graph, privacy, search and Ask: views that don't depend on the open note's editor state. */
-function SecondaryView({ store, state, nowMs, onOpenApp, searchActions }: Pick<MainPaneProps, "store" | "state" | "nowMs" | "onOpenApp" | "searchActions">) {
+function SecondaryView({ store, state, nowMs, onOpenApp, toolbarActions }: Pick<MainPaneProps, "store" | "state" | "nowMs" | "onOpenApp" | "toolbarActions">) {
   const open = (path: string) => void store.openNote(path);
   switch (state.view) {
     case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} />;
     case "privacy": return <PrivacyView loadFacts={loadFacts(store)} />;
-    case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onOpenApp={onOpenApp} onAsk={(question) => store.showAsk(question)} toolbarActions={searchActions} />;
+    case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onOpenApp={onOpenApp} onAsk={(question) => store.showAsk(question)} toolbarActions={toolbarActions} />;
     case "ask":
       return (
         <AskView key={state.ask?.nonce ?? 0} client={store.client} nowMs={nowMs} initialQuestion={state.ask?.question}
@@ -174,9 +177,9 @@ function SecondaryView({ store, state, nowMs, onOpenApp, searchActions }: Pick<M
   }
 }
 
-function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet, onOpenApp, searchActions }: MainPaneProps) {
+function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet, onOpenApp, toolbarActions }: MainPaneProps) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
-  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} onOpenApp={onOpenApp} searchActions={searchActions} />;
+  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} onOpenApp={onOpenApp} toolbarActions={toolbarActions} />;
   if (state.view === "daily" && state.dailyDate) {
     const date = state.dailyDate;
     const editor = state.openPath === `Daily/${date}.md` ? <EditorFor store={store} state={state} nowMs={nowMs} /> : null;
@@ -189,13 +192,11 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, on
   if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} onMeet={onMeet} />;
   const note = state.note;
   if (note && state.openPath) {
-    return (
-      <div className="mxb-main__split">
-        <EditorFor store={store} state={state} nowMs={nowMs} />
-        <BacklinksPane key={note.path} client={store.client} path={note.path} changeSeq={state.changeSeq}
-          onOpenNote={(path) => void store.openNote(path)} />
-      </div>
+    const backlinks = (
+      <BacklinksPane key={note.path} client={store.client} path={note.path} changeSeq={state.changeSeq}
+        onOpenNote={(path) => void store.openNote(path)} />
     );
+    return <EditorFor store={store} state={state} nowMs={nowMs} toolbarActions={toolbarActions} aside={backlinks} />;
   }
   if (state.noteLoading) return <div aria-busy="true" className="mxb-main__fill">{showSkeleton && <div className="mxb-skeleton" />}</div>;
   if (state.noteError) return <Notice title="This note couldn't open" body={state.noteError} alert />;
@@ -302,7 +303,8 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       onRetry={(dir) => void store.loadFolder(dir)}
     />
   );
-  const showActionsInSearch = Boolean(sidebarTarget && state.view === "search");
+  const viewHasToolbar = state.view === "search" || (state.view === "note" && state.note && state.openPath);
+  const showActionsInView = Boolean(sidebarTarget && viewHasToolbar);
   const brainActions = (
     <>
       {capture.state.queued > 0 && <span className="mxb-header__where" role="status">{capture.state.queued} waiting to send</span>}
@@ -314,7 +316,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   );
   return (
     <div className={className} onKeyDown={onKeyDown}>
-      {!showActionsInSearch && <header className="mxb-header">
+      {!showActionsInView && <header className="mxb-header">
         {!sidebarTarget && <>
           <span className="mxb-header__title">Brain</span>
           <span className="mxb-header__where">~/brain on {name}</span>
@@ -327,7 +329,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
         {sidebarTarget ? createPortal(sidebar, sidebarTarget) : sidebar}
         <main className="mxb-main">
           <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp}
-            searchActions={showActionsInSearch ? brainActions : undefined} />
+            toolbarActions={showActionsInView ? brainActions : undefined} />
         </main>
       </div>
       {capture.open && (

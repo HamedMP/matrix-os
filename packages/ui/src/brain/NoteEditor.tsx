@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Eye, PenLine, Sparkles, Trash2 } from "lucide-react";
 import { MarkdownView, type WikiLinkStatus } from "./MarkdownView.js";
 import { toggleTaskLine } from "./markdown-blocks.js";
@@ -7,6 +7,7 @@ import { ConflictBanner } from "./ConflictBanner.js";
 import { formatAgo, noteBreadcrumb } from "./brain-format.js";
 import { NoteTitle } from "./NoteTitle.js";
 import type { BrainConflictErrorLike, BrainSaveState } from "./note-editor-types.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 
 export interface NoteEditorProps {
   path: string;
@@ -28,6 +29,8 @@ export interface NoteEditorProps {
   onOpenLink?(target: string): void;
   linkStatus?(target: string): WikiLinkStatus;
   nowMs?: number;
+  toolbarActions?: ReactNode;
+  aside?: ReactNode;
 }
 
 function isToggleKey(event: KeyboardEvent): boolean {
@@ -43,9 +46,10 @@ function saveLabel(save: BrainSaveState, saveError: string | null, updatedAt: st
 
 function ModeToggle({ mode, onToggle }: { mode: NoteMode; onToggle(): void }) {
   const editing = mode === "edit";
+  const shortcut = formatShortcut("Mod+Shift+E");
   return (
     <button type="button" className="mxb-button" aria-pressed={editing} onClick={onToggle}
-      title={editing ? "Show the rendered note (⌘⇧E)" : "Edit the Markdown (⌘⇧E)"}>
+      title={`${editing ? "Show the rendered note" : "Edit the Markdown"} (${shortcut})`}>
       {editing ? <Eye size={14} aria-hidden="true" /> : <PenLine size={14} aria-hidden="true" />}
       {editing ? "Preview" : "Edit"}
     </button>
@@ -72,24 +76,8 @@ export function NoteEditor(props: NoteEditorProps) {
     event.stopPropagation();
     toggle();
   };
-  return (
-    <section className="mxb-note" aria-label={crumbs.at(-1)} onKeyDown={onSectionKeyDown}>
-      <header className="mxb-note__bar">
-        <NoteTitle path={path} onRename={props.onRename} />
-        <span className={`mxb-note__meta${save === "error" ? " mxb-note__meta--error" : ""}`} role="status">
-          {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
-        </span>
-        <span className="mxb-note__spacer" />
-        <ModeToggle mode={mode} onToggle={toggle} />
-        {props.onAsk && (
-          <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
-            <Sparkles size={14} aria-hidden="true" /> Ask about this note
-          </button>
-        )}
-        <button type="button" className="mxb-icon-button" onClick={props.onDelete} aria-label="Move note to Trash" title="Move to Trash">
-          <Trash2 size={15} aria-hidden="true" />
-        </button>
-      </header>
+  const editor = (
+    <>
       {conflict && (
         <ConflictBanner deletedElsewhere={conflict.current === null} mine={draft} theirs={conflict.current?.content ?? null}
           onKeepMine={props.onKeepMine} onUseTheirs={props.onUseTheirs} />
@@ -109,6 +97,29 @@ export function NoteEditor(props: NoteEditorProps) {
           onToggleTask={(line) => props.onChange(toggleTaskLine(draft, line))}
           onOpenLink={(target) => props.onOpenLink?.(target)} linkStatus={props.linkStatus} />
       )}
+    </>
+  );
+  return (
+    <section className={props.aside ? "mxb-note mxb-main__split" : "mxb-note"} aria-label={crumbs.at(-1)} onKeyDown={onSectionKeyDown}>
+      <header className="mxb-note__bar">
+        <NoteTitle path={path} onRename={props.onRename} />
+        <span className={`mxb-note__meta${save === "error" ? " mxb-note__meta--error" : ""}`} role="status">
+          {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
+        </span>
+        <span className="mxb-note__spacer" />
+        <ModeToggle mode={mode} onToggle={toggle} />
+        {props.onAsk && (
+          <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
+            <Sparkles size={14} aria-hidden="true" /> Ask about this note
+          </button>
+        )}
+        {props.toolbarActions && <div className="mxb-note__actions">{props.toolbarActions}</div>}
+        <button type="button" className="mxb-icon-button" onClick={props.onDelete} aria-label="Move note to Trash" title="Move to Trash">
+          <Trash2 size={15} aria-hidden="true" />
+        </button>
+      </header>
+      {props.aside ? <div className="mxb-note__body">{editor}</div> : editor}
+      {props.aside}
     </section>
   );
 }
