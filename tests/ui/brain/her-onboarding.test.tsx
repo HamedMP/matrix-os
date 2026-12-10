@@ -151,14 +151,18 @@ describe("Her saved stages and source access", () => {
     }));
     render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} loadPrivacy={loadPrivacy} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Processing on your computer" }));
+    const trigger = await screen.findByRole("button", { name: "Processing on your computer" });
+    trigger.focus();
+    fireEvent.click(trigger);
     const facts = screen.getByRole("region", { name: "Where your life is processed" });
+    expect(within(facts).getByRole("heading", { name: "Where your life is processed" })).toHaveFocus();
     expect(await within(facts).findByText(/Kitchen computer/)).toBeInTheDocument();
     expect(within(facts).getByText(/3 short snippets \(500 characters each\) to Owner route/)).toBeInTheDocument();
     expect(within(facts).getByText(/own database/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Got it" }));
 
     expect(await screen.findByText("Which of these can I look at?")).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
     expect(client.advance).toHaveBeenCalledOnce();
   });
 

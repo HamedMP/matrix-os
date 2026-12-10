@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { Brain } from "lucide-react";
 import type { BrainOnboardingSummary, BrainPrivacyFacts } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
@@ -38,6 +38,8 @@ export interface HerOnboardingProps {
 }
 
 const VISIBLE_STAGES = ["hello", "life", "sources", "analysing", "learned", "suggestions", "done"] as const;
+type PrivacyPane = { kind: "facts" } | { kind: "sources"; returnTo: "facts" | "pause" } | null;
+type PrivacyFocus = "heading" | "privacy" | "storage" | "manage";
 
 /**
  * "Meet your brain" (Figma C1, C2, C6, C8; typed path). Voice joins when WS-14's voice session exists,
@@ -51,7 +53,25 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const extraSteps = useSyncExternalStore(onboardingSteps.subscribe, onboardingSteps.list, onboardingSteps.list);
   const [extraIndex, setExtraIndex] = useState<number | null>(null);
   const [emptyDone, setEmptyDone] = useState<BrainOnboardingSummary | null>(null);
-  const [privacy, setPrivacy] = useState<"facts" | "sources" | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacyPane>(null);
+  const nextFocus = useRef<PrivacyFocus | null>(null);
+  const bodyRef = useRef<HTMLElement>(null);
+  const privacyTrigger = useRef<HTMLButtonElement>(null);
+  const storageTrigger = useRef<HTMLButtonElement>(null);
+  const manageTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = nextFocus.current;
+    if (!target) return;
+    nextFocus.current = null;
+    const controls = { privacy: privacyTrigger, storage: storageTrigger, manage: manageTrigger };
+    const element = target === "heading" ? bodyRef.current?.querySelector("h1") : controls[target].current;
+    element?.focus();
+  }, [privacy]);
+
+  const navigatePrivacy = (next: PrivacyPane, focus: PrivacyFocus) => {
+    nextFocus.current = focus;
+    setPrivacy(next);
+  };
 
   const phase = her.phase;
   const session = phase.kind === "session" ? phase.session : null;
@@ -71,8 +91,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
     else her.finish();
   };
   const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
-  const showPrivacy = loadPrivacy ? () => setPrivacy("facts") : onPrivacy;
-  const showSources = sources ? () => setPrivacy("sources") : undefined;
+  const showPrivacy = loadPrivacy ? () => navigatePrivacy({ kind: "facts" }, "heading") : onPrivacy;
   const paused = sourceStage && sourcesPaused === true;
 
   const onboarding = (
@@ -81,19 +100,22 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
       onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
       onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
-  const body = privacy === "facts" && loadPrivacy ? (
+  const body = privacy?.kind === "facts" && loadPrivacy ? (
     <div className="her-stage her-stage--privacy">
       <PrivacyView loadFacts={loadPrivacy} layout="flow" />
       <div className="her-footer">
-        <button type="button" className="her-button her-button--primary" onClick={() => setPrivacy(null)}>Got it</button>
-        {showSources && <button type="button" className="her-button" onClick={showSources}>See what’s stored</button>}
+        <button type="button" className="her-button her-button--primary" onClick={() => navigatePrivacy(null, "privacy")}>Got it</button>
+        {sources && <button type="button" ref={storageTrigger} className="her-button" onClick={() => navigatePrivacy({ kind: "sources", returnTo: "facts" }, "heading")}>See what’s stored</button>}
       </div>
     </div>
-  ) : privacy === "sources" && sources ? (
+  ) : privacy?.kind === "sources" && sources ? (
     <section className="her-stage her-stage--source-review" aria-label="Connected sources">
-      <h1 className="her-title">Connected sources</h1>
+      <h1 className="her-title" tabIndex={-1}>Connected sources</h1>
       <SourcesPanel client={sources} onPause={paused || !onPause ? undefined : () => { setPrivacy(null); onPause(); }} />
-      <button type="button" className="her-button" onClick={() => setPrivacy(loadPrivacy ? "facts" : null)}>Back</button>
+      <button type="button" className="her-button" onClick={() => {
+        if (privacy.returnTo === "facts") navigatePrivacy({ kind: "facts" }, "storage");
+        else navigatePrivacy(null, "manage");
+      }}>Back</button>
     </section>
   ) : paused ? (
     <section className="her-stage her-stage--paused" aria-label="Paused">
@@ -103,7 +125,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
       <div className="her-footer">
         {onResume && <button type="button" className="her-button her-button--primary" disabled={changingPause} onClick={onResume}>Resume</button>}
         <button type="button" className="her-button" onClick={onClose}>Stop and keep what you learned</button>
-        {showSources && <button type="button" className="her-button her-button--ghost" onClick={showSources}>Manage sources</button>}
+        {sources && <button type="button" ref={manageTrigger} className="her-button her-button--ghost" onClick={() => navigatePrivacy({ kind: "sources", returnTo: "pause" }, "heading")}>Manage sources</button>}
       </div>
     </section>
   ) : onboarding;
@@ -118,7 +140,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
         <span className="her-topbar__end">
           {voice.talking && voice.locality ? <span className={`her-pill${voice.locality === "on_device" ? " her-pill--local" : ""}`}>{voiceProcessingBadge(voice.locality)}</span> : null}
           {paused ? <span className="her-pill her-pill--paused">Learning paused</span>
-            : sourceStage && showPrivacy ? <button type="button" className="her-pill her-pill--local" onClick={showPrivacy}>Processing on your computer</button>
+            : sourceStage && showPrivacy ? <button type="button" ref={privacyTrigger} className="her-pill her-pill--local" onClick={showPrivacy}>Processing on your computer</button>
             : sourceStage ? <span className="her-pill her-pill--local">Processing on your computer</span> : session && !voice.talking ? (
             session.notedBy.kind === "local_rules"
               ? <span className="her-pill her-pill--local">Processing on your computer</span>
@@ -132,7 +154,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
       {her.notesPending && <div className="her-notice" role="status">Some person notes still need to be saved.{" "}
         <button type="button" className="her-button" disabled={her.busy} onClick={() => void her.retryPersonNotes()}>Try again</button>
       </div>}
-      <main className="her-body">{body}</main>
+      <main ref={bodyRef} className="her-body">{body}</main>
     </div>
   );
 }

@@ -44,7 +44,7 @@ export function PrivacyView({ loadFacts, layout }: PrivacyViewProps) {
   }, [loadFacts]);
   return (
     <section className={layout ? "her-privacy" : "mxb-privacy"} aria-label={layout ? "Where your life is processed" : "Privacy"}>
-      {layout ? <h1 className="her-title">Where your life is processed</h1> : <header className="mxb-privacy__header">
+      {layout ? <h1 className="her-title" tabIndex={-1}>Where your life is processed</h1> : <header className="mxb-privacy__header">
         <ShieldCheck size={18} aria-hidden="true" />
         <h2 className="mxb-privacy__title">Processing on your computer</h2>
       </header>}
