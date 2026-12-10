@@ -3,7 +3,7 @@ import type { ShellContext, Tab } from "@/platform/feature";
 import { useComputersStore } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { askConfirm } from "@/shell/confirm";
-import { cleanName, createTab, deleteTab, ensureWorkspace, generatedName, renameTab, TerminalApiError } from "./api";
+import { cleanName, createTab, deleteTab, ensureWorkspace, folderName, renameTab, TerminalApiError } from "./api";
 import { computerBase, markSeen as markSeenRemote, refreshNow } from "./events";
 import { createLocal, isLocal, LOCAL_WORKSPACE, localBridge, localCall, renameLocal, THIS_MAC } from "./local";
 import {
@@ -116,7 +116,7 @@ export interface ProjectRef { id: string; cwd: string }
  * Starts a terminal on a computer: in the project's workspace and folder when one is given,
  * else beside the focused one (same workspace and folder) when it runs there.
  */
-export async function startTerminal(client: MatrixClient, computer: string, near?: PaneTarget, project?: ProjectRef, command?: string[], name = generatedName()): Promise<PaneTarget> {
+export async function startTerminal(client: MatrixClient, computer: string, near?: PaneTarget, project?: ProjectRef, command?: string[], given?: string): Promise<PaneTarget> {
   if (isThisMac(computer) && localBridge()) {
     const nearFolder = near && isLocal(near) ? factsOf(near)?.cwd : undefined;
     const folder = project?.cwd ?? (nearFolder && !nearFolder.startsWith("/") && !nearFolder.startsWith("~") ? nearFolder : undefined);
@@ -126,6 +126,8 @@ export async function startTerminal(client: MatrixClient, computer: string, near
   const nearFacts = !project && near && near.computer === computer ? factsOf(near) : undefined;
   const workspaceId = project ? (await ensureWorkspace(base, project.id)).id : nearFacts?.workspaceId ?? (await ensureWorkspace(base)).id;
   const cwd = project?.cwd ?? (nearFacts?.cwd || DEFAULT_CWD);
+  const taken = Object.values(useTerminals.getState().facts).filter((facts) => facts.computer === computer).map((facts) => facts.name);
+  const name = given ?? folderName(cwd, taken);
   const tab = await createTab(base, workspaceId, { name, cwd, ...(command ? { command } : {}) });
   return { computer, workspaceId, tabId: tab.id };
 }

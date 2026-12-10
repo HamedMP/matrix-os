@@ -111,6 +111,21 @@ export function generatedName(random: () => number = Math.random): string {
   return `${WORDS_A[Math.floor(random() * WORDS_A.length)]}-${WORDS_B[Math.floor(random() * WORDS_B.length)]}`;
 }
 
+/**
+ * A new terminal is named after the folder it starts in (Hamed 12:2x, Figma 95.7): "matrix-os",
+ * then "matrix-os-2", "matrix-os-3" while those names are taken on that computer. A home or
+ * unnamed folder falls back to a generated name.
+ */
+export function folderName(cwd: string, taken: Iterable<string>, fallback: () => string = generatedName): string {
+  const base = cwd.replace(/\/+$/, "").split("/").pop() ?? "";
+  const clean = cleanName(base === "~" ? "" : base)?.slice(0, 100);
+  if (!clean) return fallback();
+  const used = new Set(taken);
+  if (!used.has(clean)) return clean;
+  for (let n = 2; n < 1000; n += 1) if (!used.has(`${clean}-${n}`)) return `${clean}-${n}`;
+  return fallback();
+}
+
 const DirectoryEntrySchema = z.object({
   ref: z.object({ workspaceId: Id("tws"), tabId: Id("tt") }),
   name: z.string().max(200),

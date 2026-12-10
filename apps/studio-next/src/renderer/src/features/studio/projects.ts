@@ -35,6 +35,9 @@ export interface StudioProject {
   cwd: string;
   /** Current git branch, when the project is a repository ("main"). */
   branch?: string;
+  /** Commits the branch is ahead of / behind its upstream (source-control status). */
+  ahead?: number;
+  behind?: number;
 }
 
 /** "projects/kiki/repo" from the gateway's absolute path; falls back to projects/<slug>. */
@@ -105,7 +108,12 @@ export async function archiveProject(client: MatrixClient, computer: string, pro
 
 const BRANCH_LOOKUPS = 12;
 const BRANCH_TIMEOUT_MS = 5_000;
-const BranchSchema = z.object({ branch: z.string().max(255).nullable() });
+const BranchSchema = z.object({
+  branch: z.string().max(255).nullable(),
+  ahead: z.number().int().min(0).max(1_000_000).optional(),
+  behind: z.number().int().min(0).max(1_000_000).optional(),
+});
+type BranchState = { branch: string; ahead?: number; behind?: number };
 
 /**
  * Each project's current branch (the "main" beside a project row, Figma 3b.1), from the computer's
@@ -114,19 +122,22 @@ const BranchSchema = z.object({ branch: z.string().max(255).nullable() });
  */
 async function withBranches(base: string, projects: StudioProject[]): Promise<StudioProject[]> {
   const token = await currentBearer();
-  const branches = await Promise.all(projects.slice(0, BRANCH_LOOKUPS).map(async (project) => {
+  const branches = await Promise.all(projects.slice(0, BRANCH_LOOKUPS).map(async (project): Promise<BranchState | null> => {
     if (!SLUG.test(project.slug)) return null;
     const path = `/api/studio/source-control/status?slug=${encodeURIComponent(project.slug)}`;
     try {
       const response = await fetch(base ? joinGatewayPath(base, path) : path, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(BRANCH_TIMEOUT_MS) });
       if (!response.ok) return null;
-      return BranchSchema.parse(await response.json()).branch;
+      const status = BranchSchema.parse(await response.json());
+      if (!status.branch) return null;
+      return { branch: status.branch, ...(status.ahead !== undefined ? { ahead: status.ahead } : {}), ...(status.behind !== undefined ? { behind: status.behind } : {}) };
     } catch (error: unknown) {
       console.warn("[studio] project branch unavailable", project.slug, error instanceof Error ? error.name : "unknown");
       return null;
     }
   }));
-  return projects.map((project, index) => (branches[index] ? { ...project, branch: branches[index]! } : project));
+  // Ahead/behind feed the sidebar's ↓/↑ (95.2); the branch the old tree's meta.
+  return projects.map((project, index) => (branches[index] ? { ...project, ...branches[index]! } : project));
 }
 
 interface ProjectsState {
