@@ -197,14 +197,14 @@ export function createQueryEngine(db: AppDb): QueryEngine {
           SELECT id, gift_ideas FROM "birthdays".dates WHERE id = $1 FOR UPDATE
         ), saved AS (
           UPDATE "birthdays".dates AS dates
-          SET gift_ideas = $3::jsonb, updated_at = now()
-          FROM target WHERE dates.id = target.id AND COALESCE(target.gift_ideas, 'null'::jsonb) = $2::jsonb
+          SET gift_ideas = $2::jsonb, updated_at = now()
+          FROM target WHERE dates.id = target.id AND COALESCE(target.gift_ideas, 'null'::jsonb) = $3::jsonb
           RETURNING dates.gift_ideas
         )
         SELECT gift_ideas, 'saved' AS outcome FROM saved
         UNION ALL
         SELECT NULL::jsonb, CASE WHEN EXISTS (SELECT 1 FROM target) THEN 'stale' ELSE 'missing' END
-        WHERE NOT EXISTS (SELECT 1 FROM saved)`, [dateId, JSON.stringify(expected), JSON.stringify(next)]);
+        WHERE NOT EXISTS (SELECT 1 FROM saved)`, [dateId, JSON.stringify(next), JSON.stringify(expected)]);
       return UpdateBirthdayGiftIdeasResultSchema.parse(result?.outcome === "saved"
         ? { ok: true, giftIdeas: result.gift_ideas }
         : { ok: false, reason: result?.outcome });
