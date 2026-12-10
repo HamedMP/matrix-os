@@ -35,6 +35,22 @@ describe("terminal workspace store", () => {
     expect(cleared.uiState?.pinned).toBe(true);
     expect((await store.getTab(ref))?.uiState?.themeOverrideId).toBeUndefined();
   });
+
+  it("rejects a pane look chosen for a removed terminal after reusing its tab ID and revision", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-pane-look-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const original = await store.createTab(workspace.id, { name: "original", cwd: "projects" });
+    const ref = { workspaceId: workspace.id, tabId: original.id };
+    await store.removeTab(ref);
+    const replacement = await store.createTab(workspace.id, { tabId: ref.tabId, name: "replacement", cwd: "projects" });
+    expect(replacement.revision).toBe(original.revision);
+    expect(replacement.incarnation).not.toBe(original.incarnation);
+    const patch = { baseRevision: original.revision, expectedIncarnation: original.incarnation, themeOverrideId: "paper" };
+    await expect(store.updateTabUiState(ref, patch)).rejects.toMatchObject({ code: "conflict" });
+    expect((await store.getTab(ref))?.uiState?.themeOverrideId).toBeUndefined();
+  });
   it("makes workspace state and background scrollback renames directory-durable", async () => {
     const source = await readFile(
       join(process.cwd(), "packages/terminal-runtime/src/workspace-store.ts"),

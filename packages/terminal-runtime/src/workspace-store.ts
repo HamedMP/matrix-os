@@ -838,6 +838,9 @@ export class TerminalWorkspaceStore {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
+      if (changes.expectedIncarnation !== undefined && terminalTabIncarnation(tab) !== changes.expectedIncarnation) {
+        throw new TerminalRuntimeError("conflict");
+      }
       if (tab.revision !== changes.baseRevision) throw new TerminalRuntimeError("conflict");
       const themeOverrideId = changes.themeOverrideId === undefined ? tab.uiState?.themeOverrideId : changes.themeOverrideId;
       tab.uiState = {

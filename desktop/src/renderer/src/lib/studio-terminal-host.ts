@@ -16,6 +16,11 @@ import { useConnection } from "../stores/connection";
 import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
+import { useAppearance } from "../stores/appearance";
+import { useTerminalAppearance } from "../stores/terminal-appearance";
+import { resolveTerminalTheme } from "@matrix-os/terminal-themes";
+import { DEFAULT_TERMINAL_APPEARANCE } from "@matrix-os/contracts/terminal-appearance";
+import { getTerminalThemePreset } from "./terminal/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
 import { createComputerTab } from "../features/terminal-window/computer-terminals";
 
@@ -28,6 +33,17 @@ export function useStudioSessionsLoaded(): boolean {
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
+
+export function useStudioPaneThemeInputs(followAppTheme?: boolean) {
+  const sessions = useShellSessions((state) => state.sessions);
+  const accountId = useTerminalAppearance((state) => state.account?.themeId);
+  const localId = useTerminalAppearance((state) => state.themeId);
+  const mode = useAppearance((state) => state.resolvedMode);
+  const defaultName = accountId || followAppTheme
+    ? resolveTerminalTheme({ appearance: DEFAULT_TERMINAL_APPEARANCE, mode, overrideId: accountId }).name
+    : getTerminalThemePreset(localId).label;
+  return { sessions, defaultName };
+}
 
 /**
  * This device's host name (main reads it once; Hamed 16:2x: the local computer's default name), null until main
@@ -82,10 +98,10 @@ export function createStudioSession(api: ApiClient): Promise<ShellSessionSummary
 }
 
 /** Optimistic `PATCH …/tabs/:tab/ui-state` (pin); false when signed out or the gateway refused it. */
-export async function patchStudioSessionUiState(name: string, patch: ShellUiStatePatch): Promise<boolean> {
+export async function patchStudioSessionUiState(name: string, patch: ShellUiStatePatch, expectedIncarnation?: string): Promise<boolean> {
   const api = studioApi();
   if (!api) return false;
-  return useShellSessions.getState().patchUiState(api, name, patch);
+  return useShellSessions.getState().patchUiState(api, name, patch, expectedIncarnation);
 }
 
 /** POST …/tabs/:tab/interrupt: Esc for an agent, else Ctrl+C (herdr parity `interrupt`). */

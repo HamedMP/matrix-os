@@ -240,6 +240,7 @@ export const TerminalTabUiStatePatchSchema = z.strictObject({
   lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   pinned: z.boolean().optional(),
   themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
 export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
