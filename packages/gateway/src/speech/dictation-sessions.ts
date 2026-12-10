@@ -21,14 +21,16 @@ interface Grant {
   expiresAt: number;
 }
 
-type Claim = {
+export interface DictationClaim {
   ok: true;
   id: string;
   request: Grant["request"];
   epoch: number;
   signal: AbortSignal;
   release(): void;
-} | { ok: false; code: "invalid_ticket" | "session_limit_reached" | "unavailable" };
+}
+
+type Claim = DictationClaim | { ok: false; code: "invalid_ticket" | "session_limit_reached" | "unavailable" };
 
 /** Local ticket redemption and socket capacity. The route must authorize the owner and chat before issuance. */
 export function createDictationSessions({ now = Date.now }: { now?: () => number } = {}) {
