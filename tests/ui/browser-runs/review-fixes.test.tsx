@@ -206,6 +206,43 @@ describe("Greptile on b22e9f6f2a", () => {
     after.unmount();
   });
 
+  // Fault: a stale Open in Browser request lingers past its TTL and hijacks a later Browser open, or opens on the wrong computer when the run's computer is offline.
+  it("expires stale Open in Browser URL requests after 10s and skips offline/missing computers without falling back", async () => {
+    vi.useFakeTimers();
+    try {
+      const run = { runId: "run_3f2a9c1e-0000-4000-8000-000000000001", computerId: "computer:offline-box" } as BrowserRun;
+      const openTab = vi.spyOn(studioHost.host, "openTab");
+      const urlHook = renderHook(() => useRequestedBrowserUrl());
+      act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/stale", run));
+      expect(urlHook.result.current?.url).toBe("https://example.com/stale");
+      act(() => { vi.advanceTimersByTime(10_001); });
+      expect(urlHook.result.current).toBeNull();
+      urlHook.unmount();
+
+      act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/wrong-computer", run));
+      openTab.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+    render(
+      <BrowserApp
+        platform="electron"
+        computers={[
+          { id: "computer:primary", name: "Main computer", kind: "cloud", status: "online", streamed: false },
+          { id: "computer:offline-box", name: "Offline box", kind: "cloud", status: "offline", streamed: false },
+        ]}
+        renderPage={(tab) => <div data-testid="page-url">{tab.url}</div>}
+      />,
+    );
+    await waitFor(() => {
+      const check = renderHook(() => useRequestedBrowserUrl());
+      const value = check.result.current;
+      check.unmount();
+      expect(value).toBeNull();
+    });
+    expect(screen.queryByText("https://example.com/wrong-computer")).toBeNull();
+  });
+
   // Fault: Take control opens a Browser that can't show the agent's window yet (WS-9 not wired), a dead end.
   it("offers the run window only once the Browser declares it can show agent runs", () => {
     const releaseStudio = bindBrowserRunNavigation(studioBrowserRunNavigation);
