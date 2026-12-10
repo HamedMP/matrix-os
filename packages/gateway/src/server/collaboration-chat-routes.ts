@@ -56,7 +56,7 @@ import { generateSideChatText } from "../chat/side-chat-generation.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import { registerOwnerCollaborationRoutes } from "../startup/collaboration.js";
 import type { AppOsTerminal } from "../app-os/dispatch.js";
-import { registerResumeFactsOperation } from "../chat/resume-facts.js";
+import { registerResumeFactsOperation, type TerminalNativeSessionFactsReader } from "../chat/resume-facts.js";
 import { ChatResumeFactsRepository } from "../chat/resume-facts-repository.js";
 
 export interface CollaborationChatRouteOptions {
@@ -90,6 +90,8 @@ export interface CollaborationChatRouteOptions {
   chatUsage?: ChatUsageRuntime;
   /** The canonical terminal runtime, read by Copy resume command for a pane's incarnation. */
   terminal?: AppOsTerminal | null;
+  /** WS-1's native session reader and the computer id it keys by; absent until its producer is mounted. */
+  terminalNativeSessions?: { computerId: string; read: TerminalNativeSessionFactsReader };
 }
 
 export function registerCollaborationChatRoutes(options: CollaborationChatRouteOptions): { close(): Promise<void> } {
@@ -223,6 +225,9 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   const unregisterResumeFacts = registerResumeFactsOperation({
     homePath, ownerIds: options.runtimeOwnerIds, terminal: options.terminal ?? null, executionRoots: canonicalChatExecutionRoots,
     chats: chatRepository ? new ChatResumeFactsRepository(chatRepository.kysely) : null,
+    ...(options.terminalNativeSessions ? {
+      computerId: options.terminalNativeSessions.computerId, readTerminalNativeSession: options.terminalNativeSessions.read,
+    } : {}),
   });
   return { close: async () => { unregisterResumeFacts(); await localImports.close(); } };
 }

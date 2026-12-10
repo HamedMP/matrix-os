@@ -8,7 +8,7 @@ import { TerminalWorkspaceSchema, type CanonicalChatExecutionRootRef, type Canon
 import { authMiddleware } from "../../packages/gateway/src/auth";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository";
 import { createChatExecutionRootResolver, type ChatExecutionRootResolver } from "../../packages/gateway/src/chat/execution-root";
-import { registerResumeFactsOperation } from "../../packages/gateway/src/chat/resume-facts";
+import { registerResumeFactsOperation, type TerminalNativeSessionFactsReader } from "../../packages/gateway/src/chat/resume-facts";
 import { ChatResumeFactsRepository } from "../../packages/gateway/src/chat/resume-facts-repository";
 import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-route";
 import { clearOperationHandlers, createOperationHandlerLookup } from "../../packages/gateway/src/public-api/operation-handlers";
@@ -40,15 +40,23 @@ async function token(scopes: string[]) {
   return issued!.accessToken;
 }
 
+const SIBLING_TAB = `tt_${"f".repeat(32)}`;
+const SIBLING_INCARNATION = `ti_${"9".repeat(32)}`;
+const tab = (id: string, incarnation: string, order: number) => ({ id, workspaceId: WORKSPACE, name: "claude", cwd: "projects/demo", status: "running",
+  revision: 1, order, accessScope: "owner", agent: { providerId: "claude" }, createdAt: now, updatedAt: now, incarnation });
 const terminal = {
   async listWorkspaces() {
+    // Two Claude panes in the same folder: the sibling's facts must never answer for this tab.
     return [TerminalWorkspaceSchema.parse({
       id: WORKSPACE, scope: "main", canonicalSize: { cols: 80, rows: 24 }, status: "running", revision: 1, createdAt: now, updatedAt: now,
-      tabs: [{ id: TAB, workspaceId: WORKSPACE, name: "claude", cwd: "projects/demo", status: "running", revision: 1, order: 0,
-        accessScope: "owner", agent: { providerId: "claude" }, createdAt: now, updatedAt: now, incarnation: INCARNATION }],
+      tabs: [tab(TAB, INCARNATION, 0), tab(SIBLING_TAB, SIBLING_INCARNATION, 1)],
     })];
   },
 };
+const COMPUTER = "alice";
+type NativeKey = Parameters<TerminalNativeSessionFactsReader>[0];
+let readerCalls: NativeKey[] = [];
+let readTerminalNativeSession: TerminalNativeSessionFactsReader | undefined;
 
 function gateway() {
   unbindPublicApi();
@@ -59,7 +67,8 @@ function gateway() {
     version: "1.0.0", terminal: null, terminalOwnerIds: [OWNER], ownerDb: () => repository.kysely as never,
   });
   // As in collaboration-chat-routes.ts: registered after the public API binds.
-  registerResumeFactsOperation({ homePath: home, ownerIds: [OWNER], terminal, executionRoots, chats: new ChatResumeFactsRepository(repository.kysely) });
+  registerResumeFactsOperation({ homePath: home, ownerIds: [OWNER], terminal, executionRoots, chats: new ChatResumeFactsRepository(repository.kysely),
+    ...(readTerminalNativeSession ? { computerId: COMPUTER, readTerminalNativeSession } : {}) });
   return app;
 }
 
@@ -122,6 +131,8 @@ beforeEach(async () => {
   process.env.PLATFORM_JWT_SECRET = SECRET;
   process.env.MATRIX_HANDLE = "owner";
   delete process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV;
+  readerCalls = [];
+  readTerminalNativeSession = undefined;
   home = await mkdtemp(join(tmpdir(), "resume-facts-"));
   await mkdir(join(home, "projects", "demo"), { recursive: true });
   const project = { id: "proj_demo", slug: "demo", localPath: join(home, "projects", "demo") };
@@ -248,5 +259,80 @@ describe("agents.sessions.resumeCommand", () => {
     expect(await handler({ userId: "user_collaborator", source: "jwt" } as never, { sessionRef }))
       .toMatchObject({ ok: false, error: { code: "denied" } });
     expect(await handler({ userId: OWNER, source: "jwt" } as never, { sessionRef })).toMatchObject({ ok: true, result: { available: true } });
+  });
+});
+
+// Faults: a terminal row copies another pane's or an older incarnation's conversation (same-cwd sibling,
+// reused tab id, stale hook), trusts the producer's id or folder without checking it, or asks the producer
+// for a caller who is not the computer's owner.
+describe("agents.sessions.resumeCommand on terminal rows (WS-1 native session reader)", () => {
+  const sessionRef = `terminal:${WORKSPACE}:${TAB}`;
+  /** WS-1's reader is keyed by the exact pane: facts exist here only for the given keys. */
+  function reader(byTab: Record<string, Awaited<ReturnType<TerminalNativeSessionFactsReader>>>): TerminalNativeSessionFactsReader {
+    return async (key) => {
+      readerCalls.push(key);
+      return byTab[`${key.tabId}|${key.incarnation}`] ?? null;
+    };
+  }
+  const claudeFacts = { harness: "claude" as const, nativeSessionId: CLAUDE_SESSION, cwd: "projects/demo" };
+
+  it("gives the pane's own Claude conversation, asked with this owner, computer and current incarnation", async () => {
+    readTerminalNativeSession = reader({ [`${TAB}|${INCARNATION}`]: claudeFacts });
+    expect(await call({ sessionRef, incarnation: INCARNATION })).toEqual({ status: 200, body: { ok: true, result: {
+      available: true, harness: "claude", sessionId: CLAUDE_SESSION, command: `claude --resume ${CLAUDE_SESSION}`, cwd: "projects/demo",
+    } } });
+    expect(readerCalls).toEqual([{ ownerId: OWNER, computerId: COMPUTER, workspaceId: WORKSPACE, tabId: TAB, incarnation: INCARNATION }]);
+  });
+
+  it("never reads facts for a reused tab id: a stale row incarnation stops before the reader", async () => {
+    const older = `ti_${"1".repeat(32)}`;
+    // The producer still holds the previous incarnation's conversation for this tab id.
+    readTerminalNativeSession = reader({ [`${TAB}|${older}`]: claudeFacts });
+    expect((await call({ sessionRef, incarnation: older })).body.result).toEqual({ available: false, reason: "incarnation_mismatch" });
+    expect(readerCalls).toEqual([]);
+    expect((await call({ sessionRef, incarnation: INCARNATION })).body.result).toEqual({ available: false, reason: "no_native_session" });
+    expect(readerCalls.map((key) => key.incarnation)).toEqual([INCARNATION]);
+  });
+
+  it("answers no_native_session for a stale hook, and never returns a same-folder sibling pane's conversation", async () => {
+    readTerminalNativeSession = reader({ [`${SIBLING_TAB}|${SIBLING_INCARNATION}`]: claudeFacts });
+    expect((await call({ sessionRef, incarnation: INCARNATION })).body.result).toEqual({ available: false, reason: "no_native_session" });
+    expect(readerCalls.map((key) => key.tabId)).toEqual([TAB]);
+  });
+
+  it("refuses callers outside the owner boundary before the reader is asked", async () => {
+    readTerminalNativeSession = reader({ [`${TAB}|${INCARNATION}`]: claudeFacts });
+    gateway();
+    const handler = createOperationHandlerLookup({ isEnabled: async () => true })("agents.sessions.resumeCommand")!;
+    const input = { sessionRef, incarnation: INCARNATION };
+    expect(await handler({ userId: "user_collaborator", source: "jwt" } as never, input)).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await handler({ userId: OWNER, source: "jwt" } as never, input, { identity: "app_notes", binding: "app" }))
+      .toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(readerCalls).toEqual([]);
+  });
+
+  it("re-checks the producer's id and folder: a bad id, an escaping, missing or symlinked folder, or an unknown harness are not trusted", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "resume-outside-"));
+    await symlink(outside, join(home, "projects", "linked"));
+    for (const facts of [
+      { ...claudeFacts, nativeSessionId: "not-a-uuid; rm -rf ~" },
+      { ...claudeFacts, cwd: "../outside" },
+      { ...claudeFacts, cwd: "/etc" },
+      { ...claudeFacts, cwd: "projects/missing" },
+      { ...claudeFacts, cwd: "projects/linked" },
+    ]) {
+      readTerminalNativeSession = reader({ [`${TAB}|${INCARNATION}`]: facts });
+      expect((await call({ sessionRef, incarnation: INCARNATION })).body.result, JSON.stringify(facts)).toEqual({ available: false, reason: "no_native_session" });
+    }
+    readTerminalNativeSession = reader({ [`${TAB}|${INCARNATION}`]: { ...claudeFacts, harness: "pi" as never } });
+    expect((await call({ sessionRef, incarnation: INCARNATION })).body.result).toEqual({ available: false, reason: "harness_unsupported" });
+    await rm(outside, { recursive: true, force: true });
+  });
+
+  it("answers unavailable when the reader fails, without echoing its error", async () => {
+    readTerminalNativeSession = async () => { throw new Error("producer database at /home/matrix/secret failed"); };
+    const failed = await call({ sessionRef, incarnation: INCARNATION });
+    expect(failed).toMatchObject({ status: 503, body: { ok: false, error: { code: "unavailable" } } });
+    expect(JSON.stringify(failed.body)).not.toContain("secret");
   });
 });

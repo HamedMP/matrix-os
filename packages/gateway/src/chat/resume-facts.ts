@@ -17,9 +17,22 @@ import type { ChatResumeFactsRepository } from "./resume-facts-repository.js";
  * command that reopens it and the folder to run it in. Only facts the harness itself recorded
  * for that exact run count; nothing is guessed from "the newest session in a folder".
  *
- * Terminal agent rows answer `no_native_session` after the incarnation check: no producer binds a
- * verified native session id to a pane incarnation yet (WS-1's managed-harness observation would).
+ * Terminal agent rows ask WS-1's native session reader after the canonical incarnation check, and
+ * answer `no_native_session` while no reader is mounted (until WS-1's producer lands).
  */
+
+/**
+ * WS-1's private read (spec ws1-ws5-terminal-resume-command): the conversation its per-launch hook
+ * observed for exactly this pane incarnation. `cwd` is owner-home relative ("" is home). The producer
+ * lives in the terminal launch runtime; WS-5 re-validates every field before building a command.
+ */
+export type TerminalNativeSessionFactsReader = (key: {
+  ownerId: string;
+  computerId: string;
+  workspaceId: string;
+  tabId: string;
+  incarnation: string;
+}) => Promise<{ harness: "claude" | "codex" | "opencode"; nativeSessionId: string; cwd: string } | null>;
 const OPERATION = "agents.sessions.resumeCommand";
 type Input = AppOsInput<typeof OPERATION>;
 type Result = AppOsOutput<typeof OPERATION>;
@@ -53,7 +66,14 @@ export interface ResumeFactsDeps {
   terminal: AppOsTerminal | null;
   /** The coding-agent thread store's state (Codex and OpenCode native ids); the real store by default. */
   readThreads?: typeof readCodingAgentThreadState;
+  /** WS-1's terminal reader; absent until its producer is mounted, so terminal refs report no session. */
+  readTerminalNativeSession?: TerminalNativeSessionFactsReader;
+  /** This gateway's computer id, as the terminal launch runtime keys its observations. */
+  computerId?: string;
 }
+
+const OWNER_RELATIVE = (value: string) => !value.startsWith("/") && !value.includes("\0") && !value.includes("\\")
+  && (value === "" || value.split("/").every((part) => part !== "" && part !== "." && part !== ".."));
 
 class Misconfigured extends Error {
   constructor() { super("resume facts dependency unavailable"); this.name = "ResumeFactsMisconfigured"; }
@@ -96,14 +116,24 @@ async function ownerRelativeFolder(homePath: string, folder: string): Promise<st
 export function createResumeFacts(deps: ResumeFactsDeps) {
   const readThreads = deps.readThreads ?? readCodingAgentThreadState;
 
-  async function terminalFacts(workspaceId: string, tabId: string, incarnation: string): Promise<Result> {
+  async function terminalFacts(principal: RequestPrincipal, workspaceId: string, tabId: string, incarnation: string): Promise<Result> {
     if (!deps.terminal) throw new Misconfigured();
     const workspaces = await deps.terminal.listWorkspaces({ timeoutMs: LIST_TIMEOUT_MS });
     const tab = workspaces.find((workspace) => workspace.id === workspaceId)?.tabs.find((candidate) => candidate.id === tabId);
     if (!tab) return unavailable("not_found");
+    // A reused tab id with a newer incarnation never reaches the reader with the row's old one.
     if (tab.incarnation !== incarnation) return unavailable("incarnation_mismatch");
-    // A pane carries no verified native session id today; never infer one.
-    return unavailable("no_native_session");
+    if (!deps.readTerminalNativeSession || deps.computerId === undefined) return unavailable("no_native_session");
+    const facts = await deps.readTerminalNativeSession({ ownerId: principal.userId, computerId: deps.computerId, workspaceId, tabId, incarnation });
+    if (!facts) return unavailable("no_native_session");
+    // Never trust the producer blindly: the harness, id format and folder are all checked again here.
+    const harness = facts.harness as string;
+    if (harness !== "claude" && harness !== "codex" && harness !== "opencode") return unavailable("harness_unsupported");
+    const command = typeof facts.nativeSessionId === "string" ? buildResumeCommand(harness, facts.nativeSessionId) : null;
+    if (!command || typeof facts.cwd !== "string" || !OWNER_RELATIVE(facts.cwd)) return unavailable("no_native_session");
+    const cwd = await ownerRelativeFolder(deps.homePath, facts.cwd === "" ? deps.homePath : join(deps.homePath, facts.cwd));
+    if (cwd === null) return unavailable("no_native_session");
+    return { available: true, harness, sessionId: facts.nativeSessionId, command, cwd };
   }
 
   async function executionFolder(owner: { type: "personal"; ownerId: string }, source: { executionRoot: NonNullable<Parameters<ChatExecutionRootResolver["resolve"]>[1]>; executionRootFingerprint: string | null }) {
@@ -179,7 +209,7 @@ export function createResumeFacts(deps: ResumeFactsDeps) {
       const terminal = TERMINAL_REF.exec(input.sessionRef);
       if (terminal) {
         if (!input.incarnation) return appOsFailure("invalid_request");
-        return { ok: true, result: await terminalFacts(terminal[1]!, terminal[2]!, input.incarnation) };
+        return { ok: true, result: await terminalFacts(principal, terminal[1]!, terminal[2]!, input.incarnation) };
       }
       const chat = CHAT_REF.exec(input.sessionRef);
       if (!chat || input.incarnation !== undefined) return appOsFailure("invalid_request");
