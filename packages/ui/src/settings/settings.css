@@ -550,6 +550,10 @@
 .mx-computer-name .st-input, .mx-computer-name input { min-width: 0; flex: 1 1 160px; }
 .mx-computer-name__badge { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; color: var(--studio-text-muted); background: var(--studio-surface-sunken, rgba(127, 127, 127, 0.12)); }
 .mx-computer-name__error { flex-basis: 100%; font-size: 12px; color: var(--studio-status-failed); }
+.mx-computer-name__chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.mx-computer-name__chip { padding: 2px 8px; border: 1px solid var(--studio-border-default); border-radius: 999px; background: var(--studio-surface-raised); font: inherit; font-size: 12px; color: var(--studio-text-primary); cursor: pointer; }
+.mx-computer-name__chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; }
+.mx-computer-names { margin-top: 24px; }
 
 /* Figma 3g.13 Appearance sections (shared page, Web + Electron). */
 .mx-appearance { display: flex; flex-direction: column; gap: 24px; }

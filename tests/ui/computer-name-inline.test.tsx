@@ -11,6 +11,7 @@ const setComputerName = vi.fn(async () => ({ ok: true as const }));
 let details = { name: "Main computer", customName: null as string | null, renamable: true };
 vi.mock("../../packages/ui/src/studio/computers/computer-identity-store.js", () => ({
   useComputerIdentityDetails: () => details,
+  useComputerNameTheme: () => ({ theme: "plants", revision: 1 }),
   setComputerName: (...args: unknown[]) => setComputerName(...(args as [])),
   validateComputerName: (input: string) => input.trim() ? { ok: true, value: input.trim() } : { ok: false, error: "Enter a name." },
 }));

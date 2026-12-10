@@ -4,7 +4,7 @@ import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { ComputerDefaultsSchema, UpdateComputerDefaultsSchema } from "@matrix-os/contracts/lifecycle";
 import { createOwnedComputersTransport } from "../owned-computers-transport";
 import {
-  COMPUTER_DEFAULTS_PATH, ComputerDefaultsCard, OwnedComputersPanel, defaultComputerChoices, type ComputerDefaultsWrite,
+  COMPUTER_DEFAULTS_PATH, ComputerDefaultsCard, ComputerNamesCard, OwnedComputersPanel, defaultComputerChoices, type ComputerDefaultsWrite,
 } from "@matrix-os/ui/owned-computers";
 import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
 import { ComputerIdentityMarkButton, studioHost, useComputerIdentityDetails } from "@matrix-os/ui/studio";
@@ -196,6 +196,7 @@ export default function RuntimeSection() {
       {mainDefaults && !nodes.selected ? (
         <ComputerDefaultsCard computers={defaultChoices} load={mainDefaults.load} save={mainDefaults.save} />
       ) : null}
+      {nodes.selected ? null : <ComputerNamesCard />}
     </>
   );
 }
