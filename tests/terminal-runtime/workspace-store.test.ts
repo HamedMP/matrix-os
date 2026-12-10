@@ -20,7 +20,7 @@ describe("terminal workspace store", () => {
     const left = await store.createTab(workspace.id, { name: "fix-ci", cwd: "projects/matrix-os" });
     const right = await store.createTab(workspace.id, { name: "docs-sync", cwd: "projects/matrix-os" });
     const ref = { workspaceId: workspace.id, tabId: right.id };
-    const selected = await store.updateTabUiState(ref, { baseRevision: right.revision, themeOverrideId: "paper" });
+    const selected = await store.updateTabUiState(ref, { baseRevision: right.revision, expectedIncarnation: right.incarnation, themeOverrideId: "paper" });
     await store.updateTabUiState(ref, { baseRevision: selected.revision, pinned: true });
 
     const reopened = new TerminalWorkspaceStore({ homePath });
@@ -30,7 +30,7 @@ describe("terminal workspace store", () => {
     expect(legacyState).not.toContain("themeOverrideId");
     expect((await reopened.getTab({ workspaceId: workspace.id, tabId: left.id }))?.uiState?.themeOverrideId).toBeUndefined();
 
-    const cleared = await reopened.updateTabUiState(ref, { baseRevision: restored!.revision, themeOverrideId: null });
+    const cleared = await reopened.updateTabUiState(ref, { baseRevision: restored!.revision, expectedIncarnation: restored!.incarnation, themeOverrideId: null });
     expect(cleared.uiState?.themeOverrideId).toBeUndefined();
     expect(cleared.uiState?.pinned).toBe(true);
     expect((await store.getTab(ref))?.uiState?.themeOverrideId).toBeUndefined();
