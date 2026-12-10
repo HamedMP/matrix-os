@@ -19,6 +19,7 @@ import { invoke } from "../../lib/operator";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
+import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
@@ -576,6 +577,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioInboxContext.Provider value={inboxHost}>
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
+      <DesktopStudioSharedProvider close={closeStudioTab}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
@@ -623,6 +625,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </DesktopStudioSharedProvider>
       </StudioScopePageContext.Provider>
       </StudioFolderPageContext.Provider>
       </StudioInboxContext.Provider>

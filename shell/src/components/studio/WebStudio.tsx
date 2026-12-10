@@ -28,6 +28,7 @@ import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
+import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { closeStudioFocusedPane } from "@/components/terminal/studio-client-panes";
@@ -672,6 +673,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
+            <WebStudioSharedProvider close={close}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -684,6 +686,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </WebStudioSharedProvider>
             </StudioScopePageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>

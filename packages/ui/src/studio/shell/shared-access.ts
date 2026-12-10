@@ -32,6 +32,8 @@ export interface StudioSharedHost {
   subscribe?(locator: StudioSharedLocator, onInvalidate: () => void): () => void;
   /** The live selected organization (Clerk / trusted core), read on each render; never from params or storage. */
   activeOrganizationId(): string | null;
+  /** False while the host's organization membership is still loading: the tab waits, with no request. Absent = ready. */
+  organizationReady?(): boolean;
   /** Closes the tab (the unavailable states' Close). */
   close?(tabId: string): void;
 }

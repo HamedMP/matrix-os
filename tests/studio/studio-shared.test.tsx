@@ -251,6 +251,15 @@ describe("StudioSharedSurface", () => {
     expect(host.reauthorize).not.toHaveBeenCalled();
   });
 
+  it("waits without a request while the host's organization is still loading, then authorizes once it is", async () => {
+    const host = makeHost({ activeOrganizationId: () => null, organizationReady: () => false });
+    const view = mount(host);
+    expect(screen.getByRole("status", { name: "Opening shared terminal" })).toBeInTheDocument();
+    expect(host.reauthorize).not.toHaveBeenCalled();
+    view.update({ ...host, activeOrganizationId: () => ORG, organizationReady: () => true });
+    expect(await screen.findByTestId("resource")).toBeInTheDocument();
+  });
+
   it("re-authorizes, hiding the resource, when the selected organization changes", async () => {
     const host = makeHost();
     const view = mount(host);

@@ -20,6 +20,9 @@ export function StudioSharedComingSoon({ locator }: { locator: StudioSharedLocat
   return <EmptyState icon={Share2} title={`Opening shared ${KIND_NOUN[locator.kind]}s in Studio is coming`} description="You have access. This kind of shared item gets its Studio view soon." />;
 }
 
+/** The hosts' default per-kind view until WS-5, WS-1 and fid-team supply theirs. Stable, so host values stay memoized. */
+export const renderStudioSharedPlaceholder: NonNullable<StudioSharedHost["renderShared"]> = (_access, locator) => <StudioSharedComingSoon locator={locator} />;
+
 const pendingUntilAborted = (signal: AbortSignal) => new Promise<StudioSharedAccess>((resolve) => {
   const settle = () => resolve({ status: "unavailable", reason: "offline" });
   if (signal.aborted) settle();
@@ -30,9 +33,11 @@ const pendingUntilAborted = (signal: AbortSignal) => new Promise<StudioSharedAcc
  * The host value both hosts memoize: `readScope` is the adapter's exact owner read (null until the host's collaboration
  * client exists; checks then wait until it does), `organizationId` the live selected organization.
  */
-export function useStudioSharedHost({ readScope, organizationId, close, renderShared, renderInvitation, subscribe }: {
+export function useStudioSharedHost({ readScope, organizationId, organizationReady = true, close, renderShared, renderInvitation, subscribe }: {
   readScope: ((scopeId: string, signal: AbortSignal) => Promise<unknown>) | null;
   organizationId: string | null;
+  /** False while the host's membership is loading. */
+  organizationReady?: boolean;
   close?: (tabId: string) => void;
 } & Pick<StudioSharedHost, "renderShared" | "renderInvitation" | "subscribe">): StudioSharedHost {
   const closeRef = useRef(close);
@@ -44,11 +49,12 @@ export function useStudioSharedHost({ readScope, organizationId, close, renderSh
   return useMemo(() => ({
     reauthorize,
     activeOrganizationId: () => organizationId,
+    organizationReady: () => organizationReady,
     close: (tabId: string) => closeRef.current?.(tabId),
     ...(renderShared ? { renderShared } : {}),
     ...(renderInvitation ? { renderInvitation } : {}),
     ...(subscribe ? { subscribe } : {}),
-  }), [reauthorize, organizationId, renderShared, renderInvitation, subscribe]);
+  }), [reauthorize, organizationId, organizationReady, renderShared, renderInvitation, subscribe]);
 }
 
 function formatLastSeen(iso: string): string | null {
@@ -61,7 +67,8 @@ function formatLastSeen(iso: string): string | null {
 function SharedItem({ host, locator: initial, tabId }: { host: StudioSharedHost; locator: StudioSharedLocator; tabId?: string }) {
   // Fixed for this mount (the parent keys it by locator); Web hands a fresh ref object on every render.
   const [locator] = useState(initial);
-  const organizationId = host.activeOrganizationId();
+  const ready = host.organizationReady?.() ?? true;
+  const organizationId = ready ? host.activeOrganizationId() : null;
   const { reauthorize, subscribe } = host;
   // The authority floor: the tab's generation, raised in memory by each verified answer, never lowered.
   const floor = useRef(locator.authorityGeneration);
@@ -103,12 +110,12 @@ function SharedItem({ host, locator: initial, tabId }: { host: StudioSharedHost;
     </div>
   );
 
+  const checking = <div className="st-shared ph-no-capture" data-availability="checking"><SectionLoading slow label={`Opening shared ${KIND_NOUN[locator.kind]}`} /></div>;
   if (revoked) return unavailableState("You no longer have access", "The owner stopped sharing this with you, or changed who can see it.");
+  if (!ready) return checking;
   if (!organizationId) return unavailableState("This shared item isn't available", "It may have been removed, or it belongs to another organization.");
   const access = answer?.request === request ? answer.access : null;
-  if (!access) {
-    return <div className="st-shared ph-no-capture" data-availability="checking"><SectionLoading slow label={`Opening shared ${KIND_NOUN[locator.kind]}`} /></div>;
-  }
+  if (!access) return checking;
   if (access.status === "ok") {
     const view: ReactNode = host.renderShared ? host.renderShared(access, { ...locator, authorityGeneration: access.generation }) : <StudioSharedComingSoon locator={locator} />;
     return <div className="st-shared ph-no-capture" data-availability="available">{view}</div>;
