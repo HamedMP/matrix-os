@@ -10,6 +10,7 @@
 // Refuses: a shared or global prefix (/, /usr, /usr/local, /opt/matrix/runtime/node, $HOME,
 // $HOME/.local, the running Node's own prefix, any prefix holding npm itself); a home whose
 // system/handle.json does not name the QA handle; and overwriting any bin entry it did not write.
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -102,6 +103,7 @@ function isLink(path) {
 }
 
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+const fileSha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 function install(options) {
   const prefix = qaPrefix(options.prefix);
@@ -117,15 +119,20 @@ function install(options) {
   const lib = join(prefix, "lib", INSTALL_DIRECTORY);
   mkdirSync(lib, { recursive: true, mode: 0o755 });
   for (const file of RUNTIME_FILES) copyFileSync(join(SOURCE_DIRECTORY, file), join(lib, file));
-  writeFileSync(join(lib, IDENTITY_FILE), `${JSON.stringify({ version: 1, kind: INSTALL_DIRECTORY, handle: QA_HANDLE,
-    prefix, homes, installedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o644 });
   const node = realpathSync(process.execPath);
   for (const harness of options.harnesses) {
     writeFileSync(join(bin, harness), ["#!/bin/sh", MARKER,
       `# QA-only fake ${harness} for the 5.5 mid-task switch receipt (ENG-771). Remove: install.mjs uninstall --prefix <this prefix>.`,
       `exec ${shellQuote(node)} ${shellQuote(join(lib, `${harness}.mjs`))} "$@"`, ""].join("\n"), { mode: 0o755 });
   }
-  return { installed: options.harnesses.map((harness) => join(bin, harness)), lib, homes };
+  // preflight.mts compares every installed file with these hashes, and the lib files with the checkout.
+  const sha256 = Object.fromEntries([
+    ...options.harnesses.map((harness) => `bin/${harness}`),
+    ...RUNTIME_FILES.map((file) => `lib/${INSTALL_DIRECTORY}/${file}`),
+  ].map((relative) => [relative, fileSha256(join(prefix, relative))]));
+  writeFileSync(join(lib, IDENTITY_FILE), `${JSON.stringify({ version: 1, kind: INSTALL_DIRECTORY, handle: QA_HANDLE,
+    prefix, homes, harnesses: options.harnesses, sha256, installedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o644 });
+  return { installed: options.harnesses.map((harness) => join(bin, harness)), lib, homes, sha256 };
 }
 
 function uninstall(options) {

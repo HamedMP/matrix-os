@@ -41,6 +41,50 @@ Uninstall removes only the files the installer wrote.
 
 While installed, the fakes shadow any `claude` or `pi` that appears later on the QA gateway's `PATH`, for every QA Chat, Settings check and model discovery. Uninstall them after the capture.
 
+The installer records the sha256 of every file it writes in `qa-identity.json`.
+
+## Preflight (before enabling the fixture)
+
+```bash
+node --conditions=development --import tsx scripts/qa/fake-harness/preflight.mts --gateway-pid <QA Main gateway pid>
+```
+
+The preflight reads the gateway's environment from `/proc/<pid>/environ`. It reports variable names only, never values.
+
+It then resolves `claude` and `pi` with the gateway's own code under that environment:
+
+- the Chat launch;
+- the Provider V3 `claude auth status` resolution;
+- the Pi provider;
+- the Settings and Chat Pi model catalogs.
+
+Nothing is executed during resolution.
+
+It exits non-zero, and the fixture must not be enabled, unless all of these hold:
+
+- every resolution is the installed fake;
+- every installed file matches its recorded hash and the reviewed source in the checkout;
+- the gateway is QA Main (handle `studio-qa`, a registered home and slot, the install prefix);
+- the gateway environment has no `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY` or `CODEX_*` variable;
+- `MATRIX_FUNDED_AI_ENABLED` and `MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED` are both exactly `false`.
+
+## Egress watch (the whole fixture window)
+
+```bash
+node scripts/qa/fake-harness/egress-watch.mjs --gateway-pid <pid> --log <file> [--interval-ms 100]
+```
+
+Start the watch before installing the fakes, and stop it with SIGINT or SIGTERM after uninstalling them. Every interval it maps the sockets of the gateway and all its descendants (fakes, probes, `systemd-run --scope` launches) to `/proc/net`. It logs every socket whose remote address is not loopback.
+
+Exit codes:
+
+- 0: no egress was seen;
+- 1: egress was seen;
+- 3: the gateway exited or was replaced, so the window is incomplete;
+- 4: `/proc` became unreadable.
+
+Limits: the watch polls, so a socket that opens and closes within one interval can be missed. An unconnected UDP `sendto` has no remote address to see.
+
 ## Receipts
 
 Receipts are written to `$HOME/.matrix-qa-fake-harness/receipts/<harness>-<time>-<id>.json`. Files are mode 0600, and the newest 50 per harness are kept.
