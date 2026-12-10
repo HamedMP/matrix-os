@@ -21,6 +21,7 @@ function useElectronApps(): AppsPaneList {
       name: app.name,
       path: app.path ?? `apps/${app.slug}`,
       iconUrl: appIconUrl(platformHost, app, runtimeSlot) ?? "",
+      ...(app.builtIn ? { builtIn: true } : {}),
     })),
   };
 }

@@ -113,6 +113,19 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(screen.getAllByRole("treeitem").map(r => r.getAttribute("aria-label"))).toEqual(["New app", "Matrix Store", "Expense approvals", "Expense approvals"]);
   });
 
+  // Integration lead on 717782a38d (3b.8 pair): MINE listed the default apps Matrix ships, which the
+  // grid itself calls Built in. Figma's MINE holds only apps the owner made.
+  it("keeps the apps Matrix ships out of Mine, still lists them in Recently used, and says when Mine is empty", () => {
+    const chess = { id: "chess", name: "Chess", iconUrl: "", path: "apps/games/chess", builtIn: true };
+    const withChess = { status: "ready" as const, items: [...apps, chess] };
+    const { unmount } = render(<AppsSidebarPane source={source({ useApps: () => withChess, useRecent: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
+    expect(within(screen.getByRole("group", { name: "Mine" })).queryByRole("treeitem", { name: "Chess" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Recently used" })).getByRole("treeitem", { name: "Chess" })).toBeTruthy();
+    unmount();
+    render(<AppsSidebarPane source={source({ useApps: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
+    expect(within(screen.getByRole("group", { name: "Mine" })).getByText("Apps you make show up here.")).toBeTruthy();
+  });
+
   it("shows no extra section the host does not supply, and the Store row carries the Store glyph", () => {
     render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
     expect(Array.from(document.querySelectorAll(".st-section-header")).map(h => h.textContent)).toEqual(["Mine"]);
