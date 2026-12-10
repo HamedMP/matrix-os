@@ -67,6 +67,7 @@ export * from "./computers/computer-identity.js";
 export * from "./computers/computer-identity-store.js";
 export * from "./computers/ComputerIdentityPicker.js";
 export * from "./computers/ComputerIdentityEditor.js";
+export * from "./computers/ComputerIdentityMarkButton.js";
 export * from "./computers/create-computers-store.js";
 export * from "./computers/computers-model.js";
 export * from "./computers/agents-inventory-source.js";

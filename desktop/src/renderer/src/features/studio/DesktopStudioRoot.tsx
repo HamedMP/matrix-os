@@ -5,7 +5,7 @@ import {
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
-  computerIdentityStore, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
+  computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
 } from "@matrix-os/ui/studio";
@@ -561,6 +561,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           askMatrix: () => runStudioShortcut("tabs.new-context"),
         }}
       />
+      {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
+      <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );

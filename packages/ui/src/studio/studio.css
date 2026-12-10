@@ -325,6 +325,8 @@
 .st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
 /* Figma Studio/Computer row: an offline computer's mark is dimmed */
 [data-dim="true"] > .st-computer-mark { opacity: 0.5; }
+/* A mark that opens its computer's Icon and color picker (Settings › Computers rows, the computer page) */
+.st-computer-mark-button { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer; }
 /* Icon and color picker `3433:237374`: 296 px panel, 22 px swatches, 29 px cells */
 .st-identity-dialog { padding: 0; width: auto; }
 .st-identity-picker { display: flex; flex-direction: column; gap: 12px; width: 296px; box-sizing: border-box; padding: 14px; }
