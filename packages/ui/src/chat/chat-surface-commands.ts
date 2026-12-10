@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { CHAT_MODEL_PICKER_SHORTCUT } from "@matrix-os/contracts/keyboard-shortcuts";
 import { studioCommands } from "../studio/registry/registries.js";
 import { MAX_REGISTRY_LISTENERS } from "../studio/registry/create-registry.js";
 import { matchesShortcut, platformShortcut } from "../studio/model/shortcuts.js";
@@ -10,8 +11,7 @@ import { isMacPlatform } from "../studio/primitives/primitive-model.js";
  * runs them, so a terminal or any other surface keeps these keys.
  */
 
-/** ⌘⇧M opens the composer's model picker; off macOS the Herdr form, Ctrl+Alt+Shift+M (`platformShortcut`). */
-export const CHAT_MODEL_PICKER_SHORTCUT = "Mod+Shift+M";
+export { CHAT_MODEL_PICKER_SHORTCUT };
 
 /** What the focused Chat surface can do; the host passes only what its composer has. */
 export interface ChatSurfaceActions {
@@ -19,18 +19,21 @@ export interface ChatSurfaceActions {
   stop?: () => void;
   /** Opens the composer's model picker; unset when the composer has none (a bot Chat). */
   openModelPicker?: () => void;
+  /** False when an existing native shortcut already owns the chord. */
+  modelPickerShortcut?: boolean;
 }
 
 /** Which entries the focused Chat surface offers. Stop and Mention come with every Chat composer. */
 export interface ChatSurfaceCapabilities {
   modelPicker: boolean;
+  modelPickerShortcut?: boolean;
 }
 
 export interface ChatSurfaceCommandEntry {
   id: string;
   title: string;
   group: string;
-  shortcut: string;
+  shortcut?: string;
   keywords?: readonly string[];
   sheetOnly?: boolean;
 }
@@ -41,22 +44,24 @@ export function chatSurfaceCommandEntries(capabilities: ChatSurfaceCapabilities)
     { id: "chat.stop", title: "Stop", group: "Chat", shortcut: "Escape", keywords: ["stop", "cancel", "interrupt", "run"] },
   ];
   if (capabilities.modelPicker) {
-    entries.push({ id: "chat.model-picker", title: "Model picker", group: "Chat", shortcut: CHAT_MODEL_PICKER_SHORTCUT, keywords: ["model", "provider", "harness", "effort"] });
+    entries.push({ id: "chat.model-picker", title: "Model picker", group: "Chat",
+      shortcut: capabilities.modelPickerShortcut === false ? undefined : CHAT_MODEL_PICKER_SHORTCUT,
+      keywords: ["model", "provider", "harness", "effort"],
+    });
   }
   // A typed trigger, not a chord: the composer opens its picker on "@", so there is nothing to run from the palette.
   entries.push({ id: "chat.mention", title: "Mention", group: "Chat", shortcut: "@", sheetOnly: true });
   return entries;
 }
 
-/** Studio can open a draft from any tab. Web's host key listener binds the browser-safe chord. */
-export function useNewChatCommand(host: "electron" | "web", openDraft: () => void): string {
-  const shortcut = host === "web" ? "Alt+Shift+N" : isMacPlatform() ? "Meta+N" : "Ctrl+N";
+/** The shell owns the physical key. Studio registers its palette action and the same displayed binding. */
+export function useNewChatCommand(shortcut: string | undefined, openDraft: () => void): string | undefined {
   const open = useEffectEvent(openDraft);
   useEffect(() => studioCommands.register({
     id: "tabs.new-chat", title: "New chat", group: "Tabs", shortcut,
-    keyBinding: host === "web" ? "surface" : undefined,
+    keyBinding: "surface",
     run: () => open(),
-  }), [host, shortcut]);
+  }), [shortcut]);
   return shortcut;
 }
 
@@ -66,7 +71,7 @@ export function useNewChatCommand(host: "electron" | "web", openDraft: () => voi
 
 interface ActiveSurface {
   actions: { current: ChatSurfaceActions };
-  key: "chat" | "chat-with-model-picker";
+  key: "chat" | "chat-with-model-picker" | "chat-with-unbound-model-picker";
 }
 
 let active: ActiveSurface | null = null;
@@ -104,7 +109,7 @@ export function useChatSurfaceCommands(): void {
   const key = useSyncExternalStore(subscribe, activeKey, activeKey);
   useEffect(() => {
     if (!key) return;
-    const unregister = chatSurfaceCommandEntries({ modelPicker: key === "chat-with-model-picker" })
+    const unregister = chatSurfaceCommandEntries({ modelPicker: key !== "chat", modelPickerShortcut: key === "chat-with-model-picker" })
       .filter((entry) => !studioCommands.get(entry.id))
       .map((entry) => studioCommands.register({ ...entry, keyBinding: "surface", run: () => runEntry(entry.id) }));
     return () => { for (const dispose of unregister) dispose(); };
@@ -116,6 +121,10 @@ export function useChatSurfaceCommands(): void {
 /** A menu, list or dialog takes Escape for itself; so does an open popup's trigger. */
 const MENU = '[role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"]';
 const OPEN_POPUP = '[aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]';
+
+export function isNewChatModalOpen(doc: Document): boolean {
+  return Boolean(doc.querySelector('dialog[open], :is([role="dialog"], [role="alertdialog"])[data-state="open"], [aria-modal="true"]'));
+}
 
 interface SurfaceKeyEvent {
   key: string;
@@ -154,7 +163,8 @@ export function useChatSurfaceKeys(enabled: boolean, actions: ChatSurfaceActions
   useLayoutEffect(() => {
     latest.current = actions;
   });
-  const key = actions.openModelPicker ? "chat-with-model-picker" : "chat";
+  const key = !actions.openModelPicker ? "chat"
+    : actions.modelPickerShortcut === false ? "chat-with-unbound-model-picker" : "chat-with-model-picker";
   useLayoutEffect(() => {
     if (!enabled) return;
     const surface: ActiveSurface = { actions: latest, key };
@@ -173,7 +183,8 @@ export function useChatSurfaceKeys(enabled: boolean, actions: ChatSurfaceActions
       key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey,
       repeat: event.repeat, defaultPrevented: event.defaultPrevented || native.defaultPrevented, isComposing: native.isComposing, target: event.target,
     }, event.currentTarget);
-    const run = action === "stop" ? latest.current.stop : action === "model-picker" ? latest.current.openModelPicker : undefined;
+    const run = action === "stop" ? latest.current.stop
+      : action === "model-picker" && latest.current.modelPickerShortcut !== false ? latest.current.openModelPicker : undefined;
     if (!run) return;
     event.preventDefault();
     event.stopPropagation();

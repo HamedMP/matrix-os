@@ -14,6 +14,7 @@ import {
   rejectionMessage,
   type ShortcutSettingsProps,
 } from "@matrix-os/ui/shortcuts";
+import { useStudioChordKeys } from "@matrix-os/ui/studio";
 
 // jsdom does not implement the modal <dialog> methods.
 beforeAll(() => {
@@ -52,6 +53,20 @@ function record(rowName: string, init: Partial<KeyboardEventInit> & { key: strin
   const target = document.activeElement ?? document.body;
   fireEvent.keyDown(target, { code: "", ...init });
 }
+
+it("records a Studio sidebar chord without changing the open sidebar", () => {
+  const sidebar = vi.fn();
+  function StudioSettings() {
+    useStudioChordKeys({ sidebar, rightPanel: vi.fn(), view: vi.fn(), isFlagOn: () => true });
+    return <ShortcutSettings platform="other" overrides={EMPTY_SHORTCUT_OVERRIDES} onChange={async () => true} />;
+  }
+  render(<StudioSettings />);
+  const chord = { key: "b", code: "KeyB", ctrlKey: true, shiftKey: true };
+  record("Show desktop", chord);
+  expect(sidebar).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.body, chord);
+  expect(sidebar).toHaveBeenCalledOnce();
+});
 
 describe("ShortcutSettings layout", () => {
   it("renders the section description and groups in registry order", () => {

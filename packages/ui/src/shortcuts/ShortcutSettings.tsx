@@ -283,7 +283,7 @@ export function ShortcutSettings({
   const hasOverrides = Object.keys(overrides.overrides).length > 0;
 
   return (
-    <div className="mxs-shortcuts">
+    <div className="mxs-shortcuts" data-shortcut-recording={recorder.target !== null || undefined}>
       <p className="mxs-intro">{SHORTCUT_COPY.description}</p>
 
       <div className="mxs-search">

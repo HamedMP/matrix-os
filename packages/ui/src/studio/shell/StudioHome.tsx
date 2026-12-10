@@ -13,7 +13,7 @@ export interface StudioHomeProps {
   /** Shown above the empty state until every item was observed; omit until first-run state hydrates. */
   checklist?: { facts: readonly ChecklistFact[]; actions?: ChecklistActions };
   /** The keys this host really receives (Web: Alt+Shift+T/N, as the browser keeps Mod+T/N). */
-  keys?: { terminal: string; chat: string };
+  keys?: { terminal: string; chat?: string };
 }
 
 /**
@@ -37,7 +37,7 @@ export function StudioHome({ place, onNewChat, onNewTerminal, checklist, keys = 
         </div>
         <p className="st-home-keys">
           <span><Kbd shortcut={keys.terminal} /> terminal</span>
-          <span><Kbd shortcut={keys.chat} /> chat</span>
+          {keys.chat ? <span><Kbd shortcut={keys.chat} /> chat</span> : null}
           <span><Kbd shortcut={studioShortcut("studio.palette")} /> everything else</span>
         </p>
       </section>

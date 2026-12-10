@@ -12,7 +12,7 @@ export { MasterChatHeader } from "./MasterChatHeader.js";
 export { MasterChatScopeSwitch, MasterChatSeesRow, MasterChatsChromeProvider, useMasterChatChrome, useMasterChatsChrome } from "./MasterChatChrome.js";
 export { masterChatCommands, useMasterChatCommands } from "./master-chat-commands.js";
 export {
-  CHAT_MODEL_PICKER_SHORTCUT, chatSurfaceCommandEntries, chatSurfaceKeyFor, useChatSurfaceCommands, useChatSurfaceKeys, useNewChatCommand,
+  CHAT_MODEL_PICKER_SHORTCUT, chatSurfaceCommandEntries, chatSurfaceKeyFor, isNewChatModalOpen, useChatSurfaceCommands, useChatSurfaceKeys, useNewChatCommand,
   type ChatSurfaceActions, type ChatSurfaceCapabilities,
 } from "./chat-surface-commands.js";
 export { ChatSurfaceKeyScope } from "./ChatSurfaceKeyScope.js";

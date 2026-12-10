@@ -397,7 +397,22 @@ export function ChatInput({
 
   return (
     <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studio ? true : undefined}
-      onKeyDown={onSurfaceKeyDown}
+      onKeyDown={(event) => {
+        if (studio?.keys && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
+          && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          if (mentionListRef.current) {
+            event.preventDefault();
+            setDismissedQuery(input);
+            return;
+          }
+          if (slashListRef.current) {
+            event.preventDefault();
+            setSlashDismissal(slashKey);
+            return;
+          }
+        }
+        onSurfaceKeyDown(event);
+      }}
       onDragOver={event => {
         if (event.dataTransfer && (hasMatrixFileDrag(event.dataTransfer) || event.dataTransfer.types?.includes("Files"))) {
           event.preventDefault();

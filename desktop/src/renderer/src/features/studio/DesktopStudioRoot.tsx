@@ -25,6 +25,7 @@ import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useChatSurfaceCommands, useMasterChatCommands, useMasterChatsChrome, useNewChatCommand } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
+import { SHORTCUT_ACTIONS } from "@matrix-os/contracts/keyboard-shortcuts";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
@@ -64,6 +65,8 @@ import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
 import { useDesktopHostShortcuts } from "../../lib/desktop-host-shortcuts";
+import { useShortcuts } from "../../stores/shortcuts";
+import { isGetStartedBlocking } from "../get-started/get-started-blocking";
 import { useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
@@ -498,7 +501,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   // The home and menu actions open the Chat draft.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
-  const newChatShortcut = useNewChatCommand("electron", () => { runStudioShortcut("tabs.new-context"); });
+  const nativeNewChatShortcut = useShortcuts((state) => {
+    const binding = state.snapshot
+      ? state.snapshot.effective["tabs.new-context"]?.[0]
+      : SHORTCUT_ACTIONS.find(action => action.id === "tabs.new-context")?.defaults[/mac/i.test(navigator.platform) ? "mac" : "other"][0];
+    return binding?.replace(/\bCmd\b/g, "Meta");
+  });
+  const newChatShortcut = useNewChatCommand(nativeNewChatShortcut, () => {
+    if (!isGetStartedBlocking()) runStudioShortcut("tabs.new-context");
+  });
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
@@ -603,7 +614,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
         {visibleTabs.length === 0 ? (
-          <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal}
+          <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Mod+T", chat: newChatShortcut }}
             checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
         ): visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>

@@ -1,7 +1,7 @@
 import { runStudioShortcut } from "../studio/studio-actions";
 import { useEffect } from "react";
 import { isMainShortcutAction, type MainShortcutActionId, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
-import { requestChatSearchShortcut } from "@matrix-os/ui";
+import { isNewChatModalOpen, requestChatSearchShortcut } from "@matrix-os/ui";
 import { invoke, onEvent } from "../../lib/operator";
 import { CODING_AGENTS_DESKTOP_WORKSPACE } from "../../lib/feature-flags";
 import { defaultProjectId, openProjectChat } from "../../lib/project-chat";
@@ -261,6 +261,7 @@ const SHORTCUT_HANDLERS: Record<MainShortcutActionId, () => void> = {
 export function runShortcutAction(id: ShortcutActionId): void {
   // The Getting Started wizard covers the desktop; nothing behind it may act.
   if (isGetStartedBlocking()) return;
+  if (id === "tabs.new-context" && typeof document !== "undefined" && isNewChatModalOpen(document)) return;
   // The Terminal window's own actions never reach the main window.
   if (!isMainShortcutAction(id)) return;
   // Studio's tab actions (⌘T, ⌘W, ⌘1–9, …) while Studio is mounted; dropped by dev merge 3b1b3bae05.

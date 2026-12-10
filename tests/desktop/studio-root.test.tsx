@@ -70,6 +70,7 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useAppearance } from "@desktop/renderer/src/stores/appearance";
 import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
+import { runShortcutAction } from "@desktop/renderer/src/features/mission-control/shortcuts";
 import { activateStudioTab, openNewStudioTerminal, runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 
 /**
@@ -357,16 +358,21 @@ describe("Electron Studio root", () => {
 
   // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md item 1): Ctrl+N did nothing in an empty Studio;
   // Figma 3b.13 advertises ⌘N for a new chat.
-  it("⌘N opens a new chat draft, even with nothing open", () => {
+  it("opens a new chat draft on native New, even with nothing open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const mac = /mac/i.test(navigator.platform);
-    const modifiers = mac ? { metaKey: true } : { ctrlKey: true };
-    expect(fireEvent.keyDown(window, { key: "n", code: "KeyN", ...modifiers })).toBe(false);
+    act(() => { runShortcutAction("tabs.new-context"); });
     const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(active?.kind === "work" || active?.kind === "chat").toBe(true);
     expect(active?.chatView ?? "draft").toBe("draft");
-    expect(fireEvent.keyDown(window, { key: "n", code: "KeyN", repeat: true, ...modifiers })).toBe(false);
-    expect(useTabs.getState().activeTabId).toBe(active?.id);
+  });
+
+  it("leaves the focused shortcut sheet in place when native New fires", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.keyDown(window, { key: "?" });
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    const before = useTabs.getState().tabs;
+    act(() => { runShortcutAction("tabs.new-context"); });
+    expect(useTabs.getState().tabs).toBe(before);
   });
 
   // Visual QA P1 (item 2): after ⌘W (or ⌘T, ⌘1) focus fell to <body>, so typing went nowhere. Studio moves

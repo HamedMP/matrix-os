@@ -168,7 +168,7 @@ describe("createAppMenuTemplate", () => {
     const expected: Array<[string, string, string | undefined]> = [
       ["Matrix OS", "Close Selected App", "Cmd+Q"],
       ["Matrix OS", "Settings…", "Cmd+,"],
-      ["File", "New", undefined],
+      ["File", "New", "Cmd+N"],
       ["File", "New Tab", "Cmd+T"],
       ["File", "Close Tab", "Cmd+W"],
       ["File", "New Agent Thread", "Cmd+Shift+J"],
@@ -209,10 +209,10 @@ describe("createAppMenuTemplate", () => {
     ["darwin", "Cmd+N"],
     ["linux", "Ctrl+N"],
     ["win32", "Ctrl+N"],
-  ] as const)("keeps File → New clickable without claiming %s's default key", (platform, key) => {
+  ] as const)("uses one native New accelerator for Studio, classic workspaces and embedded apps on %s", (platform, key) => {
     const opts = options({ platform });
     const template = createAppMenuTemplate(opts);
-    expect(accelerators(template, platform)).not.toContain(key);
+    expect(accelerators(template, platform).filter(accelerator => accelerator === key)).toHaveLength(1);
     click(find(submenu(template, "File"), "New"));
     expect(opts.runShortcut).toHaveBeenCalledWith("tabs.new-context");
   });
@@ -375,7 +375,7 @@ describe("createAppMenuTemplate", () => {
 
     const fileItems = submenu(template, "File");
     const expectations = [
-      ["New", undefined],
+      ["New", "Ctrl+N"],
       ["New Agent Thread", "Ctrl+Shift+J"],
       // Ctrl+J is a terminal control chord, so only the menu accelerator carries it here.
       ["Matrix Agent", "Ctrl+J"],

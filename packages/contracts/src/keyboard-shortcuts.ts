@@ -50,6 +50,7 @@ export interface ShortcutActionDefinition {
 
 export const MAX_BINDINGS_PER_ACTION = 4;
 const MAX_BINDING_LENGTH = 40;
+export const CHAT_MODEL_PICKER_SHORTCUT = "Mod+Shift+M";
 
 function action(
   id: ShortcutActionId,
@@ -85,6 +86,12 @@ function herdr(...keys: string[]): [readonly string[], readonly string[]] {
     : key.startsWith("Cmd+") ? `Ctrl+Shift+${key.slice(4)}`
     : key;
   return [keys, keys.map(other)];
+}
+
+const [macChatModelPicker, otherChatModelPicker] = herdr(CHAT_MODEL_PICKER_SHORTCUT.replace("Mod+", "Cmd+"));
+
+export function chatModelPickerBinding(platform: ShortcutPlatform): string {
+  return (platform === "mac" ? macChatModelPicker : otherChatModelPicker)[0]!;
 }
 
 const TERMINAL_WINDOW_DIRECTIONS = ["Left", "Right", "Up", "Down"] as const;
@@ -143,7 +150,7 @@ export function terminalWindowFixedKeys(platform: ShortcutPlatform): { select: s
 
 /** What holds a binding as a fixed key in this action's scope, as a label, or null. */
 export function fixedKeyOwner(id: ShortcutActionId, binding: string, platform: ShortcutPlatform): string | null {
-  if (shortcutScope(id) !== "terminal-window") return null;
+  if (isMainShortcutAction(id)) return binding === chatModelPickerBinding(platform) ? "Chat model picker" : null;
   const fixed = terminalWindowFixedKeys(platform);
   const select = fixed.select.indexOf(binding);
   if (select >= 0) return `Select terminal ${select + 1}`;
@@ -176,8 +183,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...herdr("Cmd+K")),
   action("nav.quick-open", "navigation", "Go to file", "Find and open a file by name.", ...mod("P")),
   action("nav.settings", "navigation", "Settings", "Open Settings.", ...mod(",")),
-  // Studio dispatches New chat in the renderer. File → New still accepts a custom binding.
-  action("tabs.new-context", "tabs", "New", "Create something new in the current app.", [], []),
+  action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),
   action("tabs.new", "tabs", "New tab", "Open a new tab in the current app.", ...mod("T")),
   action("tabs.close", "tabs", "Close tab", "Close the current tab.", ...mod("W")),
   action("chat.new-thread", "chat", "New agent thread", "Start a new thread with an agent.", ...mod("Shift+J")),

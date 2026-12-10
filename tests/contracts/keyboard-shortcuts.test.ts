@@ -240,6 +240,15 @@ describe("resolveShortcuts", () => {
     expect(effective["nav.palette"]).toEqual([]);
   });
 
+  it.each([["mac", "Cmd+Shift+M"], ["other", "Ctrl+Alt+Shift+M"]] as const)(
+    "keeps the Studio Chat model picker chord available when editing native shortcuts on %s",
+    (platform, key) => {
+      expect(fixedKeyOwner("app.launcher", key, platform)).toBe("Chat model picker");
+      expect(addBinding(EMPTY_SHORTCUT_OVERRIDES, "app.launcher", key, platform)).toBe(EMPTY_SHORTCUT_OVERRIDES);
+      expect(fixedKeyOwner("terminal-window.split-right", key, platform)).toBeNull();
+    },
+  );
+
   it("ignores unknown action ids", () => {
     const effective = resolveShortcuts(overrides({ "app.gone": ["Alt+N"] }), "mac");
     expect(effective).not.toHaveProperty("app.gone");

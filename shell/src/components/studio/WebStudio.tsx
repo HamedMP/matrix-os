@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { MasterChatsChromeProvider, OnboardingChatSlot, useChatSurfaceCommands, useMasterChatCommands, useMasterChatsChrome, useNewChatCommand } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, OnboardingChatSlot, isNewChatModalOpen, useChatSurfaceCommands, useMasterChatCommands, useMasterChatsChrome, useNewChatCommand } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
@@ -472,7 +472,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // and ⌥⇧T / ⌥⇧W / ⌥⇧N in place of ⌘T / ⌘W / ⌘N, which the browser keeps (WEB_STUDIO_TERMINAL_KEYS).
   const onTerminalKey = useEffectEvent((event: KeyboardEvent) => {
     const action = webStudioTerminalKey(event, isMacPlatform());
-    if (!action) return;
+    if (!action || event.defaultPrevented || action === "new-chat" && isNewChatModalOpen(document)) return;
     const inTerminal = activeWindow?.path === "__terminal__";
     if ((action === "rename" || action === "find" || action === "close") && !inTerminal) return;
     event.preventDefault();
@@ -530,7 +530,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
-  const newChatShortcut = useNewChatCommand("web", newChat);
+  const newChatShortcut = useNewChatCommand("Alt+Shift+N", newChat);
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
   // A project row's "+" › New terminal opens in that project's own workspace (L5.1).

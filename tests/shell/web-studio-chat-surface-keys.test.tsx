@@ -91,6 +91,18 @@ describe("Web Studio Chat keys (Figma 3b.12)", () => {
     expect(chat.abortCurrent).not.toHaveBeenCalled();
   });
 
+  it("Esc after the @ picker loses focus dismisses the picker before Stop", async () => {
+    const chat = chatState();
+    renderTab(chat);
+    fireEvent.change(composer(), { target: { value: "ask @", selectionStart: 5 } });
+    await screen.findByRole("listbox", { name: "Agents and Chat context" });
+    const model = screen.getByRole("button", { name: "Choose model and provider" });
+    model.focus();
+    fireEvent.keyDown(model, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "Agents and Chat context" })).toBeNull();
+    expect(chat.abortCurrent).not.toHaveBeenCalled();
+  });
+
   it("the model picker key opens the picker; Esc then closes it and never stops the run", async () => {
     const chat = chatState();
     renderTab(chat);

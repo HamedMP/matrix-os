@@ -27,7 +27,7 @@ export interface StudioChordHandlers {
 export function useStudioChordKeys(handlers: StudioChordHandlers): void {
   const registered = useRegistry(studioCommands);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || document.querySelector('[data-shortcut-recording="true"]')) return;
     const mac = isMacPlatform();
     const chord = studioChordAction(event, mac);
     const run: Run | null | undefined = chord?.type === "palette" ? handlers.palette

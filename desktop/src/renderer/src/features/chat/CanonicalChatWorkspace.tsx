@@ -1,8 +1,10 @@
 import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching"; import { useDesktopRecoveryFork } from "./use-desktop-row-fork";
 import { useDesktopNotificationView } from "../../lib/notification-view";
+import { useChatModelPickerShortcutAvailable } from "../../stores/shortcuts";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
+import { InStudioPaneContext } from "../studio/studio-pane-context";
 import { SourceChatRoutines } from "./SourceChatRoutines";
 import { useDesktopPlanReply } from "./use-desktop-plan-reply";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
@@ -178,7 +180,9 @@ function CanonicalChatWorkspaceContent({
 }) {
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
+  const modelPickerShortcutAvailable = useChatModelPickerShortcutAvailable();
   const studioChat = useDesktopStudioV2Chat() === true;
+  const inStudioPane = useContext(InStudioPaneContext);
   const actorId = useConnection((state) => state.userId);
   const authStatus = useConnection((state) => state.status);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -1081,7 +1085,8 @@ function CanonicalChatWorkspaceContent({
       && !isMacTerminalProbeDraft(draft) && !isChatElectronPreviewDraft(draft);
     const pendingCheckout = pendingChatReply()?.requestedExecutionRoot?.kind === "project";
     // Figma 3b.12 Chat keys (Esc stops the run, ⌘⇧M opens the model picker), bound only while this Chat is the active Studio tab.
-    return <ChatSurfaceKeyScope enabled={studioChat && active} stop={activeRun ? () => void controller.cancelActiveRun() : undefined}
+    return <ChatSurfaceKeyScope enabled={studioChat && inStudioPane && active} stop={activeRun ? () => void controller.cancelActiveRun() : undefined}
+      modelPickerShortcut={modelPickerShortcutAvailable}
       openModelPicker={botPresentation?.kind === "recipe" ? undefined : () => setModelPickerRequest((request) => request + 1)}>
       <QueuedTurnsPanel
         turns={queuedTurns}

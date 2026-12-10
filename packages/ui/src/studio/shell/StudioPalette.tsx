@@ -88,7 +88,8 @@ export function StudioPalette({ open, onOpenChange, recent, actions, computerLab
     return [{ label: null, items: [
       { id: "fallback-terminal", icon: Terminal, label: `Run “${text}” in a new terminal`, context: fallback.terminalContext, run: (o) => fallback.runInTerminal(text, o) },
       { id: "fallback-search", icon: Search, label: "Search terminal output on all machines", context: fallback.machinesLabel, shortcut: "Mod+Shift+F", run: () => fallback.searchOutput(text) },
-      { id: "fallback-ask", icon: MessageSquare, label: "Ask Matrix in a new chat", shortcut: "Mod+N", run: () => fallback.askMatrix(text) },
+      { id: "fallback-ask", icon: MessageSquare, label: "Ask Matrix in a new chat",
+        shortcut: actions.find(action => action.id === "command:tabs.new-chat")?.shortcut, run: () => fallback.askMatrix(text) },
     ] }];
   }, [recent, actions, query, fallback]);
 

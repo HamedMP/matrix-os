@@ -3,7 +3,10 @@
 // and submits whole override documents through shortcuts:set.
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import {
+  chatModelPickerBinding,
   formatBinding,
+  isMainShortcutAction,
+  SHORTCUT_ACTION_IDS,
   type ShortcutActionId,
   type ShortcutOverrides,
 } from "@matrix-os/contracts/keyboard-shortcuts";
@@ -91,4 +94,13 @@ export function useShortcutAriaKeys(id: ShortcutActionId): string | null {
 /** shortcutLabel that re-renders when the bindings change. */
 export function useShortcutLabel(id: ShortcutActionId): string | null {
   return useShortcuts((state) => shortcutLabel(id, state.snapshot));
+}
+
+/** An existing native override may own this key from before the model picker had a binding. */
+export function useChatModelPickerShortcutAvailable(): boolean {
+  return useShortcuts(({ snapshot }) => {
+    if (!snapshot) return true;
+    const binding = chatModelPickerBinding(snapshot.platform);
+    return !SHORTCUT_ACTION_IDS.some((id) => isMainShortcutAction(id) && snapshot.effective[id]?.includes(binding));
+  });
 }

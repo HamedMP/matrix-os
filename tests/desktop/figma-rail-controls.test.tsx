@@ -25,11 +25,11 @@ it("names New chat independently of its shortcut and preserves rail actions", ()
  expect(screen.getByRole("button", { name: "Search chats" }).querySelector("kbd")?.textContent).toMatch(/⌘K|Ctrl\+K/);
 });
 
-it.each(["mac", "other"] as const)("shows a New chat hint only when New has a custom binding on %s", (platform) => {
+it.each([["mac", "⌘N"], ["other", "Ctrl+N"]] as const)("shows the native New chat hint on %s", (platform, expected) => {
  loadBindings(platform);
  render(<WorkRailHeader shortcutAvailable onNewChat={vi.fn()} onCollapse={vi.fn()} showCollapseControl={false} />);
  const button = screen.getByRole("button", { name: "New chat" });
- expect(button.querySelector("kbd")).toBeNull();
+ expect(button.querySelector("kbd")?.textContent).toBe(expected);
 });
 it('follows a rebinding and hides the hint when the action is unbound or bindings are not loaded', () => {
  loadBindings('mac', { 'tabs.new-context': ['Cmd+Shift+N'] });

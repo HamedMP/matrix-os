@@ -525,6 +525,28 @@ describe("Web Studio", () => {
     expect(keyChips).toEqual(/mac/i.test(navigator.platform) ? ["⌥", "⇧", "N"] : ["Alt", "Shift", "N"]);
   });
 
+  it("does not open a new chat through the active shortcut sheet", () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.keyDown(window, { key: "?" });
+    const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    const tabs = useWindowManager.getState().windows.length;
+    fireEvent.keyDown(sheet, { key: "N", code: "KeyN", altKey: true, shiftKey: true });
+    expect(useWindowManager.getState().windows).toHaveLength(tabs);
+  });
+
+  it("does not open a new chat through an open Delete Chat confirmation", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<><WebViewHost /><div role="alertdialog" aria-label="Delete this chat?" data-state="open">
+      <button type="button">Cancel delete</button>
+    </div></>);
+    const tabs = useWindowManager.getState().windows.length;
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel delete" }), { key: "N", code: "KeyN", altKey: true, shiftKey: true });
+    expect(useWindowManager.getState().windows).toHaveLength(tabs);
+  });
+
   // Fault: with every window minimized Studio showed tabs but no tab body.
   it("with every window minimized, Studio shows and restores the first tab", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 1 }], focusedWindowId: null });

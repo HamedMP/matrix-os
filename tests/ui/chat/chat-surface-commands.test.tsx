@@ -134,17 +134,16 @@ describe("New chat in the Studio keymap", () => {
   const keyN = { code: "KeyN", key: "n", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
 
   it.each([["MacIntel", true, "Meta+N"], ["Linux x86_64", false, "Ctrl+N"]] as const)(
-    "opens a draft from the Electron Studio chord on %s, even without an active Chat",
+    "labels the Electron native binding on %s and opens a draft via the palette",
     (platform, mac, shortcut) => {
       const navigatorPlatform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
       try {
         const newChat = vi.fn();
-        const view = renderHook(() => useNewChatCommand("electron", newChat));
+        const view = renderHook(() => useNewChatCommand(shortcut, newChat));
         expect(chatEntries(mac)).toContainEqual({ group: "Tabs", title: "New chat", shortcut });
         const chord = { ...keyN, metaKey: mac, ctrlKey: !mac };
-        const command = studioCommandForEvent(chord, studioCommands.list(), () => true, mac);
-        expect(command?.id).toBe("tabs.new-chat");
-        command?.run();
+        expect(studioCommandForEvent(chord, studioCommands.list(), () => true, mac)).toBeNull();
+        studioCommands.get("tabs.new-chat")?.run();
         expect(newChat).toHaveBeenCalledOnce();
         expect(studioCommandForEvent({ ...chord, shiftKey: true }, studioCommands.list(), () => true, mac)).toBeNull();
         view.unmount();
@@ -156,7 +155,7 @@ describe("New chat in the Studio keymap", () => {
   );
 
   it("shows the Web shortcut while leaving dispatch with the Web keyboard listener", () => {
-    renderHook(() => useNewChatCommand("web", vi.fn()));
+    renderHook(() => useNewChatCommand("Alt+Shift+N", vi.fn()));
     expect(chatEntries(false)).toContainEqual({ group: "Tabs", title: "New chat", shortcut: "Alt+Shift+N" });
     for (const mods of [{ ctrlKey: true }, { metaKey: true }, { altKey: true, shiftKey: true }]) {
       expect(studioCommandForEvent({ ...keyN, ...mods }, studioCommands.list(), () => true, false)).toBeNull();
