@@ -357,6 +357,10 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
+      // An earlier publication of this app that waits for its commit result is asked about first,
+      // under the app guard. The update below starts from what that decision left, and answers
+      // `busy` while the database still cannot say (createStoreUpdates).
+      await jobs.decidePending(slug.data);
       // The platform gates the download too: its `paused` means this computer's allow is out of date.
       return c.json(await mutateApp(slug.data, () => notingPause(switches, "install", () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess))));
     } catch (error) { return mapStoreError(c, error); }

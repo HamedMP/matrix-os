@@ -7,7 +7,7 @@ import { storeIncompatibility } from "./compatibility.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { scanCommunityInstallBatches, type CommunityInstall } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
-import { STAGING_SLOTS } from "./staging.js";
+import { STAGING_SLOTS, readInstallCheckpoint } from "./staging.js";
 
 const UPDATE_CHECK_CONCURRENCY = 4;
 const UPDATE_CHECK_TIMEOUT_MS = 10_000;
@@ -81,6 +81,11 @@ export function createStoreUpdates(options: {
 }) {
   async function applyUpdate(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
     if (!options.platform?.artifact) throw new StoreError("unavailable");
+    // A checkpoint still there (the caller has just asked for its decision) is an earlier
+    // publication of this app that nobody could decide, or a rollback that has not finished. The
+    // install record may already name the version it published, and recovery can still take that
+    // version back: until it is decided the answer is `busy`, never "already up to date".
+    if (await readInstallCheckpoint(options.homePath, slug)) throw new StoreError("busy");
     const record = await readRecord(options.homePath, slug);
     // A Made by Matrix app has a record too, and no Store update: it ships with Matrix.
     if (!record || isFirstPartyListingId(record.listingId)) throw new StoreError("not_found");

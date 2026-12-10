@@ -32,8 +32,11 @@ let answer: { committed: boolean | null };
 let installReports: string[];
 let artifactRequests: number;
 let installSwitch: boolean;
+/** The release the platform serves as the listing's artifact. */
+let served: { versionId: string; version: string };
 
 beforeEach(async () => {
+  served = { versionId: V1, version: "1.0.0" };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-pending-"));
   homePath = join(root, "home");
   await mkdir(homePath);
@@ -59,8 +62,8 @@ function signedArtifact(): StoreSignedArtifact {
   const bytes = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files: Object.entries(FILES).map(([path, text]) => ({ path, base64: Buffer.from(text).toString("base64") })) }));
   const sha = createHash("sha256").update(bytes).digest("hex");
   return {
-    listingId: LISTING_ID, versionId: V1, version: "1.0.0", slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
-    signature: sign(null, Buffer.from(storeSignaturePayload({ listingId: LISTING_ID, versionId: V1, artifactSha256: sha, reviewState: "live" })), privateKey).toString("base64url"),
+    listingId: LISTING_ID, versionId: served.versionId, version: served.version, slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
+    signature: sign(null, Buffer.from(storeSignaturePayload({ listingId: LISTING_ID, versionId: served.versionId, artifactSha256: sha, reviewState: "live" })), privateKey).toString("base64url"),
     signingKeyId: "test-key", capabilities: [CALENDAR], artifactBase64: bytes.toString("base64"),
   };
 }
@@ -221,6 +224,56 @@ describe.skipIf(process.platform !== "linux")("a pending publication and the own
     expect(await checkpoints()).toEqual([]);
     expect(await apps()).toEqual([]);
     expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("an update whose commit result is unknown, asked for again (ENG-764 Codex r9 P1-5)", () => {
+  const update = (app: Hono) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+  const page = () => readFile(join(homePath, "apps/garden/index.html"), "utf8");
+  /** v1 is installed; the update to v2 published its files and nobody can say whether its tables committed. */
+  async function updatedWithoutAnAnswer(): Promise<Hono> {
+    await release(V1, committing, false);
+    served = { versionId: V2, version: "1.1.0" };
+    const app = gateway();
+    await runtime!.ready;
+    const first = await update(app);
+    expect(first.status).toBe(503);
+    expect(await checkpoints()).toEqual(["garden.json"]);
+    expect(await page()).toBe(FILES["index.html"]);
+    return app;
+  }
+
+  // Outcome: "Updated" is only ever said about an update that will stay.
+  // Fault: the retry found the new version in the install record and answered success through
+  // the same-version shortcut, while recovery could still take that version back.
+  it("the retry is busy while the database cannot say, and never a success", async () => {
+    const app = await updatedWithoutAnAnswer();
+    const retry = await update(app);
+    expect(retry.status).toBe(429);
+    expect(await retry.json()).toEqual({ error: "busy" });
+    expect(await checkpoints()).toEqual(["garden.json"]);
+  });
+
+  it("the retry asks the database itself: success once the commit is confirmed", async () => {
+    const app = await updatedWithoutAnAnswer();
+    answer.committed = true;
+    const retry = await update(app);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ version: "1.1.0" });
+    expect(await checkpoints()).toEqual([]);
+    expect(await page()).toBe(FILES["index.html"]);
+  });
+
+  it("when the database says it never committed, the retry is not a success for the version that was taken back", async () => {
+    const app = await updatedWithoutAnAnswer();
+    answer.committed = false;
+    // The decision puts v1 back; the same request then runs the update again, whose tables do
+    // not commit either (this database never does): a definite failure, with v1 in place.
+    const retry = await update(app);
+    expect(retry.status).toBe(503);
+    expect(await page()).toBe("<html>v1</html>");
+    expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
+    expect(await checkpoints()).toEqual([]);
   });
 });
 
