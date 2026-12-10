@@ -29,6 +29,7 @@ export default function App({ sources }: { sources?: EventSourcesData } = {}) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftError, setDraftError] = useState("");
+  const [draftRemoved, setDraftRemoved] = useState(false);
   const [saving, setSaving] = useState(false);
   const writing = useRef(false);
   const [view, setView] = useState<"week" | "list">("list");
@@ -56,17 +57,23 @@ export default function App({ sources }: { sources?: EventSourcesData } = {}) {
 
   function openDraft(next: Draft | null) {
     setDraftError("");
+    setDraftRemoved(false);
     setDraft(next);
   }
 
-  async function run(work: () => Promise<void>, failure: string) {
+  async function run(work: () => Promise<"removed" | void>, failure: string) {
     if (writing.current) return;
     writing.current = true;
     setSaving(true);
     setDraftError("");
     try {
-      await work();
-      setDraft(null);
+      const result = await work();
+      if (result === "removed") {
+        setDraftRemoved(true);
+        setDraftError("This event was removed. Save a copy to keep your changes.");
+      } else {
+        openDraft(null);
+      }
       await reload();
     } catch (error: unknown) {
       console.warn("[events] update failed:", errorText(error));
@@ -81,12 +88,18 @@ export default function App({ sources }: { sources?: EventSourcesData } = {}) {
     event.preventDefault();
     if (!draft || !draft.title.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) return;
     const db = appDb();
-    const { id, ...rest } = draft;
-    const payload = { title: rest.title.trim().slice(0, 160), date: rest.date, time: rest.time, place: rest.place.slice(0, 160), notes: rest.notes.slice(0, 2000) };
+    const id = draftRemoved ? null : draft.id;
+    const payload = { title: draft.title.trim().slice(0, 160), date: draft.date, time: draft.time, place: draft.place.slice(0, 160), notes: draft.notes.slice(0, 2000) };
     void run(async () => {
       if (!db) throw new Error("Event storage unavailable");
       if (id) {
         if (!(await db.update(TABLE, id, payload)).ok) throw new Error("Event update refused");
+        // The bridge acknowledges an UPDATE that matched zero rows. Verify the stored record before closing the draft.
+        const stored = await db.findOne(TABLE, id);
+        if (!stored) return "removed";
+        if (stored.id !== id || Object.entries(payload).some(([field, value]) => stored[field] !== value)) {
+          throw new Error("Event update could not be verified");
+        }
       } else if (!(await db.insert(TABLE, payload)).id) {
         throw new Error("Event insert refused");
       }
@@ -128,9 +141,9 @@ export default function App({ sources }: { sources?: EventSourcesData } = {}) {
                 </div>
                 <label className="bp-field">Notes<textarea rows={2} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></label>
                 <div className="bp-form__actions">
-                  {draft.id && <button type="button" className="bp-btn bp-btn--quiet" onClick={() => { if (draft.id) remove(draft.id); }}>Delete</button>}
+                  {draft.id && !draftRemoved && <button type="button" className="bp-btn bp-btn--quiet" onClick={() => { if (draft.id) remove(draft.id); }}>Delete</button>}
                   <button type="button" className="bp-btn bp-btn--quiet" onClick={() => openDraft(null)}>Cancel</button>
-                  <button type="submit" className="bp-btn bp-btn--primary">{draft.id ? "Save" : "Add"}</button>
+                  <button type="submit" className="bp-btn bp-btn--primary">{draftRemoved ? "Save a copy" : draft.id ? "Save" : "Add"}</button>
                 </div>
               </fieldset>
             </form>
