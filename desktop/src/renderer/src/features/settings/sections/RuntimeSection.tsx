@@ -7,7 +7,8 @@ import {
   COMPUTER_DEFAULTS_PATH, ComputerDefaultsCard, OwnedComputersPanel, defaultComputerChoices, type ComputerDefaultsWrite,
 } from "@matrix-os/ui/owned-computers";
 import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
-import { ComputerIdentityMarkButton, studioHost } from "@matrix-os/ui/studio";
+import { ComputerIdentityMarkButton, studioHost, useComputerIdentityDetails } from "@matrix-os/ui/studio";
+import { ComputerNameInline } from "@matrix-os/ui/owned-computers";
 import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
@@ -30,11 +31,14 @@ function ComputerCard({
   onSelect: (computer: MatrixComputer) => void;
 }) {
   const unavailable = computer.availability !== "available";
+  // t14m (a): the identity-store name is the one display name; the platform label is its default.
+  const computerId = `computer:${computer.runtimeSlot}`;
+  const { name } = useComputerIdentityDetails(computerId, computer.label);
   const buttonLabel = selected
     ? "Current computer"
     : unavailable
-      ? `${computer.label} is ${matrixComputerAvailabilityLabel(computer).toLowerCase()}`
-      : `Use ${computer.label}`;
+      ? `${name} is ${matrixComputerAvailabilityLabel(computer).toLowerCase()}`
+      : `Use ${name}`;
 
   return (
     <div
@@ -46,12 +50,11 @@ function ComputerCard({
     >
       <div className="flex min-w-0 items-center gap-3">
         {/* Figma section 89: the computer's mark, as the sidebar shows it, and the way to change it. */}
-        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={computer.label} />
+        <ComputerIdentityMarkButton computerId={computerId} name={name} />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-              {computer.label}
-            </span>
+            {/* Hamed 15:3x: renamed in place through the identity store, like the sidebar. */}
+            <ComputerNameInline computerId={computerId} defaultLabel={computer.label} />
             {selected ? <Check size={14} style={{ color: "var(--accent)" }} aria-hidden="true" /> : null}
           </div>
           <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-tertiary)" }}>

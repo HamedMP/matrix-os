@@ -1,5 +1,6 @@
 export { OwnedComputersPanel, type OwnedComputersPanelProps } from "./OwnedComputersPanel";
 export { HostedComputerRow } from "./HostedComputerRow";
+export { ComputerNameInline } from "./ComputerNameInline";
 export { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 export { ComputerDetailView, RemoveComputerDialog, type ComputerDetailViewProps, type ComputerFact } from "./ComputerDetailView";
 export { useHostedRegion, usePrimaryComputer, type HostedRegion, type PrimaryComputer } from "./use-hosted-region";
