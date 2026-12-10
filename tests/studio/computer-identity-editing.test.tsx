@@ -93,3 +93,50 @@ describe("row menu → picker → every mark", () => {
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ computerId: "device:mac-abcdef12", baseRevision: 0 }));
   });
 });
+
+// t22n review nits on 7d8573ea87: keyboard use of the picker's radio groups and tabs, and a conflict keeps the draft.
+describe("Icon and color picker keyboard and conflicts", () => {
+  it("gives each radio group one tab stop that arrow keys, Home and End move", () => {
+    render(<ComputerIdentityPicker name="build-server" identity={{ color: "violet", emoji: "🐇" }} onDone={vi.fn()} onClose={vi.fn()} />);
+    const colors = screen.getAllByRole("radio", { name: /color$/ });
+    expect(colors.filter((radio) => radio.tabIndex === 0)).toEqual([screen.getByRole("radio", { name: "Violet color" })]);
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Violet color" }), { key: "ArrowRight" });
+    const brown = screen.getByRole("radio", { name: "Brown color" });
+    expect(brown).toHaveAttribute("aria-checked", "true");
+    expect(brown).toHaveFocus();
+    fireEvent.keyDown(brown, { key: "End" });
+    expect(screen.getByRole("radio", { name: "Slate color" })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Slate color" }), { key: "ArrowRight" });
+    expect(screen.getByRole("radio", { name: "Violet color" })).toHaveAttribute("aria-checked", "true");
+    const emoji = screen.getAllByRole("radio", { name: /^Emoji / });
+    expect(emoji.filter((radio) => radio.tabIndex === 0)).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Emoji 🐇" }), { key: "ArrowLeft" });
+    expect(screen.getByRole("radio", { name: "Emoji 🧊" })).toHaveFocus();
+  });
+
+  it("labels the grid as the panel of the selected tab", () => {
+    render(<ComputerIdentityPicker name="build-server" identity={{ color: "violet", emoji: "🐇" }} onDone={vi.fn()} onClose={vi.fn()} />);
+    const tab = screen.getByRole("tab", { name: "Emoji" });
+    const panel = screen.getByRole("tabpanel", { name: "Emoji" });
+    expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+    fireEvent.click(screen.getByRole("tab", { name: "Icon" }));
+    expect(screen.getByRole("tabpanel", { name: "Icon" })).toBeInTheDocument();
+  });
+
+  it("keeps the owner's draft when a save meets a newer change", async () => {
+    registerStudioBuiltins();
+    const { client, set } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    const computers = FIXTURE_COMPUTERS.slice(0, 1).concat(FIXTURE_COMPUTERS.filter((c) => c.id === "ssh:build-server"));
+    render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    act(() => { computerIdentityStore.open("ssh:build-server"); });
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🧊" }));
+    set.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "conflict" }));
+    client.computers.identity.list.mockResolvedValueOnce({ items: [{ computerId: "ssh:build-server", identity: { color: "pink", emoji: "🐙" }, revision: 4 }] });
+    await act(async () => { fireEvent.click(within(picker).getByRole("button", { name: "Done" })); });
+    const still = await screen.findByRole("dialog", { name: "Icon and color" });
+    expect(within(still).getByRole("alert")).toHaveTextContent(/another device/);
+    expect(within(still).getByRole("radio", { name: "Emoji 🧊" })).toHaveAttribute("aria-checked", "true");
+  });
+});
