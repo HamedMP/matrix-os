@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RECONNECT_EVENT } from "@/shell/commands";
 import { isMissingRoute } from "./prefs-api";
+
+const RETRY_MS = 10_000;
 
 export type RemoteStatus = "loading" | "ready" | "missing" | "error";
 export interface Remote<T> {
@@ -44,6 +47,17 @@ export function useRemote<T>(key: string, load: () => Promise<T>, enabled = true
   useEffect(() => {
     if (enabled) void reload();
   }, [enabled, reload]);
+
+  // A passing failure (gateway blip at launch) recovers by itself: retry every 10 s, on focus and on ⌘⇧R.
+  const failed = enabled && state.status === "error";
+  useEffect(() => {
+    if (!failed) return;
+    const retry = () => { if (document.visibilityState === "visible") void reload(); };
+    const timer = setInterval(retry, RETRY_MS);
+    window.addEventListener("focus", retry);
+    window.addEventListener(RECONNECT_EVENT, retry);
+    return () => { clearInterval(timer); window.removeEventListener("focus", retry); window.removeEventListener(RECONNECT_EVENT, retry); };
+  }, [failed, reload]);
 
   const set = useCallback((next: T) => {
     remember(key, next);

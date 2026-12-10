@@ -1,6 +1,9 @@
 import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { fixtureActive } from "@/platform/launch";
+import { RECONNECT_EVENT } from "@/shell/commands";
+
+const RECOVER_MS = 10_000;
 import { FIGMA_ACCOUNTS, FIGMA_ROUTES } from "../fixtures";
 import { useSettings } from "../store";
 import { accountRows, poolRanks, routeRows, type AccountRowView, type RouteRow } from "./model";
@@ -41,6 +44,18 @@ export function useProviderView(): ProviderView {
   useEffect(() => {
     if (!fixture) void load();
   }, [fixture, load]);
+
+  // A gateway blip leaves a read-only snapshot (or an error) behind. Re-read every 10 s while the page
+  // shows one, and at once on window focus or ⌘⇧R, so it recovers without leaving the page.
+  const stuck = provider.status === "error" || provider.snapshot?.access.mode === "read_only";
+  useEffect(() => {
+    if (fixture || !stuck) return;
+    const retry = () => { if (document.visibilityState === "visible") void load({ force: true }); };
+    const timer = setInterval(retry, RECOVER_MS);
+    window.addEventListener("focus", retry);
+    window.addEventListener(RECONNECT_EVENT, retry);
+    return () => { clearInterval(timer); window.removeEventListener("focus", retry); window.removeEventListener(RECONNECT_EVENT, retry); };
+  }, [fixture, stuck, load]);
 
   // Fallback ranks come from each harness's pool; load pools for harnesses that have accounts.
   const harnesses = useMemo(() => (provider.snapshot?.harnesses ?? []).filter((harness) => harness.accountIds.length > 0).map((harness) => harness.harness), [provider.snapshot]);
