@@ -27,6 +27,7 @@ import { useShellSignOut } from "@/lib/use-shell-sign-out";
 import { AddGlyph, BackGlyph, ChevronGlyph, DeleteGlyph, DownloadGlyph, SignOutGlyph } from "../m/icons";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
+import { useNow } from "./use-now";
 import { WebSegmented } from "./WebSegmented";
 import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
 import { readFleet } from "./web-mobile-reach";
@@ -55,9 +56,9 @@ const WORD: Record<SettingsComputerTone, string> = { online: "text-muted-foregro
 /** M12.4 Computers `3233:10646` on Web Mobile: the same rows as Native, then Add a computer with its code (M19). */
 export function ComputersScreen({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
   const [pairing, setPairing] = useState(false);
+  const now = useNow(30_000);
   if (pairing) return <PairComputer onBack={() => setPairing(false)} />;
   const rows = computers.map(settingsComputerOf);
-  const now = Date.now();
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
       <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} />
@@ -175,9 +176,9 @@ function UsageSection({ home }: { home: StudioComputer | null }) {
     enabled: home !== null,
     retry: false,
   });
+  const now = useNow(30_000);
   const rows = snapshot ? accountUsageRows(snapshot) : null;
   if (!rows || rows.length === 0) return null;
-  const now = Date.now();
   return (
     <section aria-label="Usage">
       <SectionTitle>Usage</SectionTitle>
