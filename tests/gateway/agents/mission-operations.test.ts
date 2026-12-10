@@ -8,6 +8,9 @@ import { registerPublicApi } from "../../../packages/gateway/src/public-api/regi
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createApp } from "../../../packages/platform/src/main.js";
 import { insertUserMachine } from "../../../packages/platform/src/db.js";
+import { issueApiAccessJwt } from "../../../packages/platform/src/api-tokens/exchange.js";
+import { createApiTokenRepository } from "../../../packages/platform/src/api-tokens/repository.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "../../../packages/gateway/src/public-api/token-auth.js";
 import { attachPlacementTicket } from "../../../packages/platform/src/public-api/placement-ticket.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../../platform/platform-db-test-helper.js";
 import { stubOrchestrator } from "../../platform/proxy-routing-test-utils.js";
@@ -55,23 +58,33 @@ describe("agents mission App OS operations", () => {
   it("uses the platform's same-handle inventory for a mounted Fleet read and a saved two-computer goal", async () => {
     const { db: platformDb } = await createTestPlatformDb();
     const secret = "mission-placement-fixture-only";
+    const signingKey = "fixture-only-placement-signing-key".repeat(2);
     const platform = createApp({ db: platformDb, orchestrator: stubOrchestrator(), platformSecret: secret,
-      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api" } });
+      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api", PLATFORM_JWT_SECRET: signingKey } });
     const gateway = new Hono();
     gateway.use("*", async (c, next) => {
       markAuthContextReady(c);
-      setPlatformVerifiedPrincipal(c, OWNER);
+      const bearer = c.req.header("authorization")?.slice("Bearer ".length);
+      if (bearer) {
+        const claims = await verifyApiAccessJwt(bearer, { secret: signingKey });
+        if (!claims) return c.body(null, 401);
+        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+      } else {
+        setPlatformVerifiedPrincipal(c, OWNER);
+      }
       await next();
     });
-    const api = registerPublicApi(gateway, { terminal: null, terminalOwnerIds: [OWNER],
+    const fetchPlacement = vi.fn<typeof fetch>(async (url, init) => platform.request(new Request(url, init)));
+    const api = registerPublicApi(gateway, { terminal: null, terminalOwnerIds: [OWNER], ownerDb: () => fixture.db,
       env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_agents,agents_mission_control",
         MATRIX_USER_ID: OWNER, MATRIX_HANDLE: "alice", MATRIX_RUNTIME_SLOT: "primary", PLATFORM_INTERNAL_URL: "https://platform.example" },
-      fetch: async (url, init) => platform.request(new Request(url, init)),
+      fetch: fetchPlacement,
     });
-    async function post(name: "agents.fleet.get" | "agents.goals.create", body: unknown) {
+    async function post(name: "agents.fleet.get" | "agents.goals.create" | "agents.goals.list" | "agents.goals.get", body: unknown, token?: string) {
       const path = `/api/v1/${name}`;
       const headers = new Headers({ "content-type": "application/json" });
-      attachPlacementTicket(headers, "POST", path, { handle: "alice", userId: OWNER, source: "auth" },
+      if (token) headers.set("authorization", "Bearer " + token);
+      else attachPlacementTicket(headers, "POST", path, { handle: "alice", userId: OWNER, source: "auth" },
         { handle: "alice", runtimeSlot: "primary", clerkUserId: OWNER }, secret);
       return gateway.request(path, { method: "POST", headers, body: JSON.stringify(body) });
     }
@@ -89,9 +102,40 @@ describe("agents mission App OS operations", () => {
       const plan = { clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596197", title: "Verify both computers",
         computerIds: ["primary", "preview"], specPath: "specs/check.md", specComputerId: "preview",
         agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
-      expect((await post("agents.goals.create", plan)).status).toBe(200);
-      expect(await call("agents.goals.get", { goalId: plan.clientRequestId })).toMatchObject({ result: { plan } });
+      const id = plan.clientRequestId;
+      const named = "1 agent · Main Computer, Additional Computer";
+      const counted = "1 agent · 2 computers";
+      fetchPlacement.mockClear();
+      const created = await post("agents.goals.create", plan);
+      expect(created.status).toBe(200);
+      expect(await created.json()).toMatchObject({ ok: true, result: { id, subtitle: named } });
+      expect(fetchPlacement).toHaveBeenCalledTimes(1);
+
+      async function expectGoalLabels(subtitle: string, token?: string) {
+        fetchPlacement.mockClear();
+        const list = await post("agents.goals.list", {}, token);
+        expect(list.status).toBe(200);
+        const page = await list.json();
+        expect(page).toMatchObject({ ok: true, result: { goals: [{ id, subtitle }] } });
+        if (subtitle === counted) expect(JSON.stringify(page)).not.toContain("Additional Computer");
+        expect(fetchPlacement).toHaveBeenCalledTimes(1);
+        fetchPlacement.mockClear();
+        const detail = await post("agents.goals.get", { goalId: id }, token);
+        expect(detail.status).toBe(200);
+        const body = await detail.json();
+        expect(body).toMatchObject({ ok: true, result: { plan, goal: { id, subtitle } } });
+        expect(body.result.context).toContain(subtitle);
+        if (subtitle === counted) expect(JSON.stringify(body)).not.toContain("Additional Computer");
+        expect(fetchPlacement).toHaveBeenCalledTimes(1);
+      }
+      await expectGoalLabels(named);
+      const repository = createApiTokenRepository(platformDb);
+      const { token } = await repository.create(OWNER, { name: "Primary only", bundle: "read_only", computers: ["primary"], expiresInDays: 1 }, "test");
+      const access = await issueApiAccessJwt({ secret: signingKey, owner: OWNER, token });
+      if (!access) throw new Error("Missing fixture access token");
+      await expectGoalLabels(counted, access.accessToken);
       await platformDb.executor.deleteFrom("user_machines").where("machine_id", "=", "machine-preview").execute();
+      await expectGoalLabels(counted);
       expect((await post("agents.goals.create", plan)).status).toBe(404);
     } finally {
       await api.close();
