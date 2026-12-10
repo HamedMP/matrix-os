@@ -6,7 +6,7 @@ import type { CodingAgentThreadStore } from "../coding-agents/thread-store.js";
 import type { NotificationDatabase } from "./schema.js";
 import { createAttentionRequestSource } from "./request-source.js";
 import { createNotificationRepository, type NotificationEvent } from "./repository.js";
-import { attentionPush, NotificationDeferredError, type NotificationTransport } from "./copy.js";
+import { attentionPush, NotificationDeferredError, NotificationPermanentError, type NotificationTransport } from "./copy.js";
 import { resolveChatNotifications } from "./chat-resolution.js";
 import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } from "./run-source.js";
 import { createThreadNotificationSource } from "./thread-source.js";
@@ -283,6 +283,8 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     } catch (error: unknown) {
       if (storageOpen && error instanceof NotificationDeferredError) { await repository.defer(event, error.retryAt); return; }
       warn(error);
+      // A refused relay request fails the event now: no retry and no direct send.
+      if (storageOpen && error instanceof NotificationPermanentError) { await repository.finish(event, "failed", now()); return; }
       if (storageOpen) await repository.retry(event, now());
     }
   }
