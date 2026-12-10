@@ -7,6 +7,7 @@
 pub mod acl;
 pub mod capacity;
 pub mod cli;
+pub mod computer;
 pub mod config;
 pub mod daemon;
 pub mod enroll;

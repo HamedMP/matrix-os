@@ -67,6 +67,9 @@ Commands:
   host request [--yes] | withdraw
                     Ask Matrix to make this machine a full computer (you
                     approve it in Matrix), or stop asking
+  computer [--json] Show what this machine is as a full Matrix computer and
+                    whether its runtime runs (the running node answers the
+                    same on a private socket for Matrix on this machine)
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -108,6 +111,10 @@ pub enum Command {
     Tailscale(crate::tailscale::TailscaleCommand),
     /// Show, ask for or give up being a full Matrix computer.
     Host(crate::host::HostCommand),
+    /// Show the full-computer binding of this machine.
+    Computer {
+        json: bool,
+    },
     /// List or use sessions that are already running here.
     Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
@@ -194,6 +201,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                             | "panes"
                             | "tailscale"
                             | "host"
+                            | "computer"
                     )
                 ) =>
             {
@@ -254,7 +262,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                         .ok_or_else(|| Error::usage("--lines takes a number from 1 to 10000."))?,
                 );
             }
-            Value(value) if matches!(command, Some("panes" | "tailscale" | "host")) && rest.len() < 4 => {
+            Value(value)
+                if matches!(command, Some("panes" | "tailscale" | "host" | "computer")) && rest.len() < 4 =>
+            {
                 rest.push(value.into_string().map_err(|_| Error::usage("That argument is not valid text."))?);
             }
             Value(value) if name.is_none() => {
@@ -274,6 +284,10 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("health") => Command::Health { json },
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
+        Some("computer") => match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            [] | ["status"] => Command::Computer { json },
+            _ => return Err(Error::usage("Use `matrix-node computer [--json]`.")),
+        },
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
         Some("host") => {
             use crate::host::HostCommand;
@@ -486,6 +500,7 @@ fn execute(
         Command::Panes(command) => {
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
         }
+        Command::Computer { json } => crate::computer::command(&ctx.paths, ctx.env, json, stdout),
         Command::HerdrCore { json } => crate::herdr::command(&ctx.paths, ctx.env, json, stdout),
         Command::Power { json, keep_awake_ac } => crate::power::command(&ctx, keep_awake_ac, json, stdout),
         Command::Install => install::install(&ctx, stdout),
@@ -687,6 +702,16 @@ mod tests {
                 matrix_network: true,
             })
         );
+    }
+
+    #[test]
+    fn parses_computer_status() {
+        assert_eq!(parse(args(&["computer"])).unwrap().command, Command::Computer { json: false });
+        assert_eq!(
+            parse(args(&["computer", "status", "--json"])).unwrap().command,
+            Command::Computer { json: true }
+        );
+        assert_eq!(parse(args(&["computer", "on"])).unwrap_err().exit_code(), 2);
     }
 
     #[test]
