@@ -125,8 +125,8 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
     </div>}
     {state.status === "connecting" && <p role="status" className="px-4 py-3">Connecting to shared terminal…</p>}
     {state.status === "reconnecting" && <p role="status" className="px-4 py-3">Reconnecting…</p>}
-    {state.status === "offline" && <div className="flex items-center gap-2 px-4 py-3">
-      <p role="status">The owner’s computer is offline.</p>
+    {(state.status === "offline" || state.status === "unreachable") && <div className="flex items-center gap-2 px-4 py-3">
+      <p role="status">{state.status === "offline" ? "The owner’s computer is offline." : "Can’t reach this shared terminal."}</p>
       <Button variant="secondary" size="sm" onClick={() => retry((value) => value + 1)}>Retry</Button>
     </div>}
     {state.error && <p role="status" className="px-4 py-2">{state.error === "control" ? "Couldn’t change control." : "Input wasn’t sent."}</p>}
