@@ -30,7 +30,7 @@ const NOTE_HOLD_MS = 2_000;
 const MAX_REPORT_COUNTS = 4_096;
 
 export interface TerminalAgentRuntime {
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: { tabId?: string; name: string; cwd: string; command?: string[]; accessScope?: TerminalTab["accessScope"] }): Promise<TerminalTab>;
   terminateTab(ref: TerminalRef, expectedIncarnation?: string): Promise<void>;

@@ -256,6 +256,18 @@ describe("shared Chrome-first surface", () => {
     expect(screen.getByRole("alert").textContent).toBe("Check your Matrix computer, then reconnect.");
     expect(screen.queryByText(/is unavailable\. Reconnect to try again/)).toBeNull();
   });
+  // QA 3b.15 (t1jb, ws9-chat6): inside Studio's Browser preview the surface's own "Browser · Unavailable ·
+  // Reconnect" row sat under the preview's toolbar. Embedded, there is no header; Reconnect stays reachable.
+  it("drops its header when embedded and keeps Reconnect in the placeholder", async () => {
+    status = { ...ready, available: false };
+    render(<BrowserSurface gatewayUrl={gatewayUrl} surface="browser" ensureSession={ensureSession} chrome="embedded" />);
+    await screen.findByText("Browser unavailable");
+    expect(document.querySelector(".matrix-browser-toolbar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Browser settings" })).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    const reconnect = screen.getByRole("button", { name: "Reconnect" });
+    expect(reconnect.closest(".matrix-browser-placeholder")).toBeTruthy();
+  });
   it("uses the same viewer with fixed desktop actions and no simulated app content", async () => {
     render(<BrowserSurface gatewayUrl={gatewayUrl} surface="desktop" ensureSession={ensureSession} />);
     const viewer = await screen.findByTitle("Your Matrix cloud desktop") as HTMLIFrameElement; message(viewer);

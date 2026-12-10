@@ -183,6 +183,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   }));
   const terminalWorkspaceProjectAdmission = createTerminalWorkspaceProjectAdmission({
     runtime: terminalWorkspaceRuntime,
+    terminalOwnerIds: terminalRuntimeOwnerIds,
     ...(gatewayCollaboration ? {
       projectOperationAdmission: gatewayCollaboration.projectOperationAdmission,
     } : {}),
@@ -267,6 +268,8 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     getPreviewTerminalOwner: readPreviewTerminalOwner,
     terminalOwnerIds: terminalRuntimeOwnerIds,
     projectAdmission: terminalWorkspaceProjectAdmission,
+    isAdoptedHerdrWorkspace: async (workspaceId) => (await terminalWorkspaceRuntime.listWorkspaces({ includeHerdr: true }))
+      .some((workspace) => workspace.id === workspaceId && workspace.scope === "herdr"),
   }));
   app.route("/api/terminal", createShellRoutes(shellRouteDeps));
   app.route(

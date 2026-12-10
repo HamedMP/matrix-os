@@ -35,7 +35,10 @@ it("opens the full page on Running and explains why New agent is unavailable", (
   expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
   expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
-  expect(screen.queryByRole("group", { name: "Group agents by" })).toBeNull();
+  expect(header.getByRole("group", { name: "Group agents by" })).toBeVisible();
+  expect(header.getByRole("button", { name: "All computers" })).toBeVisible();
+  expect(header.getByRole("button", { name: "New agent" })).toBeDisabled();
+  expect(header.getByText("across 1 computer")).toBeVisible();
 });
 
 it("offers New agent when a later computer has a launch client", () => {
@@ -86,6 +89,49 @@ it.each(["web", "electron"])("keeps ordinary Activity grouped and lets %s compar
   expect(screen.getByRole("article", { name: "Completed run" })).toBeVisible();
   expect(store.act).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
+});
+
+it("shows the full Activity header and scopes its list and read action to the selected computer", async () => {
+  const at = "2026-12-10T12:00:00.000Z";
+  const computers = ["Main", "Build"].map((name, index) => {
+    const computerId = name.toLowerCase();
+    const item = ActivityInboxItemSchema.parse({
+      id: `00000000-0000-4000-8000-00000000000${index + 1}`,
+      source: "terminal", sourceRef: "task", kind: "question", state: "open", revision: 1,
+      title: `Review on ${name}`, preview: null, computerId, target: { kind: "none" },
+      harness: null, readAt: null, readDevice: null, snoozedUntil: null, actions: [],
+      suggestedReplies: [], seq: 1, createdAt: at, updatedAt: at,
+    });
+    return { ...applyNodeList(emptyComputerInbox(computerId, name), []),
+      status: "ready" as const, connection: "live" as const, items: { [item.id]: item } };
+  });
+  const client = createAgentsClient({ request: vi.fn(), socketUrl: vi.fn() });
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: () => client, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} device="electron" onOpen={vi.fn()} onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+  const header = within(screen.getByRole("button", { name: "Back to app" }).closest("header")!);
+  expect(header.getByText("0 across 2 computers")).toBeVisible();
+  expect(header.getByRole("button", { name: "New agent" })).toBeEnabled();
+
+  const list = within(screen.getByRole("region", { name: "Activity items" }));
+  expect(list.getByRole("button", { name: /Review on Main/ })).toBeVisible();
+  expect(list.getByRole("button", { name: /Review on Build/ })).toBeVisible();
+  fireEvent.keyDown(header.getByRole("button", { name: "All computers" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Build" }));
+  expect(screen.getByRole("tab", { name: /^Activity/, selected: true })).toBeVisible();
+  expect(list.queryByRole("button", { name: /Review on Main/ })).toBeNull();
+  expect(list.getByRole("button", { name: /Review on Build/ })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+  expect(store.markAllRead).toHaveBeenCalledExactlyOnceWith("electron", "build");
+  fireEvent.click(header.getByRole("button", { name: "Machine" }));
+  expect(screen.getByRole("tab", { name: /^Running/, selected: true })).toBeVisible();
+  expect(header.getByRole("button", { name: "Machine", pressed: true })).toBeVisible();
+  expect(header.getByRole("button", { name: "Build" })).toBeVisible();
 });
 
 it("keeps the connected Rabbits view selected as its inventory count changes", () => {
@@ -143,6 +189,13 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
   expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
+  // Figma 85.1: the subtitle counts goals on Board ("17 goals across 1 computer"; "1 goal").
+  expect(screen.getByText("17 goals across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 1, content: <p>Goals board</p> }} />);
+  expect(screen.getByText("1 goal across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: null, content: <p>Goals board</p> }} />);
+  expect(screen.getByText("across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   // Figma 85.1/85.13: Board keeps the page's grouping, computer filter and New agent; picking a grouping shows Running.
   expect(screen.getByRole("group", { name: "Group agents by" })).toBeVisible();
   expect(screen.getByRole("button", { name: /All computers/ })).toBeVisible();

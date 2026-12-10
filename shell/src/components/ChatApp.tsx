@@ -5,7 +5,7 @@ import { WebStudioContextRow } from "./chat/WebStudioComposerParts";
 import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, routineOriginChatEligible } from "@matrix-os/ui";
-import { BrowserPermissionReviewProvider } from "@matrix-os/ui";
+import { BrowserPermissionReviewProvider, chatReplyMetaFor, type ChatReplyRun } from "@matrix-os/ui";
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
@@ -202,6 +202,8 @@ interface ChatAppProps {
   providerSelection?: CanonicalChatModelSelection;
   executionControls?: import("@matrix-os/contracts").CanonicalChatExecutionControls;
   boundProviderInstanceId?: string;
+  /** Settled replies' runs, for Studio's reply meta row (Figma 34.12). */
+  replyRuns?: ReadonlyMap<string, ChatReplyRun>;
   onSubmitInput?: (runId: string, requestId: string, input: Omit<CanonicalSubmitChatInputRequest, "clientRequestId">) => Promise<boolean>;
   onSubmitApproval?: (
     runId: string,
@@ -219,7 +221,7 @@ interface ChatAppProps {
   ) => void;
   mobile?: boolean;
   /** A Web Studio Chat tab (Figma 3b.2): Studio's sidebar owns navigation, so no rail, and the Studio composer. */
-  studioTab?: { computerLabel?: string };
+  studioTab?: { computerLabel?: string; /** The Chat's harness for the approval title ("claude wants to …"). */ agent?: string };
 }
 
 export function ChatApp(props: ChatAppProps) {
@@ -252,6 +254,7 @@ function ChatAppContent({
   providerSelection,
   executionControls,
   boundProviderInstanceId,
+  replyRuns,
   browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
@@ -856,7 +859,8 @@ function ChatAppContent({
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
-            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} planReply={planReply} />
+            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} approvalAgent={studioTab?.agent} planReply={planReply}
+            replyMeta={studioTab ? (messageId) => chatReplyMetaFor(replyRuns?.get(messageId), providerState.catalog) : undefined} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

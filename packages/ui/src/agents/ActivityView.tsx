@@ -45,8 +45,9 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions, needsYouOnly = false }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions; needsYouOnly?: boolean }) {
-  const computers = useAgentsInbox(store);
+export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions, computerId, needsYouOnly = false }: { store: AgentsInboxStore; computerId?: string; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions; needsYouOnly?: boolean }) {
+  const inventory = useAgentsInbox(store);
+  const computers = useMemo(() => computerId ? inventory.filter(computer => computer.computerId === computerId) : inventory, [computerId, inventory]);
   const now = useNow();
   const rows = useMemo(() => {
     const all = inboxRows(computers);
@@ -65,7 +66,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const [split, setSplit] = useState<{ pinnedKey: string; direction: "right" | "down" } | null>(null);
   const review = useActivityReview(store);
   useEffect(() => {
-    if (!review) return;
+    if (!review || (computerId && review.computerId !== computerId)) return;
     const match = rows.find(row => row.computerId === review.computerId && row.item.id === review.itemId);
     if (match) {
       setFilter("all");
@@ -76,7 +77,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       if (computer?.status === "loading" || computer?.status === "idle") return;
     }
     store.activityReview?.select(null);
-  }, [review, rows, computers, store]);
+  }, [review, rows, computers, computerId, store]);
   // Blocked cards (85.11) carry their own actions: the inspector shows the other kinds.
   const inspectable = ordered.filter((row) => !isBlockedRow(row));
   const pinned = !expanded && split ? inspectable.find(row => inboxRowKey(row) === split.pinnedKey) : undefined;
@@ -143,7 +144,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {expanded && !needsYouOnly && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
     {ordered.length > 0 ? <div className={expanded
-      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
+      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-x-hidden overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
       : "agents-activity"} data-preview={selected || pinned ? "open" : "closed"}>
       <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "agents-activity-list"} style={expanded ? border : undefined}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
@@ -153,7 +154,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
           {group.rows.map(rowButton)}
         </div>)}
       </section>
-      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
+      <div ref={inspector} tabIndex={-1} data-split={pinned && selected ? split?.direction : undefined} className={expanded ? "min-w-0 overflow-x-hidden rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
         {pinned && detail(pinned, true)}
         {selected && detail(selected, false)}
       </div>
@@ -215,8 +216,9 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane,
         <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
           title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
         <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
-        <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
-          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." /></p>
+        <div className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
+          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." />
+        </div>
       </>}
     </div>
   </article>;

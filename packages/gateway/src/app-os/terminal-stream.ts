@@ -16,7 +16,7 @@ import type { AppOsRefusalCode, AppOsStreamHandle, AppOsStreamSink } from "./str
 
 export interface AppOsTerminalDeps {
   terminal: TerminalTabSessionDeps;
-  terminalEvents: Pick<TerminalEventHub, "subscribe">;
+  terminalEvents: Pick<TerminalEventHub, "subscribe"> & Partial<Pick<TerminalEventHub, "isHerdrWorkspace">>;
 }
 
 type ServerFrame = z.infer<typeof TerminalTabServerFrameSchema>;
@@ -142,7 +142,8 @@ async function openTerminalEvents(deps: AppOsTerminalDeps, principal: RequestPri
     close: () => { sink.end("unavailable"); },
     // Above 1 MiB the hub skips changes and sends a new snapshot once this drains.
     backlog: () => sink.backlog(),
-    visible: (ref) => !isHerdrTerminalRef(ref),
+    // Neither Herdr terminals nor adopted Herdr spaces (spec 2772 herdr-import) reach App OS.
+    visible: (ref) => !isHerdrTerminalRef(ref) && !deps.terminalEvents.isHerdrWorkspace?.(ref.workspaceId),
   });
   return {
     receive() { /* This stream has no `send` schema, so the socket never forwards a frame to it. */ },

@@ -86,7 +86,11 @@ function useBanner(state: CreditState | null, now: () => number) {
 
 const defaultNow = () => Date.now();
 
-export function CreditNotices({ client, onAddCredit, onUseOwnKey, onUpgradeStarter, starterCapCopy, onAction, pollMs = POLL_MS, now = defaultNow }: CreditNoticesProps) {
+export function CreditNotices(props: CreditNoticesProps) {
+  return useCreditNotices(props);
+}
+
+export function useCreditNotices({ client, onAddCredit, onUseOwnKey, onUpgradeStarter, starterCapCopy, onAction, pollMs = POLL_MS, now = defaultNow }: CreditNoticesProps) {
   const state = useCreditState(client, pollMs);
   const banner = useBanner(state, now);
   const [limitClosedFor, setLimitClosedFor] = useState<string | null>(null);
@@ -97,6 +101,8 @@ export function CreditNotices({ client, onAddCredit, onUseOwnKey, onUpgradeStart
     if (state) setLimitClosedFor(state.resetAt);
     then?.();
   };
+
+  if (!banner.show && !limitOpen) return null;
 
   return (
     <>

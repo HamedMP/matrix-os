@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 
-import React from "react";
+import React, { useContext } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
+
+const poolConsumer = vi.hoisted(() => ({ useRequest: (): AccountPoolNavigationRequest | null => null }));
 
 const billingState = vi.hoisted(() => ({
   active: true as boolean | null,
@@ -47,7 +50,13 @@ vi.mock("../../shell/src/components/settings/sections/AppearanceSection.js", () 
   AppearanceSection: () => <div>Appearance settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/AgentSection.js", () => ({
-  AgentSection: ({ automaticCreditRefreshEnabled, studioRoutes }: { automaticCreditRefreshEnabled: boolean; studioRoutes?: boolean }) => <div data-testid="credit-refresh-scope" data-routes={String(studioRoutes)} data-enabled={String(automaticCreditRefreshEnabled)}>Agents and providers settings</div>,
+  AgentSection: ({ automaticCreditRefreshEnabled, studioRoutes }: { automaticCreditRefreshEnabled: boolean; studioRoutes?: boolean }) => {
+    const request = poolConsumer.useRequest();
+    return <div data-testid="credit-refresh-scope" data-routes={String(studioRoutes)} data-enabled={String(automaticCreditRefreshEnabled)}>
+      Agents and providers settings
+      {request && <button type="button" onClick={request.consume}>{request.pool} pool request</button>}
+    </div>;
+  },
 }));
 vi.mock("../../shell/src/components/settings/sections/IdentityPersonalitySection.js", () => ({
   IdentityPersonalitySection: () => <div>Identity and personality settings</div>,
@@ -89,6 +98,7 @@ describe("Settings panel with the Studio v2 frame", () => {
     vi.resetModules();
     billingState.active = true;
     billingState.mobile = false;
+    poolConsumer.useRequest = () => null;
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "all");
   });
   afterEach(() => {
@@ -128,6 +138,26 @@ describe("Settings panel with the Studio v2 frame", () => {
     render(<Settings open defaultSection="providers" onOpenChange={() => {}} />);
     expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
     expect(screen.getByText("Settings", { selector: "span" }).closest("header")?.textContent).toContain("Agents & providers");
+  });
+
+  it("delivers a terminal account pool request to lazy Web Settings and acknowledges it once", async () => {
+    const { AccountPoolNavigationContext } = await import("@matrix-os/ui/ai-accounts");
+    poolConsumer.useRequest = () => useContext(AccountPoolNavigationContext);
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { useSettingsNavigation } = await import("../../shell/src/hooks/useSettingsNavigation.js");
+    function Harness() {
+      const nav = useSettingsNavigation();
+      return <>
+        <button type="button" onClick={() => nav.openSettings("agents-providers", { pool: "pi" })}>Choose another account</button>
+        <Settings open={nav.settingsOpen} defaultSection={nav.settingsDefaultSection} sectionExplicit={nav.settingsSectionExplicit}
+          navigationRequestId={nav.settingsNavigationRequestId} onOpenChange={nav.setSettingsOpen}
+          navigationOptions={nav.settingsOptions} consumeNavigationOptions={nav.consumeSettingsOptions} />
+      </>;
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "pi pool request" }));
+    expect(screen.queryByRole("button", { name: "pi pool request" })).toBeNull();
   });
 
   it("keeps Computers reachable, under the same id as Electron, and Web's old id", async () => {

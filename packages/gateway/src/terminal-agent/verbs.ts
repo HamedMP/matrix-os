@@ -40,7 +40,7 @@ export class TerminalAgentVerbError extends Error {
 }
 
 export interface TerminalAgentVerbRuntime {
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   getSnapshot(ref: TerminalRef): Promise<unknown>;
   /** The screen read from zellij now; null or absent when only the snapshot is available. */
   captureScreen?(ref: TerminalRef, lines: number): Promise<unknown>;
@@ -161,7 +161,8 @@ export function createTerminalAgentVerbs(options: {
 
   async function requireTab(refInput: TerminalRef): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
-    const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
+    // Adopted Herdr tabs are ordinary TerminalRefs for send/wait (spec 2772 herdr-import).
+    const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true })).find((candidate) => candidate.id === ref.workspaceId);
     const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
     if (!tab || tab.accessScope !== "owner") throw new TerminalAgentVerbError("not_found");
     return tab;

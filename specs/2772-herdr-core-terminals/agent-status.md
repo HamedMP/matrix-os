@@ -89,3 +89,18 @@ Output `TerminalAgentStatus`:
 - One unit suite runs the resolver over recorded hc 0.1.23 records: Claude 7501 done/unseen, then seen; Codex through the helper; a Pi blocked report; a screen-only blocked agent; a plain shell; an exited terminal with code 1. Each case asserts its `explain`.
 - Web Studio, Electron Studio, the sidebar, the Agents page and Needs you show the same status for the same terminal within 1 s.
 - The two-viewer credit fixture passes, with old clients unchanged.
+
+## S8. Account-limit screens (limit producer, 2026-12-10)
+
+- **Goal:** a terminal agent stopped at an account limit shows as Needs you, with its reset time. The account pool gets one observation per limit episode.
+- **Detect** (runtime, `MATRIX_TERMINAL_SCREEN_DETECTION=1`):
+  - Claude Code: "You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin)", also 5-hour/session.
+  - Codex: "You’ve hit your usage limit. … or try again at 3:42 PM."
+  - The message must be the agent's last words: within the bottom 12 non-blank lines, with no shell prompt after it.
+  - Only stopped claude/codex agents are read: at most once per terminal per 10 s and 8 screens per pass. A one-second cache shares a pass's screen with S4.
+  - Wire facts carry `limit {agent, window, resetsAt, line, episodeId, observedAtMs}`. `episodeId` stays the same while the same message stays.
+- **Status:** a stopped agent with `limit` resolves to needs-you, kind `limit`, source `screen`, with `limit {window, resetsAt}` and the message as activity. Working again or an exit wins.
+- **Pool** (gateway module `herdr-parity-terminal-limits`, same switch, every 15 s): one `HarnessLimitSignal` per episode through WS-15's `lifecycle.accountSwitch` port.
+  - Fields: `sessionRef terminal:<workspaceId>:<tabId>`, `memberId null`, `model "unknown"`, no executor.
+  - Screen text cannot attest the account, model or conversation, so nothing resumes automatically. Starting the task on another account is a human click (WS-15 and the UI).
+  - A failed hand-off is retried on the next tick.

@@ -55,7 +55,7 @@ export const SshTargetSchema = z.string().min(1).max(255).regex(SSH_TARGET_PATTE
 export const LOCAL_MACHINES_MAX = 64;
 /**
  * How to reach a machine beyond its target (spec 2706 layer 7): a port, an
- * identity file on this Mac (a path, never its contents), a jump host, or
+ * identity file on this computer (a path, never its contents), a jump host, or
  * Tailscale SSH. The main process builds the ssh command from these; the
  * renderer never sends a command.
  */
@@ -219,7 +219,7 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: Unavailable }),
     ]),
   },
-  // Which coding agents This Mac's own login shell can start, for the "+" menu (Figma 25.1).
+  // Which coding agents This computer's own login shell can start, for the "+" menu (Figma 25.1).
   "local-terminal:agents": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [
@@ -274,7 +274,7 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: z.enum([...UNAVAILABLE, "rate-limited"]) }),
     ]),
   },
-  // This Mac's tailnet peers, for one-click Add machine; Tailscale missing, stopped or logged out says so.
+  // This computer's tailnet peers, for one-click Add machine; Tailscale missing, stopped or logged out says so.
   "local-terminal:tailscale-peers": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [

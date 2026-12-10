@@ -107,4 +107,20 @@ describe("Web Mobile New session sheet matches M2.11 (Figma 3216:2170)", () => {
     expect(screen.queryByTestId("mobile-chat-app")).toBeNull();
     expect(await screen.findByRole("button", { name: "New session" })).toBeInTheDocument();
   });
+
+  it("tells floating sheets to clear the tab bar only while the tab bar shows", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    const root = document.documentElement;
+    await openSheet();
+    expect(root.style.getPropertyValue("--mx-bottom-chrome")).toBe("57px");
+    fireEvent.click(screen.getByRole("radio", { name: "Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Start on / }));
+    await screen.findByTestId("mobile-chat-app");
+    expect(root.style.getPropertyValue("--mx-bottom-chrome")).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+    await screen.findByRole("button", { name: "New session" });
+    expect(root.style.getPropertyValue("--mx-bottom-chrome")).toBe("57px");
+    cleanup();
+    expect(root.style.getPropertyValue("--mx-bottom-chrome")).toBe("");
+  });
 });

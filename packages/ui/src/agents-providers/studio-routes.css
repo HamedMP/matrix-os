@@ -13,6 +13,8 @@
 .matrix-ap-route button.matrix-ap-signin-here::after { content: none; }
 .matrix-ap-route:has(.matrix-ap-signin-here) td:last-child::after { display: none; }
 .matrix-ap-routes-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+/* 93.7 All harnesses: the back link keeps its own width, as on Accounts. */
+.matrix-ap-subview-head { display: flex; justify-content: flex-start; }
 .matrix-ap-routes h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
 .matrix-ap-routes header p { margin: 2px 0 0; color: var(--matrix-ap-muted); font-size: 12px; }
 .matrix-ap-routes-scroll {
@@ -63,8 +65,7 @@
 .matrix-ap-route .matrix-ap-agent-logo, .matrix-ap-route .matrix-ap-agent-logo img { width: 16px; height: 16px; }
 .matrix-ap-route .matrix-ap-agent-logo { flex: 0 0 16px; }
 /* 3g.1: status pills stay on one line so rows keep 44 px. */
-.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: nowrap; }
-.matrix-ap-route .matrix-ap-status-chip i { display: none; }
+.matrix-ap-route .st-pill { white-space: nowrap; }
 .matrix-ap-route-accounts > [aria-expanded="true"] > svg { transform: rotate(90deg); }
 .matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
 /* 4.5/3g.1: the expanded editor lines up with the row text (16 px). */
@@ -98,13 +99,17 @@
 }
 .matrix-ap-catalog td code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--matrix-ap-muted); }
 .matrix-ap-catalog__muted { color: var(--matrix-ap-muted); }
+.matrix-ap-catalog .st-pill { display: inline-flex; align-items: center; gap: 4px; }
+.matrix-ap-catalog__spinner { animation: matrix-ap-catalog-spin 1s linear infinite; flex: none; }
+@keyframes matrix-ap-catalog-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .matrix-ap-catalog__spinner { animation: none; } }
 .matrix-ap-catalog .matrix-ap-route td:last-child::after { display: none; }
 .matrix-ap-catalog__row[data-open] { background: var(--matrix-ap-sunken); }
 .matrix-ap-catalog__editor { background: var(--matrix-ap-sunken); }
 .matrix-ap-catalog__editor td { padding-top: 0; }
 .matrix-ap-catalog__editor form { display: flex; gap: 8px; align-items: center; }
 .matrix-ap-catalog__editor input {
-  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
+  flex: 1; min-width: 0; height: var(--studio-size-control, 28px); padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
   background: var(--matrix-ap-surface); color: inherit; font: inherit; font-size: 12px;
 }
 .matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }

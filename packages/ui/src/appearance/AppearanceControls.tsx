@@ -6,12 +6,14 @@ import type { AppearancePreferences } from "@matrix-os/brand/themes/preferences"
 export type { AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 export interface AppearanceControlsProps {
   showThemePickers?: boolean;
+  /** False where the page draws its own Live preview (Studio Appearance, 3g.13). */
+  showPreview?: boolean;
   value: AppearancePreferences; resolvedMode: 'light' | 'dark'; pending?: boolean; error?: string | null;
   onChange: (patch: Partial<AppearancePreferences>) => void | Promise<void>;
 }
 const labels = { background: 'Background', surface: 'Panels', text: 'Text', accent: 'Buttons', border: 'Borders' };
 const fieldStyle: React.CSSProperties = { padding: '8px 10px', border: '1px solid var(--appearance-border, var(--border-default, var(--border, #c8c6c6)))', borderRadius: 6, background: 'transparent', color: 'inherit', font: 'inherit' };
-export function AppearanceControls({ value, resolvedMode, pending, error, onChange, showThemePickers = true }: AppearanceControlsProps) {
+export function AppearanceControls({ value, resolvedMode, pending, error, onChange, showThemePickers = true, showPreview = true }: AppearanceControlsProps) {
   const [draft, setDraft] = useState<CustomTheme | null>(null);
   const [editingMode, setEditingMode] = useState<'light' | 'dark'>(resolvedMode);
   const variant = getThemeVariant(value.themeId, resolvedMode, value.customTheme);
@@ -69,7 +71,7 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" disabled={pending} style={button(true)} onClick={() => change({ themeId: 'custom', customTheme: draft })}>Save custom theme</button><button type="button" disabled={pending} style={button(false)} onClick={() => setDraft({ ...draft, [editingMode]: {} })}>Reset {editingMode} colors</button><button type="button" style={button(false)} onClick={() => setDraft(null)}>Close editor</button></div>
       </>}
     </section>}
-    <ThemePreview variant={variant} fontFamily={font.family} monoFamily={mono.family} />
+    {showPreview && <ThemePreview variant={variant} fontFamily={font.family} monoFamily={mono.family} />}
     {pending && <p role="status">Saving appearance…</p>}
     {error && <p role="alert">{error}</p>}
   </div>;

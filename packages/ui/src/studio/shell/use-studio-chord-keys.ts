@@ -16,6 +16,8 @@ export interface StudioChordHandlers {
   /** The activation for tab `index` (9 = the last), or null when there is no such tab so the key passes on. */
   tab?: (index: number) => Run | null;
   isFlagOn: (flag: string) => boolean;
+  /** Registered commands this host already binds elsewhere (Electron: its shortcut catalog's ids), so none runs twice. */
+  boundElsewhere?: (commandId: string) => boolean;
 }
 
 /**
@@ -33,7 +35,7 @@ export function useStudioChordKeys(handlers: StudioChordHandlers): void {
       : chord?.type === "right-panel" ? handlers.rightPanel
       : chord?.type === "view" ? () => handlers.view(chord.view)
       : chord?.type === "tab" ? handlers.tab?.(chord.index)
-      : studioCommandForEvent(event, registered, handlers.isFlagOn, mac)?.run;
+      : studioCommandForEvent(event, handlers.boundElsewhere ? registered.filter((command) => !handlers.boundElsewhere!(command.id)) : registered, handlers.isFlagOn, mac)?.run;
     if (!run) return;
     event.preventDefault();
     event.stopPropagation();

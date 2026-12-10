@@ -7,7 +7,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
 import { getCodeEditorUrl } from "@/lib/feature-flags";
 import { buildWebDesktopIconApps, resolveWebDesktopBuiltInLaunch, STUDIO_DESTINATION_PATH, webShellIconUrlForApp } from "@/lib/web-desktop-app-launch";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioShell } from "@/lib/studio-host-stores";
 
 export interface WebStudioApp {
   name: string;

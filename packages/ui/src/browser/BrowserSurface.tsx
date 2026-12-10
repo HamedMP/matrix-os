@@ -56,7 +56,7 @@ function ReadyBrowserSurface(props: BrowserSurfaceProps & { recheckSetup?: () =>
     if (await control(value) && value === "restore-chrome" && desktop) props.onOpenBrowser?.();
   };
   return <section className="matrix-browser-surface ph-no-capture" data-surface={props.surface} aria-label={desktop ? "Cloud desktop" : "Browser"}>
-    <header className="matrix-browser-toolbar">
+    {props.chrome === "embedded" ? null : <header className="matrix-browser-toolbar">
       <div className="matrix-browser-identity">{desktop ? <Monitor size={20} aria-hidden="true"/> : <Globe2 size={20} aria-hidden="true"/>}
         <span>{desktop ? "Cloud desktop" : "Browser"}</span></div>
       <span className="matrix-browser-state" role="status" data-connected={connected}>{state.busy ? "Applying action…" : label}</span>
@@ -80,7 +80,7 @@ function ReadyBrowserSurface(props: BrowserSurfaceProps & { recheckSetup?: () =>
         {!settings && (state.connection === "disconnected" || state.connection === "unavailable") && <button disabled={state.busy || props.active === false} onClick={reconnect}><RefreshCw size={16} aria-hidden="true"/>Reconnect</button>}
         <button ref={settingsTrigger} className="matrix-browser-icon-button" aria-label="Browser settings" aria-expanded={settings} onClick={() => setSettings(value => !value)}><Settings2 size={18} aria-hidden="true"/></button>
       </div>
-    </header>
+    </header>}
     {/* Unavailable with no viewer: the placeholder below says it (once) and is the announcement. */}
     {state.error && !(state.connection === "unavailable" && !state.viewerUrl) && <p className="matrix-browser-error" role="alert">{state.error}</p>}
     <div className="matrix-browser-viewport">
@@ -94,6 +94,8 @@ function ReadyBrowserSurface(props: BrowserSurfaceProps & { recheckSetup?: () =>
         <p role={state.connection === "unavailable" ? "alert" : undefined}>{state.connection === "disconnected" ? "Reconnect to continue. Your tabs and apps stay open."
           : state.connection === "unavailable" ? "Check your Matrix computer, then reconnect."
           : "Your browser and apps run on your Matrix computer."}</p>
+        {props.chrome === "embedded" && (state.connection === "disconnected" || state.connection === "unavailable")
+          ? <button disabled={state.busy || props.active === false} onClick={reconnect}><RefreshCw size={16} aria-hidden="true"/>Reconnect</button> : null}
       </div>}
       {minimized && state.viewerUrl && <div className="matrix-browser-recovery"><strong>Chrome is minimized</strong>
         <button disabled={!interactive} onClick={() => { void action("restore-chrome"); }}>Restore Chrome</button></div>}

@@ -538,7 +538,7 @@
 .matrix-ap-status-chip[data-state="needs-attention"] i { background: var(--matrix-ap-warning); }
 .matrix-ap-agent-details { padding: 0 16px 20px; }
 .matrix-ap-enablement { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; color: var(--matrix-ap-muted); font-size: 11px; }
-.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: 28px; }
+.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: var(--studio-size-control, 28px); }
 @media (max-width: 520px) { .matrix-ap-agent-details { padding-left: 20px; } .matrix-ap-rail-item { padding-inline: 12px; gap: 8px; } .matrix-ap-status-chip { font-size: 11px; } }
 .matrix-ap-workflow h3, .matrix-ap-connected h3 { font-size: 12px; font-weight: 500; margin: 14px 0 8px; }
 .matrix-ap-install progress, .matrix-ap-account-usage progress { width: 100%; accent-color: var(--matrix-ap-accent); height: 6px; }

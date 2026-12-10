@@ -97,6 +97,11 @@ export interface TerminalEventSubscription {
 
 export interface TerminalEventHub {
   subscribe(subscriber: TerminalEventSubscriber): TerminalEventSubscription;
+  /**
+   * An adopted Herdr space (scope `herdr`, spec 2772 herdr-import) as of the last listing:
+   * a subscriber that did not ask for `scopes=herdr` filters these out with `visible`.
+   */
+  isHerdrWorkspace(workspaceId: string): boolean;
   tick(): Promise<void>;
   size(): number;
   shutdown(): void;
@@ -213,7 +218,7 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
  * One shared poll serves every subscriber; it runs only while someone listens.
  */
 export function createTerminalEventHub(options: {
-  runtime: { listWorkspaces(): Promise<TerminalWorkspace[]> };
+  runtime: { listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]> };
   status: TerminalAgentStatusSource;
   now?: () => number;
   pollMs?: number;
@@ -229,6 +234,9 @@ export function createTerminalEventHub(options: {
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   const subscribers = new Set<SubscriberState>();
   let facts: Map<string, TerminalTabFacts> | null = null;
+  // Bounded by the listing (at most 1,000 workspaces); replaced on every tick.
+  let herdrWorkspaces: ReadonlySet<string> = new Set();
+  let previousHerdr: ReadonlySet<string> = new Set();
   let done: Map<string, DoneTab> = new Map();
   let attention: { tabs: Record<string, TerminalTabAttention>; json: string } | null = null;
   let seq = 0;
@@ -304,13 +312,19 @@ export function createTerminalEventHub(options: {
     }
     if (subscribers.size === 0) return;
     const [workspaces, statuses, agentFacts, parents] = await Promise.all([
-      options.runtime.listWorkspaces(), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
+      options.runtime.listWorkspaces({ includeHerdr: true }), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
       options.parents?.().catch((error: unknown) => {
         // Advisory: without it, registry children only lose their parent link on screen.
         console.warn("[gateway] terminal agent parents unavailable", error instanceof Error ? error.name : "unknown_error");
         return new Map<string, string>();
       }) ?? new Map<string, string>(),
     ]);
+    // Known before any frame of this tick is built, so a filter never sees an unknown herdr tab.
+    // A removed adopted space keeps its classification for this tick, so its `removed` events
+    // stay hidden from subscribers that never saw it.
+    const listedHerdr = workspaces.filter((workspace) => workspace.scope === "herdr").map((workspace) => workspace.id);
+    herdrWorkspaces = new Set([...listedHerdr, ...previousHerdr]);
+    previousHerdr = new Set(listedHerdr);
     const listed = factsFrom(workspaces, statuses, agentFacts, parents);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
@@ -356,6 +370,9 @@ export function createTerminalEventHub(options: {
   }
 
   return {
+    isHerdrWorkspace(workspaceId) {
+      return herdrWorkspaces.has(workspaceId);
+    },
     subscribe(subscriber) {
       if (stopped) throw new Error("Terminal events are shutting down");
       if (subscribers.size >= MAX_SUBSCRIBERS) throw new Error("Terminal event capacity reached");

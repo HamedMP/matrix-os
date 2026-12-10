@@ -1,20 +1,27 @@
 import { sql, type Kysely } from "kysely";
-import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
+import { spawnedNodeId, type AgentNode, type SpawnHarness } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
 import { AgentsError } from "./errors.js";
 import type { NodesService } from "./nodes-service.js";
-import { nodeFromRow } from "./spawn-service.js";
+import { nodeFromRow, type TabRef } from "./spawn-service.js";
 
 /** A deleted session can be restored this long (the UI's 5 s undo, with margin), then it is gone for good. */
 export const DELETE_UNDO_MS = 60_000;
 const ARCHIVED_PAGE = 50;
+
+export interface ArchiveTerminalObservation {
+  incarnation: string;
+  name: string;
+  harness: Exclude<SpawnHarness, "shell">;
+}
 
 export interface SessionsService {
   rename(ownerId: string, nodeId: string, name: string, baseRevision: number): Promise<AgentNode>;
   pin(ownerId: string, nodeId: string, pinned: boolean, baseRevision: number): Promise<AgentNode>;
   /** SES-1: archiving a running agent asks first (`confirmStop`), then stops it. */
   archive(ownerId: string, nodeId: string, confirmStop: boolean): Promise<AgentNode>;
+  archiveTerminal(ownerId: string, input: TabRef & { incarnation: string; confirmStop: boolean }): Promise<AgentNode>;
   /** Undoes an archive, or a delete within its window. */
   restore(ownerId: string, nodeId: string): Promise<AgentNode>;
   /** Soft delete; a repeat delete never refreshes the tombstone. */
@@ -28,6 +35,8 @@ export interface SessionsService {
 export function createSessionsService(options: {
   db: Kysely<AgentsDatabase>;
   nodes: Pick<NodesService, "stop">;
+  computerId: string | null;
+  archiveTerminalObservation?: (ref: TabRef) => Promise<ArchiveTerminalObservation | null>;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
 }): SessionsService {
@@ -59,18 +68,48 @@ export function createSessionsService(options: {
     return nodeFromRow(row);
   }
 
+  async function archive(ownerId: string, nodeId: string, confirmStop: boolean) {
+    const row = await db.selectFrom("agent_nodes").select(["state"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).where("deleted_at", "is", null).executeTakeFirst();
+    if (!row) throw new AgentsError("not_found");
+    const running = row.state === "live" || row.state === "starting";
+    if (running && !confirmStop) throw new AgentsError("conflict", { needsConfirm: "stop" });
+    // Stop outside any transaction (no terminal call inside a lock, LIV-6).
+    if (running) await options.nodes.stop(ownerId, nodeId);
+    return write(ownerId, nodeId, null, { archived_at: now() });
+  }
+
   return {
     rename: (ownerId, nodeId, name, baseRevision) => write(ownerId, nodeId, baseRevision, { display_name: name }),
     pin: (ownerId, nodeId, pinned, baseRevision) => write(ownerId, nodeId, baseRevision, { pinned }),
 
-    async archive(ownerId, nodeId, confirmStop) {
-      const row = await db.selectFrom("agent_nodes").select(["state"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).where("deleted_at", "is", null).executeTakeFirst();
-      if (!row) throw new AgentsError("not_found");
-      const running = row.state === "live" || row.state === "starting";
-      if (running && !confirmStop) throw new AgentsError("conflict", { needsConfirm: "stop" });
-      // Stop outside any transaction (no terminal call inside a lock, LIV-6).
-      if (running) await options.nodes.stop(ownerId, nodeId);
-      return write(ownerId, nodeId, null, { archived_at: now() });
+    archive,
+
+    async archiveTerminal(ownerId, input) {
+      const { workspaceId, tabId, incarnation, confirmStop } = input;
+      const ref = { workspaceId, tabId };
+      const nodeId = spawnedNodeId(options.computerId, ref, incarnation);
+      const existing = await db.selectFrom("agent_nodes").selectAll()
+        .where("owner_id", "=", ownerId).where("id", "=", nodeId).executeTakeFirst();
+      if (existing?.deleted_at) throw new AgentsError("not_found");
+      if (existing?.archived_at) return nodeFromRow(existing);
+
+      const current = await options.archiveTerminalObservation?.(ref);
+      if (!current) throw new AgentsError("not_found");
+      if (current.incarnation !== incarnation) throw new AgentsError("stale_revision");
+      if (!confirmStop) throw new AgentsError("conflict", { needsConfirm: "stop" });
+
+      const at = now();
+      await db.insertInto("agent_nodes").values({
+        id: nodeId, owner_id: ownerId, computer_id: options.computerId, workspace_id: workspaceId, tab_id: tabId,
+        incarnation, parent_node_id: null, space_id: null, name: current.name.slice(0, 64).toWellFormed(), labels: "{}", harness: current.harness,
+        template: null, placement: "tab", focus: false, pin_side: false, lifetime: "outlive", keep: true,
+        state: "live", exit_code: null, created_by: "user", depth: 0, agent_status: null, status_message: null,
+        display_name: null, pinned: false, archived_at: null, deleted_at: null, revision: 1,
+        last_progress_at: at, created_at: at, finished_at: null,
+      }).onConflict(conflict => conflict.column("id").doNothing()).execute();
+
+      // The stop fence checks the admitted incarnation again after the database write.
+      return archive(ownerId, nodeId, true);
     },
 
     restore(ownerId, nodeId) {

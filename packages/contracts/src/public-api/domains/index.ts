@@ -19,8 +19,11 @@ import * as computeNodes from "#public-api/domains/compute-nodes";
 import * as setupImport from "#public-api/domains/setup-import";
 import * as rabbits from "#public-api/domains/rabbits";
 import * as studioRail from "#public-api/domains/studio-rail";
+import * as studioUi from "#public-api/domains/studio-ui";
+import * as computerIdentity from "#public-api/domains/computer-identity";
 import * as rabbitEmployees from "#public-api/domains/rabbit-employees";
 import * as tasks from "#public-api/domains/tasks";
+import * as schedules from "#public-api/domains/schedules";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -33,8 +36,11 @@ export const DOMAIN_SCOPES = {
   ...setupImport.SCOPES,
   ...rabbits.SCOPES,
   ...studioRail.SCOPES,
+  ...studioUi.SCOPES,
+  ...computerIdentity.SCOPES,
   ...rabbitEmployees.SCOPES,
   ...tasks.SCOPES,
+  ...schedules.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -48,8 +54,11 @@ export const DOMAIN_OPERATIONS = {
   ...setupImport.OPERATIONS,
   ...rabbits.OPERATIONS,
   ...studioRail.OPERATIONS,
+  ...studioUi.OPERATIONS,
+  ...computerIdentity.OPERATIONS,
   ...rabbitEmployees.OPERATIONS,
   ...tasks.OPERATIONS,
+  ...schedules.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -63,6 +72,9 @@ export const DOMAIN_BINDINGS = {
   ...setupImport.BINDINGS,
   ...rabbits.BINDINGS,
   ...studioRail.BINDINGS,
+  ...studioUi.BINDINGS,
+  ...computerIdentity.BINDINGS,
   ...rabbitEmployees.BINDINGS,
   ...tasks.BINDINGS,
+  ...schedules.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

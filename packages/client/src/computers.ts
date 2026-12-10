@@ -13,6 +13,11 @@ export interface ComputersNamespace {
   health(input: AppOsInput<"computers.health">, options?: CallOptions): Promise<AppOsOutput<"computers.health">>;
   remove(input: AppOsInput<"computers.remove">, options?: CallOptions): Promise<AppOsOutput<"computers.remove">>;
   get(computer: string, options?: CallOptions & { includeShareBaseUrl?: true }): Promise<Computer>;
+  /** Each computer's chosen icon and color (Figma section 89), owner-scoped on the platform. */
+  identity: {
+    list(input?: AppOsInput<"computers.identity.list">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.list">>;
+    set(input: AppOsInput<"computers.identity.set">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.set">>;
+  };
 }
 
 export function createComputersNamespace(platform: ClientTransport): ComputersNamespace {
@@ -21,6 +26,10 @@ export function createComputersNamespace(platform: ClientTransport): ComputersNa
     update: (input, options) => callOperation(platform, "computers.update", input, options),
     health: (input, options) => callOperation(platform, "computers.health", input, options),
     remove: (input, options) => callOperation(platform, "computers.remove", input, options),
+    identity: {
+      list: (input = {}, options) => callOperation(platform, "computers.identity.list", input, options),
+      set: (input, options) => callOperation(platform, "computers.identity.set", input, options),
+    },
     async get(computer, options) {
       const input = options?.includeShareBaseUrl ? { computer, includeShareBaseUrl: true as const } : { computer };
       const record = await callOperation(platform, "computers.get", input, options);

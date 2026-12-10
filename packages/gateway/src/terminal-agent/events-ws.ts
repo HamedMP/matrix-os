@@ -36,6 +36,8 @@ export function registerTerminalEventWebSocket(options: {
   const previewOwnerOf = options.getPreviewTerminalOwner ?? readPreviewTerminalOwner;
   options.app.get(TERMINAL_EVENTS_WS_PATH, options.upgradeWebSocket((c) => {
     let handle: TerminalEventSubscription | null = null;
+    // Adopted Herdr spaces are opt-in (spec 2772 herdr-import): `scopes=herdr`.
+    const wantsHerdr = (c.req?.query?.("scopes") ?? "").split(",").includes("herdr");
     return {
       onOpen(_event, ws) {
         let access: ReturnType<typeof terminalRuntimeOwnerAccess>;
@@ -63,7 +65,10 @@ export function registerTerminalEventWebSocket(options: {
               const raw = ws.raw as { bufferedAmount?: unknown } | undefined;
               return typeof raw?.bufferedAmount === "number" ? raw.bufferedAmount : 0;
             },
-            ...(ownerItself ? {} : { visible: (ref) => !isHerdrTerminalRef(ref) }),
+            // Adopted Herdr spaces (spec 2772 herdr-import) reach only the owner itself, and only
+            // when the client asked for them; every frame, snapshot and replay is filtered alike.
+            visible: (ref) => (ownerItself || !isHerdrTerminalRef(ref))
+              && ((ownerItself && wantsHerdr) || !options.hub.isHerdrWorkspace?.(ref.workspaceId)),
           });
         } catch (error: unknown) {
           console.warn("[gateway] terminal events subscribe refused", error instanceof Error ? error.message : "unknown_error");

@@ -17,6 +17,7 @@ import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/Studio
 import { InStudioPaneContext, StudioPaneControlsHostContext } from "@desktop/renderer/src/features/studio/studio-pane-context";
 import { TabPane } from "@desktop/renderer/src/features/mission-control/TabContent";
 import type { Tab } from "@desktop/renderer/src/stores/tabs";
+import { studioHost } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
 
@@ -32,6 +33,18 @@ describe("Studio terminal pane header (D42)", () => {
     expect(header).toHaveTextContent("Main computer");
     fireEvent.click(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("button", { name: "Close pane" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // Launch item: an agent at a usage limit offers "Choose another account", which opens its harness's pool.
+  it("offers Choose another account for an agent at a usage limit, and nothing for other states", () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const { rerender } = render(<StudioTerminalPane title="fix-ci" computer={computer} onClose={vi.fn()} presence={{ agent: "claude", status: "needs-you", kind: "limit", activity: null }}><div /></StudioTerminalPane>);
+    fireEvent.click(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "claude" }]]);
+    rerender(<StudioTerminalPane title="fix-ci" computer={computer} onClose={vi.fn()} presence={{ agent: "claude", status: "needs-you", kind: "permission", activity: null }}><div /></StudioTerminalPane>);
+    expect(screen.queryByRole("button", { name: "Choose another account" })).toBeNull();
   });
 
   it("hands its controls slot to the pane, so the terminal's controls render in the header", () => {

@@ -1,7 +1,7 @@
 import { cloneElement, isValidElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon, Check } from "lucide-react";
 import { formatShortcut } from "../primitives/primitive-model.js";
 
 export interface MenuEntry {
@@ -10,7 +10,10 @@ export interface MenuEntry {
   icon?: LucideIcon;
   shortcut?: string;
   destructive?: boolean;
-  /** When set, expose this entry as one choice in a mutually exclusive group. */
+  /**
+   * In a radio section or a submenu: one choice of a mutually exclusive group. In a plain section: an on/off checkbox
+   * item ("Then by: Status"); `onSelect` toggles it.
+   */
   checked?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -18,11 +21,18 @@ export interface MenuEntry {
   children?: readonly MenuEntry[];
 }
 
-export interface MenuSection { id: string; label?: string; items: readonly MenuEntry[] }
+export interface MenuSection {
+  id: string;
+  label?: string;
+  items: readonly MenuEntry[];
+  /** One choice of the section is current (Group by): its items render as a radio group, named by their text. */
+  radio?: boolean;
+}
 
 /** The Radix parts one menu kind renders with; context and dropdown menus share the markup. */
 interface MenuKit {
   Item: typeof ContextMenuPrimitive.Item | typeof DropdownPrimitive.Item;
+  CheckboxItem: typeof ContextMenuPrimitive.CheckboxItem | typeof DropdownPrimitive.CheckboxItem;
   RadioItem: typeof ContextMenuPrimitive.RadioItem | typeof DropdownPrimitive.RadioItem;
   RadioGroup: typeof ContextMenuPrimitive.RadioGroup | typeof DropdownPrimitive.RadioGroup;
   Separator: typeof ContextMenuPrimitive.Separator | typeof DropdownPrimitive.Separator;
@@ -34,12 +44,12 @@ interface MenuKit {
 }
 
 const CONTEXT_KIT: MenuKit = {
-  RadioGroup: ContextMenuPrimitive.RadioGroup, RadioItem: ContextMenuPrimitive.RadioItem,
+  RadioGroup: ContextMenuPrimitive.RadioGroup, RadioItem: ContextMenuPrimitive.RadioItem, CheckboxItem: ContextMenuPrimitive.CheckboxItem,
   Item: ContextMenuPrimitive.Item, Separator: ContextMenuPrimitive.Separator, Label: ContextMenuPrimitive.Label,
   Sub: ContextMenuPrimitive.Sub, SubTrigger: ContextMenuPrimitive.SubTrigger, SubContent: ContextMenuPrimitive.SubContent, Portal: ContextMenuPrimitive.Portal,
 };
 const DROPDOWN_KIT: MenuKit = {
-  RadioGroup: DropdownPrimitive.RadioGroup, RadioItem: DropdownPrimitive.RadioItem,
+  RadioGroup: DropdownPrimitive.RadioGroup, RadioItem: DropdownPrimitive.RadioItem, CheckboxItem: DropdownPrimitive.CheckboxItem,
   Item: DropdownPrimitive.Item, Separator: DropdownPrimitive.Separator, Label: DropdownPrimitive.Label,
   Sub: DropdownPrimitive.Sub, SubTrigger: DropdownPrimitive.SubTrigger, SubContent: DropdownPrimitive.SubContent, Portal: DropdownPrimitive.Portal,
 };
@@ -57,6 +67,14 @@ function EntryBody({ item }: { item: MenuEntry }) {
 function MenuEntryItem({ item, kit, container }: { item: MenuEntry; kit: MenuKit; container?: HTMLElement | null }) {
   const { Item, Sub, SubTrigger, SubContent, Portal } = kit;
   const destructive = item.destructive ? "true" : undefined;
+  if (!item.children && item.checked !== undefined) {
+    return (
+      <kit.CheckboxItem className="st-menu-item" disabled={item.disabled} checked={item.checked} onCheckedChange={() => item.onSelect()}>
+        <EntryBody item={item} />
+        {item.checked ? <Check aria-hidden strokeWidth={1.75} className="st-menu-item-check" /> : null}
+      </kit.CheckboxItem>
+    );
+  }
   if (!item.children) {
     return (
       <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled} onSelect={() => item.onSelect()}>
@@ -97,7 +115,17 @@ function MenuItems({ sections, kit, container }: { sections: readonly MenuSectio
         <div key={section.id} role="none">
           {index > 0 ? <Separator className="st-menu-separator" /> : null}
           {section.label ? <Label className="st-menu-label">{section.label}</Label> : null}
-          {section.items.map((item) => <MenuEntryItem key={item.id} item={item} kit={kit} container={container} />)}
+          {section.radio ? (
+            <kit.RadioGroup className="st-menu-radio-group" aria-label={section.label} value={section.items.find((item) => item.checked)?.id}
+              onValueChange={(id) => section.items.find((item) => item.id === id)?.onSelect()}>
+              {section.items.map((item) => (
+                <kit.RadioItem key={item.id} value={item.id} className="st-menu-item" disabled={item.disabled}>
+                  <EntryBody item={item} />
+                  {item.checked ? <Check aria-hidden strokeWidth={1.75} className="st-menu-item-check" /> : null}
+                </kit.RadioItem>
+              ))}
+            </kit.RadioGroup>
+          ) : section.items.map((item) => <MenuEntryItem key={item.id} item={item} kit={kit} container={container} />)}
         </div>
       ))}
     </>
@@ -121,6 +149,10 @@ export interface ContextMenuProps {
 }
 
 /** Figma Menu `3032:269` as a right-click menu (also exported as `ContextMenu`). */
+function isTextEntry(element: Element | null): boolean {
+  return Boolean(element && (element.matches("input, textarea") || (element as HTMLElement).isContentEditable));
+}
+
 export function ContextMenu({ sections, children, label }: ContextMenuProps) {
   if (sections.length === 0) return children;
   const child = isValidElement(children)
@@ -135,7 +167,9 @@ export function ContextMenu({ sections, children, label }: ContextMenuProps) {
     <ContextMenuPrimitive.Root modal={false}>
       <ContextMenuPrimitive.Trigger asChild>{child}</ContextMenuPrimitive.Trigger>
       <ContextMenuPrimitive.Portal>
-        <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}>
+        <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}
+          // An item that opened a text field (the sidebar's inline Rename) keeps focus there; closing must not steal it.
+          onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={CONTEXT_KIT} />
         </ContextMenuPrimitive.Content>
       </ContextMenuPrimitive.Portal>
@@ -161,7 +195,9 @@ export function Menu({ sections, trigger, label, align = "start", open, onOpenCh
     <DropdownPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
-        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}
+          // An item that opened a text field (the sidebar's inline create row) keeps focus there; closing must not steal it.
+          onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={DROPDOWN_KIT} container={container} />
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>

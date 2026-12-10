@@ -68,9 +68,13 @@ export function ShellLayout({ titlebar, rail, sidebar, main, rightPanel, statusB
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerCancel}
             onLostPointerCapture={onPointerCancel}
+            onDoubleClick={() => onSidebarWidthChange?.(STUDIO_SIDEBAR_WIDTH.default)}
             onKeyDown={(event) => {
-              if (event.key === "ArrowLeft") onSidebarWidthChange?.(clampSidebarWidth(width - 16));
-              if (event.key === "ArrowRight") onSidebarWidthChange?.(clampSidebarWidth(width + 16));
+              const next = event.key === "ArrowLeft" ? width - 16 : event.key === "ArrowRight" ? width + 16
+                : event.key === "Home" ? STUDIO_SIDEBAR_WIDTH.min : event.key === "End" ? STUDIO_SIDEBAR_WIDTH.max : null;
+              if (next === null) return;
+              event.preventDefault();
+              onSidebarWidthChange?.(clampSidebarWidth(next));
             }}
           />
         )}

@@ -4,9 +4,14 @@ import { useSyncExternalStore } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 
 /** History navigation can move the tab to another computer's `/vm/<handle>` prefix. */
-function subscribeToNavigation(listener: () => void): () => void {
+export function subscribeToNavigation(listener: () => void): () => void {
+  const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+  navigation?.addEventListener("currententrychange", listener);
   window.addEventListener("popstate", listener);
-  return () => window.removeEventListener("popstate", listener);
+  return () => {
+    navigation?.removeEventListener("currententrychange", listener);
+    window.removeEventListener("popstate", listener);
+  };
 }
 
 /**

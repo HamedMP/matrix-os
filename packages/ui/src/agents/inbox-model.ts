@@ -197,6 +197,10 @@ export function formatAge(iso: string, now: number): string {
 }
 
 /** The one "just now" rule: formatAge's "now" reads "just now", anything else "<age> ago" (never "now ago"). */
+export function formatActivityTime(timestamp: Date): string {
+  return timestamp.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
 export function agoText(age: string): string {
   return age === "now" ? "just now" : `${age} ago`;
 }

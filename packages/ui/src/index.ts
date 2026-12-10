@@ -85,6 +85,8 @@ export {
   sessionProviderSettingsSnapshotCache,
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
+export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
+export { ThisComputerCard, computerCardName, createHarnessHomeClient } from "./agents-providers/ThisComputerCard.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,
@@ -251,8 +253,9 @@ export {
   usePublishGettingStartedProgress,
   type GettingStartedProgress,
 } from "./getting-started-visibility.js";
+export { gettingStartedColors, type GettingStartedColors } from "./getting-started-colors.js";
 export { GettingStartedMenuSummary, GettingStartedPill } from "./getting-started-pill.js";
-export { gettingStartedNextStep, shouldShowGettingStartedPill } from "./getting-started-progress.js";
+export { gettingStartedNextStep, gettingStartedSummary, shouldShowGettingStartedPill } from "./getting-started-progress.js";
 export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from "./terminal/terminal-pane-request.js";
 
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";

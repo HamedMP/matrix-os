@@ -25,7 +25,7 @@ describe("Welcome (3a.1)", () => {
     expect(screen.getByText("Pick where to run.")).toBeInTheDocument();
     const choices = within(screen.getByRole("group", { name: "Where to run" })).getAllByRole("button");
     expect(choices.map((choice) => choice.getAttribute("aria-label") ?? choice.textContent)).toEqual([
-      expect.stringContaining("Use this Mac"), expect.stringContaining("Add an SSH server"), expect.stringContaining("Get a Matrix computer"),
+      expect.stringContaining("Use this computer"), expect.stringContaining("Add an SSH server"), expect.stringContaining("Get a Matrix computer"),
     ]);
     expect(choices[0]).toHaveTextContent("Local terminals and files.");
     expect(choices[0]).toHaveTextContent("No account · works offline");

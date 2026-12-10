@@ -35,6 +35,7 @@ import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import { registerDesktopRightPanelTabs } from "./files/studio-right-panel"; // WS-3 + WS-9 right panel
+import { registerDesktopFilesNewFolder } from "./files/studio-new-folder"; // WS-9 L7.1 New folder
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { bindBrowserRunNavigation, registerBrowserRunsStudioWhenEnabled } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
@@ -77,6 +78,7 @@ registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudioWhenEnabled(host, desktopRegistryFlagLookup()); // WS-9 agent browser use, behind all 3 flags
 registerMissionControlStudio(host); // WS-4 mission control
 registerDesktopRightPanelTabs(); // WS-3 + WS-9 right panel: Files, Search, Browser preview
+registerDesktopFilesNewFolder(); // WS-9 L7.1 New… › New folder (opens the native Files tab)
 registerAcademyDesktopStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
@@ -89,7 +91,7 @@ setMissionClientResolver((computerId) => {
 // WS-9 browser-run routes for every view; Take control opens the native Browser on the run (use-browser-runs-binding).
 bindBrowserRunNavigation(desktopBrowserRunNavigation);
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
-import "@matrix-os/ui/growth/studio"; // ws16 growth
+// ws16 growth: DesktopStudioRoot registers it with the platform client for the signed-in owner and selected computer.
 registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => {
     const api = useConnection.getState().api;

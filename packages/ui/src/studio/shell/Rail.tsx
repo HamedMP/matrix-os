@@ -50,10 +50,12 @@ export function Rail({ activeId, onSelect, isFlagOn, only, customize }: RailProp
   const items = visibleEntries(useRegistry(railItems), isFlagOn).filter((item) => !only || only.includes(item.id));
   const layout = railLayout(items, customize?.prefs ?? DEFAULT_STUDIO_RAIL_PREFS);
   const studio = items.find((item) => item.id === "studio");
+  // Figma 3e.5: an active item that is not on the rail (Tasks, hidden by default) lights More, where it lives.
+  const lit = layout.unpinned.some((item) => item.id === activeId) ? "more" : activeId;
   return (
     <nav className="st-rail" aria-label="Studio">
       {layout.rail.map((item) => (item.id === "more" && customize ? (
-        <RailCustomizePopover key={item.id} trigger={<RailButton icon={item.icon} label={item.label} shortcut={item.shortcut} />}>
+        <RailCustomizePopover key={item.id} trigger={<RailButton icon={item.icon} label={item.label} shortcut={item.shortcut} active={lit === "more"} />}>
           <RailCustomizePanel
             layout={layout}
             studio={studio}
@@ -65,9 +67,19 @@ export function Rail({ activeId, onSelect, isFlagOn, only, customize }: RailProp
             onDismissError={customize.dismissError}
           />
         </RailCustomizePopover>
-      ) : <RegisteredRailButton key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />))}
+      ) : <RegisteredRailButton key={item.id} item={item} active={item.id === lit} onSelect={onSelect} />))}
       <span className="st-rail-spacer" />
       {layout.settings ? <RegisteredRailButton item={layout.settings} active={activeId === "settings"} onSelect={onSelect} /> : null}
     </nav>
   );
+}
+
+/**
+ * Whether a rail item is on the rail for this owner (pinned, or shown by default and not unpinned), with the same
+ * derivation as the Rail. Hosts pass it to useFollowTabRail, so a tab whose home rail is not on it lights More.
+ */
+export function useRailItemOnRail(isFlagOn: (flag: string) => boolean, prefs: RailCustomizeController["prefs"] | null | undefined): (railId: string) => boolean {
+  const layout = railLayout(visibleEntries(useRegistry(railItems), isFlagOn), prefs ?? DEFAULT_STUDIO_RAIL_PREFS);
+  const onRail = new Set([...layout.rail.map((item) => item.id), ...(layout.settings ? [layout.settings.id] : [])]);
+  return (railId) => onRail.has(railId);
 }

@@ -19,7 +19,8 @@ export function createWebBrowserPreviewSource(options: { ports: Ws9BrowserPrevie
   return {
     ports: options.ports,
     renderPage(): ReactNode {
-      return <RemoteBrowserView surface="browser" active />;
+      // Under the preview's own toolbar (3b.15): no second Browser header.
+      return <RemoteBrowserView surface="browser" active chrome="embedded" />;
     },
     onPromote(context) {
       studioHost.host.openTab({ kind: "builtin", computerId: (context.computerId ?? THIS_COMPUTER) as StudioComputerId, path: "__browser__" }, { title: "Browser" });

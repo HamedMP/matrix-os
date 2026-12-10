@@ -12,6 +12,14 @@ const TabSchema = z.object({
   uiState: z.object({ pinned: z.boolean().optional() }).optional(),
   updatedAt: z.string().max(64).optional(),
   agent: z.object({ providerId: z.string().max(80) }).optional(),
+  /** Start folder, relative to home ("projects/<slug>/repo"); "" is home. */
+  cwd: z.string().max(1024).optional().catch(undefined),
+  /** WS-1 live cwd (`?cwd=live`): where it is now, bound to an incarnation; null = cleared, malformed = unknown. */
+  currentFolder: z.object({
+    cwd: z.string().max(1024),
+    updatedAt: z.string().max(64),
+    incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+  }).nullable().optional().catch(undefined),
 });
 const WorkspaceSchema = z.object({
   id: z.string().min(1).max(128),
@@ -21,7 +29,7 @@ const WorkspaceSchema = z.object({
 const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
 
 /** A sidebar terminal plus the revision a rename must name (`PATCH …/tabs/:tabId` `baseRevision`). */
-export type WebTerminalSession = SessionSummaryLike & { revision?: number };
+export type WebTerminalSession = SessionSummaryLike & { revision?: number; cwd?: string };
 
 /** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
 export function webTerminalSessions(body: unknown): WebTerminalSession[] {
@@ -48,6 +56,8 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
         ...(tab.data.agent ? { agent: tab.data.agent.providerId } : {}),
         ...(tab.data.updatedAt ? { updatedAt: tab.data.updatedAt } : {}),
         ...(tab.data.revision !== undefined ? { revision: tab.data.revision } : {}),
+        ...(tab.data.cwd ? { cwd: tab.data.cwd } : {}),
+        ...(tab.data.currentFolder !== undefined ? { currentFolder: tab.data.currentFolder } : {}),
       });
     }
   }

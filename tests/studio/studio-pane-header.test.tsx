@@ -35,6 +35,17 @@ describe("Studio pane header and hints", () => {
     expect(screen.queryByRole("img", { name: "Claude" })).toBeNull();
   });
 
+  // Launch item: an agent at a usage limit offers "Choose another account" in its header; nothing otherwise.
+  it("renders the host's action as a button after the activity, and only when given one", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<StudioPaneHeader title="fix-ci" status="needs-you" agent="claude" activity="Usage limit" action={{ label: "Choose another account", onClick }} />);
+    const header = screen.getByRole("group", { name: "fix-ci pane" });
+    fireEvent.click(within(header).getByRole("button", { name: "Choose another account" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(<StudioPaneHeader title="fix-ci" status="working" agent="claude" />);
+    expect(screen.queryByRole("button", { name: "Choose another account" })).toBeNull();
+  });
+
   // Herdr F2 rename: the host bumps renameRequest; the title becomes a field; Enter saves, Escape keeps the name.
   it("renames on request or double-click: Enter saves a trimmed name, Escape cancels", () => {
     const onRename = vi.fn();

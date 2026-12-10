@@ -24,9 +24,14 @@ export function newTabSessionName(workspace: WorkspaceEngine): string {
 
 type Adapter = ZellijRuntimeAdapter;
 
-export function createEngineRoutingAdapter(engines: { zellij?: Adapter; herdr?: Adapter }): ZellijRuntimeAdapter {
+export function createEngineRoutingAdapter(engines: {
+  zellij?: Adapter;
+  herdr?: Adapter;
+  /** Herdr import (spec 2772 phase 3b): an adopted workspace lives on the owner's own core. */
+  herdrFor?: (sessionName: string) => Adapter | undefined;
+}): ZellijRuntimeAdapter {
   const pick = (sessionName: string): Adapter => {
-    const adapter = isHerdrSessionName(sessionName) ? engines.herdr : engines.zellij;
+    const adapter = isHerdrSessionName(sessionName) ? (engines.herdrFor?.(sessionName) ?? engines.herdr) : engines.zellij;
     if (!adapter) throw new TerminalRuntimeError("unavailable");
     return adapter;
   };

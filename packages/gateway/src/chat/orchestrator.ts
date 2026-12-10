@@ -237,6 +237,9 @@ export class CanonicalChatOrchestrator {
     agentContext?: ChatAgentContext;
     ephemeralContext?: Pick<import("./chat-seams.js").ChatEphemeralContextPort, "forRun">;
     modelHistory?: GoogleModelHistoryReader;
+    runAccounts?: import("./turn-admission.js").TurnAdmissionOptions["runAccounts"];
+    runtimeSlot?: string;
+    accountLimits?: import("./account-limit-signal.js").ChatAccountLimitSink;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
     };
@@ -871,6 +874,10 @@ export class CanonicalChatOrchestrator {
         completedAt,
       });
       await this.sharedExecution.notify(sharedScopeId);
+      // The failed outcome is durable: the turn boundary at which a limit may be reported (5.5).
+      if (terminal.outcome === "failed" && terminal.accountLimit && !sharedScopeId) {
+        this.options.accountLimits?.runStopped({ owner, run, limit: terminal.accountLimit, observedAt: completedAt });
+      }
       try {
         this.options.onAiGeneration?.({
           traceId: run.id,

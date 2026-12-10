@@ -58,7 +58,7 @@ function SidebarVariant({ title, computers, signedIn = true }: { title: string; 
 const TABS: TabView[] = [
   { id: "t1", title: "fix-ci · claude", kind: "terminal", badge: "working", computer: { name: "Main", kind: "matrix", connection: "connected" } },
   { id: "t2", title: "Flaky reconnect test", kind: "chat", badge: "done", computer: { name: "Main", kind: "matrix", connection: "connected" } },
-  { id: "t3", title: "docs-sync · opencode", kind: "terminal", badge: "dirty", computer: { name: "This Mac", kind: "local", connection: "connected" } },
+  { id: "t3", title: "docs-sync · opencode", kind: "terminal", badge: "dirty", computer: { name: "This computer", kind: "local", connection: "connected" } },
   { id: "t4", title: "ux-pass · codex", kind: "terminal", badge: "needs-you", computer: { name: "kiki-staging", kind: "matrix", connection: "reconnecting" } },
 ];
 
@@ -101,7 +101,7 @@ export function ShellGallery() {
         {([
           ["healthy", fleetHealth(FIXTURE_COMPUTERS.slice(0, 3).map((c) => ({ ...c, connection: "connected" as const })), true)],
           ["reconnecting", fleetHealth(FIXTURE_COMPUTERS.slice(0, 4), true)],
-          ["offline", fleetHealth([{ id: "m", label: "Main computer", connection: "offline" }, { id: "l", label: "This Mac", connection: "connected" }], true)],
+          ["offline", fleetHealth([{ id: "m", label: "Main computer", connection: "offline" }, { id: "l", label: "This computer", connection: "connected" }], true)],
           ["signed out", fleetHealth(local, false)],
         ] as const).map(([name, health]) => (
           <div key={name} style={{ width: 1100 }} aria-label={`Status bar ${name}`}>

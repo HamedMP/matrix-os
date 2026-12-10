@@ -110,7 +110,7 @@ Desktop Link Full Access** on every platform; Full Access is read fresh on every
 check, so revoking takes effect on the next action.
 
 - The approval names the computer and the request ("matrix-demo wants to run a
-  command on this Mac") and shows the whole command and the folder it starts in:
+  command on this computer") and shows the whole command and the folder it starts in:
   argv quoted part by part the way the desktop's OS reads it (POSIX quoting, or
   the Windows command line), a shell line as written, and every character that
   would not show as itself (newlines, escapes, zero-width, direction marks, tags,
@@ -164,10 +164,10 @@ check, so revoking takes effect on the next action.
 
 - `desktop/src/main/index.ts` creates `createDesktopPairing` on every platform,
   not only `darwin`.
-- Menu: macOS app menu **Mac Pairing…** (unchanged); File menu **Pair This PC…**
-  (Windows) and **Pair This Desktop…** (Linux). Dialog copy uses the same noun
-  (this Mac, this PC, this desktop). Chat Full Access for Mac Verification stays
-  macOS-only.
+- Menu: macOS app menu **Mac Pairing…** (unchanged); File menu **Pair This
+  Computer…** (Windows and Linux). Dialog copy says "this computer" on every OS
+  (Hamed 2026-12-10: the local computer is This computer; the OS shows only as an
+  icon or subtitle). Chat Full Access for Mac Verification stays macOS-only.
 - The Terminal window panel shows the link's state with Turn off / Turn on and,
   when unpaired, **Pair this device with your computer…**, which opens the same
   native dialog (IPC `desktop-link:pair`).

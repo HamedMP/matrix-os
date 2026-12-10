@@ -365,6 +365,30 @@ describe("Web Mobile stale summaries (Greptile #4134)", () => {
     expect(screen.getByText("build")).toBeInTheDocument();
     expect(screen.getByText("Offline · last updated 2m ago")).toBeInTheDocument();
   });
+
+  it("M2.12: with the browser offline, keeps the last known rows, says how old they are, and holds approvals", async () => {
+    const { StudioTab } = await import("../../shell/src/components/mobile/studio/StudioTab");
+    const computer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main Computer", kind: "customer", availability: "available", baseUrl: "https://x" } as const;
+    const refresh = vi.fn(async () => undefined);
+    const data = {
+      computers: [computer], thisComputerOnly: false,
+      states: { [computer.id]: { kind: "ok", summary: { computerId: computer.id, running: 1, needsYou: 1, asOf: NOW - 120_000, sessions: [
+        { id: "w:t1", computerId: computer.id, kind: "terminal", name: "fix-ci", agent: "claude", project: "matrix-os", status: "working", revision: 1 },
+        { id: "w:t2", computerId: computer.id, kind: "terminal", name: "ux-pass", agent: "codex", status: "needs_you", revision: 1 },
+      ] } } },
+      totals: { running: 1, needsYou: 1, known: 1 },
+      inbox: { needsYou: [], earlier: [], answered: 1, unreachable: [], unsupported: [], partial: [] },
+      connection: { [computer.id]: "connected" }, updatedAt: { [computer.id]: NOW - 120_000 },
+      unreachable: [computer.id], online: false, loading: false, failed: false, refresh,
+    };
+    render(<StudioTab data={data as never} now={NOW} onOpen={() => undefined} onNewSession={() => undefined} onAddComputer={() => undefined} />);
+    expect(screen.getByTestId("web-studio-subtitle")).toHaveTextContent("Offline · last update 2 min ago");
+    expect(screen.getByTestId("web-studio-phone-offline")).toHaveTextContent("You're offline · showing last known state");
+    expect(screen.getByText("Approve when you're back online")).toBeInTheDocument();
+    expect(screen.getByText(/status from 2 min ago/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refresh).toHaveBeenCalled();
+  });
 });
 
 describe("Web Mobile computers and Undo (Greptile #4134 round 2)", () => {

@@ -6,6 +6,7 @@ export {
   DEFAULT_KERNEL_EFFORT,
   DEFAULT_KERNEL_MODEL,
   kernelOptions,
+  countKernelMcpTools,
   loadKernelConfigFile,
   loadKernelConfigFileAsync,
   resolveKernelConfigFile,

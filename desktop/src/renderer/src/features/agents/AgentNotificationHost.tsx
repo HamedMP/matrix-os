@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { AgentToastCard, SidebarAgentArchive, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts, type InboxRowModel } from "@matrix-os/ui/agents";
 import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
+import { readDesktopReportedAgentTitle } from "../studio/terminal-row-menu";
 import { openAgentTerminal } from "./open-agent-terminal";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
@@ -42,7 +43,8 @@ function Toasts() {
     for (const id of shown.current) toast.dismiss(`agents:${id}`);
   }, []);
   const runtimeSlot = useConnection(state => state.runtimeSlot);
-  return <SidebarAgentArchive store={store} rowComputerId={`computer:${runtimeSlot}`} runtimeSlot={runtimeSlot} />;
+  return <SidebarAgentArchive store={store} rowComputerId={`computer:${runtimeSlot}`} runtimeSlot={runtimeSlot}
+    readReportedAgentTitle={readDesktopReportedAgentTitle} />;
 }
 
 export default function AgentNotificationHost() {

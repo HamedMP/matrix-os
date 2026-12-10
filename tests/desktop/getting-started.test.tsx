@@ -30,6 +30,9 @@ import { resolveShortcuts, type ShortcutOverrides } from "@matrix-os/contracts/k
 import { useIntegrations } from "@desktop/renderer/src/features/integrations/integrations-store";
 import { useRetainedComposerDrafts } from "@desktop/renderer/src/features/chat/retained-composer-drafts";
 import { desktopComposerDraftIdentity, seedNewChatDraft } from "@desktop/renderer/src/features/chat/use-chat-composer-drafts";
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
+import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
 
 function render(ui: React.ReactNode) {
   return rtlRender(ui, { wrapper: ({ children }) => <GettingStartedVisibilityProvider scope="test">{children}</GettingStartedVisibilityProvider> });
@@ -182,6 +185,38 @@ describe("getting started status", () => {
 });
 
 describe("GettingStartedPopover", () => {
+  it("shows the Studio checklist's observed progress in the Desktop pill for the same session", async () => {
+    const previousGate = useDesktopStudioGate.getState();
+    const previousFirstRun = useFirstRun.getState();
+    try {
+      useDesktopStudioGate.setState({ shell: true });
+      useFirstRun.setState({ hydrated: true, state: { ...previousFirstRun.state, facts: ["signed-in", "computer-connected"] } });
+      function StudioChecklistForSession() {
+        return <SetupChecklist facts={useFirstRun(state => state.state.facts)} />;
+      }
+      render(<><GettingStartedPopover /><StudioChecklistForSession /></>);
+      const checklist = screen.getByRole("region", { name: "Set up Matrix" });
+      expect(within(checklist).getAllByLabelText("Done")).toHaveLength(2);
+      expect(within(checklist).getAllByRole("listitem")).toHaveLength(5);
+      const pill = await screen.findByRole("button", { name: /Getting started|Setup/i });
+      expect(pill.textContent).toBe("Setup 2 of 5");
+      act(() => useFirstRun.setState({ state: { ...useFirstRun.getState().state, facts: ["signed-in", "computer-connected", "project-opened"] } }));
+      expect(within(checklist).getAllByLabelText("Done")).toHaveLength(3);
+      expect(pill.textContent).toBe("Setup 3 of 5");
+      fireEvent.click(await screen.findByRole("button", { name: /Getting started —/ }));
+      const popup = await screen.findByRole("dialog", { name: "Getting started" });
+      const setup = within(popup).getByRole("region", { name: "Set up Matrix" });
+      expect(within(setup).getAllByRole("listitem")).toHaveLength(5);
+      expect(within(popup).getByTestId("getting-started-app-gallery")).toBeTruthy();
+      const subscriptions = within(setup).getByText("Subscriptions").closest("li")!;
+      fireEvent.click(within(subscriptions).getByRole("button", { name: /Connect|Manage/ }));
+      expect(useUi.getState().requestedSettingsSection).toBe("agents-providers");
+    } finally {
+      cleanup();
+      useFirstRun.setState(previousFirstRun, true);
+      useDesktopStudioGate.setState(previousGate, true);
+    }
+  });
   beforeEach(() => {
     vi.stubGlobal("PointerEvent", MouseEvent);
     localStorage.clear();
