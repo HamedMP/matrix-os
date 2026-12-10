@@ -10,7 +10,7 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -1069,8 +1069,11 @@ function CanonicalChatWorkspaceContent({
   const botMention = useBotDraftNavigation({ client: client.agents, scope: draftScope, revision: draftRevision, chatId: routedComposerChatId, projectId, sourceHasAttachments: attachments.items.length > 0, seed: seedChatDraft, open: selectChat,
     restoreNewDraft: () => { controller.startNewChat(); reportedChatId.current = null; onActiveChatChanged?.(null); setGlobalView("draft"); },
   });
+  // Inbox Reply (openTab(chat, { composerFocus: true })): taken once this conversation is the active tab and loaded.
+  const replyFocusRequestId = useChatComposerFocusRequest(controller.detail?.record.chat.id,
+    active && globalView === "conversation" && controller.status !== "loading");
 
-  const renderComposer = (mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
+  const renderComposer =(mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
     const canUseCheckout = !directBotId && !activeRun && !editingQueuedTurn && !verification && !matrixAttachments.pending
       && referenceTokens.length === 0 && attachments.items.length === 0
       && !isMacTerminalProbeDraft(draft) && !isChatElectronPreviewDraft(draft);
@@ -1166,7 +1169,7 @@ function CanonicalChatWorkspaceContent({
           />
         )}
         onNewChat={startNewChat}
-        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId : 0}
+        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId + replyFocusRequestId : 0}
         autoFocus={projectSetup.introduction}
         placeholder={projectSetup.placeholder ?? (editingQueuedTurn
           ? "Edit queued message…"
