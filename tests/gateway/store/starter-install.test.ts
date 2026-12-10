@@ -432,6 +432,44 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(await grantsIn(narrowed)).toEqual({ folio: { services: {} } });
     });
 
+    // Outcome: access the owner took away stays away, whichever build wrote the checkpoint.
+    // Fault (Codex r10, r8 P0-3 carry-over): for a checkpoint that does not say what the install
+    // wrote, recovery guessed the form of an empty grant from what is in the policy now. A starter
+    // writes an explicit empty entry; when the owner had removed it, "no entry" was read as the
+    // install's own write and the grant from before the install was put back.
+    it("an earlier build's checkpoint: an empty entry the owner removed is not read as the install's write", async () => {
+      const before = { services: { gmail: ["list_messages"] } };
+      await mkdir(join(homePath, "system"), { recursive: true });
+      await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { notes: before } }));
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const real = realGallery();
+      const stopped = buildRuntime({ gallery: { list: () => real.list(), install: async () => { reached.resolve(); return never; } } });
+      const { id } = await startJob(stopped.app, "notes");
+      await reached.promise;
+      await waitForState(stopped.app, id, "publishing");
+      const grantsIn = async (home: string) => (JSON.parse(await readFile(join(home, "system/app-capabilities.json"), "utf8")) as { apps: object }).apps;
+      // Notes declares no service: the install wrote an explicit empty entry over the earlier grant.
+      expect(await grantsIn(homePath)).toEqual({ notes: { services: {} } });
+      const stopHere = async (name: string, change: (home: string) => Promise<void>) => {
+        const copy = join(root, name);
+        cpSync(homePath, copy, { recursive: true });
+        // As an earlier build left it: the checkpoint alone, nothing kept beside it.
+        await rm(join(copy, "data/store-staging/checkpoint-writes/notes.json"));
+        await change(copy);
+        return copy;
+      };
+      const untouched = await stopHere("legacy-untouched", async () => undefined);
+      const removed = await stopHere("legacy-removed", home => writeFile(join(home, "system/app-capabilities.json"), JSON.stringify({ apps: {} })));
+
+      // Nobody changed it: the install's empty entry is undone, the earlier grant is back.
+      expect(await reconcileInterruptedInstalls(untouched, { committed: null })).toEqual({ restored: [], cleared: ["notes"], pending: [] });
+      expect(await grantsIn(untouched)).toEqual({ notes: before });
+      // The owner removed the entry: that is their decision, and it stays.
+      expect(await reconcileInterruptedInstalls(removed, { committed: null })).toEqual({ restored: [], cleared: ["notes"], pending: [] });
+      expect(await grantsIn(removed)).toEqual({});
+    });
+
     it("after a shutdown that could not wait for it", async () => {
       const never = new Promise<never>(() => undefined);
       const reached = Promise.withResolvers<void>();
