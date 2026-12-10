@@ -58,14 +58,14 @@ export async function registerDesktopShareFolder(computerId: string, path: strin
 }
 
 /** Share… on a folder page: the current Matrix computer only, when the account has an organization. */
-function DesktopFolderShare({ computerId, path, name, onRegistered }: { computerId: string; path: string; name: string; onRegistered(): void }) {
+function DesktopFolderShare({ computerId, path, name, onRegistered, shareRequest }: { computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }) {
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const current = computerId === studioComputerIdForSlot(runtimeSlot ?? "primary");
   const sharing = useDesktopProjectSharingContext(current);
   if (!current || !sharing) return null;
   return (
     <FolderShareButton api={sharing.api} runtimeId={sharing.runtimeId} organizationId={sharing.organizationId} path={path} folderName={name}
-      register={(signal) => registerDesktopShareFolder(computerId, path, signal)} onRegistered={onRegistered} layers={SHARE_LAYERS} />
+      register={(signal) => registerDesktopShareFolder(computerId, path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
   );
 }
 

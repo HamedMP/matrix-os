@@ -62,8 +62,8 @@ export async function registerWebShareFolder(
 }
 
 /** Share… on a folder page: this computer only (Web reaches only its own gateway), when the account has an organization. */
-function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered }: {
-  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void;
+function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered, shareRequest }: {
+  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number;
 }) {
   const platformHost = useBrowserOrigin();
   const { status } = useCollaborationOrganization();
@@ -75,7 +75,7 @@ function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered }
     <CollaborationOrganization>
       {(organizationId, organizationName) => (
         <FolderShareButton api={api} runtimeId={runtimeId} organizationId={organizationId} organizationName={organizationName}
-          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} layers={SHARE_LAYERS} />
+          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
       )}
     </CollaborationOrganization>
   );

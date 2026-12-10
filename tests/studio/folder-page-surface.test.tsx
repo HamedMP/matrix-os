@@ -35,6 +35,39 @@ describe("openFolderPage", () => {
     } finally { unbind(); }
   });
 
+  // fid-shell's sidebar row 'Share…' (ENG-767). Faults: the share intent written into the tab ref (a restored tab would
+  // reopen Share), the page not starting Share for that folder (new or already-open tab), starting it twice, or for
+  // another folder.
+  it("share: true opens the same tab ref and starts Share once on that folder's page", async () => {
+    const { openTab, unbind } = bindHost();
+    const shareRequests: number[] = [];
+    const ShareButton = ({ shareRequest }: { shareRequest: number }) => { shareRequests.push(shareRequest); return null; };
+    try {
+      openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools", share: true });
+      expect(openTab).toHaveBeenLastCalledWith(
+        { kind: "builtin", computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } },
+        { title: "kiki-tools" },
+      );
+      openFolderPage({ computerId: "computer:primary", path: "code/other", share: true });
+      const page = <StudioFolderPageContext.Provider value={host({ ShareButton })}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>;
+      const { rerender } = render(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(1);
+      rerender(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(1);
+      // The page already open: a later request reaches it without remounting.
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools", share: true }); });
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(2);
+      cleanup();
+      shareRequests.length = 0;
+      render(page);
+      await act(async () => {});
+      expect(shareRequests.at(-1)).toBe(0);
+    } finally { unbind(); }
+  });
+
   it("refuses an absolute or escaping path", () => {
     const { openTab, unbind } = bindHost();
     try {

@@ -79,7 +79,7 @@ function FolderShareFlow({ ref, api, runtimeId, organizationId, organizationName
  * the canonical path it returns is the selected folder, and only then opens the existing project share for that
  * project, whose inventory is the folder's own contents.
  */
-export function FolderShareButton({ api, runtimeId, organizationId, organizationName, path, folderName, register, onRegistered, layers }: {
+export function FolderShareButton({ api, runtimeId, organizationId, organizationName, path, folderName, register, onRegistered, layers, shareRequest = 0 }: {
   api: CollaborationApi;
   runtimeId: string | null;
   organizationId: string | null;
@@ -90,6 +90,8 @@ export function FolderShareButton({ api, runtimeId, organizationId, organization
   register(signal: AbortSignal): Promise<FolderRegistration>;
   onRegistered?(projectId: string): void;
   layers?: { popover: number };
+  /** Bumped by the page for a Share… started elsewhere (sidebar row); each new value starts the flow once. */
+  shareRequest?: number;
 }) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
@@ -101,8 +103,7 @@ export function FolderShareButton({ api, runtimeId, organizationId, organization
   const busy = registering || flowState.pending;
 
   const share = async () => {
-    if (flowState.open) { flow.current?.close(); return; }
-    if (busy || !ready) return;
+    if (busy || !ready || flowState.open) return;
     setRegistering(true);
     setMessage(null);
     try {
@@ -120,11 +121,19 @@ export function FolderShareButton({ api, runtimeId, organizationId, organization
     }
   };
 
+  const handledRequest = useRef(0);
+  // No dependency list: `share` is rebuilt each render; the ref makes each request start the flow once, when ready.
+  useEffect(() => {
+    if (shareRequest === 0 || shareRequest === handledRequest.current || !ready) return;
+    handledRequest.current = shareRequest;
+    void share();
+  });
+
   const alert = message ?? flowState.errorMessage;
   return (
     <span className="st-folder-share">
       <Button tone="studio" variant="outline" size="sm" aria-label="Share folder" aria-expanded={flowState.open}
-        disabled={busy || !ready} onClick={() => { void share(); }}>
+        disabled={busy || !ready} onClick={() => { if (flowState.open) flow.current?.close(); else void share(); }}>
         <Users aria-hidden />{registering ? "Preparing share…" : "Share"}
       </Button>
       {alert ? <span role="alert" className="st-folder-share-alert">{alert}</span> : null}

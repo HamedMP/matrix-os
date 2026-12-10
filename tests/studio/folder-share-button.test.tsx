@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FolderShareButton, folderRegistrationFromResponse, type FolderRegistration } from "../../packages/ui/src/studio/folder-page/FolderShareButton.js";
 
@@ -32,6 +32,19 @@ describe("FolderShareButton", () => {
     await waitFor(() => expect(collaboration.post).toHaveBeenCalledWith(PREFLIGHT, { kind: "project", resourceId: "proj_web", organizationId: "org_team" }));
     expect(register).toHaveBeenCalledTimes(1);
     expect(onRegistered).toHaveBeenCalledWith("proj_web");
+  });
+
+  // Fault: a page-level Share request (sidebar row 'Share…') not starting the flow, or starting it again on re-render.
+  it("a share request starts the flow without a click, once per request", async () => {
+    const register = vi.fn(async (): Promise<FolderRegistration> => ({ ok: true, path: "code/kiki-tools/web", projectId: "proj_web" }));
+    const collaboration = api();
+    const button = (shareRequest: number) => <FolderShareButton api={collaboration} runtimeId="rt_1" organizationId="org_team"
+      path="code/kiki-tools/web" folderName="web" register={register} shareRequest={shareRequest} />;
+    const { rerender } = render(button(1));
+    await waitFor(() => expect(collaboration.post).toHaveBeenCalledTimes(1));
+    rerender(button(1));
+    await act(async () => {});
+    expect(register).toHaveBeenCalledTimes(1);
   });
 
   it("registers again on every Share, so a moved folder is caught before preflight", async () => {
