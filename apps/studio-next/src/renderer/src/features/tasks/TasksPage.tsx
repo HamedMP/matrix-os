@@ -78,8 +78,8 @@ export function TasksPage() {
       <div className="flex h-[50px] shrink-0 items-start gap-2 border-b pt-[9px] border-border-default px-7">
         {sources.length ? (
           <>
-            <FilterChip label="All" selected={source === "all"} onClick={() => setSource("all")} />
-            {sources.map((entry) => <FilterChip key={entry.id} label={entry.label} selected={source === entry.id} onClick={() => setSource(entry.id)} />)}
+            <FilterChip variant="outline" label="All" selected={source === "all"} onClick={() => setSource("all")} />
+            {sources.map((entry) => <FilterChip variant="outline" key={entry.id} label={entry.label} selected={source === entry.id} onClick={() => setSource(entry.id)} />)}
           </>
         ) : null}
         <span className="min-w-0 flex-1" />
@@ -98,11 +98,11 @@ export function TasksPage() {
           </div>
         )
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-10">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-10">
           <div role="list" aria-label="Tasks">
             {visible.map((task) => (
               <div key={task.id} role="listitem" className={cx("flex h-12 items-center gap-4 border-b border-border-default pr-4 pl-4 hover:bg-surface-hover")}>
-                <span className="type-mono w-16 shrink-0 truncate text-text-muted" title={task.key}>{task.key}</span>
+                <span className="type-mono w-[66px] shrink-0 truncate text-text-muted" title={task.key}>{task.key}</span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="type-body-medium truncate text-text-primary">{task.title}</span>
                   <span className="type-small truncate text-text-muted">{task.project} · {task.state}</span>

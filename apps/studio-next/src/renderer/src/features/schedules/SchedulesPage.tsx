@@ -13,7 +13,7 @@ import { describeSchedule, nextRun, whenLabel } from "./schedule-time";
 import { TEMPLATES } from "./templates";
 
 const DOT: Record<RunTone, "done" | "failed" | "needs-you" | "working" | "idle"> = { done: "done", failed: "failed", "needs-you": "needs-you", working: "working", idle: "idle" };
-const COLUMNS = "grid grid-cols-[28px_minmax(0,1fr)_150px_160px_190px_132px_28px] items-center gap-3 pl-4 pr-3";
+const COLUMNS = "grid grid-cols-[28px_minmax(0,1fr)_150px_160px_190px_120px_28px] items-center gap-3 pl-4 pr-3";
 
 /** Schedules (3e.1 empty `3045:7290`, 3e.2 list `3045:7727`, 3e.4 runs `3045:8842`) and Tasks (3e.5). */
 export function SchedulesPage() {

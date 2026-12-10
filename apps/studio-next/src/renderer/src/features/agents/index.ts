@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Bot, LayoutGrid, Target } from "lucide-react";
+import { Activity, Bell, Bot, LayoutGrid, Plus, Target } from "lucide-react";
 import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
@@ -56,15 +56,15 @@ export default defineFeature({
   surfaces: { swarm: { icon: Activity, component: SwarmSurface } },
   overlays: [NewAgentDialog],
   commands: [
-    { id: "agents.running", title: "Agents · Running", group: "Go to", run: goTo("running") },
-    { id: "agents.board", title: "Board", group: "Go to", run: goTo("board") },
-    { id: "agents.activity", title: "Agents activity", group: "Go to", run: goTo("activity") },
-    { id: "swarm.open", title: "Swarm overview", group: "Go to", run: openSwarm },
-    { id: "agents.new", title: "New agent…", group: "Agents", run: () => useAgentsView.getState().openNewAgent() },
-    { id: "agents.goal.new", title: "New goal…", group: "Agents", run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
+    { id: "agents.running", title: "Agents · Running", group: "Go to", icon: SwarmIcon, run: goTo("running") },
+    { id: "agents.board", title: "Board", group: "Go to", icon: Target, run: goTo("board") },
+    { id: "agents.activity", title: "Agents activity", group: "Go to", icon: Bell, run: goTo("activity") },
+    { id: "swarm.open", title: "Swarm overview", group: "Go to", icon: LayoutGrid, run: openSwarm },
+    { id: "agents.new", title: "New agent…", group: "Agents", icon: Bot, run: () => useAgentsView.getState().openNewAgent() },
+    { id: "agents.goal.new", title: "New goal…", group: "Agents", icon: Plus, run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
   ],
   newTab: [
-    { id: "agents.new-tab", label: "Agent…", icon: Bot, order: 12, run: (_ctx, computer) => useAgentsView.getState().openNewAgent(computer) },
+    { id: "agents.new-tab", label: "Agent…", icon: SwarmIcon, order: 12, run: (_ctx, computer) => useAgentsView.getState().openNewAgent(computer) },
     { id: "swarm.new-tab", label: "Swarm", icon: LayoutGrid, order: 13, run: (ctx) => openSwarm(ctx) },
     { id: "agents.goal-tab", label: "Goal on the Board…", icon: Target, order: 14, run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
   ],

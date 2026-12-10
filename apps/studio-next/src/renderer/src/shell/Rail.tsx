@@ -73,7 +73,7 @@ function MoreButton({ item }: { item: RailItem }) {
       >
         <GlyphIcon glyph={item.icon} size={16} />
       </button>
-      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} label="Customize the rail" side="right" width={272}>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} label="Customize the rail" side="right" width={272} className="ml-[7px]">
         <RailPicker onGo={() => setOpen(false)} />
       </Popover>
     </>
@@ -123,12 +123,12 @@ function RailPicker({ onGo }: { onGo(): void }) {
           else if (event.key === "ArrowDown") { event.preventDefault(); nudge(item, 1); }
         }}
         className={cx(
-          "flex h-[30px] items-center gap-2 rounded-sm pr-2 pl-1.5 hover:bg-surface-hover",
+          "flex h-8 items-center gap-2 rounded-sm pr-2 pl-1 hover:bg-surface-hover",
           dragging === item.featureId && "opacity-50",
           over === item.featureId && dragging !== item.featureId && "shadow-[inset_0_1px_0_var(--ring)]",
         )}
       >
-        <span aria-hidden className={cx("flex w-1.5 justify-center text-text-faint", draggable ? "cursor-grab" : "invisible")}>
+        <span aria-hidden className={cx("flex w-3 shrink-0 justify-center text-text-faint", draggable ? "cursor-grab" : "invisible")}>
           <Icon icon={GripVertical} size={12} />
         </span>
         {/* The name opens the page, so a destination that isn't pinned is still one click away. */}

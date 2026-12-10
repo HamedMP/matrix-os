@@ -25,10 +25,10 @@ export function BrowsersSurface(_props: SurfaceProps) {
   const live = runs.filter((ref) => isActive(ref.run)).length;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pt-5 pb-10">
-      <header className="flex items-center gap-2">
-        <h1 className="type-title m-0 text-text-primary">Running</h1>
-        <FilterChip label={`Browsers ${live}`} selected={show === "live"} onClick={() => setShow("live")} />
-        <FilterChip label={`All runs ${runs.length}`} selected={show === "all"} onClick={() => setShow("all")} />
+      <header className="flex items-center gap-1.5">
+        <h1 className="type-title m-0 mr-2 text-text-primary">Running</h1>
+        <FilterChip variant="tag" label={`Browsers ${live}`} selected={show === "live"} onClick={() => setShow("live")} />
+        <FilterChip variant="tag" label={`All runs ${runs.length}`} selected={show === "all"} onClick={() => setShow("all")} />
       </header>
       {groups.length === 0 ? (
         <EmptyState
@@ -46,8 +46,8 @@ export function BrowsersSurface(_props: SurfaceProps) {
 function Group({ group, access }: { group: ComputerRunGroup; access: BrowserAgentAccess | undefined }) {
   const refs = [...group.live, ...group.queued].map((run) => ({ run, slot: group.slot }));
   return (
-    <section aria-label={group.computerName} className="mt-5 flex flex-col gap-2">
-      <h2 className="type-body-strong m-0 flex items-baseline gap-2 text-text-primary">
+    <section aria-label={group.computerName} className="mt-[14px] flex flex-col gap-2">
+      <h2 className="type-body-medium m-0 flex items-baseline gap-2 text-text-primary">
         {group.computerName}
         <span className="type-small font-normal text-text-faint">{capacityLine(group, access)}</span>
       </h2>

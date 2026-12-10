@@ -33,7 +33,8 @@ export function OrchestratorSurface(_props: SurfaceProps) {
         {waiting.length ? <Pill tone="needs-you">Waiting for you</Pill> : driven.length ? <Pill tone="info">{`${driven.length} running`}</Pill> : null}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-[640px] max-w-[calc(100%-48px)] flex-col gap-4 pt-8 pb-16">
+        {/* 94.1: a 720px chat column with 640px cards on its left edge. */}
+        <div className="mx-auto flex w-[720px] max-w-[calc(100%-48px)] flex-col gap-4 pt-8 pb-16 [&>*]:max-w-[640px]">
           {waiting.length ? <p className="type-chat m-0 text-text-primary">{waiting.length === 1 ? "Here is a plan. Nothing starts until you approve." : `${waiting.length} plans. Nothing starts until you approve.`}</p> : null}
           {waiting.map((entry) => <PlanCard key={entry.summary.id} entry={entry} onHide={() => setHidden((ids) => [...ids, entry.summary.id])} onEdit={() => runNamed("agents.board")} />)}
           {status !== "ready" && !goals.length ? (

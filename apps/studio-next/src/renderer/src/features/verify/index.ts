@@ -1,3 +1,4 @@
+import { ListChecks, Search } from "lucide-react";
 import { defineFeature } from "@/platform/feature";
 import { SearchPanel } from "./SearchPanel";
 import { TestsPanel } from "./TestsPanel";
@@ -13,7 +14,7 @@ export default defineFeature({
     { id: "verify.tests", title: "Tests & CI", component: TestsPanel },
   ],
   commands: [
-    { id: "verify.search", title: "Search in files", group: "Verify", run: (ctx) => ctx.toggleRightPanel("verify.search") },
-    { id: "verify.tests", title: "Tests & CI", group: "Verify", run: (ctx) => ctx.toggleRightPanel("verify.tests") },
+    { id: "verify.search", title: "Search in files", group: "Verify", icon: Search, run: (ctx) => ctx.toggleRightPanel("verify.search") },
+    { id: "verify.tests", title: "Tests & CI", group: "Verify", icon: ListChecks, run: (ctx) => ctx.toggleRightPanel("verify.tests") },
   ],
 });

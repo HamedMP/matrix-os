@@ -53,11 +53,11 @@ export default defineFeature({
   statusItems: [{ id: "source-control.branch", side: "left", order: 30, useItem: useBranchItem }],
   commands: [
     {
-      id: "source-control.changes", title: "Show changes", group: "Source control", keys: "mod+shift+g",
+      id: "source-control.changes", title: "Show changes", group: "Source control", keys: "mod+shift+g", icon: GitBranch,
       run: (ctx) => ctx.toggleRightPanel(CHANGES_PANEL),
     },
     {
-      id: "source-control.open", title: "Open source control", group: "Source control",
+      id: "source-control.open", title: "Open source control", group: "Source control", icon: FileDiff,
       run: async (ctx) => {
         const slots = ctx.computers.map((computer) => computer.slot).filter((slot) => slot !== "this-mac");
         await Promise.all((slots.length ? slots : ["primary"]).map((slot) => refreshRepos(ctx.client, slot)));
