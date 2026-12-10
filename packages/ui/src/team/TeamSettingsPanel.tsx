@@ -31,9 +31,10 @@ export function TeamSettingsPanel({ client, organizationId, organizationName, ev
   const canInvite = invites.load === "ready";
 
   useEffect(() => {
+    if (studio) return;
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [studio]);
 
   const onAction = (action: InviteAction, entry: InviteListEntry) => {
     const id = entry.invite.inviteId;
@@ -61,7 +62,7 @@ export function TeamSettingsPanel({ client, organizationId, organizationName, ev
           <Button size="sm" variant="secondary" onClick={invites.reload}>Retry</Button>
         </div>
       ) : null}
-      {canInvite ? <InviteList entries={invites.entries} groups={invites.groups} now={now} onAction={onAction} /> : null}
+      {canInvite && !studio ? <InviteList entries={invites.entries} groups={invites.groups} now={now} onAction={onAction} /> : null}
       {canInvite ? (
         <InvitePeopleDialog
           open={dialogOpen}

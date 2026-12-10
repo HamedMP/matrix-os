@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
-import { Plus, Users } from "lucide-react";
+import { Link2, Plus, Users } from "lucide-react";
 import { Button } from "../Button.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { TeamRoster, type TeamRosterDetails } from "./TeamRoster.js";
@@ -65,8 +65,8 @@ export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyIn
         {heading}
         <EmptyState icon={Users} title={EMPTY_TITLE} description={EMPTY_COPY} actions={canInvite ? (
           <>
-            <Button tone="studio" size="sm" onClick={onInvite} disabled={!onInvite}><Plus aria-hidden />Invite people</Button>
-            {onCopyInviteLink ? <Button tone="studio" variant="outline" size="sm" onClick={onCopyInviteLink}>Copy invite link</Button> : null}
+            <Button tone="studio" size="md" onClick={onInvite} disabled={!onInvite}><Plus aria-hidden />Invite people</Button>
+            {onCopyInviteLink ? <Button tone="studio" variant="outline" size="md" onClick={onCopyInviteLink}><Link2 aria-hidden />Copy invite link</Button> : null}
           </>
         ) : undefined}>
           {canInvite ? null : <p style={{ ...muted, margin: 0 }}>Ask an admin to invite people.</p>}
