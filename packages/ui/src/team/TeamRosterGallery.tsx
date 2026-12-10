@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "../Button.js";
+import { TeamEmployeeProfileGallery } from "./TeamEmployeeProfileGallery.js";
 import { TeamPage } from "./TeamPage.js";
 import { TeamTicketBoardPreview } from "./assignment/TeamTicketBoardPreview.js";
 import { galleryPeople } from "./gallery-people.js";
@@ -29,17 +30,22 @@ const employees: NonNullable<TeamRosterDetails["employees"]> = [
 ];
 
 /** Isolated fixture for the flagged Studio comparison gallery (15.1, 3081:30306). */
-export function TeamRosterGallery() {
+export function TeamRosterGallery({ bundledIconForPath }: { bundledIconForPath?: (path: string) => string | undefined }) {
   const [destination, setDestination] = useState("");
+  const [profileOpen, setProfileOpen] = useState(false);
   if (destination) {
     return <section className="team-gallery-destination">
       <h2>{destination}</h2><Button tone="studio" variant="outline" onClick={() => setDestination("")}>Back to Team</Button>
     </section>;
   }
+  if (profileOpen) return <TeamEmployeeProfileGallery onBack={() => setProfileOpen(false)} bundledIconForPath={bundledIconForPath} />;
+  const previewEmployees = employees.map(employee =>
+    employee.id === "nova" ? { ...employee, onOpenProfile: () => setProfileOpen(true) } : employee,
+  );
   return <section id="team-roster" className="team-gallery-frame" aria-label="Team roster preview">
     <TeamPage studio view={view} onRetry={() => setDestination("")} onInvite={() => setDestination("Invite person")}
       onMessage={member => setDestination(`Message ${member.displayName}`)}
-      details={{ people: galleryPeople, employees, onBack: () => setDestination("App"), onHire: () => setDestination("Hire rabbit"),
+      details={{ people: galleryPeople, employees: previewEmployees, onBack: () => setDestination("App"), onHire: () => setDestination("Hire rabbit"),
         onTeleport: id => {
           const employee = employees.find(row => row.id === id);
           if (employee) setDestination(employee.computer.name);

@@ -19,6 +19,11 @@ const STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
 
 const NONE = (folder: string): StudioPrFactsEntry => ({ folder, branch: null, pr: null });
 
+function insideHome(realHome: string, real: string): boolean {
+  const inside = relative(realHome, real);
+  return !(inside.startsWith(`..${sep}`) || inside === ".." || isAbsolute(inside));
+}
+
 /** gh's newest PR for the branch: an open one first, otherwise the most recent (gh lists newest first). */
 function pickPullRequest(stdout: string): StudioPrFact | null {
   let rows: unknown;
@@ -91,23 +96,22 @@ export function createStudioPrFacts(options: {
       return null;
     });
     if (!real) return null;
-    const inside = relative(realHome, real);
-    if (inside.startsWith(`..${sep}`) || inside === ".." || isAbsolute(inside)) return null;
+    if (!insideHome(realHome, real)) return null;
     const topText = await git(real, ["rev-parse", "--show-toplevel"]);
     if (!topText) return null;
     const top = await realpath(topText).catch((error: unknown) => {
       console.warn("[studio-pr-facts] work tree unreadable", (error as NodeJS.ErrnoException).code ?? typeof error);
       return null;
     });
-    // The Matrix home is itself a repo: its branch is never an item's PR.
-    if (!top || top === realHome) return null;
+    // The Matrix home is itself a repo, and a home may sit inside another repo: neither is ever an item's PR.
+    if (!top || top === realHome || !insideHome(realHome, top)) return null;
     const branch = await git(real, ["symbolic-ref", "-q", "--short", "HEAD"]);
     if (!branch || branch.length > 255) return null;
     return { top, branch };
   }
 
   async function askGh(top: string, branch: string): Promise<StudioPrFact | null> {
-    const result = await slot(() => runBounded(ghCommand, ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number,title,url,state"], top, env, {
+    const result = await slot(() => runBounded(ghCommand, ["pr", "list", `--head=${branch}`, "--state", "all", "--limit", "5", "--json", "number,title,url,state"], top, env, {
       timeoutMs: GH_TIMEOUT_MS, maxBytes: GH_BYTES,
     })).catch((error: unknown) => {
       console.warn("[studio-pr-facts] gh did not run", error instanceof Error ? error.name : typeof error);

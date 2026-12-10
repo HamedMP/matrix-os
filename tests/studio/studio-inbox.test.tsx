@@ -178,6 +178,24 @@ describe("StudioInboxSurface", () => {
     unregister?.();
   });
 
+  it("offers the computer filter from the host's account computers, even when the sources list one computer", () => {
+    const one = { ...SOURCES, computers: SOURCES.computers.slice(0, 1) };
+    render(<StudioInboxContext.Provider value={{ sources: one, onOpen: vi.fn(), accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    expect(screen.getByRole("button", { name: /All computers/ })).toBeInTheDocument();
+  });
+
+  // Inbox item 5 (WS-5). Fault: a chat waiting on the person offers no Reply, or Reply goes anywhere but the chat.
+  // Until WS-5's composer-focus open lands, Reply opens the chat like Open.
+  it("a chat that needs you offers Reply, which opens that chat", () => {
+    const onOpen = vi.fn();
+    render(<StudioInboxContext.Provider value={{ sources: SOURCES, onOpen }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    const chat = screen.getByRole("listitem", { name: /Plan launch week/ });
+    fireEvent.click(within(chat).getByRole("button", { name: "Reply" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", title: "Plan launch week" }));
+    expect(within(chat).getByRole("button", { name: "Open" })).toBeInTheDocument();
+    expect(within(screen.getByRole("listitem", { name: /fix-flaky/ })).queryByRole("button", { name: "Reply" })).toBeNull();
+  });
+
   it("outside Studio (no host) shows where the Inbox lives instead of an empty list", () => {
     render(<StudioInboxSurface />);
     expect(screen.getByRole("region", { name: "Open Studio to see your Inbox" })).toBeInTheDocument();

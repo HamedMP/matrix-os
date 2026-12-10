@@ -1,6 +1,6 @@
-import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
+import { attentionItemKey, STUDIO_LOCAL_COMPUTER_ID, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
-import { relativeAge } from "./current-computer.js";
+import { relativeAge, terminalExitText } from "./current-computer.js";
 import type { SidebarRow } from "./session-tree.js";
 import { computerForest, forestRow, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
@@ -63,7 +63,36 @@ export interface InboxItem {
   lifecycle?: SidebarLifecycleFacts;
   /** The owner-scoped attention item it stands for (snooze, archive and settle act on it); absent without a store. */
   attentionRef?: AttentionItemRef;
+  /** Its pull request with a link (PR facts): a Review row offers Open PR. */
+  pr?: { state: SidebarPrFact["state"]; url: string };
+  /**
+   * The gateway terminal it runs in (an agent: its own terminal), for row actions (Approve, Open logs, Restart). Absent for
+   * This computer / SSH terminals (native addresses, no incarnation) and for chats.
+   */
+  terminalRef?: InboxTerminalRef;
 }
+
+export interface InboxTerminalRef {
+  workspaceId: string;
+  tabId: string;
+  incarnation?: string;
+  /** The runtime slot whose inventory listed it (agents); otherwise the host maps the item's computer to its slot. */
+  runtimeSlot?: string;
+  exitCode?: number | null;
+}
+
+/** A gateway terminal's `workspaceId:tabId` as a ref; null on This computer and SSH (native addresses). */
+function inboxTerminalRef(computerId: string, terminalId: string | null | undefined, extra: Omit<InboxTerminalRef, "workspaceId" | "tabId">): InboxTerminalRef | null {
+  if (!terminalId || computerId === STUDIO_LOCAL_COMPUTER_ID || computerId.startsWith("ssh:")) return null;
+  const [workspaceId, tabId, rest] = terminalId.split(":");
+  if (!workspaceId || !tabId || rest !== undefined) return null;
+  return {
+    workspaceId, tabId, ...(extra.incarnation ? { incarnation: extra.incarnation } : {}), ...(extra.runtimeSlot ? { runtimeSlot: extra.runtimeSlot } : {}),
+    ...(extra.exitCode !== undefined ? { exitCode: extra.exitCode } : {}),
+  };
+}
+
+const linkedPr = (pr: SidebarPrFact | null | undefined) => (pr?.url ? { pr: { state: pr.state, url: pr.url } } : {});
 
 export interface InboxSection { id: InboxSectionId; label: string; items: readonly InboxItem[]; total: number }
 
@@ -74,7 +103,7 @@ export interface InboxModel {
   badge: number;
   /** The subline: "3 need you · 1 to review · across 4 computers and 3 projects" (waiting items, after the filter). */
   facts: { needsYou: number; review: number; computers: number; projects: number };
-  /** The computer filter's choices (every computer the sidebar lists). */
+  /** The computer filter's choices (every computer the sidebar lists, then the account's other computers). */
   computers: readonly { id: string; label: string }[];
   /** The filter in effect; an unknown id reads as All computers (null). */
   computerId: string | null;
@@ -86,6 +115,23 @@ export interface InboxModelOptions {
   limit?: number;
   /** The owner's idleShelfDays (auto-settle); the contract default when absent. */
   idleSettleDays?: number;
+  /**
+   * Every computer on the account (the host's runtime computers, This computer, SSH), for the filter: merged after the
+   * sources' computers by id, so a computer with nothing listed is still a choice. Capped at MAX_FILTER_COMPUTERS.
+   */
+  accountComputers?: readonly { id: string; label: string }[];
+}
+
+/** Bounds the filter's choices (Studio's per-computer cap: 1 local + 64 SSH + 20 Matrix). */
+const MAX_FILTER_COMPUTERS = 85;
+
+function filterComputers(sources: SidebarSources, account: readonly { id: string; label: string }[] = []): { id: string; label: string }[] {
+  const out = new Map<string, { id: string; label: string }>();
+  for (const computer of [...sources.computers, ...account]) {
+    if (out.size >= MAX_FILTER_COMPUTERS) break;
+    if (!out.has(computer.id)) out.set(computer.id, { id: computer.id, label: computer.label });
+  }
+  return [...out.values()];
 }
 
 interface Candidate extends Omit<InboxItem, "computerChip" | "age"> {
@@ -183,14 +229,19 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
       if (listed && !(terminalId && seenTerminals.has(terminalId))) {
         if (terminalId) seenTerminals.add(terminalId);
         const lifecycle = item.node?.lifecycle ?? item.terminal?.lifecycle ?? null;
-        const placed = place({ status: item.status, pr: item.node?.pr ?? item.terminal?.pr, lifecycle, updatedAt: item.updatedAt });
+        const pr = item.node?.pr ?? item.terminal?.pr;
+        const placed = place({ status: item.status, pr, lifecycle, updatedAt: item.updatedAt });
         if (placed) {
           const row = forestRow(item, 0, {}, ctx);
           const projectId = item.terminal?.projectId ?? null;
           const crossParent = !parent && item.node?.parentNodeId ? nodeTitles.get(`${item.node.runtimeSlot ?? ""}\u0000${item.node.parentNodeId}`) : undefined;
           const parentTitle = parent && parent.kind !== "split" ? parent.title : crossParent;
-          const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) : undefined;
+          // A source's own reason wins; else a terminal's exit code ("Exited with code N").
+          const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) ?? terminalExitText(item.terminal?.exitCode) : undefined;
           const space = terminalSpace(computer, item.terminal);
+          const terminalRef = inboxTerminalRef(computer.id, item.terminal?.id ?? item.node?.terminalId, {
+            incarnation: item.terminal?.incarnation ?? item.node?.incarnation ?? undefined, runtimeSlot: item.node?.runtimeSlot, exitCode: item.terminal?.exitCode,
+          });
           out.push({
             key: item.key, kind: item.kind === "agent" ? "agent" : "terminal", title: item.title, status: item.status, failed: placed.failed,
             row: placed.failed ? { ...row, failed: true } : row, inert: row.inert === true, computerId: computer.id,
@@ -199,7 +250,8 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
             ...(reason ? { reason } : {}), ...(space ? { space } : {}),
             ...(parentTitle ? { parent: parentTitle } : {}),
             ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
-            ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}),
+            ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}), ...linkedPr(pr),
+            ...(terminalRef ? { terminalRef } : {}),
           });
         }
       }
@@ -221,7 +273,7 @@ function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, place: 
     since: chat.updatedAt ?? null, section: placed.section,
     ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
     ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
-    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}),
+    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}), ...linkedPr(chat.pr),
   };
 }
 
@@ -231,7 +283,7 @@ const MAX_CHATS = 5_000;
 export function buildInboxModel(sources: SidebarSources, options: InboxModelOptions = {}): InboxModel {
   const now = options.now ?? sources.now;
   const limit = Math.max(0, options.limit ?? INBOX_LIMIT);
-  const computers = sources.computers.map((computer) => ({ id: computer.id, label: computer.label }));
+  const computers = filterComputers(sources, options.accountComputers);
   const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
   const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
   const place = placeIn(now, options.idleSettleDays);

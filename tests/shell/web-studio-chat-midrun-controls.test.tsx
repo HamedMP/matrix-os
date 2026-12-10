@@ -77,6 +77,10 @@ function runningChatServer({ steering, approval = false }: { steering?: Steering
     if (path.includes("/approvals/") && init?.method === "POST") {
       return Response.json({ approvalId: "approval_cmd", decision: "approve", submission: "accepted" });
     }
+    if (path === `/api/chats/${chat.id}/runs/${activeRun.runId}/cancel` && init?.method === "POST") {
+      state.ended = true;
+      return Response.json({ run: { ...runs[0]!, status: "aborted", outcome: "aborted", completedAt: chat.updatedAt }, cancellation: "aborted" });
+    }
     if (url.includes("/api/chats?")) return Response.json({ items: [record()] });
     if (path === `/api/chats/${chat.id}`) return Response.json(detail());
     throw new Error(`Unexpected request in mid-run fixture: ${init?.method ?? "GET"} ${path}`);
@@ -89,6 +93,7 @@ function runningChatServer({ steering, approval = false }: { steering?: Steering
     directTurnPosts: () => posts(/\/turns$/).filter(([url]) => !/queued-turns$/.test(new URL(url, "https://matrix.test").pathname)),
     steerPosts: () => posts(/\/steer$/),
     approvalPosts: () => posts(/\/approvals\//),
+    cancelPosts: () => posts(/\/cancel$/),
     /** The active turn ends and the gateway claims the queue head as the next turn. */
     endTurn() {
       state.ended = true;
@@ -184,7 +189,7 @@ describe("Web Studio Chat Steer/Queue switch (Figma 5.12, step 2)", () => {
   });
 
   // Fault: the per-row Steer now and the switch disagreed about whether the run can be steered.
-  it("steers a queued row with the same capability, and the Send button steers once Steer now is picked", async () => {
+  it("steers a queued row with the same capability, and Enter steers once Steer now is picked", async () => {
     const server = runningChatServer({ steering: "same_run" });
     const editor = await composerWhileRunning();
     fireEvent.change(editor, { target: { value: "Then run the e2e shell suite" } });
@@ -196,10 +201,34 @@ describe("Web Studio Chat Steer/Queue switch (Figma 5.12, step 2)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Steer now" }));
     expect(screen.getByRole("radio", { name: "Steer now" })).toHaveAttribute("aria-checked", "true");
     fireEvent.change(editor, { target: { value: "Keep the 2s timer as a fallback" } });
-    const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
-    fireEvent.click(within(toolbar).getByRole("button", { name: "Steer the run" }));
+    fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(server.state.steered).toEqual(["qturn_1", "qturn_2"]));
     expect(server.directTurnPosts()).toHaveLength(0);
+  });
+
+  // Fault (Figma 5.12): the round action turned into a text "Queue next"/"Send" during a run instead of Stop.
+  it("keeps the round Stop action during a run, even with a draft, and Stop stops the run", async () => {
+    const server = runningChatServer({ steering: "same_run" });
+    const editor = await composerWhileRunning();
+    fireEvent.change(editor, { target: { value: "Also update the docs" } });
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
+    expect(within(toolbar).queryByRole("button", { name: "Queue next" })).toBeNull();
+    expect(within(toolbar).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByText("Queue next")).toBeNull();
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Stop", exact: true }));
+    await waitFor(() => expect(server.cancelPosts()).toHaveLength(1));
+    expect(server.queuePosts()).toHaveLength(0);
+    expect(editor).toHaveValue("Also update the docs");
+  });
+
+  // Fault: the hint row under the composer drifted from Figma 5.12's single line.
+  it("shows the one Figma hint row under the composer while a run is active", async () => {
+    runningChatServer({ steering: "same_run" });
+    await composerWhileRunning();
+    const row = screen.getByRole("radiogroup", { name: "When to send a follow-up" }).parentElement!;
+    // jsdom is not macOS: the shared shortcut helper shows the Ctrl forms.
+    expect(row.textContent).toBe("Steer now Ctrl+Enter | Queue Enter · Steer: next tool step · Queue: after turn.");
+    expect(document.querySelectorAll('[role="radiogroup"][aria-label="When to send a follow-up"]')).toHaveLength(1);
   });
 
   // Fault: a run that can't take steering still let Ctrl+Enter send, or hid why Steer is off.

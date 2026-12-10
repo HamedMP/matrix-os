@@ -5,6 +5,8 @@ import {
   StudioSourceControlPullRequestResponseSchema,
   StudioSourceControlDiffSchema,
   StudioSourceControlErrorCodeSchema,
+  StudioSourceControlCommitMessageResponseSchema,
+  StudioSourceControlDraftAgentResponseSchema,
   StudioSourceControlStatusSchema,
   type StudioSourceControlErrorCode,
 } from "@matrix-os/contracts/studio";
@@ -21,6 +23,8 @@ const COPY: Partial<Record<StudioSourceControlErrorCode, string>> = {
   busy: "Another change is still running. Try again in a moment.",
   github_unavailable: "Sign in to GitHub on this computer first.",
   pull_request_exists: "A pull request for this branch is already open.",
+  not_ready: "Set a Matrix AI default in Settings to draft messages.",
+  too_large: "These changes are too large to draft a message from.",
 };
 
 /** A failed Source control request. `copy` is fixed text for a known failure, or null for "try again". */
@@ -82,5 +86,10 @@ export function createGatewaySourceControlPort(options: { gateway: StudioSourceC
     commit: (message, commitOptions) => guarded(async () => StudioSourceControlCommitResponseSchema.parse(await gateway.commit(project, message, commitOptions?.paths))),
     push: () => guarded(async () => { await gateway.push(project); }),
     pull: () => guarded(async () => { await gateway.pull(project); }),
+    getDraftAgent: () => guarded(async () => StudioSourceControlDraftAgentResponseSchema.parse(await gateway.draftAgent(project))),
+    suggestCommitMessage: (draftOptions) => guarded(async () => {
+      const draft = StudioSourceControlCommitMessageResponseSchema.parse(await gateway.commitMessage(project, draftOptions?.paths, draftOptions?.signal));
+      return draft.body ? `${draft.subject}\n\n${draft.body}` : draft.subject;
+    }),
   };
 }

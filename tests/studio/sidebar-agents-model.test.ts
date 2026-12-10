@@ -10,7 +10,8 @@ import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig, type SidebarGroupBy } from 
 import { buildSidebarModel, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 import { parseSidebarHerdr, sidebarAgentsFromNodes, sidebarSplitsFromPaneTabs } from "../../packages/ui/src/studio/model/sidebar-sources";
-import type { SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
+import { agentRowTerminalTarget, type SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
+import { buildInboxModel } from "../../packages/ui/src/studio/model/inbox-model";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -109,6 +110,28 @@ describe("row seam: agents, subagents and their terminals", () => {
     const rows = buildSidebarModel(SPACE, { ...SOURCES, agents }).rows.map(describeRow);
     expect(rows).toContain("    subagent ws9 (inert)");
     expect(rows).toContain("  terminal ws9");
+  });
+
+  // WS-4: a node whose terminal the computer's list does not hold (a partial list) still opens by its terminal ref on
+  // its own computer and runtime slot; the host's lookup reports a stale or missing pane. Inert only without a ref.
+  it("an agent whose terminal is not listed opens by its terminal ref; one with no terminal ref stays inert", () => {
+    const agents = [
+      ...AGENTS,
+      node("n-unlisted", "tws_x:t42", inc(42), { runtimeSlot: "second" }),
+      node("n-noref", "", inc(43), { terminalId: null }),
+    ];
+    const rows = buildSidebarModel(SPACE, { ...SOURCES, agents }).rows;
+    const unlisted = rows.find((row) => row.key === "a:computer:main:n-unlisted");
+    expect(unlisted).toMatchObject({
+      type: "session", terminalKey: "t:computer:main:tws_x:t42",
+      session: { id: "tws_x:t42", kind: "agent", incarnation: inc(42) }, node: { nodeId: "n-unlisted", runtimeSlot: "second" },
+    });
+    expect(unlisted && "inert" in unlisted ? unlisted.inert : undefined).toBeUndefined();
+    expect(agentRowTerminalTarget(unlisted!)).toEqual({ workspaceId: "tws_x", tabId: "t42", runtimeSlot: "second" });
+    expect(rows.find((row) => row.key === "a:computer:main:n-noref")).toMatchObject({ inert: true });
+    // The Inbox and the scope pages share the row: it opens there too.
+    const inbox = buildInboxModel({ ...SOURCES, agents: agents.map((agent) => (agent.nodeId === "n-unlisted" ? { ...agent, status: "needs-you" as const } : agent)) });
+    expect(inbox.sections["needs-you"].items.find((item) => item.title === "unlisted")).toMatchObject({ inert: false, row: { session: { id: "tws_x:t42" } } });
   });
 
   // Slice 1b: a worker on another computer now joins its swarm (sidebar-model.test.ts "span rules"); in the Computer

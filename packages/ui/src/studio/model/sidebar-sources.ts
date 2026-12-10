@@ -53,7 +53,8 @@ export function sidebarAgentsFromNodes(computerId: string, runtimeSlot: string, 
       computerId, runtimeSlot, nodeId: node.id, parentNodeId: node.parentNodeId, title: node.name, status,
       terminalId: `${node.workspaceId}:${node.tabId}`, incarnation: incarnation || null, harness: node.harness,
       live: node.state === "live" || node.state === "starting", updatedAt: node.lastProgressAt,
-      lifecycle: { lastReplyAt: node.lastReplyAt ?? null }, ...(meta ? { meta } : {}),
+      // A node that sends lastReplyAt (null: no reply yet) replaces the activity heuristic; one that does not keeps it.
+      ...(node.lastReplyAt !== undefined ? { lifecycle: { lastReplyAt: node.lastReplyAt } } : {}), ...(meta ? { meta } : {}),
     });
   }
   return out;

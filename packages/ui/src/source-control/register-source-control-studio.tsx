@@ -54,7 +54,7 @@ function rememberProject(computerId: string, path: string): void {
  * bounded; after a reload the tab opens on the project Changes last showed, with no file picked.
  */
 const MAX_DIFF_TARGETS = 64;
-const diffTargets = new Map<string, { projectPath: string; path: string }>();
+const diffTargets = new Map<string, { projectPath: string; path: string; projectSlug: string | null }>();
 
 function hash32(text: string, seed: number): string {
   let hash = seed >>> 0;
@@ -65,11 +65,11 @@ function hash32(text: string, seed: number): string {
   return hash.toString(36);
 }
 
-function rememberDiffTarget(projectPath: string, path: string): string {
+function rememberDiffTarget(projectPath: string, path: string, projectSlug: string | null): string {
   const key = `${projectPath}\n${path}`;
   const instance = `diff-${hash32(key, 0x811c9dc5)}-${hash32(key, 0x050c5d1f)}`;
   diffTargets.delete(instance);
-  diffTargets.set(instance, { projectPath, path });
+  diffTargets.set(instance, { projectPath, path, projectSlug });
   while (diffTargets.size > MAX_DIFF_TARGETS) {
     const oldest = diffTargets.keys().next().value;
     if (oldest === undefined) break;
@@ -160,7 +160,7 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     const key = changesCountKey(computerId, projectPath);
     const openDiff = (path: string) => {
       if (!projectPath) return;
-      const instance = rememberDiffTarget(projectPath, path);
+      const instance = rememberDiffTarget(projectPath, path, context.project?.slug ?? null);
       const name = path.split("/").filter(Boolean).at(-1) ?? path;
       host.openTab({ kind: "builtin", computerId: computerId as StudioComputerId, path: SOURCE_DIFF_TAB_PATH, instance }, { title: `${name.slice(0, 80)} (diff)` });
     };
@@ -204,7 +204,11 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     registerTabSurface({ id: `builtin:${SOURCE_CONTROL_TAB_PATH}`, kind: "builtin", path: SOURCE_CONTROL_TAB_PATH, title: "Source control", icon: GitBranch, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });
   }
   if (!tabSurfaces.get(`builtin:${SOURCE_DIFF_TAB_PATH}`)) {
-    registerTabSurface({ id: `builtin:${SOURCE_DIFF_TAB_PATH}`, kind: "builtin", path: SOURCE_DIFF_TAB_PATH, title: "Diff", icon: FileText, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });
+    registerTabSurface({
+      id: `builtin:${SOURCE_DIFF_TAB_PATH}`, kind: "builtin", path: SOURCE_DIFF_TAB_PATH, title: "Diff", icon: FileText, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab,
+      // The panel's Files and Search keep the project the diff was opened from (WS-3 projectFor); unknown after a reload.
+      projectFor: (ref) => (ref.kind === "builtin" && ref.instance ? diffTargets.get(ref.instance)?.projectSlug ?? null : null),
+    });
   }
   if (!studioCommands.get("source-control.open")) {
     registerStudioCommand({

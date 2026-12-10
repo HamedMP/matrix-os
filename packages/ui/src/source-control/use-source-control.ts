@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import type { StudioSourceControlDraftNotReady } from "@matrix-os/contracts/studio";
 import { SOURCE_CONTROL_MESSAGE_MAX, type SourceControlDiff, type SourceControlPort, type SourceControlStatus } from "./source-control-port.js";
 import { SourceControlPortError } from "./gateway-source-control-port.js";
 
 export type SourceControlDiffEntry = { state: "loading" } | { state: "ready"; diff: SourceControlDiff } | { state: "error" };
 export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "suggest" | null;
 
+/** The "Ask … to write the message" button: hidden, disabled with a reason, or naming who drafts. */
+export type SourceControlDraftAgent =
+  | { state: "hidden" }
+  | { state: "not-ready"; reason: StudioSourceControlDraftNotReady | null; harness: string | null }
+  | { state: "ready"; label: string | null };
+
 export interface SourceControlView {
   status: SourceControlStatus | null;
+  draftAgent: SourceControlDraftAgent;
   loadState: "loading" | "ready" | "error";
   /** Why the last load failed, when the port said: the project folder has no git repository of its own. */
   loadErrorKind: "not_a_repository" | null;
@@ -47,6 +55,23 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   const [busy, setBusy] = useState<SourceControlBusy>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const alive = useRef(true);
+  const suggestAbort = useRef<AbortController | null>(null);
+  // Without a lookup the port drafts with the session agent (the gallery fixture); otherwise wait for the answer.
+  const [draftAgent, setDraftAgent] = useState<SourceControlDraftAgent>(() => (port.getDraftAgent ? { state: "hidden" } : { state: "ready", label: null }));
+  useEffect(() => {
+    if (!port.getDraftAgent) return;
+    let current = true;
+    port.getDraftAgent().then(
+      (answer) => {
+        if (current) setDraftAgent(answer.ready ? { state: "ready", label: answer.label } : { state: "not-ready", reason: answer.reason ?? null, harness: answer.harness ?? null });
+      },
+      (error: unknown) => {
+        console.warn("[source-control] draft agent unavailable", error instanceof Error ? error.name : typeof error);
+        if (current) setDraftAgent({ state: "hidden" });
+      },
+    );
+    return () => { current = false; };
+  }, [port]);
   const loadSeq = useRef(0);
   const diffsRef = useRef(diffs);
   useEffect(() => { diffsRef.current = diffs; }, [diffs]);
@@ -77,6 +102,8 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     void refresh();
     return () => { alive.current = false; };
   }, [refresh]);
+  // Leaving the view stops a running draft (it holds the owner's one draft slot).
+  useEffect(() => () => suggestAbort.current?.abort(), []);
 
   const loadDiff = useCallback((path: string) => {
     const existing = diffsRef.current[path];
@@ -132,17 +159,32 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     await run(kind, async () => { await action(); }, SOURCE_CONTROL_COPY.actionError);
   };
 
+  /** Drafts a message for the files the commit would take; a second call while it runs stops it, with no error. */
   const suggestMessage = async () => {
-    if (!port.suggestCommitMessage || busy) return;
-    const suggest = port.suggestCommitMessage.bind(port);
-    await run("suggest", async () => {
-      const suggestion = await suggest();
-      if (alive.current) setMessageState(suggestion.slice(0, SOURCE_CONTROL_MESSAGE_MAX));
-    }, SOURCE_CONTROL_COPY.actionError);
+    if (!port.suggestCommitMessage) return;
+    if (busy === "suggest") { suggestAbort.current?.abort(); return; }
+    if (busy) return;
+    const controller = new AbortController();
+    suggestAbort.current = controller;
+    const all = includedPaths.length === files.length;
+    setBusy("suggest");
+    setActionError(null);
+    try {
+      const suggestion = await port.suggestCommitMessage({ ...(all ? {} : { paths: includedPaths }), signal: controller.signal });
+      if (alive.current && !controller.signal.aborted) setMessageState(suggestion.slice(0, SOURCE_CONTROL_MESSAGE_MAX));
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        console.warn("[source-control] suggest failed", error);
+        if (alive.current) setActionError(actionFailureCopy(error, SOURCE_CONTROL_COPY.actionError));
+      }
+    } finally {
+      if (suggestAbort.current === controller) suggestAbort.current = null;
+      if (alive.current) setBusy(null);
+    }
   };
 
   return {
-    status, loadState, loadErrorKind, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
+    status, draftAgent, loadState, loadErrorKind, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
     refresh, select, loadDiff,
     setMessage: (next) => setMessageState(next.slice(0, SOURCE_CONTROL_MESSAGE_MAX)),
     setIncluded: (path, included) => setExcluded((current) => (included ? current.filter((entry) => entry !== path) : current.includes(path) ? current : [...current, path])),

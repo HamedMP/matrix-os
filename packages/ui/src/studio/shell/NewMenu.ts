@@ -80,6 +80,21 @@ function scopeEntry(item: MenuEntry, scoped: Readonly<Record<string, () => void>
 }
 
 /**
+ * A place's New… entries other than New terminal, submenus flattened to their choices, for a "+" that opens the terminal
+ * chooser instead (item 7, t1jb): New chat, New folder and From a Git URL stay one click away under it.
+ */
+export function newMenuExtras(sections: readonly MenuSection[]): { id: string; label: string; icon?: MenuEntry["icon"]; onSelect: () => void }[] {
+  const out: { id: string; label: string; icon?: MenuEntry["icon"]; onSelect: () => void }[] = [];
+  const add = (item: MenuEntry) => {
+    if (item.id === "new-terminal" || item.disabled || item.panel) return;
+    if (item.children) { item.children.forEach(add); return; }
+    out.push({ id: item.id, label: item.label, ...(item.icon ? { icon: item.icon } : {}), onSelect: item.onSelect });
+  };
+  for (const section of sections) section.items.forEach(add);
+  return out;
+}
+
+/**
  * The New… menu for one place (a sidebar computer's or folder's "+"): the named items, submenu children included
  * (`open-folder-git-url`), run the place's own handler instead.
  */

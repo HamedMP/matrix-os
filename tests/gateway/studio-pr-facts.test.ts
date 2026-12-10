@@ -60,7 +60,8 @@ describe("studio PR facts", () => {
       { folder: join(s.repo, "src"), branch: "fix-ci", pr },
     ]);
     expect(gh.calls()).toHaveLength(1);
-    expect(gh.calls()[0]).toContain("pr list --head fix-ci --state all");
+    // One argument, so a branch can never be read as another gh option (review nit, t22n).
+    expect(gh.calls()[0]).toContain("pr list --head=fix-ci --state all");
     await facts.lookup([s.repo]);
     expect(gh.calls()).toHaveLength(1);
   });
@@ -109,6 +110,21 @@ describe("studio PR facts", () => {
     const facts = createStudioPrFacts({ homePath: s.home, ghCommand: gh.script });
     const result = await facts.lookup([s.home, plain, outside, join(s.home, "missing"), detached]);
     expect(result.map((entry) => [entry.branch, entry.pr])).toEqual([[null, null], [null, null], [null, null], [null, null], [null, null]]);
+    expect(gh.calls()).toEqual([]);
+  });
+
+  // A home inside someone else's repo: a folder in the home resolves to a work tree above it, which never answers.
+  it("answers null when the folder's work tree starts above the home", async () => {
+    const outer = realpathSync(mkdtempSync(join(tmpdir(), "studio-prf-outer-")));
+    roots.push(outer);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: outer, env: { PATH: process.env.PATH, HOME: outer, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+    const home = join(outer, "home");
+    mkdirSync(join(home, "notes"), { recursive: true });
+    const gh = fakeGh(home, [OPEN]);
+    expect(await createStudioPrFacts({ homePath: home, ghCommand: gh.script }).lookup(["notes", join(home, "notes")])).toEqual([
+      { folder: "notes", branch: null, pr: null },
+      { folder: join(home, "notes"), branch: null, pr: null },
+    ]);
     expect(gh.calls()).toEqual([]);
   });
 

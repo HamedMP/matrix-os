@@ -15,6 +15,7 @@ import {
   DesktopUpdateVersionSchema,
 } from "../../shared/desktop-update";
 import { ProviderPreferencesSchema } from "../../shared/provider-preferences";
+import { FirstTerminalImportedThemesSchema, FirstTerminalLookSchema } from "../../shared/terminal-first-run-look";
 import { InstalledAppsReopenSchema } from "../installed-apps/reopen";
 
 export const PANEL_LAYOUT_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -109,6 +110,8 @@ const KEY_SCHEMAS = {
   studioShell: StudioShellPrefsV1Schema,
   firstRun: FirstRunStateV1Schema,
   terminalAppearance: TerminalAppearanceSchema,
+  terminalFirstRunLook: FirstTerminalLookSchema,
+  terminalFirstRunThemes: FirstTerminalImportedThemesSchema,
   recents: RecentsSchema,
   projectViews: ProjectViewsStateSchema,
   providerPreferences: ProviderPreferencesSchema,

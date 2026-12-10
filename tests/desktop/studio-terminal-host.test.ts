@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
-import { createStudioTerminalInFolder, findStudioSession, interruptStudioTerminal, mkdirStudioFolder, patchStudioSessionUiState } from "@desktop/renderer/src/lib/studio-terminal-host";
+import { createStudioTerminalInFolder, findStudioSession, interruptStudioTerminal, mkdirStudioFolder, patchStudioSessionUiState, readStudioTerminalLogs, restartStudioTerminalTab } from "@desktop/renderer/src/lib/studio-terminal-host";
 import { AppError } from "@desktop/renderer/src/lib/errors";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 
@@ -79,5 +79,26 @@ describe("studio terminal host adapter (Electron)", () => {
     api.post.mockRejectedValueOnce(new AppError("offline"));
     await expect(createStudioTerminalInFolder(id, "code/kiki")).resolves.toBeNull();
     await expect(createStudioTerminalInFolder("ssh:box", "code")).resolves.toBeNull();
+  });
+
+  // Inbox item 2 (WS-1 logs + restart) on the row's own computer. Faults: the logs read without the exact incarnation;
+  // another runtime slot's terminal sent to this computer; the restart missing its requestId; This computer reached.
+  it("reads logs and restarts on the row's Matrix computer, another runtime slot through its own client", async () => {
+    const target = { workspaceId: "tws_a", tabId: "tt_1", incarnation: `ti_${"a".repeat(32)}` };
+    const other = { get: vi.fn().mockResolvedValue({ screen: "" }), post: vi.fn() };
+    const api = { get: vi.fn().mockResolvedValue({ screen: "$" }), post: vi.fn().mockResolvedValue({ tab: { id: "tt_2" } }), forRuntime: vi.fn(() => other) };
+    useConnection.setState({ api: api as never, runtimeSlot: "primary" } as never);
+    const { useRuntimeComputers } = await import("@desktop/renderer/src/stores/runtime-computers");
+    useRuntimeComputers.setState({ computers: [{ runtimeSlot: "laptop", label: "Laptop" }] } as never);
+    const signal = new AbortController().signal;
+    await readStudioTerminalLogs(studioComputerIdForSlot("primary"), target, signal);
+    expect(api.get).toHaveBeenCalledWith(`/api/terminal/workspaces/tws_a/tabs/tt_1/logs?incarnation=${target.incarnation}&lines=200`, expect.objectContaining({ signal }));
+    await restartStudioTerminalTab(studioComputerIdForSlot("primary"), target, "11111111-1111-4111-8111-111111111111");
+    expect(api.post).toHaveBeenCalledWith("/api/terminal/workspaces/tws_a/tabs/tt_1/restart", { expectedIncarnation: target.incarnation, requestId: "11111111-1111-4111-8111-111111111111" }, expect.anything());
+    await readStudioTerminalLogs(studioComputerIdForSlot("laptop"), target, signal);
+    expect(api.forRuntime).toHaveBeenCalledWith("laptop");
+    expect(other.get).toHaveBeenCalledTimes(1);
+    await expect(readStudioTerminalLogs("local", target, signal)).rejects.toThrow();
+    useRuntimeComputers.setState({ computers: [] } as never);
   });
 });

@@ -1,12 +1,13 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import { Download } from "lucide-react";
 import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
+import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
 import { Button } from "../Button.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import type { DetectedThemeSource } from "./ImportThemesDialog.js";
 import { ThemeCard } from "./ThemeCard.js";
 
-const looks = BUILTIN_TERMINAL_THEMES.filter(({ id }) => ["matrix-light", "matrix-night", "paper", "midnight"].includes(id));
+const builtInLooks = BUILTIN_TERMINAL_THEMES.filter(({ id }) => ["matrix-light", "matrix-night", "paper", "midnight"].includes(id));
 
 export interface FirstRunLookSelection {
   themeId: string;
@@ -17,6 +18,7 @@ interface FirstRunTerminalLookProps {
   initialThemeId: string;
   initialFollowAppTheme: boolean;
   importedCount?: number;
+  importedThemes?: readonly TerminalTheme[];
   detected?: readonly (Pick<DetectedThemeSource, "app" | "label"> & { count: number })[];
   onPreview?(themeId: string): void;
   onImport?(app: DetectedThemeSource["app"]): void;
@@ -28,6 +30,7 @@ interface FirstRunTerminalLookProps {
 export function FirstRunTerminalLook(props: FirstRunTerminalLookProps) {
   const titleId = useId();
   const switchId = useId();
+  const looks = props.importedThemes?.length ? [...builtInLooks, ...props.importedThemes] : builtInLooks;
   const [selectedId, setSelectedId] = useState(() => looks.find(look => look.id === props.initialThemeId)?.id ?? "matrix-night");
   const [follow, setFollow] = useState(props.initialFollowAppTheme);
 

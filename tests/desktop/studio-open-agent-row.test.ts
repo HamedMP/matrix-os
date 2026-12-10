@@ -1,0 +1,39 @@
+// @vitest-environment jsdom
+// WS-4: an agent row whose terminal the sidebar list does not hold still opens (D63): on this computer as a terminal
+// tab by its ref (the pane reports a stale or missing terminal), on another runtime slot through the Agents opener that
+// switches to that computer first. Faults detected: an unlisted agent row doing nothing; another computer's terminal ids
+// opened on this computer; an inert row (no terminal ref) opening anything.
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const openAgentTerminal = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@desktop/renderer/src/features/agents/open-agent-terminal", () => ({ openAgentTerminal }));
+
+import type { SidebarRow } from "@matrix-os/ui/studio";
+import { openStudioRow } from "@desktop/renderer/src/features/studio/studio-actions";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
+
+const agentRow = (computerId: string, extra: Partial<Extract<SidebarRow, { type: "session" }>> = {}): SidebarRow => ({
+  type: "session", key: `a:${computerId}:n1`, depth: 0, computerId, projectId: "__loose__", terminalKey: `t:${computerId}:tws_x:tt_y`,
+  session: { id: "tws_x:tt_y", title: "worker", kind: "agent", status: "needs-you" }, node: { nodeId: "n1", role: "agent", name: "worker", runtimeSlot: computerId.slice("computer:".length) },
+  ...extra,
+});
+
+afterEach(() => { openAgentTerminal.mockClear(); });
+
+describe("openStudioRow › agent rows (WS-4, D63)", () => {
+  it("another computer's agent row opens through the Agents opener on its runtime slot", () => {
+    openStudioRow(agentRow("computer:qa"), "computer:primary");
+    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa");
+  });
+
+  it("this computer's unlisted agent row opens its terminal tab by ref", () => {
+    openStudioRow(agentRow("computer:primary"), "computer:primary");
+    expect(openAgentTerminal).not.toHaveBeenCalled();
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "tws_x:tt_y")).toBe(true);
+  });
+
+  it("an inert agent row opens nothing", () => {
+    openStudioRow(agentRow("computer:qa", { inert: true }), "computer:primary");
+    expect(openAgentTerminal).not.toHaveBeenCalled();
+  });
+});

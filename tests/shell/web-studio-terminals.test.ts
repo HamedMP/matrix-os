@@ -51,6 +51,16 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     ]);
   });
 
+  it("keeps each tab's exit code (WS-1), an integer or null, dropping malformed ones", () => {
+    const body = { workspaces: [{ id: "tws_p", tabs: [
+      { id: "tt_1", name: "a", status: "exited", exitCode: 2 },
+      { id: "tt_2", name: "b", status: "failed", exitCode: null },
+      { id: "tt_3", name: "c", status: "exited", exitCode: 1.5 },
+      { id: "tt_4", name: "d", status: "running" },
+    ] }] };
+    expect(webTerminalSessions(body).map((session) => session.exitCode)).toEqual([2, null, undefined, undefined]);
+  });
+
   it("returns no sessions for a body that is not a workspace list", () => {
     expect(webTerminalSessions({ error: "x" })).toEqual([]);
   });

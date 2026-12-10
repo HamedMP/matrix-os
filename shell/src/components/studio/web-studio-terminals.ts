@@ -20,6 +20,8 @@ const TabSchema = z.object({
     updatedAt: z.string().max(64),
     incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
   }).nullable().optional().catch(undefined),
+  /** WS-1: the program's exit code once it ended; null = ended without one, malformed = unknown. */
+  exitCode: z.number().int().nullable().optional().catch(undefined),
 });
 const WorkspaceSchema = z.object({
   id: z.string().min(1).max(128),
@@ -58,6 +60,7 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
         ...(tab.data.revision !== undefined ? { revision: tab.data.revision } : {}),
         ...(tab.data.cwd ? { cwd: tab.data.cwd } : {}),
         ...(tab.data.currentFolder !== undefined ? { currentFolder: tab.data.currentFolder } : {}),
+        ...(tab.data.exitCode !== undefined ? { exitCode: tab.data.exitCode } : {}),
       });
     }
   }

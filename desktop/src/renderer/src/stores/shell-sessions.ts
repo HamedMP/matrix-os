@@ -39,6 +39,8 @@ export interface ShellSessionSummary {
   repository?: string;
   branch?: string;
   pullRequest?: { number: number; url?: string };
+  /** WS-1: the program's exit code once it ended; null = ended without one. */
+  exitCode?: number | null;
   attachCommand?: string;
   tabs?: Array<{ idx: number; name?: string; focused?: boolean }>;
 }
@@ -140,6 +142,7 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
   } else if (record.status === "exited") {
     shell.status = "exited";
   }
+  if (Number.isSafeInteger(record.exitCode) || record.exitCode === null) shell.exitCode = record.exitCode as number | null;
   if (uiState?.placement === "active" || uiState?.placement === "background") shell.placement = uiState.placement;
   if (typeof record.createdAt === "string") shell.createdAt = record.createdAt;
   if (typeof record.updatedAt === "string") shell.updatedAt = record.updatedAt;

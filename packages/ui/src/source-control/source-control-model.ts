@@ -1,3 +1,4 @@
+import type { StudioSourceControlDraftNotReady } from "@matrix-os/contracts/studio";
 import { DANGER_TEXT_COLOR, WARNING_TEXT_COLOR } from "../status-text.js";
 import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlPort, SourceControlStatus } from "./source-control-port.js";
 
@@ -18,7 +19,24 @@ export const SOURCE_CONTROL_STATUS_COLOR: Record<SourceControlFileStatus, string
   U: WARNING_TEXT_COLOR,
 };
 
+const HARNESS_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", matrix: "Matrix AI", opencode: "OpenCode", pi: "Pi", hermes: "Hermes", openclaw: "OpenClaw" };
+
+/** The disabled "Ask … to write the message" hint, from the lookup's reason (fixed copy; never server text). */
+export function draftNotReadyCopy(reason: StudioSourceControlDraftNotReady | null, harness: string | null): string {
+  const name = harness ? HARNESS_NAMES[harness] : undefined;
+  switch (reason) {
+    case "sign_in": return name ? `Sign in to ${name} to draft messages.` : "Sign in to your AI account to draft messages.";
+    case "not_funded": return "Add Matrix AI credit to draft messages.";
+    case "no_default": return "Choose a default AI in Settings to draft messages.";
+    case "unsupported": return `${name ?? "This AI"} can't draft messages yet. Choose another default in Settings.`;
+    case "unavailable": return "Drafting messages is unavailable right now.";
+    // Phase A answers no reason: only a funded Matrix AI default drafts.
+    default: return SOURCE_CONTROL_COPY.draftNotReady;
+  }
+}
+
 export const SOURCE_CONTROL_COPY = {
+  draftNotReady: "Set a Matrix AI default in Settings to draft messages.",
   emptyTitle: "No changes",
   emptyDescription: "Edits on this branch show up here, ready to commit.",
   loadError: "Couldn't load changes. Try again.",

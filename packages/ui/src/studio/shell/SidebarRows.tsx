@@ -10,6 +10,8 @@ import type { SidebarGroupKind } from "../model/session-tree.js";
 import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
+import { newMenuExtras } from "./NewMenu.js";
+import { SourcedTerminalChooserMenu, type ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
 
 interface RowBase {
   selected?: boolean;
@@ -66,6 +68,8 @@ export interface ComputerRowProps extends RowBase {
   onNew?: () => void;
   /** The "+" opens this New… menu (Figma L7.1) for the computer instead of running `onNew`. */
   newMenu?: readonly MenuSection[];
+  /** The "+" opens 25.1's terminal chooser (item 7, t1jb), with `newMenu`'s other entries under it; wins over `newMenu`. */
+  chooser?: ComputerTerminalChooser;
   /** Inline rename (Hamed 15:3x): the name becomes a field while editing. */
   editing?: boolean;
   onRenameCommit?: (name: string) => void;
@@ -100,6 +104,20 @@ function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; lab
   );
 }
 
+/** A computer row's "+" as 25.1's chooser (item 7): the source is taken at open; the row's other New… entries sit under it. */
+function RowTerminalChooser({ chooser, sections, label }: { chooser: ComputerTerminalChooser; sections?: readonly MenuSection[]; label: string }) {
+  return (
+    <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <SourcedTerminalChooserMenu source={chooser.source} onManage={chooser.onManage} onError={chooser.onError} shellShortcut={chooser.shellShortcut}
+        footer={sections ? newMenuExtras(sections) : undefined} trigger={
+          <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={label}>
+            <Plus aria-hidden strokeWidth={1.75} />
+          </button>
+        } />
+    </span>
+  );
+}
+
 /**
  * A group header's ↗ (Figma 97.2): opens the space, project, computer or queue page. It stops the click, so the header
  * itself still collapses.
@@ -127,7 +145,7 @@ export function ComputerRow({ editing, onRenameCommit, onRenameCancel, renameChi
 
 type ComputerRowFrameProps = Omit<ComputerRowProps, "editing" | "onRenameCommit" | "onRenameCancel" | "renameChips"> & { name: ReactNode; editing?: boolean };
 
-function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, name, editing, rollup, ...base }: ComputerRowFrameProps) {
+function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, newMenu, chooser, identity, indent = 0, onOpenScope, name, editing, rollup, ...base }: ComputerRowFrameProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   // Hamed 16:2x: the device you are on always says so with a quiet badge after its name (only skipped while the name
@@ -145,7 +163,9 @@ function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, n
       {meta ? <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span> : null}
       {tree ? <span className="st-row-spacer" aria-hidden /> : null}
       {onOpenScope ? <OpenScopeButton label={label} onOpen={onOpenScope} /> : null}
-      {newMenu && newMenu.length > 0 ? (
+      {chooser ? (
+        <RowTerminalChooser chooser={chooser} sections={newMenu} label={`New in ${label}`} />
+      ) : newMenu && newMenu.length > 0 ? (
         <RowNewMenu sections={newMenu} label={`New in ${label}`} />
       ) : onNew ? (
         <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`} onClick={(event) => { event.stopPropagation(); onNew(); }}>

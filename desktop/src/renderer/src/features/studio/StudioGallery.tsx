@@ -6,6 +6,7 @@ import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery,
 import { ImportInsightsGallery, ReferralGallery } from "@matrix-os/ui/growth";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon";
 import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 
@@ -25,7 +26,7 @@ function DesktopStudioGalleryOverlay() {
   return (
     <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}>
       <StudioGallery showTerminalFixtures={isFlagOn("studio_v2_terminals")} showAgentFixtures={isFlagOn("studio_v2_agents")}>
-        {isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}
+        {isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery bundledIconForPath={bundledDesktopIconForPath} /><OrgAppCatalogGallery /></>}
         <AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery />
         {isFlagOn("studio_v2_growth") && <><ImportInsightsGallery /><ReferralGallery /></>}
       </StudioGallery>

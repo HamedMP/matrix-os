@@ -35,9 +35,9 @@ function approvalDetail(): CanonicalChatDetailResponse {
 }
 
 /** The real Electron composer as the workspace mounts it; `midRun` is set only while a run is active. */
-function Composer({ onSubmit, midRun, approval = false, performAction = vi.fn(async () => undefined), initial = "Use an injectable timer instead" }: {
+function Composer({ onSubmit, midRun, approval = false, performAction = vi.fn(async () => undefined), initial = "Use an injectable timer instead", onAbort = vi.fn() }: {
   onSubmit: (submission: Submission) => void; midRun?: { steerAvailable: boolean }; approval?: boolean;
-  performAction?: (...args: unknown[]) => Promise<void>; initial?: string;
+  performAction?: (...args: unknown[]) => Promise<void>; initial?: string; onAbort?: () => void;
 }) {
   const [value, setValue] = useState(initial);
   return (
@@ -45,7 +45,7 @@ function Composer({ onSubmit, midRun, approval = false, performAction = vi.fn(as
       {approval ? <ConversationTranscript turns={canonicalChatPresentation(approvalDetail())} callbacks={{ copyText: vi.fn(), performAction }} /> : null}
       <ChatApprovalDock />
       <SharedChatComposer value={value} onChange={setValue} onSubmit={onSubmit} busy={Boolean(midRun)} submitWhileBusy={Boolean(midRun)}
-        onAbort={midRun ? vi.fn() : undefined} midRun={midRun}
+        onAbort={midRun ? onAbort : undefined} midRun={midRun}
         catalog={{ revision: "test", drivers: [], instances: [] }} selection={null} onSelectionChange={vi.fn()} instanceLocked={false} canSubmit />
     </DesktopChatApprovalScope>
   );
@@ -91,13 +91,34 @@ describe("Electron Studio composer Steer/Queue switch (Figma 5.12)", () => {
     expect(onSubmit.mock.calls[1]![0]).toMatchObject({ text: "Use an injectable timer instead", steerActiveRun: true });
   });
 
-  it("makes the Send button steer once Steer now is picked", async () => {
+  it("makes Enter steer once Steer now is picked", async () => {
     const onSubmit = vi.fn();
     render(<Composer onSubmit={onSubmit} midRun={{ steerAvailable: true }} />);
     fireEvent.click(screen.getByRole("radio", { name: "Steer now" }));
-    fireEvent.click(screen.getByRole("button", { name: "Steer the run" }));
+    fireEvent.keyDown(editor(), { key: "Enter" });
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({ steerActiveRun: true });
+  });
+
+  // Fault (Figma 5.12): the round action turned into a text Send during a run instead of Stop.
+  it("keeps the round Stop action during a run, even with a draft, and Stop stops the run", () => {
+    const onAbort = vi.fn();
+    const onSubmit = vi.fn();
+    render(<Composer onSubmit={onSubmit} midRun={{ steerAvailable: true }} onAbort={onAbort} />);
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
+    expect(within(toolbar).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(within(toolbar).queryByRole("button", { name: "Queue next" })).toBeNull();
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Stop", exact: true }));
+    expect(onAbort).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  // Fault: the hint row under the composer drifted from Figma 5.12's single line.
+  it("shows the one Figma hint row under the composer while a run is active", () => {
+    render(<Composer onSubmit={vi.fn()} midRun={{ steerAvailable: true }} />);
+    const row = screen.getByRole("radiogroup", { name: "When to send a follow-up" }).parentElement!;
+    // jsdom is not macOS: the shared shortcut helper shows the Ctrl forms.
+    expect(row.textContent).toBe("Steer now Ctrl+Enter | Queue Enter · Steer: next tool step · Queue: after turn.");
   });
 
   // Fault: a run that can't take steering still let Ctrl+Enter send, or hid why Steer is off.

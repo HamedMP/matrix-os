@@ -4,6 +4,7 @@ import {
 } from "@matrix-os/contracts/notifications";
 import { DesktopPreviewSummarySchema } from "./preview-pair";
 import { DesktopDevRunSummarySchema } from "./dev-run-label";
+import { DetectedGhosttyThemesSchema } from "./terminal-first-run-look";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
 // (specs/094-electron-macos-shell/contracts/ipc-contract.md). Both main and
 // preload import this module; every channel is validated on both sides
@@ -152,6 +153,8 @@ const STATE_KEYS = [
   "appearance",
   "desktopShell",
   "terminalAppearance",
+  "terminalFirstRunLook",
+  "terminalFirstRunThemes",
   "recents",
   "projectViews",
   "providerPreferences",
@@ -418,6 +421,7 @@ export const INVOKE_CHANNELS = {
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
   /** This computer's host name (allowed characters, ≤ 64), "" when unavailable: its default Studio name (Hamed 16:2x). */
   "app:get-device-name": { request: Empty, response: z.strictObject({ deviceName: z.string().max(64) }) },
+  "terminal-look:detect-ghostty": { request: Empty, response: z.strictObject({ themes: DetectedGhosttyThemesSchema }) },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
     request: ZoomFactorResultSchema,

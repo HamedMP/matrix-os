@@ -11,12 +11,14 @@ import {
   ProjectFolderTargetPathSchema,
   ProviderIdSchema,
   SafeDisplayStringSchema,
+  TerminalEndedTabRestartSchema,
   TerminalPaneActionSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
   TerminalWorkspaceIdSchema,
   ThreadIdSchema,
   type TerminalTab,
+  type TerminalEndedTabRestart,
   type TerminalRef,
   type TerminalPaneAction,
   type TerminalWorkspace,
@@ -25,6 +27,8 @@ import type { Context } from "hono";
 import { TerminalRateLimitedError, TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
+import { getVerifiedAgentTerminal } from "../terminal-agent/tab-credential.js";
+import { hasVerifiedLocalTerminal } from "../terminal-agent/local-token.js";
 import {
   ProjectFenceError,
   type LegacyProjectOperationAdmission,
@@ -84,6 +88,7 @@ const PasteAssetsSchema = z.object({
 }).strict();
 
 export interface TerminalWorkspaceRouteRuntime {
+  restartEndedTab?(ref: TerminalRef, input: TerminalEndedTabRestart): Promise<TerminalTab>;
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
   listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
@@ -365,6 +370,24 @@ export function createTerminalWorkspaceRoutes(options: {
         }
         return c.json({ tab }, 201);
       });
+    } catch (error) { return requestFailure(c, error); }
+  });
+
+  app.post("/workspaces/:workspaceId/tabs/:tabId/restart", mutationLimit, async (c) => {
+    try {
+      const principal = options.getPrincipal(c);
+      if (hasVerifiedLocalTerminal(c) || getVerifiedAgentTerminal(c)
+        || terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
+      if (!options.runtime.restartEndedTab) return c.json({ error: "Terminal operation unavailable" }, 503);
+      const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
+      const input = TerminalEndedTabRestartSchema.parse(await c.req.json());
+      if (!tabCreateLimiter.check(principal.userId)) throw new TerminalRateLimitedError(SHELL_SESSION_CREATE_RATE_LIMIT.lockoutMs);
+      const tab = await projectAdmission.withWorkspace(principal.userId, ref.workspaceId, "run",
+        () => options.runtime.restartEndedTab!(ref, input));
+      if (tab.status !== "running") return c.json({ error: "Terminal operation unavailable" }, 503);
+      return c.json({ tab }, 201);
     } catch (error) { return requestFailure(c, error); }
   });
 

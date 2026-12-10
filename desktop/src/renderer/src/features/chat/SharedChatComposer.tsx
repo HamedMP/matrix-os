@@ -11,7 +11,7 @@ import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, Cha
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
-import { CHAT_QUEUE_PLACEHOLDER, CHAT_STEER_SEND_LABEL, ChatSteerQueueSwitch, isSteerShortcut, useChatFollowUpMode } from "@matrix-os/ui";
+import { CHAT_QUEUE_PLACEHOLDER, ChatSteerQueueSwitch, isSteerShortcut, useChatFollowUpMode } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
 import { ChatDictationEditorSlot, ChatDictationMicButton } from "@matrix-os/ui/chat/dictation";
@@ -464,7 +464,8 @@ export function SharedChatComposer({
       }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        if (readyToSend()) submitOrBtw(currentSubmission());
+        // While a run is active ↵ queues, or steers once Steer now is picked in the switch.
+        if (readyToSend()) submitOrBtw(followUpMode.sendSteers ? { ...currentSubmission(), steerActiveRun: true } : currentSubmission());
         return true;
       }
       return false;
@@ -603,13 +604,13 @@ export function SharedChatComposer({
         onSubmit={() => {
           if (!blockedDriveContext && !speechActive) {
             const submission = currentSubmission();
-            if (!waitingForProvider) submitOrBtw(followUpMode.sendSteers ? { ...submission, steerActiveRun: true } : submission);
+            if (!waitingForProvider) submitOrBtw(submission);
           }
         }}
         onAbort={onAbort}
         busy={busy}
-        submitWhileBusy={submitWhileBusy}
-        {...(followUpMode.sendSteers ? { sendLabel: CHAT_STEER_SEND_LABEL } : {})}
+        /* Figma 5.12: the round action stays Stop for the whole run in Studio; ↵ and ⌘↵ queue or steer the draft. */
+        submitWhileBusy={submitWhileBusy && !midRunActive}
         disabled={disabled}
         canSubmit={!waitingForProvider && !blockedDriveContext && !speechActive && !disabled && (draftCanSubmit || canSendProjectSkill)}
         autoFocus={autoFocus}

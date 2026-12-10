@@ -13,6 +13,9 @@ import type { SidebarSources } from "../model/sidebar-model.js";
 import { registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { runAttentionAction, type AttentionNotify } from "./attention-actions.js";
+import type { InboxApprovalsAdapter } from "./inbox-approvals.js";
+import type { InboxTerminalOps } from "./inbox-terminal-actions.js";
+import { useInboxRowActions } from "./inbox-row-actions.js";
 import { EmptyState } from "./EmptyState.js";
 import { useInboxHistory } from "./inbox-history.js";
 import { Menu, type MenuSection } from "./Menu.js";
@@ -50,6 +53,8 @@ export interface StudioInboxProps {
   onOpen: (item: InboxItem) => void;
   /** Host actions for a row; when it returns none, the row offers Open. */
   actionsFor?: (item: InboxItem) => readonly InboxAction[];
+  /** A row's subline in place of its context (a pending approval's summary); null keeps the context. */
+  detailFor?: (item: InboxItem) => string | null;
   onNextNeedingYou?: () => void;
   /** The computer filter (shown at 2+ computers); null is All computers. */
   onComputerChange?: (computerId: string | null) => void;
@@ -124,14 +129,15 @@ export function StudioAttentionActions({ place, onAction }: { place: StudioAtten
   }
 }
 
-interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"]; attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] } }
+interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"]; detailFor?: StudioInboxProps["detailFor"]; attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] } }
 
-function InboxRow({ item, onOpen, actionsFor, attention }: RowProps) {
+function InboxRow({ item, onOpen, actionsFor, detailFor, attention }: RowProps) {
   const hosted = actionsFor?.(item) ?? [];
   const actions: readonly InboxAction[] = hosted.length > 0 ? hosted : item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
   const shelf: ReactNode = attention && item.attentionRef ? <StudioAttentionActions place={attention.place} onAction={(action) => attention.onAction(item, action)} /> : null;
-  // Context or a failure reason, never the age (the age stays on the right).
-  const sub = inboxItemSubline(item).text;
+  // A host detail (a pending approval's summary), else context or a failure reason; never the age (it stays on the right).
+  const detail = detailFor?.(item) ?? null;
+  const sub = detail ?? inboxItemSubline(item).text;
   const name = [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");
   return (
     <li className="st-inbox-item" aria-label={name} data-failed={item.failed ? "true" : undefined}>
@@ -139,7 +145,7 @@ function InboxRow({ item, onOpen, actionsFor, attention }: RowProps) {
       <div className="st-inbox-item-body">
         {item.inert ? <span className="st-inbox-item-title">{item.title}</span>
           : <button type="button" className="st-inbox-item-title" onClick={() => onOpen(item)}>{item.title}</button>}
-        {sub ? <span className="st-inbox-item-sub" data-tone={item.failed ? "failed" : undefined}>{sub}</span> : null}
+        {sub ? <span className="st-inbox-item-sub" data-tone={item.failed && !detail ? "failed" : undefined}>{sub}</span> : null}
       </div>
       {item.computerChip ? <span className="st-inbox-item-chip">{item.computerChip}</span> : null}
       {actions.length > 0 || shelf ? (
@@ -159,8 +165,8 @@ function InboxRow({ item, onOpen, actionsFor, attention }: RowProps) {
 
 const SECTION_PLACE: Record<InboxSectionId, AttentionPlace> = { "needs-you": "waiting", review: "waiting", snoozed: "snoozed", settled: "settled" };
 
-function SectionBlock({ section, onOpen, actionsFor, onShowMore, onAction }: {
-  section: InboxSection; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"]; onShowMore: StudioInboxProps["onShowMore"]; onAction?: InboxAttentionView["onAction"];
+function SectionBlock({ section, onOpen, actionsFor, detailFor, onShowMore, onAction }: {
+  section: InboxSection; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"]; detailFor: StudioInboxProps["detailFor"]; onShowMore: StudioInboxProps["onShowMore"]; onAction?: InboxAttentionView["onAction"];
 }) {
   const Icon = SECTION_ICONS[section.id];
   const hidden = section.total - section.items.length;
@@ -173,7 +179,7 @@ function SectionBlock({ section, onOpen, actionsFor, onShowMore, onAction }: {
         <span className="st-inbox-section-count">{section.total}</span>
       </h2>
       <ul className="st-inbox-list">
-        {section.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={attention} />)}
+        {section.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} attention={attention} />)}
       </ul>
       {hidden > 0 && onShowMore ? (
         <Button tone="studio" variant="ghost" size="sm" className="st-inbox-more" onClick={onShowMore}>Show {hidden} more</Button>
@@ -226,7 +232,7 @@ function ComputerFilter({ model, onChange }: { model: InboxModel; onChange?: (co
   );
 }
 
-export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you", attention = null }: StudioInboxProps) {
+export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you", attention = null }: StudioInboxProps) {
   const [tab, setTab] = useState<InboxTabId>(initialTab);
   // ui-review: show only tabs with something real behind them. Needs you and Review always; without live attention,
   // Snoozed and Settled today once they hold items and no Archive. Live attention shows every tab.
@@ -267,7 +273,7 @@ export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onCom
           // Titles carry prompt text and project names: keep them out of session replay.
           <div className="st-inbox-card ph-no-capture">
             {spec.id === "needs-you" && model.sections["needs-you"].total === 0 ? <p className="st-inbox-quiet">{NOTHING_NEEDS_YOU_MESSAGE}</p> : null}
-            {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} onShowMore={onShowMore} onAction={attention?.onAction} />)}
+            {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} onShowMore={onShowMore} onAction={attention?.onAction} />)}
           </div>
         )}
         {attention ? <p className="st-inbox-quiet st-inbox-footer">{inboxSettleFooter(attention.idleShelfDays)}</p> : null}
@@ -294,6 +300,14 @@ export interface StudioInboxHost {
   idleShelfDays?: number;
   /** The host's toaster, for action toasts with Undo. */
   notify?: AttentionNotify;
+  /** Every computer on the account, so the computer filter lists them even with nothing listed on them. */
+  accountComputers?: readonly { id: string; label: string }[];
+  /** The host's external-link opener (Open PR on a Review row); without it, no Open PR. */
+  openExternal?: (url: string) => void;
+  /** WS-4's shared Agents inbox for inline Approve (only while the Agents flag is on); without it, no Approve. */
+  approvals?: InboxApprovalsAdapter | null;
+  /** WS-1's logs and restart routes on a computer the host reaches; null for the rest (no Open logs or Restart there). */
+  terminalOps?: (computerId: string) => InboxTerminalOps | null;
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -319,7 +333,9 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   // Keyed on the sources, not the host object: hosts may pass a fresh value each render.
   const sources = host?.sources;
   const idleShelfDays = host?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS;
-  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit, idleSettleDays: idleShelfDays }) : null), [sources, computerId, limit, idleShelfDays]);
+  const accountComputers = host?.accountComputers;
+  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit, idleSettleDays: idleShelfDays, ...(accountComputers ? { accountComputers } : {}) }) : null),
+    [sources, computerId, limit, idleShelfDays, accountComputers]);
   const live = host?.attention?.live ? host.attention : null;
   const history = useInboxHistory(live, sources ?? null);
   const notify = host?.notify;
@@ -331,12 +347,16 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
     onShowMore: history.showMore,
     onAction: (item, action) => { if (item.attentionRef) void runAttentionAction(live, item.attentionRef, action, notify); },
   } : null), [live, idleShelfDays, history, notify]);
+  const rowActions = useInboxRowActions(host, model);
   if (!host || !model) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
   return (
-    <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={host.actionsFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
-      onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
+    <>
+      <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={rowActions.actionsFor} detailFor={rowActions.detailFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
+        onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
+      {rowActions.panel}
+    </>
   );
 }
 

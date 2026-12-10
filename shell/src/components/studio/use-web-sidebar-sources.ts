@@ -14,11 +14,10 @@ const HERDR_REFRESH_MS = 30_000;
 const NO_HERDR: SidebarHerdrInventory = { herdr: null, terminals: [] };
 
 /**
- * Sidebar option A slice 2, Web: WS-4 agent nodes from the shared Agents inbox (loaded only with the Agents flag, so
- * Studio without it starts no inventory), keyed to this document's computer as `primaryId` and others as
- * `computer:<slot>`.
+ * The Web surfaces' shared Agents inbox, loaded only with the Agents flag (so Studio without it starts no inventory);
+ * null while off or loading. The sidebar's agent rows and the Inbox's Approve read it.
  */
-export function useWebSidebarAgents(enabled: boolean, primaryId: string) {
+export function useWebAgentsInbox(enabled: boolean): SharedAgentsInbox | null {
   const [shared, setShared] = useState<SharedAgentsInbox | null>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -28,9 +27,20 @@ export function useWebSidebarAgents(enabled: boolean, primaryId: string) {
     });
     return () => { live = false; };
   }, [enabled]);
-  const slot = typeof window === "undefined" ? "primary" : currentDocumentSlot();
+  return enabled ? shared : null;
+}
+
+/** This document's runtime slot ("primary" while server rendering). */
+export const webDocumentSlot = () => (typeof window === "undefined" ? "primary" : currentDocumentSlot());
+
+/**
+ * Sidebar option A slice 2, Web: WS-4 agent nodes from the shared Agents inbox (`useWebAgentsInbox`), keyed to this
+ * document's computer as `primaryId` and others as `computer:<slot>`.
+ */
+export function useWebSidebarAgents(shared: SharedAgentsInbox | null, primaryId: string) {
+  const slot = webDocumentSlot();
   const computerIdFor = useCallback((runtimeSlot: string) => (runtimeSlot === slot ? primaryId : `computer:${runtimeSlot}`), [slot, primaryId]);
-  return useSidebarAgents(enabled ? shared : null, computerIdFor);
+  return useSidebarAgents(shared, computerIdFor);
 }
 
 /** The Web Terminal windows' split tabs (read-only pane snapshots; no network). */

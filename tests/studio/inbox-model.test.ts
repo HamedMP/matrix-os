@@ -9,7 +9,8 @@
 // subline showing its age (QA d8f13809f0: a failed chat read "16h") instead of its context or failure reason.
 import { describe, expect, it } from "vitest";
 import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS } from "../../packages/ui/src/studio/model/inbox-model";
-import type { SidebarChatSource, SidebarComputerSource, SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildSidebarModel, sidebarComputerSource, type SidebarChatSource, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
 import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
@@ -90,6 +91,18 @@ describe("buildInboxModel", () => {
     expect(buildInboxModel(SOURCES, { computerId: "computer:gone" }).computerId).toBeNull();
   });
 
+  it("the filter lists the account's computers too (QA: Main + QA Laptop), merged with the sources' by id; the subline still counts computers with waiting items", () => {
+    const one: SidebarSources = { computers: [MAIN], now: NOW };
+    expect(buildInboxModel(one).computers).toHaveLength(1);
+    const model = buildInboxModel(one, { accountComputers: [{ id: "computer:main", label: "Main computer" }, { id: "computer:laptop", label: "QA Laptop" }] });
+    expect(model.computers).toEqual([{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }]);
+    expect(model.facts.computers).toBe(1);
+    // An account computer is a valid filter even with nothing listed on it.
+    const laptop = buildInboxModel(one, { computerId: "computer:laptop", accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] });
+    expect(laptop.computerId).toBe("computer:laptop");
+    expect(laptop.sections["needs-you"].items).toEqual([]);
+  });
+
   it("shows computer chips only when the items span 2+ computers", () => {
     const all = buildInboxModel(SOURCES).sections["needs-you"].items;
     expect(all.find((item) => item.title === "api-soak")?.computerChip).toBe("build-server");
@@ -164,5 +177,23 @@ describe("buildInboxModel", () => {
     const worker = buildInboxModel(SOURCES).sections["needs-you"].items.find((item) => item.title === "worker-1")!;
     expect(inboxItemSubline(worker)).toEqual({ text: "↳ reconnect-fix · deploy", failed: false });
     for (const item of items) expect(inboxItemSubline(item).text).not.toMatch(/^\d+[mhd]$/);
+  });
+
+  it("a failed or exited terminal with an exit code says 'Exited with code N' in its subline and the sidebar's accessible name; a source's own reason wins", () => {
+    const main = sidebarComputerSource({ id: "computer:main", label: "Main", kind: "matrix", connection: "connected", projects: [], now: NOW, sessions: [
+      { name: "w:x1", title: "crashed", status: "degraded", exitCode: 137, updatedAt: ago(5) },
+      { name: "w:x2", title: "finished", status: "exited", exitCode: 1, updatedAt: ago(5) },
+      { name: "w:x3", title: "plain-fail", status: "degraded", exitCode: null, updatedAt: ago(5) },
+    ] });
+    expect(main.terminals.map((terminal) => [terminal.exitCode, terminal.meta])).toEqual([[137, "Exited with code 137"], [1, "Exited with code 1"], [null, "Failed"]]);
+    const reasoned: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:x4", title: "reasoned", status: "failed", meta: "3 of 1200 requests timed out", exitCode: 1, updatedAt: ago(5) }, { id: "w:x5", title: "bare", status: "failed", exitCode: 2, updatedAt: ago(5) }] };
+    const items = buildInboxModel({ computers: [main, reasoned], now: NOW }).sections["needs-you"].items;
+    const by = (title: string) => items.find((item) => item.title === title)!;
+    expect(inboxItemSubline(by("crashed"))).toEqual({ text: "Exited with code 137", failed: true });
+    expect(inboxItemSubline(by("reasoned")).text).toBe("3 of 1200 requests timed out");
+    expect(inboxItemSubline(by("bare")).text).toBe("Exited with code 2");
+    const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [main], now: NOW }).rows;
+    const crashed = rows.find((row) => row.type === "session" && row.session.title === "crashed");
+    expect(crashed?.type === "session" ? crashed.session.meta : null).toBe("Exited with code 137");
   });
 });

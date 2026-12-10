@@ -262,6 +262,19 @@ describe("3h.1 diff tab and the right panel", () => {
     expect(await within(getByTestId("page")).findByText("No changes")).toBeTruthy();
   });
 
+  // WS-3 projectFor (ee6e8927fb): while a diff tab is active the panel's Files and Search keep the diff's project.
+  it("tells the right panel which project a diff tab belongs to, and nothing for a tab it can't place", async () => {
+    const { host } = await setup();
+    const { surfaceProjectFor } = await import("../../../packages/ui/src/studio/registry/registries.js");
+    render(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...panelContext, project: { id: null, slug: "demo" } }} />);
+    await screen.findByText("fix-ci · 2 ahead of main");
+    fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
+    const [diffRef] = host.openTab.mock.calls[0]!;
+    expect(surfaceProjectFor(diffRef)).toBe("demo");
+    expect(surfaceProjectFor({ ...diffRef, instance: "diff-unknown" })).toBeNull();
+    expect(surfaceProjectFor({ ...diffRef, path: "__source-control__", instance: undefined })).toBeNull();
+  });
+
   it("opens the right panel on Source control when ⌘K opens the tab", async () => {
     const { host } = await setup();
     studioCommands.list().find((entry) => entry.id === "source-control.open")!.run();

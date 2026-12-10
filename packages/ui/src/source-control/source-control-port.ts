@@ -1,3 +1,4 @@
+import type { StudioSourceControlDraftNotReady } from "@matrix-os/contracts/studio";
 // swarm-stub: source-control backend (WS-5, D22) — wire to gateway git routes after the skeleton
 
 /** Git status letters shown in Studio's Changes views (Figma 3h.1 `3052:14429`, 83.7 `3246:204282`). */
@@ -67,7 +68,10 @@ export interface SourceControlPort {
   push?(): Promise<void>;
   pull?(): Promise<void>;
   createDraftPullRequest?(): Promise<SourceControlPullRequest>;
-  suggestCommitMessage?(): Promise<string>;
+  /** 3h.1 "Ask claude to write the message" for these paths (all when unnamed); `signal` stops it. */
+  suggestCommitMessage?(options?: { paths?: readonly string[]; signal?: AbortSignal }): Promise<string>;
+  /** Who would draft the message (the owner's default route), or not ready. Without it the view uses `sessionAgent`. */
+  getDraftAgent?(): Promise<{ ready: boolean; label: string | null; reason?: StudioSourceControlDraftNotReady | null; harness?: string | null }>;
 }
 
 export const SOURCE_CONTROL_MESSAGE_MAX = 5000;
