@@ -8,7 +8,7 @@ export function qualifiedConnectionOptions(adapter: ProviderWorkflowAdapter): Pr
   for (const option of row.connectionOptions) {
     if (option.availability !== 'available') continue;
     const supported = option.authKind === 'api_key'
-      ? adapter.verifyKey && adapter.apiKeyProviders.includes(option.providerId)
+      ? adapter.verifyKey && option.providerId !== 'google' && adapter.apiKeyProviders.includes(option.providerId)
       : option.method && adapter.loginMethods.includes(option.method);
     if (!supported || adapter.installState !== 'installed') throw new Error('Invalid workflow registration');
   }

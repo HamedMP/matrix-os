@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
       for await (const chunk of req) { raw += chunk.toString(); if (Buffer.byteLength(raw) > 8192) { res.writeHead(413); res.end("{}"); return; } }
       const body = raw ? JSON.parse(raw) : {};
       requests.push({ method: req.method, path, ...(typeof body.harnessInstanceId === "string" ? { harnessInstanceId: body.harnessInstanceId } : {}), ...(typeof body.optionId === "string" ? { optionId: body.optionId } : {}), ...(typeof body.apiKey === "string" ? { keyLength: body.apiKey.length } : {}) });
-      if (path.endsWith("/v2/capabilities") && req.method === "GET") { res.end(JSON.stringify([capability])); return; }
+      if (path.endsWith("/v2/capabilities?includeAntigravity=true") && req.method === "GET") { res.end(JSON.stringify([capability])); return; }
       if (path.endsWith("/v2/keys") && req.method === "POST" && body.optionId === key.id && body.harnessInstanceId === "claude") { res.end('{"verified":true}'); return; }
       if (path.endsWith("/v2/start") && req.method === "POST" && body.optionId === subscription.id && body.harnessInstanceId === "claude") {
         res.end(JSON.stringify({ id: "fixture_login", harnessInstanceId: "claude", kind: "login", state: "running", expiresAt: new Date(Date.now() + 60_000).toISOString(), terminalSessionId: "tws_fixture:tt_fixture", deviceCode: null, authorizationUrl: null, safeFailure: null, connectionOption: subscription })); return;

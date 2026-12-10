@@ -19,6 +19,8 @@ const providerControllerState = vi.hoisted(() => ({
   refresh: vi.fn(),
   addCredit: null as null | ((source: string, packageId: "usd_5", requestId: string) => Promise<void>),
   speechClient: null as BrowserSpeechClient | null,
+  workflowClient: null as unknown,
+  onOpenTerminal: null as null | ((sessionId: string) => void),
 }));
 
 vi.mock("@matrix-os/ui", async () => ({
@@ -27,18 +29,22 @@ vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/speech/browser-client.js"),
   AgentsProvidersView: ({
     onOpenTerminal,
+    workflowClient,
     onOpenBrowser,
     onMutate,
     onAddCredit,
     speechClient,
   }: {
     onOpenTerminal: (sessionId: string) => void;
+    workflowClient: unknown;
     onOpenBrowser: (path: string) => void;
     onMutate: (intent: unknown) => Promise<boolean>;
     onAddCredit: (source: string, packageId: "usd_5", requestId: string) => Promise<void>;
     speechClient: BrowserSpeechClient;
   }) => {
     providerControllerState.addCredit = onAddCredit;
+    providerControllerState.workflowClient = workflowClient;
+    providerControllerState.onOpenTerminal = onOpenTerminal;
     providerControllerState.speechClient = speechClient;
     return (
     <div>
@@ -77,6 +83,8 @@ afterEach(() => {
   providerControllerState.refresh.mockReset();
   providerControllerState.addCredit = null;
   providerControllerState.speechClient = null;
+  providerControllerState.workflowClient = null;
+  providerControllerState.onOpenTerminal = null;
   window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -227,6 +235,27 @@ describe("Canvas settings sections", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Continue in Terminal" }));
     expect(onOpenTerminal).toHaveBeenCalledWith("provider-login");
+  });
+
+  it("routes Antigravity Sign in with Google through the web transport and opens its exact Terminal tab", async () => {
+    const google = { id: "google_terminal", providerId: "google", authKind: "subscription", method: "terminal",
+      billingKind: "subscription", executionKind: "native", availability: "available" };
+    const receipt = { id: "workflow_antigravity", harnessInstanceId: "harness_antigravity", kind: "login", state: "running",
+      expiresAt: "2026-12-07T12:10:00.000Z", terminalSessionId: "tws_11111111111111111111111111111111:tt_11111111111111111111111111111111",
+      deviceCode: null, authorizationUrl: null, safeFailure: null, connectionOption: google };
+    const fetcher = vi.fn(async (url: string | URL | Request) => String(url).includes("/v2/start") ? Response.json(receipt)
+      : Response.json([{ harnessInstanceId: "harness_antigravity", harness: "antigravity", displayName: "Antigravity", installState: "installed",
+        loginMethods: ["terminal"], apiKeyProviders: [], install: false, uninstall: false, logs: true, connectionOptions: [google] }]));
+    vi.stubGlobal("fetch", fetcher);
+    const onOpenTerminal = vi.fn();
+    render(<AgentSection onOpenTerminal={onOpenTerminal} />);
+    const client = providerControllerState.workflowClient as import("../../packages/ui/src/agents-providers/types.js").ProviderWorkflowClient;
+    const signal = new AbortController().signal;
+    await expect(client.capabilities(signal)).resolves.toEqual([expect.objectContaining({ harness: "antigravity" })]);
+    expect(String(fetcher.mock.calls[0]![0])).toMatch(/\/api\/ai\/provider-settings\/workflows\/v2\/capabilities\?includeAntigravity=true$/);
+    const started = await client.startConnection!({ harnessInstanceId: "harness_antigravity", optionId: "google_terminal", idempotencyKey: "attempt" }, signal);
+    providerControllerState.onOpenTerminal!(started.terminalSessionId!);
+    expect(onOpenTerminal).toHaveBeenCalledExactlyOnceWith(receipt.terminalSessionId);
   });
 
   it("shows a safe unavailable state when the first provider read fails", () => {

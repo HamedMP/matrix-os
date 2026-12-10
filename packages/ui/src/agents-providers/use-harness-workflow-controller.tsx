@@ -9,7 +9,7 @@ import type {
 import { ProviderWorkflowClientError } from "./provider-workflow-client.js";
 import { keyFailureMessage } from "./key-format.js";
 import { hasConfiguredConnection, hasStaleHermesConnection } from "./harness-connection.js";
-import { isHermesTerminalOption, isCodexExistingAccountOption, isCodexNativeLoginOption, managedConnectionCapability } from "./managed-connection-capability.js";
+import { isHermesTerminalOption, isAntigravityGoogleOption, isCodexExistingAccountOption, isCodexNativeLoginOption, managedConnectionCapability } from "./managed-connection-capability.js";
 import { useWorkflowPolling } from "./use-workflow-polling.js";
 import { useDialogFocus } from "./use-dialog-focus.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability, ProviderWorkflowUIOperation } from "./types.js";
@@ -315,7 +315,8 @@ export function useHarnessWorkflowController({
         if (harness.harness === "codex" && exactOption) setSelectedOption(exactOption);
       }
       if (kind === "login" && harness.harness !== "claude" && !(harness.harness === "codex" && isCodexNativeLoginOption(exactOption))
-        && !(harness.harness === "hermes" && isHermesTerminalOption(exactOption))) throw new Error("connection unavailable");
+        && !(harness.harness === "hermes" && isHermesTerminalOption(exactOption))
+        && !(harness.harness === "antigravity" && isAntigravityGoogleOption(exactOption))) throw new Error("connection unavailable");
       if (kind === "login" && capability.connectionOptions && (!exactOption || !client.startConnection
         || !capability.connectionOptions.some(item => item.id === exactOption.id && item.availability === "available" && item.authKind === "subscription")))
         throw new Error("connection unavailable");
@@ -347,6 +348,7 @@ export function useHarnessWorkflowController({
           idempotencyKey: pendingStart.current.idempotencyKey}, signal);
       if (kind === "login" && harness.harness === "codex" && !isCodexNativeLoginOption(result.connectionOption)) throw new Error("workflow scope mismatch");
       if (kind === "login" && harness.harness === "hermes" && (!isHermesTerminalOption(result.connectionOption) || result.connectionOption?.providerId !== exactOption?.providerId)) throw new Error("workflow scope mismatch");
+      if (kind === "login" && harness.harness === "antigravity" && !isAntigravityGoogleOption(result.connectionOption)) throw new Error("workflow scope mismatch");
       if (exactOption && result.connectionOption?.id !== exactOption.id) throw new Error("workflow scope mismatch");
       if (result.harnessInstanceId !== harness.id || result.kind !== kind)
         throw new Error("workflow scope mismatch");
@@ -438,7 +440,7 @@ export function useHarnessWorkflowController({
   const hasSubscription =
     harness.harness === "codex" || harness.harness === "claude";
   const subscriptionProvider = operation?.connectionOption?.providerId ?? selectedOption?.providerId;
-  const subscriptionName = subscriptionProvider ? {openai: "ChatGPT", anthropic: "Claude", openrouter: "OpenRouter"}[subscriptionProvider] :
+  const subscriptionName = subscriptionProvider ? {openai: "ChatGPT", anthropic: "Claude", openrouter: "OpenRouter", google: "Google"}[subscriptionProvider] :
     harness.harness === "codex"
       ? "ChatGPT"
       : harness.harness === "claude"

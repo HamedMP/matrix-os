@@ -42,7 +42,7 @@ it.skipIf(process.env.MATRIX_PROVIDER_AUTH_ELECTRON !== "1")(
       await expect.poll(() => page.getByRole("status").filter({ hasText: "Terminal opened: tws_fixture:tt_fixture" }).count()).toBe(1);
       await expect.poll(evidence).toMatchObject({
         requests: [
-          { method: "GET", path: "/api/ai/provider-settings/workflows/v2/capabilities" },
+          { method: "GET", path: "/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true" },
           { method: "POST", path: "/api/ai/provider-settings/workflows/v2/keys", harnessInstanceId: "claude", optionId: "anthropic_api_key", keyLength: 18 },
           { method: "POST", path: "/api/ai/provider-settings/workflows/v2/start", harnessInstanceId: "claude", optionId: "anthropic_terminal" },
         ],

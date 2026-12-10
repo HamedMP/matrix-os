@@ -2,8 +2,8 @@ import type { ProviderWorkflowConnectionOption } from "@matrix-os/contracts";
 import { ConnectionMethodCard } from "./ConnectionMethodCard.js";
 import { isCodexExistingAccountOption } from "./managed-connection-capability.js";
 import type { HarnessWorkflowController } from "./use-harness-workflow-controller.js";
-const providerNames = {openai: "ChatGPT", anthropic: "Claude", openrouter: "OpenRouter"};
-const keyNames = {openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter"};
+const providerNames = {openai: "ChatGPT", anthropic: "Claude", openrouter: "OpenRouter", google: "Google"};
+const keyNames = {openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter", google: "Google"};
 const methodNames = {device_code: "Sign in with a code", browser: "Sign in in browser", existing_codex: "Use existing Codex account", terminal: "Log in in Terminal"};
 const unavailable = {not_installed: "Install this agent on this computer to connect.", unsupported_runtime: "This connection requires a supported agent version.", provider_access_required: "This connection requires provider access for this deployment."};
 
@@ -35,15 +35,16 @@ export function WorkflowConnectionChooser({state, codexFallbackOptions}: {
        const methodName = codex && option.method === "terminal"
          ? "Sign in with Codex CLI"
          : option.method ? methodNames[option.method] : "Sign in";
+       const google = option.providerId === "google";
        const title = key ? `${keyNames[option.providerId]} API key`
-         : existingCodexAccount ? methodNames.existing_codex : `${providerNames[option.providerId]} account · ${methodName}`;
+         : existingCodexAccount ? methodNames.existing_codex : google ? "Sign in with Google" : `${providerNames[option.providerId]} account · ${methodName}`;
        return <div key={option.id}>
          <ConnectionMethodCard method={key ? "key" : "account"}
            title={title}
-           description={key ? "Billed per request by your provider" : existingCodexAccount ? "Connect the ChatGPT account already signed in to Codex on this computer" : harness.harness === "hermes" ? "Sign in with your account in Terminal" : "Uses your subscription for this agent on this computer"}
+           description={key ? "Billed per request by your provider" : existingCodexAccount ? "Connect the ChatGPT account already signed in to Codex on this computer" : google ? "Sign in with your Google account in Terminal" : harness.harness === "hermes" ? "Sign in with your account in Terminal" : "Uses your subscription for this agent on this computer"}
            selected={selectedOption?.id === option.id} loading={startingLogin && selectedOption?.id === option.id} disabled={disabled || pending || connecting || restoringCodex || state.reconciling || !available}
            onClick={() => {
-             pendingStartRef.current = null; setSelectedOption(option); setProviderId(option.providerId);
+             pendingStartRef.current = null; setSelectedOption(option); if (option.providerId !== "google") setProviderId(option.providerId);
              setApiKey(""); setOperation(null); setFailure(null); setMethod(key ? "key" : "account");
              if (!key) void start("login", option.method === "terminal", option);
            }} />
