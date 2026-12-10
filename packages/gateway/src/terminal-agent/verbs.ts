@@ -43,7 +43,7 @@ export class TerminalAgentVerbError extends Error {
 
 export interface TerminalAgentVerbRuntime {
   listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
-  getSnapshot(ref: TerminalRef): Promise<unknown>;
+  getSnapshot(ref: TerminalRef, expectedIncarnation?: string): Promise<unknown>;
   /** The screen read from zellij now; null or absent when only the snapshot is available. */
   captureScreen?(ref: TerminalRef, lines: number): Promise<unknown>;
   writeInput(ref: TerminalRef, data: string, expectedIncarnation?: string): Promise<void>;
@@ -88,6 +88,7 @@ export interface TerminalReadResult {
   updatedAt?: string;
   incomplete?: true;
   why?: "unavailable";
+  exitCode?: number | null;
 }
 
 export interface TerminalAgentFacts {
@@ -100,7 +101,7 @@ export type TerminalInputGuard = (tab: TerminalTab, status?: TerminalAgentStatus
 
 export interface TerminalAgentVerbs {
   get(ref: TerminalRef): Promise<TerminalAgentFacts>;
-  read(ref: TerminalRef, input: { lines: number }): Promise<TerminalReadResult>;
+  read(ref: TerminalRef, input: { lines: number; endedIncarnation?: string }): Promise<TerminalReadResult>;
   send(ref: TerminalRef, input: {
     text: string;
     force?: boolean;
@@ -223,8 +224,11 @@ export function createTerminalAgentVerbs(options: {
 
     async read(ref, input) {
       const lines = z.number().int().min(0).max(TERMINAL_READ_LINES_MAX).parse(input.lines);
-      await requireTab(ref);
-      const live = await captureTerminalScreen(options.runtime, ref, lines);
+      const tab = await requireTab(ref);
+      const ended = input.endedIncarnation;
+      if (ended && (tab.incarnation !== ended || !isFinished(tab))) throw new TerminalAgentVerbError("not_found");
+      const exit = ended ? { exitCode: tab.exitCode ?? null } : {};
+      const live = ended ? undefined : await captureTerminalScreen(options.runtime, ref, lines);
       if (live) {
         const history = lines === 0 ? [] : live.scrollback.slice(-lines);
         return {
@@ -233,11 +237,13 @@ export function createTerminalAgentVerbs(options: {
           lines: history.length,
         };
       }
-      const parsed = SnapshotTextSchema.safeParse(await options.runtime.getSnapshot(ref));
+      const parsed = SnapshotTextSchema.safeParse(await (ended
+        ? options.runtime.getSnapshot(ref, ended)
+        : options.runtime.getSnapshot(ref)));
       if (!parsed.success
         || parsed.data.terminalRef.workspaceId !== ref.workspaceId
         || parsed.data.terminalRef.tabId !== ref.tabId) {
-        return { screen: "", history: "", lines: 0, incomplete: true, why: "unavailable" };
+        return { screen: "", history: "", lines: 0, incomplete: true, why: "unavailable", ...exit };
       }
       const history = lines === 0 ? [] : parsed.data.scrollback.slice(-lines);
       return {
@@ -245,6 +251,7 @@ export function createTerminalAgentVerbs(options: {
         history: history.map(visibleTerminalText).join("\n"),
         lines: history.length,
         updatedAt: parsed.data.updatedAt,
+        ...exit,
       };
     },
 
