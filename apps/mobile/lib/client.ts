@@ -237,7 +237,7 @@ export interface ComputerClient {
   };
   terminals: {
     /** Watch owner-scoped terminal facts for the same gateway that supplied the inventory. */
-    watchAgentPresence(baseUrl: string, onState: (state: TerminalEventsState) => void): (() => void) | undefined;
+    watchAgentPresence(baseUrl: string, onState: (state: TerminalEventsState) => void): () => void;
     /** Creates a terminal tab in `inWorkspace`, or the computer's `main` workspace; returns its session id. */
     create(name: string, inWorkspace?: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
@@ -313,6 +313,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
   // One terminal connector per listed computer; cleared when the list changes.
   const connectors = new Map<string, TerminalConnector>();
+  let inventoryRead: Promise<StudioComputer[]> | undefined;
+
+  function list(): Promise<StudioComputer[]> {
+    inventoryRead ??= loadInventory().finally(() => { inventoryRead = undefined; });
+    return inventoryRead;
+  }
 
   /**
    * A screen restored from the launch cache can ask for a computer before this
@@ -330,7 +336,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     return known.get(computerId);
   }
 
-  async function list(): Promise<StudioComputer[]> {
+  async function loadInventory(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
     if (!deps.isHosted(connection.url)) {
@@ -588,19 +594,21 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       terminals: {
         watchAgentPresence: (baseUrl, onState) => {
-          const entry = known.get(computerId);
-          if (!entry || entry.computer.baseUrl !== baseUrl) return undefined;
-          let gateway: GatewayClient;
-          try {
-            gateway = new GatewayClient(baseUrl, entry.token);
-          } catch (error: unknown) {
-            console.warn("[mobile] terminal presence unavailable", error instanceof Error ? error.name : "unknown_error");
-            return undefined;
-          }
+          let gateway: GatewayClient | undefined;
           const controller = new AbortController();
           const events = createTerminalEventsClient({
-            url: () => gateway.getTerminalEventsUrl(controller.signal),
-            createSocket: (url) => gateway.openTerminalEventsWebSocket(url) as unknown as TerminalEventsSocket,
+            url: async () => {
+              if (controller.signal.aborted) return null;
+              // A restored Studio can show cached computers before the client loads its inventory.
+              const entry = await knownEntry(computerId);
+              if (controller.signal.aborted || entry?.computer.baseUrl !== baseUrl || entry.computer.availability !== "available") return null;
+              gateway = new GatewayClient(baseUrl, entry.token);
+              return gateway.getTerminalEventsUrl(controller.signal);
+            },
+            createSocket: (url) => {
+              if (!gateway) throw new Error(COMPUTER_UNAVAILABLE);
+              return gateway.openTerminalEventsWebSocket(url) as unknown as TerminalEventsSocket;
+            },
             onState,
           });
           events.start();

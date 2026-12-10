@@ -1,6 +1,7 @@
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
 import { createMobileMatrixClient, GatewayChangedError, type MobileClientDeps } from "../../lib/client";
+import { jsonResponse } from "../mobile-shell-test-utils";
 
 const inventory: MatrixComputerList = {
   items: [
@@ -161,6 +162,30 @@ describe("self-hosted credential (Greptile #4130)", () => {
 });
 
 describe("computers known before the first list (Greptile #4131)", () => {
+  it("revalidates cached computer inventory before opening its owner presence stream", async () => {
+    const listInventory = jest.fn(async () => inventory);
+    const client = createMobileMatrixClient(deps({ listInventory }));
+    const originalSocket = global.WebSocket;
+    const originalFetch = global.fetch;
+    const close = jest.fn();
+    let connected!: (url: string) => void;
+    const opened = new Promise<string>((resolve) => { connected = resolve; });
+    global.WebSocket = jest.fn((url: string) => { connected(url); return { close }; }) as unknown as typeof WebSocket;
+    global.fetch = jest.fn(async () => jsonResponse({ token: "owner-events-token" }));
+    const stop = client.computer("alice:primary").terminals.watchAgentPresence("https://app.matrix-os.com/vm/alice", jest.fn());
+    try {
+      expect(typeof stop).toBe("function");
+      await expect(opened).resolves.toBe("wss://app.matrix-os.com/ws/terminal/events?token=owner-events-token");
+      expect(listInventory).toHaveBeenCalledTimes(1);
+      expect(global.fetch).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice/api/auth/ws-token", expect.anything());
+    } finally {
+      stop?.();
+      global.WebSocket = originalSocket;
+      global.fetch = originalFetch;
+    }
+    expect(close).toHaveBeenCalledWith(1000, "client stopped");
+  });
+
   it("loads the inventory itself when a restored screen asks for a computer first", async () => {
     const listTerminals = jest.fn(async () => []);
     const client = createMobileMatrixClient(deps({ listTerminals }));

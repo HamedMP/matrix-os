@@ -20,7 +20,7 @@ function TerminalAgentStream({ computerId, baseUrl, streamKey, update }: {
   useEffect(() => {
     const stop = client.computer(computerId).terminals.watchAgentPresence(baseUrl, (state) => update(streamKey, state));
     return () => {
-      stop?.();
+      stop();
       update(streamKey, undefined);
     };
   }, [baseUrl, client, computerId, streamKey, update]);
