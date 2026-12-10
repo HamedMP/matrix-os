@@ -55,11 +55,12 @@ describe("academy database", () => {
 });
 
 it.each([
-  { computerName: undefined, label: "This computer" },
-  { computerName: "QA Laptop", label: "QA Laptop" },
-])("names the history destination $label in the Academy operation", async ({ computerName, label }) => {
+  { profile: "local", computerName: undefined, label: "This computer" },
+  { profile: undefined, computerName: undefined, label: "Main computer" },
+  { profile: "local", computerName: "QA Laptop", label: "QA Laptop" },
+])("names the history destination $label in the Academy operation", async ({ profile, computerName, label }) => {
   const module = await startAcademyStudio({
-    ownerIds: [OWNER], ownerKysely: h.db, homePath: h.root, env: { MATRIX_COMPUTER_NAME: computerName },
+    ownerIds: [OWNER], ownerKysely: h.db, homePath: h.root, env: { MATRIX_PROFILE: profile, MATRIX_COMPUTER_NAME: computerName },
   } as never);
   try {
     const lookup = createOperationHandlerLookup({ isEnabled: async () => true });
