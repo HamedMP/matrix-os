@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, opendir,readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
 import { resolveWithinHome } from "../path-security.js";
 import { z } from "zod/v4";
@@ -32,7 +32,7 @@ export function enterStage(stage: string): () => void {
 
 /** Small gateway state files. All IO uses pinned directories and one crash-recoverable temp name. */
 export function createStoreStateFile<T>(
-  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json", schema: z.ZodType<T>, maxBytes: number,
+  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json" | "checkpoint-scan.json", schema: z.ZodType<T>, maxBytes: number,
 ) {
   async function access<R>(create: boolean, operation: (directory: PinnedDirectory) => Promise<R>): Promise<R | undefined> {
     const directories: PinnedDirectory[] = [];
@@ -181,6 +181,40 @@ async function inCheckpointFolder<R>(
   }
 }
 
+/**
+ * When each app's checkpoint last appeared or went, as a count of such changes in this gateway
+ * (the only process that writes checkpoints). A request that reads an app's files asks whether
+ * the app's publication moved while it read: a check of the checkpoint alone, however late,
+ * misses a release that was published and settled (kept or taken back) inside that time.
+ * Bounded: the 256 apps changed last are kept. An app that was dropped counts as changed at the
+ * newest change dropped, which can only refuse a request that then asks again.
+ */
+const MAX_TRACKED_CHECKPOINT_CHANGES = 256;
+const checkpointChanges = new Map<string, number>();
+let checkpointChangeCount = 0;
+let droppedChangesThrough = 0;
+const changeKey = (homePath: string, slug: string) => `${resolve(homePath)}\0${slug}`;
+
+function noteCheckpointChange(homePath: string, slug: string): void {
+  const key = changeKey(homePath, slug);
+  // Re-inserted, so the map stays ordered by change and its first entry is the oldest.
+  checkpointChanges.delete(key);
+  checkpointChanges.set(key, checkpointChangeCount += 1);
+  while (checkpointChanges.size > MAX_TRACKED_CHECKPOINT_CHANGES) {
+    const [oldest, count] = checkpointChanges.entries().next().value!;
+    checkpointChanges.delete(oldest);
+    droppedChangesThrough = count;
+  }
+}
+
+/** A mark to take before reading an app's files; see checkpointChangedSince. */
+export function checkpointChangeMark(): number { return checkpointChangeCount; }
+
+/** Whether the app's checkpoint was written or removed by this gateway after `mark` was taken. */
+export function checkpointChangedSince(homePath: string, slug: string, mark: number): boolean {
+  return (checkpointChanges.get(changeKey(homePath, slug)) ?? droppedChangesThrough) > mark;
+}
+
 async function writeJsonAtomic(homePath: string, folder: CheckpointFolder, slug: string, value: unknown): Promise<void> {
   await inCheckpointFolder(homePath, folder, true, async directory => {
     const path = join(directory.path, `${slug}.json`);
@@ -196,21 +230,38 @@ async function writeJsonAtomic(homePath: string, folder: CheckpointFolder, slug:
   });
 }
 
+/**
+ * Rejects (`unavailable`) when either checkpoint folder, or a folder above it, is a link or not
+ * a folder. For everything that acts on what a checkpoint says (a rollback, a move to Trash, a
+ * background watch): a single checkpoint is read by path, so a linked folder would be followed,
+ * and the removal that ends the recovery would then refuse the link with the app already moved.
+ * Asked first, nothing is touched on such a home. An absent folder is fine.
+ */
+export async function assertCheckpointFoldersNotLinked(homePath: string): Promise<void> {
+  for (const folder of ["checkpoints", "checkpoint-writes"] as const) await inCheckpointFolder(homePath, folder, false, async () => undefined);
+}
+
 /** Removes one entry of a checkpoint folder (the entry itself: a link is not followed). */
 async function removeCheckpointEntry(homePath: string, folder: CheckpointFolder, name: string): Promise<void> {
   await inCheckpointFolder(homePath, folder, false, directory => rm(join(directory.path, name), { force: true }));
 }
 
 export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
+  // Counted before the file is there (and once it is): a reader that took its mark before this
+  // write finds either the change or the checkpoint, never neither.
+  noteCheckpointChange(homePath, checkpoint.slug);
   const { written, ...frozen } = checkpoint;
   // What was written goes first, so a checkpoint of this build is never on disk without it. One
   // left by an earlier checkpoint of this app is not this one's (and would not match its start time).
   if (written) await writeJsonAtomic(homePath, "checkpoint-writes", checkpoint.slug, { slug: checkpoint.slug, startedAt: checkpoint.startedAt, written });
   else await removeCheckpointEntry(homePath, "checkpoint-writes", `${checkpoint.slug}.json`);
   await writeJsonAtomic(homePath, "checkpoints", checkpoint.slug, frozen);
+  noteCheckpointChange(homePath, checkpoint.slug);
 }
 
 export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
+  // Counted before the file goes, for the same reason as a write.
+  noteCheckpointChange(homePath, slug);
   await removeCheckpointEntry(homePath, "checkpoints", `${slug}.json`);
   await removeCheckpointEntry(homePath, "checkpoint-writes", `${slug}.json`);
 }
@@ -280,18 +331,40 @@ export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boo
  * together, fifty of them that sort ahead would fill every pass and a checkpoint that can be
  * decided would never be read. Bounded all the same: at most 500 checkpoint names are looked at
  * (a crash's temporary files do not use them up), each file is read alone and is at most 5 MiB.
+ * A folder that holds more than one pass looks at is covered over several starts (`advance`).
  */
-export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
+export async function readInstallCheckpoints(
+  homePath: string,
+  /**
+   * `advance`: this pass starts where the last advancing pass stopped in the folder's listing,
+   * and saves where it stopped itself (data/store-staging/checkpoint-scan.json), so a folder with
+   * more checkpoints than one pass looks at is covered over the next starts, around and around.
+   * Only the start-up recovery advances. Every other reader looks at the names that pass looked at.
+   */
+  options: { advance?: boolean } = {},
+): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
   // A checkpoint past the names looked at stays on disk, and its app stays undecided (every
   // reader of one app's checkpoint still finds it) until a later start reaches it.
-  const names = await inCheckpointFolder(homePath, "checkpoints", false,
-    directory => firstNames(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name))) ?? [];
+  const scan = await readCheckpointScan(homePath);
+  const skip = options.advance ? scan.next : scan.from;
+  const found = await inCheckpointFolder(homePath, "checkpoints", false,
+    directory => namesFrom(directory.path, SWEEP_MAX_ENTRIES, name => CHECKPOINT_FILE.test(name), skip));
+  if (options.advance && found) await saveCheckpointScan(homePath, scan, { from: skip, next: found.next > MAX_SCAN_SKIP ? 0 : found.next });
+  const names = found?.names ?? [];
   const readable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   const unreadable: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
     if (readable.length >= MAX_CHECKPOINTS) break;
     const slug = CHECKPOINT_FILE.exec(name)![1]!;
-    const saved = await readCheckpointFile(homePath, slug);
+    let saved: SavedInstallCheckpoint | undefined;
+    try { saved = await readCheckpointFile(homePath, slug); }
+    catch (error) {
+      // A file that cannot be opened (EACCES on a restored home, an I/O error) is one checkpoint
+      // nobody can decide, not the end of the pass: it is kept and counted with the journals
+      // this build cannot read, and the checkpoints after it are still read.
+      console.warn("[store] install checkpoint not opened", error instanceof Error && "code" in error ? String(error.code) : "UnknownError");
+      saved = { checkpoint: null, unknownFormat: true };
+    }
     if (saved === undefined) continue;
     if (saved.checkpoint) readable.push({ slug, ...saved });
     else if (unreadable.length < MAX_CHECKPOINTS) unreadable.push({ slug, ...saved });
@@ -340,6 +413,67 @@ async function firstNames(dir: string, max: number, wanted?: (name: string) => b
     if (names.length >= max || (seen += 1) >= max * NAME_SCAN_FACTOR) break;
   }
   return names;
+}
+
+/**
+ * Up to `max` names `wanted` accepts, starting `skip` entries into the folder's listing and going
+ * around to its start when the listing ends, so a pass never covers an entry twice. `next` is
+ * where a following pass goes on: the entry after the last one looked at, or 0 once the whole
+ * listing was covered. Bounded like firstNames: `max` names and NAME_SCAN_FACTOR times `max`
+ * entries looked at, one entry at a time (the entries skipped are only passed over).
+ *
+ * The listing's order is the filesystem's and can shift when entries come and go between passes:
+ * an entry can then be missed by one round and is reached by a later one.
+ */
+async function namesFrom(dir: string, max: number, wanted: (name: string) => boolean, skip: number): Promise<{ names: string[]; next: number }> {
+  const names: string[] = [];
+  let seen = 0;
+  /** Entries `first` up to `end` of the listing. Where it stopped for the bounds, or null at the end of that range. */
+  const walk = async (first: number, end: number): Promise<number | null> => {
+    let entries: Awaited<ReturnType<typeof opendir>>;
+    try { entries = await opendir(dir); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+    let index = 0;
+    // Leaving the loop closes the folder.
+    for await (const entry of entries) {
+      if (index >= end) break;
+      index += 1;
+      if (index <= first) continue;
+      if (wanted(entry.name)) names.push(entry.name);
+      seen += 1;
+      if (names.length >= max || seen >= max * NAME_SCAN_FACTOR) return index;
+    }
+    return null;
+  };
+  let stopped = await walk(skip, Number.POSITIVE_INFINITY);
+  if (stopped === null && skip > 0) stopped = await walk(0, skip);
+  return { names, next: stopped ?? 0 };
+}
+
+/** A pass never starts further into the listing than this; past it, the next one starts over. */
+const MAX_SCAN_SKIP = 1_000_000;
+const CheckpointScanSchema = z.strictObject({
+  /** Where the last advancing pass started, and where the next one starts. */
+  from: z.number().int().min(0).max(MAX_SCAN_SKIP),
+  next: z.number().int().min(0).max(MAX_SCAN_SKIP),
+});
+type CheckpointScan = z.infer<typeof CheckpointScanSchema>;
+const checkpointScanFile = (homePath: string) => createStoreStateFile(homePath, null, "checkpoint-scan.json", CheckpointScanSchema, 256);
+
+/** Where the passes are. One that cannot be read starts over from the beginning of the listing. */
+async function readCheckpointScan(homePath: string): Promise<CheckpointScan> {
+  try { return await checkpointScanFile(homePath).read() ?? { from: 0, next: 0 }; }
+  catch (error) {
+    console.warn("[store] checkpoint scan position not read", error instanceof Error ? error.name : "UnknownError");
+    return { from: 0, next: 0 };
+  }
+}
+
+/** Saved only when it moved. A position that cannot be saved costs a repeated pass, nothing else. */
+async function saveCheckpointScan(homePath: string, before: CheckpointScan, after: CheckpointScan): Promise<void> {
+  if (before.from === after.from && before.next === after.next) return;
+  try { await checkpointScanFile(homePath).write(after); }
+  catch (error) { console.warn("[store] checkpoint scan position not saved", error instanceof Error ? error.name : "UnknownError"); }
 }
 
 async function entryExists(path: string): Promise<boolean> {

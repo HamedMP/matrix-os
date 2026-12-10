@@ -11,7 +11,7 @@ import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
-import { enterStage, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
+import { assertCheckpointFoldersNotLinked, enterStage, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -166,6 +166,21 @@ export async function claimFreeStoreNamespace(homePath: string, slug: string, li
   await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
   await writeAtomic(reservation, JSON.stringify(listingId));
   return true;
+}
+
+/**
+ * Takes back the reservation an install attempt of this listing made (claimFreeStoreNamespace)
+ * when that attempt was refused before anything of it was kept: the name is free again for any
+ * listing. The reservation stays when it is not this listing's, when an install record holds the
+ * name, and when the owner database holds data under it or cannot say (the listing's own retry
+ * then still reuses what is there). Callers hold withOwnerFileMutation(homePath).
+ */
+async function releaseStoreNamespaceReservation(homePath: string, slug: string, listingId: string, namespaceExists?: StoreNamespaceLookup): Promise<void> {
+  const path = namespaceReservationPath(homePath, slug);
+  if (!await pathExists(path) || await pathExists(installRecordPath(homePath, slug))) return;
+  if ((await readBoundedJsonFileWithIdentity(path, 1024))?.value !== listingId) return;
+  if (await namespaceExists?.(normalizeAppStorageSlug(slug))) return;
+  await rm(path, { force: true });
 }
 
 /** No other app on the computer (nested and legacy ones included) stores its data under `slug`. */
@@ -546,6 +561,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   const target = resolveWithinHome(homePath, `apps/${slug}`)!;
   // While this runs the staging sweep leaves the folder alone; more than STAGING_SLOTS is `busy`.
   const leaveStage = enterStage(stage);
+  // Whether this attempt wrote the name's reservation, and whether the caller's answer refused it.
+  let reservedHere = false;
+  let refused = false;
   try {
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     await rm(stage, { recursive: true, force: true });
@@ -575,6 +593,10 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     // for an install that cannot happen: not under a slug another listing's data holds, not over an
     // app that is not being updated, and not for an update whose new access was not approved.
     // The same checks run again below, under the lock that publishes.
+    //
+    // A name nobody holds is reserved here, before the caller's first answer under the lock. So
+    // a refusal there (installs paused, the org's approval) takes this attempt's reservation back
+    // (releaseStoreNamespaceReservation, below): an app that never installed holds no name.
     const owned = await withOwnerFileMutation(homePath, async () => {
       const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
       if (Boolean(options.replaceExisting) !== await pathExists(target)) throw new StoreError("conflict");
@@ -582,7 +604,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
       if (owned) return true;
-      return claimFreeStoreNamespace(homePath, slug, signed.listingId, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables) && hasTables, signal });
+      reservedHere = await claimFreeStoreNamespace(homePath, slug, signed.listingId, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables) && hasTables, signal });
+      return reservedHere;
     });
     signal?.throwIfAborted();
     // Set once the app is published: how to take that back if the tables then fail to commit.
@@ -604,7 +627,10 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       //   the installed app first), so a refusal usually leaves nothing to put back;
       // - again as the last thing before the rename that makes the release visible: an update has
       //   moved the installed app to Trash by then, and a pause meanwhile takes all of it back.
-      const authorizeNow = () => authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
+      const authorizeNow = async () => {
+        try { await authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal); }
+        catch (error) { refused = true; throw error; }
+      };
       // An earlier publication of this app that is still waiting for that answer is decided
       // first, at the next start: publishing over it would overwrite what the decision needs. The
       // same for a checkpoint this build cannot read.
@@ -745,6 +771,13 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     return { path: `apps/${slug}`, slug };
   } catch (error) {
     await rm(stage, { recursive: true, force: true });
+    // Refused by the caller's answer, so nothing was published and the tables' transaction rolled
+    // back: the name this attempt reserved is given back. A reservation that cannot be given
+    // back stays (it only ever keeps the name for this listing).
+    if (reservedHere && refused) {
+      await withOwnerFileMutation(homePath, () => releaseStoreNamespaceReservation(homePath, slug, signed.listingId, options.namespaceExists))
+        .catch((releaseError: unknown) => console.warn("[store] name reservation not released", releaseError instanceof StoreError ? releaseError.code : releaseError instanceof Error ? releaseError.name : "UnknownError"));
+    }
     throw error;
   } finally {
     leaveStage();
@@ -868,13 +901,16 @@ export async function reconcileInterruptedInstalls(
   let saved: Awaited<ReturnType<typeof readInstallCheckpoints>>;
   if (options.onlyAwaitingCommit !== undefined) {
     // A running gateway reads that one app's checkpoint and touches no other file: another app's
-    // install may be between writing its checkpoint's temporary file and renaming it.
+    // install may be between writing its checkpoint's temporary file and renaming it. That read
+    // follows the path, so a home whose checkpoint folder is a link is refused before it.
+    await assertCheckpointFoldersNotLinked(homePath);
     const one = await readInstallCheckpoint(homePath, options.onlyAwaitingCommit);
     saved = one?.checkpoint?.commit ? [{ slug: options.onlyAwaitingCommit, checkpoint: one.checkpoint }] : [];
   } else {
     // A start: no install is running yet, so a temporary file here is a crash's leftover.
     await withOwnerFileMutation(homePath, () => sweepInstallCheckpointTemporaries(homePath));
-    saved = await readInstallCheckpoints(homePath);
+    // The pass that moves on through a folder with more checkpoints than one pass looks at.
+    saved = await readInstallCheckpoints(homePath, { advance: true });
   }
   for (const { slug, checkpoint, unknownFormat } of saved) {
     try {
@@ -897,6 +933,9 @@ export async function reconcileInterruptedInstalls(
       // A running gateway only acts on the database's answer; without one the checkpoint waits.
       if (options.onlyAwaitingCommit !== undefined && committed === null) { result.pending.push(slug); continue; }
       const outcome = await withOwnerFileMutation(homePath, async (): Promise<"restored" | "cleared" | "pending"> => {
+        // Again with the lock held, before the first change: nothing is moved, restored or
+        // rewritten on a home where the checkpoint could not be removed afterwards.
+        await assertCheckpointFoldersNotLinked(homePath);
         // Not a checkpoint this Store wrote: nothing can be put back from it.
         if (!checkpoint) { await removeInstallCheckpoint(homePath, slug); return "cleared"; }
         let restored = false;

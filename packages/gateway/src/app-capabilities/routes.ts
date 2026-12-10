@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
-import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
+import { BotIntegrationError, BotIntegrationNotSentError, type BotIntegrationClient } from "../bots/integration-client.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { isPublicationPending, PUBLICATION_PENDING } from "../store/publication-settlement.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
@@ -90,16 +90,22 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         const current = await readAppCapabilityAccess(options.homePath, app);
         if (!appCapabilityActionAllowed(current, input.service, input.action)) return context.json(failures.denied, 403);
         // So may the app itself: an update that began meanwhile has its checkpoint by now, and the
-        // grant just read may be the one that update takes back. Asked last, right before the dispatch.
+        // grant just read may be the one that update takes back. Asked last, right before the dispatch,
+        // and once more by the transport at the moment the action leaves: on a customer computer
+        // the action waits its turn in the platform transport's queue, and an update can begin then.
         if (await isPublicationPending(options.homePath, app)) return context.json(pendingPublication, 409);
         signal.throwIfAborted();
         const result = await client.callAppAction(owner, {
           service: input.service, action: input.action, label: accounts[0].label,
           connectionId: accounts[0].connectionId, params, read: action.risk === "read",
-        }, signal);
+        }, signal, async () => {
+          if (await isPublicationPending(options.homePath, app)) throw new Error(PUBLICATION_PENDING);
+        });
         return context.json({ ...result, service: input.service, action: input.action });
       }
     } catch (error: unknown) {
+      // The only gate this route gives the transport is the publication check: the action was not sent.
+      if (error instanceof BotIntegrationNotSentError) return context.json(pendingPublication, 409);
       console.warn("[app-capabilities] request failed", error instanceof Error ? error.name : "UnknownError");
       if (error instanceof BotIntegrationError) {
         if (error.effectUnknown) return context.json({ error: "Integration result is uncertain. Check the service before retrying." }, 502);

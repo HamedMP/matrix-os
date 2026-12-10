@@ -82,6 +82,67 @@ describe("a checkpoint folder that is a symlink", () => {
   });
 });
 
+/**
+ * Outcome: on a home whose checkpoint folder is a link, a running gateway takes no update back:
+ * the app the owner sees stays where it is and nothing moves to Trash, until the link is gone.
+ * Fault (ENG-764 Codex r12 P1-1): the background decision of one app's checkpoint read it by
+ * path, so with a real `checkpoints` and a linked `checkpoint-writes` it moved the new app to
+ * Trash and put the old state back, and only then failed on the link when it removed the checkpoint.
+ */
+describe("a pending update on a home with a linked checkpoint folder", () => {
+  const V2 = "22222222-2222-4333-8444-555555555555";
+  const PENDING = {
+    slug: "garden", listingId: "abc123:garden", startedAt: "2026-12-08T00:00:00.000Z", replacing: true, previousGrant: null, previousRecord: null, trash: null,
+    commit: { token: "11111111-2222-4333-8444-555555555555", versionId: V2 },
+  };
+  const neverCommitted = async () => false;
+  async function publishedUpdate(): Promise<void> {
+    await mkdir(join(homePath, "apps/garden"), { recursive: true });
+    await writeFile(join(homePath, "apps/garden/matrix.json"), JSON.stringify({ name: "Garden", slug: "garden", version: "1.1.0", installed_from: { store: { listingId: "abc123:garden", versionId: V2, version: "1.1.0" } } }));
+    await writeFile(join(homePath, "apps/garden/index.html"), "<html>v2</html>");
+  }
+  const homeEntries = async () => (await readdir(homePath)).sort();
+
+  it("is not taken back while checkpoint-writes is a link: the app stays and nothing goes to Trash", async () => {
+    await publishedUpdate();
+    await mkdir(join(staging, "checkpoints"));
+    await writeFile(join(staging, "checkpoints/garden.json"), JSON.stringify(PENDING));
+    await symlink(system, join(staging, "checkpoint-writes"));
+
+    await expect(reconcileInterruptedInstalls(homePath, { committed: neverCommitted, onlyAwaitingCommit: "garden" })).rejects.toMatchObject({ code: "unavailable" });
+
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    expect(await homeEntries()).toEqual(["apps", "data", "system"]);
+    expect(await readdir(join(staging, "checkpoints"))).toEqual(["garden.json"]);
+    expect(await ownerFiles()).toEqual(ALL);
+  });
+
+  it("is not taken back from a checkpoint read through a linked checkpoints folder", async () => {
+    await publishedUpdate();
+    await mkdir(join(root, "elsewhere"));
+    await writeFile(join(root, "elsewhere/garden.json"), JSON.stringify(PENDING));
+    await symlink(join(root, "elsewhere"), join(staging, "checkpoints"));
+
+    await expect(reconcileInterruptedInstalls(homePath, { committed: neverCommitted, onlyAwaitingCommit: "garden" })).rejects.toMatchObject({ code: "unavailable" });
+
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    expect(await homeEntries()).toEqual(["apps", "data", "system"]);
+    expect(await readdir(join(root, "elsewhere"))).toEqual(["garden.json"]);
+  });
+
+  it("is still taken back on real folders when the database says it never committed", async () => {
+    await publishedUpdate();
+    await mkdir(join(staging, "checkpoints"));
+    await writeFile(join(staging, "checkpoints/garden.json"), JSON.stringify(PENDING));
+
+    const result = await reconcileInterruptedInstalls(homePath, { committed: neverCommitted, onlyAwaitingCommit: "garden" });
+
+    expect(result).toEqual({ restored: [], cleared: ["garden"], pending: [] });
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+    expect(await readdir(join(staging, "checkpoints"))).toEqual([]);
+  });
+});
+
 describe("real checkpoint folders", () => {
   it("still lose a crash's leftovers and keep a symlinked entry's target", async () => {
     await mkdir(join(staging, "checkpoints"));

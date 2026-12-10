@@ -8,7 +8,10 @@ import { storeIncompatibility } from "./compatibility.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { scanCommunityInstallBatches, type CommunityInstall } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
-import { STAGING_SLOTS, readInstallCheckpoint } from "./staging.js";
+import { STAGING_SLOTS, readInstallCheckpoint, readInstallCheckpoints } from "./staging.js";
+import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
+import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { resolveWithinHome } from "../path-security.js";
 
 const UPDATE_CHECK_CONCURRENCY = 4;
 const UPDATE_CHECK_TIMEOUT_MS = 10_000;
@@ -62,6 +65,20 @@ function recordedVersionNumber(recordText: string | null): string | null {
   if (recordText === null) return null;
   try { return z.object({ version: z.string().min(1).max(16) }).safeParse(JSON.parse(recordText)).data?.version ?? null; }
   catch (error) { if (error instanceof SyntaxError) return null; throw error; }
+}
+
+/** The name in the manifest of an app an update moved to Trash; null when it cannot be read there. */
+async function trashedAppName(homePath: string, trashPath: string | undefined): Promise<string | null> {
+  const path = trashPath ? resolveWithinHome(homePath, `${trashPath}/matrix.json`) : null;
+  if (!path) return null;
+  try {
+    const manifest = await readBoundedJsonFileWithIdentity(path, MAX_APP_MANIFEST_BYTES);
+    return z.object({ name: z.string().min(1).max(80) }).safeParse(manifest?.value).data?.name ?? null;
+  } catch (error) {
+    // Only the row's label depends on it: the slug is shown instead.
+    console.warn("[store] trashed app manifest not read", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
 }
 
 /** Bound concurrent Store mutations and release each slug when its operation settles. */
@@ -249,12 +266,54 @@ export function createStoreUpdates(options: {
         return { updates: updates.filter(item => item !== undefined), unchecked: releases ? 0 : apps.length };
       }
 
+      /**
+       * The apps whose update is not settled, by their checkpoints (an update's, or one this
+       * build cannot read), read before the apps folder is scanned. An update has its previous
+       * app in Trash before the new one is renamed into place, so for that time the scan does
+       * not find the app at all: whatever is still here after the scan gets its row from
+       * updateOutOfPlace. Bounded by what one pass over the checkpoints returns (100).
+       */
+      async function undecidedUpdates(): Promise<Set<string>> {
+        const slugs = new Set<string>();
+        if (!pendingWithoutRelease) return slugs;
+        try {
+          for (const saved of await readInstallCheckpoints(homePath)) if (!saved.checkpoint || saved.checkpoint.replacing) slugs.add(saved.slug);
+        } catch (error) {
+          signal.throwIfAborted();
+          // The rows of the apps that are in place are still reported.
+          console.warn("[store] pending updates not listed", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+        }
+        return slugs;
+      }
+
+      /** The row of an update that has no app folder right now: from its checkpoint and install record alone. */
+      async function updateOutOfPlace(slug: string): Promise<StoreUpdate | undefined> {
+        // Read again: it may have been decided while the apps were scanned.
+        const saved = await readInstallCheckpoint(homePath, slug);
+        signal.throwIfAborted();
+        if (saved === null || (saved.checkpoint && !saved.checkpoint.replacing)) return undefined;
+        const record = await readRecord(homePath, slug);
+        signal.throwIfAborted();
+        // A Made by Matrix app has a record too, and no Store update.
+        if (!record || isFirstPartyListingId(record.listingId)) return undefined;
+        return {
+          // The record names the new version once the update wrote it, the previous one before.
+          slug, name: await trashedAppName(homePath, saved.checkpoint?.trash?.trashPath) ?? slug, toVersion: record.version,
+          fromVersion: (saved.checkpoint ? recordedVersionNumber(saved.checkpoint.previousRecord) : null) ?? record.version,
+          // No folder to compare with the record, and nothing can be started from this row.
+          edited: false, newAccess: [], pending: true,
+        };
+      }
+
       async function checkAll(): Promise<StoreUpdatesPage> {
         const items: StoreUpdate[] = [];
         let incomplete = false;
         let unchecked = 0;
+        const outOfPlace = await undecidedUpdates();
+        signal.throwIfAborted();
         for await (const batch of scanCommunityInstallBatches(homePath, signal)) {
           signal.throwIfAborted();
+          for (const app of batch) outOfPlace.delete(app.slug);
           if (!platform?.lookup) throw new StoreError("unavailable");
           const lookup = platform.lookup.bind(platform);
           for (let start = 0; start < batch.length; start += STORE_LISTING_LOOKUP_MAX) {
@@ -269,6 +328,17 @@ export function createStoreUpdates(options: {
           }
         }
         signal.throwIfAborted();
+        for (const slug of outOfPlace) {
+          const row = await updateOutOfPlace(slug);
+          if (row) items.push(row);
+        }
+        if (outOfPlace.size > 0) {
+          items.sort((a, b) => a.slug.localeCompare(b.slug));
+          if (items.length > STORE_UPDATES_PAGE_MAX) {
+            items.length = STORE_UPDATES_PAGE_MAX;
+            incomplete = true;
+          }
+        }
         return { items, ...(incomplete ? { incomplete: true as const } : {}), ...(unchecked > 0 ? { unchecked } : {}) };
       }
 
