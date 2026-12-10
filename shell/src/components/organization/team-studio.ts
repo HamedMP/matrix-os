@@ -23,7 +23,7 @@ export function useTeamActiveOrganization(): ActiveOrganization | null {
   const { organization } = useOrganization();
   const { userId } = useAuth();
   const door = isLocalOrganizationPreview(userId, organization?.id);
-  const { previewOrganization: preview } = useDirectoryWithLocalPreview(door, "first");
+  const { previewOrganization: preview } = useDirectoryWithLocalPreview(door);
   const organizationId = organization?.id ?? preview?.organizationId ?? null;
   const name = organization?.name ?? preview?.name ?? null;
   useEffect(() => {

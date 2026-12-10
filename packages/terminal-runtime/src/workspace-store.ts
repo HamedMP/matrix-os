@@ -338,6 +338,7 @@ export class TerminalWorkspaceStore {
   /** Adopted terminals as running tabs at their herdr address; once per internal name. */
   async adoptHerdrTabs(workspaceIdInput: string, entries: ReadonlyArray<{
     internalName: string; address: string; name: string | null; cwd: string | null;
+    herdrTab?: { id: string; name: string | null } | null;
   }>): Promise<TerminalTab[]> {
     const targetWorkspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
     return this.mutate((state) => {
@@ -368,6 +369,7 @@ export class TerminalWorkspaceStore {
           zellijPaneId: paneId,
           zellijPaneAssignedAt: now,
           startupCommand: [],
+          ...(entry.herdrTab ? { herdrTab: { id: entry.herdrTab.id, name: entry.herdrTab.name === null ? null : entry.herdrTab.name.slice(0, 120) } } : {}),
           ...nextAddress(workspace),
         });
         workspace.tabs[id] = tab;

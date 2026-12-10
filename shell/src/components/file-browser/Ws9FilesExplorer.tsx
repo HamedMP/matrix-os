@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, setFilesListingScope, type FilesComputer } from "@matrix-os/ui/files-explorer";
+import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, setFilesListingScope, useFilesNewFolderRequest, type FilesComputer } from "@matrix-os/ui/files-explorer";
 import { canOpenWithDefaultApp } from "@matrix-os/contracts/office-open-with";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -67,6 +67,12 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, activ
   useEffect(() => {
     if (wanted) useFileBrowser.getState().consumeViewRequest("files", pendingFolder);
   }, [pendingFolder, wanted]);
+  // Studio's New… › New folder (L7.1), for the foreground window. Web serves one computer, whatever id Studio names it.
+  const newFolderRequest = useFilesNewFolderRequest(foreground);
+  const newFolder = useMemo(
+    () => newFolderRequest ? { ...newFolderRequest, location: { ...newFolderRequest.location, computerId: MAIN_COMPUTER_ID } } : null,
+    [newFolderRequest],
+  );
   const [notice, setNotice] = useState<string | null>(null);
 
   const openInPreview = useCallback((path: string) => {
@@ -90,7 +96,7 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, activ
 
   return (
     <div className="ph-no-capture h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} request={newFolder ?? request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
       {notice ? (
         <ShellNotificationPortal>
           <ShellNotificationCard className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive shadow-lg backdrop-blur-md">

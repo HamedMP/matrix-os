@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { LockKeyhole, MessageSquare, SquareTerminal } from "lucide-react";
 import { deriveImportSources, IMPORT_MAIN_COMPUTER_NOTE, type ExportSourceKind, type ImportSourceRow } from "@matrix-os/contracts/growth";
 import type { LocalChatLibraryState } from "./import-state.js";
+import { OnboardingExportChoices } from "./OnboardingExportChoices.js";
 
 /**
  * 3g.7 / 81.10 source list (spec 2793 R-IMP-1, R-IMP-3). Each row says where
@@ -16,6 +17,7 @@ export interface ImportSourcesListProps {
   onImportLocal?: (harness: "codex" | "claude") => void;
   /** Called with the chosen file; absent (or busy) leaves the row's button disabled. */
   onUploadFile?: (kind: ExportSourceKind, file: File) => void;
+  onboarding?: { selected: ExportSourceKind; onSelect: (source: ExportSourceKind) => void };
 }
 
 function countByHarness(library: LocalChatLibraryState): Partial<Record<"codex" | "claude", number>> {
@@ -54,12 +56,13 @@ function RowAction({ row, onImportLocal, onUploadFile }: { row: ImportSourceRow 
   return null;
 }
 
-export function ImportSourcesList({ library, exportsEnabled, deviceLabel, onImportLocal, onUploadFile }: ImportSourcesListProps) {
+export function ImportSourcesList({ library, exportsEnabled, deviceLabel, onImportLocal, onUploadFile, onboarding }: ImportSourcesListProps) {
   const rows = deriveImportSources({
     discovery: library ? { loading: library.loading, error: Boolean(library.error), counts: countByHarness(library) } : null,
     exportsEnabled, ...(deviceLabel ? { deviceLabel } : {}),
   });
   const showSkeleton = useDelayed(Boolean(library?.loading));
+  if (onboarding) return <OnboardingExportChoices rows={rows} {...onboarding} />;
   return <section className="matrix-import-sources-v2" aria-label="Import from">
     <header className="matrix-import-header"><h2>Import from</h2><p>Imported chats become searchable and can be continued with any harness.</p></header>
     <ul className="matrix-import-source-list">

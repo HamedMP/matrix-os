@@ -37,7 +37,15 @@ export function HarnessRail({
   studioSnapshot,
   studioActions,
   catalogView = false,
+  onCatalogRefresh,
+  catalogRefreshing,
+  onCatalogSetPath,
 }: {
+  /** 93.7 Set path for a harness not on PATH (only where the computer allows it). */
+  onCatalogSetPath?: (id: string, path: string) => void;
+  /** 93.7 header Refresh (re-reads the snapshot). */
+  onCatalogRefresh?: () => void;
+  catalogRefreshing?: boolean;
   studioSnapshot?: ProviderSettingsSnapshot;
   studioActions?: ReactNode;
   /** Figma 93.7 'All harnesses': the same rows as the 93.6 table, with Found and Models columns. */
@@ -108,7 +116,18 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  if (studioSnapshot && catalogView) return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts)} />;
+  // Lead qa14: once local discovery has answered, a row the snapshot still has as checking settles (93.6 and 93.7).
+  const discovered = studioSnapshot?.harnessDiscovery?.state === "ready" ? studioSnapshot.harnessDiscovery.harnesses : [];
+  for (const row of rows) {
+    if (row.status !== "Checking installation") continue;
+    const binary = discovered.find((entry) => entry.id === row.harness)?.binary;
+    if (binary?.state === "not_found_on_path") row.status = "Not installed";
+    else if (binary?.state === "found") row.status = "Installed";
+  }
+  if (studioSnapshot && catalogView) {
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery)}
+      onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
+  }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (
     <section className="matrix-ap-agent-groups" aria-label="Installed agents">

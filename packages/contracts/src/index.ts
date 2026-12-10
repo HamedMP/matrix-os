@@ -101,6 +101,7 @@ export * from "#jev-hermes-route";
 export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
+export * from "#provider-harness-discovery";
 export * from "#provider-managed-credit";
 export * from "#provider-usage-lines";
 export * from "#funded-ai";
@@ -262,6 +263,8 @@ export const TerminalTabSchema = z.object({
     }).strict()).max(1_000).optional(),
   }).strict().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /** An adopted Herdr terminal's native tab (spec 2772 herdr-import), for grouping inside its space. */
+  herdrTab: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
   /** Stable across restart and different for every new incarnation, even if a tab ID is reused. */

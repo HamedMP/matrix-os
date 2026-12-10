@@ -24,6 +24,7 @@ import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-stu
 import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import { registerWebRightPanelTabs } from "./web-right-panel"; // WS-3 + WS-9 right panel
+import { registerFilesNewFolderAction } from "@matrix-os/ui/files-explorer"; // WS-9 L7.1 New folder
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { registerBrowserRunsStudioWhenEnabled } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
@@ -67,6 +68,7 @@ registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudioWhenEnabled(host, shellRegistryFlagLookup()); // WS-9 agent browser use, behind all 3 flags
 registerMissionControlStudio(host); // WS-4 mission control
 registerWebRightPanelTabs(); // WS-3 + WS-9 right panel: Files, Search, Browser preview
+registerFilesNewFolderAction(); // WS-9 L7.1 New… › New folder (opens the Files window)
 registerAcademyWebStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
@@ -76,7 +78,7 @@ const missionHuman = createMissionHumanTransport(); // same-origin session, like
 setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman, missionComputer) : null));
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
-import "@matrix-os/ui/growth/studio"; // ws16 growth
+// ws16 growth: WebStudio registers it with this page's gateway client, per signed-in owner (no side-effect import).
 registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
   mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),

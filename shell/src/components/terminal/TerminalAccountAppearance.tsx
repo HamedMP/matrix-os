@@ -82,9 +82,11 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
   return owner === id ? <AccountAppearanceOwner /> : null;
 }
 
-function AccountAppearanceOwner(): null {
-  const theme = useTheme();
-  const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+/**
+ * The account's terminal looks on Web with live change announcements; the Terminal owner below and Settings ›
+ * Appearance (3g.13 Terminal) share it.
+ */
+export function useShellTerminalLooks(mode: "light" | "dark"): TerminalLooks {
   const { subscribe, connectionEpoch } = useSocket();
   // The gateway announces saves from other windows and devices on the owner's /ws.
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
@@ -97,7 +99,13 @@ function AccountAppearanceOwner(): null {
     if ((message as { type?: unknown }).type === "terminal-themes:changed") onChange();
   }), [subscribe]);
   // A reconnected /ws (new epoch) reloads the look and themes saved while it was down.
-  const looks = useTerminalLooks(shellAppearanceRequest, mode, { session, changes, themeChanges, connectionEpoch });
+  return useTerminalLooks(shellAppearanceRequest, mode, { session, changes, themeChanges, connectionEpoch });
+}
+
+function AccountAppearanceOwner(): null {
+  const theme = useTheme();
+  const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+  const looks = useShellTerminalLooks(mode);
   const setAccount = useTerminalSettings((s) => s.setAccount);
   const { state, look } = looks;
 

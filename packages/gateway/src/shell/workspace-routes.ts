@@ -80,7 +80,7 @@ const PasteAssetsSchema = z.object({
 export interface TerminalWorkspaceRouteRuntime {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
     tabId?: string;
@@ -122,6 +122,8 @@ export interface TerminalWorkspaceProjectAdmission {
 export function createTerminalWorkspaceProjectAdmission(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
+  /** The terminal owner: an adopted Herdr space (scope `herdr`) admits only them. */
+  terminalOwnerIds?: readonly string[];
 }): TerminalWorkspaceProjectAdmission {
   async function withProject<T>(
     ownerId: string,
@@ -146,12 +148,20 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       kind: "write" | "run",
       operation: () => Promise<T>,
     ): Promise<T> {
+      // Without project admission the route's own owner gate and the ref check (which keeps
+      // adopted Herdr spaces owner-only) are the whole admission.
       if (!options.projectOperationAdmission) return operation();
       // Herdr terminals (spec 2701) belong to no Matrix project; the owner gate still applies.
       if (isHerdrTerminalRef({ workspaceId })) return operation();
-      const workspace = (await options.runtime.listWorkspaces())
+      // Adopted Herdr spaces (spec 2772 herdr-import) are ordinary refs here, so look them up too.
+      const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true }))
         .find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
+      // They belong to no project: admission is the owner, explicitly.
+      if (workspace.scope === "herdr") {
+        if (options.terminalOwnerIds && !options.terminalOwnerIds.includes(ownerId)) throw new TerminalRuntimeError("not_found");
+        return operation();
+      }
       const projectId = workspace.scope === "project" ? workspace.projectId : undefined;
       return withProject(ownerId, projectId, kind, operation);
     },
@@ -186,8 +196,10 @@ export async function terminalRuntimeRefAccess(
   const ownerAccess = terminalRuntimeOwnerAccess(principal, terminalOwnerIds, previewOwnerId);
   if (ownerAccess !== "allowed") return ownerAccess;
   const ref = TerminalRefSchema.parse(refInput);
-  const workspace = (await runtime.listWorkspaces())
+  const workspace = (await runtime.listWorkspaces({ includeHerdr: true }))
     .find((candidate) => candidate.id === ref.workspaceId);
+  // An adopted Herdr space is the owner's own (spec 2772 herdr-import): never through preview delegation.
+  if (workspace?.scope === "herdr" && terminalRuntimeOwnerAccess(principal, terminalOwnerIds) !== "allowed") return "not_found";
   const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
   if (!tab) return "not_found";
   if (tab.accessScope === "owner") return "allowed";
@@ -253,7 +265,10 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
+    // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
+    const includeHerdr = (c.req.query("scopes") ?? "").split(",").includes("herdr")
+      && terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    try { return c.json({ workspaces: await options.runtime.listWorkspaces({ includeHerdr }) }); }
     catch (error) { return runtimeFailure(c, error); }
   });
 

@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import { tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
@@ -249,7 +249,7 @@ export function openStudioChatTab(chatId: string, title: string): void {
 /** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
 export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
   if (!tab) return null;
-  if (tab.kind === "terminal" && tab.sessionName) return `s:${computerId}:${tab.sessionName}`;
+  if (tab.kind === "terminal" && tab.sessionName) return sidebarTerminalKey(computerId, tab.sessionName);
   if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
   return null;
 }

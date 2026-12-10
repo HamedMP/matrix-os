@@ -1,10 +1,11 @@
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useSidebarConfig, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  activeTabBranch, StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
+  computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
 } from "@matrix-os/ui/studio";
@@ -21,6 +22,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { presenceBadge, terminalPresence } from "./terminal-presence";
+import { useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -44,12 +46,16 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
+import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
+import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
 import { renameStudioSession } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
+/** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
+const AGENTS_FLAG = "studio_v2_agents";
 /** 5.1: the master chat tab is added once per app start (a view switch remounts this root; it must not re-add it). */
 let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -61,6 +67,30 @@ const desktopRailClient = (): RailSdkClient | null => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api) as unknown as RailSdkClient : null;
 };
+
+/** Section 89: the same account client for computer identities (`client.computers.identity`). */
+const desktopIdentityClient = (): ComputerIdentityClient | null => {
+  const api = useConnection.getState().api;
+  return api ? matrixClientFor(api) as unknown as ComputerIdentityClient : null;
+};
+
+const DEVICE_KEY_STORAGE = "matrix.studio.deviceKey";
+/**
+ * This Mac's identity key on this install (`device:<uuid>`), so each Mac or PC keeps its own icon and color. Kept in
+ * renderer storage; if storage is cleared or unavailable, This Mac shows its default and is not editable.
+ */
+function desktopDeviceKey(): string | undefined {
+  try {
+    const saved = window.localStorage.getItem(DEVICE_KEY_STORAGE);
+    if (saved && /^device:[a-z0-9][a-z0-9-]{7,63}$/.test(saved)) return saved;
+    const created = `device:${crypto.randomUUID()}`;
+    window.localStorage.setItem(DEVICE_KEY_STORAGE, created);
+    return created;
+  } catch (error: unknown) {
+    console.warn("[studio] device key unavailable", error instanceof Error ? error.name : "UnknownError");
+    return undefined;
+  }
+}
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -173,6 +203,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
+  const [deviceKey] = useState(desktopDeviceKey);
+  useComputerIdentitySync(useConnection((s) => s.userId), desktopIdentityClient, deviceKey);
+  // WS-16 growth surfaces bind to the signed-in platform host and the selected computer; a new owner or computer
+  // registers them again and remounts the banner outlet, so a previous owner's state or open dialog never carries over.
+  const growthUser = useConnection((s) => s.userId);
+  const growthHost = useConnection((s) => s.platformHost);
+  const growthSlot = useConnection((s) => s.runtimeSlot);
+  const growthScope = `${growthUser ?? ""}\u0000${growthHost}\u0000${growthSlot}`;
+  useEffect(() => (growthHost ? registerGrowthStudioSurfaces(desktopGrowthClient(growthHost, growthSlot)) : undefined), [growthScope]); // eslint-disable-line react-hooks/exhaustive-deps -- the scope key names every input
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.
@@ -233,15 +272,42 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     masterTabEnsured = true;
     ensureMasterChatTabFirst(globalMaster);
   }, [globalMaster]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
-  const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
-  const computerIds = computers.map((entry) => entry.id).join("\n");
-  const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
-  const computerMarks = useMemo(() => [...identities.values()], [identities]);
-  // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
+  // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
+  const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(useConnection((s) => s.userId));
+  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
+  // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
+  // Slice 2: WS-4 agents with their subagents, split Studio tabs with their panes, and the read-only Herdr group.
+  const sidebarAgents = useDesktopSidebarAgents(isFlagOn(AGENTS_FLAG));
+  const sidebarSplits = useDesktopSidebarSplits();
+  const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? computerId : null);
+  const sidebarComputers = useMemo(() => {
+    const current = sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }, presenceOf);
+    return [
+      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...computers.slice(1).map((tree) => {
+        const source = sidebarComputerFromTree(tree);
+        // This Mac / SSH rows: the live process from herdr-core's facts.
+        return { ...source, terminals: source.terminals.map((terminal) => {
+          const presence = presenceOf(terminal.id);
+          return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
+        }) };
+      }),
+    ];
+  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr]);
+  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
+    [sidebarConfig, sidebarComputers, sidebarAgents, selectedSpace, collapsed, search]);
+  const rows = sidebar.rows;
+  const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
+  // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
+  const computerIds = computers.map((entry) => entry.id).join("\n");
+  const { entries: identityEntries } = useComputerIdentityState();
+  const identities = useMemo(() => {
+    const ids = computerIds.split("\n");
+    return assignComputerIdentities(ids, computerIdentityStore.stored(ids, identityEntries));
+  }, [computerIds, identityEntries]);
+  const computerMarks = useMemo(() => [...identities.values()], [identities]);
   // The row menu's "Choose another account" reads the same live presence as the tabs and pane headers.
   useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
   const tabViews = useMemo(
@@ -281,8 +347,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   );
   // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
   const activeProject = panelContext.project ?? null;
+  // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
+  const activeSessionName = activeTabEntry?.sessionName ?? null;
+  const activeSession = activeSessionName ? data.namedSessions.find((session) => session.name === activeSessionName) : undefined;
+  const activeBranch = activeTabBranch({ session: activeSession, project: activeProject, projects: data.projects });
   useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
-  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
+  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
     if (row.type === "computer") setSelection(row.computer.id);
@@ -391,7 +461,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
-        banner={<ShellBannerOutlet isFlagOn={isFlagOn} />}
+        banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
@@ -423,6 +493,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             computers={computers}
             onNewChat={newChat}
             rows={rows}
+            groupBy={sidebarConfig.groupBy}
+            onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
+            spaceRows={sidebar.spaces}
+            onSelectSpace={setSelectedSpace}
             selection={selection}
             onSelect={setSelection}
             signedIn={status === "signed-in"}
@@ -461,7 +535,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
+        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} branch={activeBranch} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
           <ComputersPopover
             open={popoverOpen}
             onOpenChange={setPopoverOpen}
@@ -487,6 +561,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           askMatrix: () => runStudioShortcut("tabs.new-context"),
         }}
       />
+      {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
+      <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );

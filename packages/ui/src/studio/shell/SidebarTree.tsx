@@ -4,7 +4,7 @@ import { Globe } from "lucide-react";
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 import type { SidebarRow, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
-import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
+import { ComputerRow, GroupRow, ProjectRow, SessionRow, SpaceRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
 
@@ -74,7 +74,24 @@ export interface SidebarTreeProps {
 }
 
 function isExpandable(row: SidebarRow): row is Extract<SidebarRow, { expanded: boolean }> {
-  return row.type === "computer" || row.type === "project" || row.type === "workspace";
+  return row.type === "computer" || row.type === "project" || row.type === "workspace" || (row.type === "group" && row.collapsible)
+    || (row.type === "session" && row.expanded !== undefined);
+}
+
+/**
+ * Computer headers and group heads collapse on click (sidebar option A: a computer click never filters). An agent or
+ * split row opens its terminal (its chevron toggles); one with nothing to open (inert) toggles instead.
+ */
+function togglesOnClick(row: SidebarRow): boolean {
+  return row.type === "computer" || row.type === "workspace" || (row.type === "group" && row.collapsible)
+    || (row.type === "session" && row.inert === true && row.expanded !== undefined);
+}
+
+/** The row's grey text: an agent's project or "subagent", a split's pane count. */
+function sessionSub(row: Extract<SidebarRow, { type: "session" }>): string | undefined {
+  if (row.node) return row.node.role === "subagent" ? "subagent" : row.node.project ? `· ${row.node.project}` : undefined;
+  if (row.split) return `· ${row.split.panes} panes`;
+  return undefined;
 }
 
 function parentIndex(rows: readonly SidebarRow[], index: number): number {
@@ -89,7 +106,7 @@ function parentIndex(rows: readonly SidebarRow[], index: number): number {
  * parent, → expands, Enter opens.
  */
 function isFocusable(row: SidebarRow | undefined): boolean {
-  return row !== undefined && row.type !== "section" && row.type !== "cap";
+  return row !== undefined && row.type !== "section" && row.type !== "cap" && !(row.type === "group" && !row.collapsible);
 }
 
 /** Nearest focusable row at or after `from` in `direction`; -1 when none. */
@@ -105,7 +122,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
   useEffect(() => {
     if (!onRenameSession) return;
     const onRequest = (sessionId: string) => {
-      const target = rows.find((row) => row.type === "session" && row.session.id === sessionId);
+      const target = rows.find((row) => row.type === "session" && !row.inert && row.session.id === sessionId);
       if (target) setEditingKey(target.key);
     };
     return subscribeSidebarRename(onRequest);
@@ -143,14 +160,15 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         break;
       case "Enter":
         event.preventDefault();
-        if (row.type === "section" || row.type === "cap") break;
-        onOpen(row);
+        if (!isFocusable(row)) break;
+        if (togglesOnClick(row) && row.type !== "workspace") onToggle(row.key);
+        else if (!(row.type === "session" && row.inert)) onOpen(row);
         break;
       case "F2": {
         // The row that has the key (the focused row) is the one to rename.
         const targetId = (event.target as HTMLElement).closest?.('[id^="st-row-"]')?.id;
         const target = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
-        if (target.type === "session" && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
+        if (target.type === "session" && !target.inert && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
         break;
       }
       default:
@@ -162,13 +180,13 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
     const common = {
       id: `st-row-${row.key}`,
       focused: index === focus,
-      selected: row.key === selectedKey,
+      selected: selectedKey != null && (row.key === selectedKey || (row.type === "session" && row.terminalKey === selectedKey)),
       onMouseEnter: () => onHover?.(row),
       onMouseLeave: () => onHover?.(null),
       onClick: () => {
         setFocusIndex(index);
-        if (isExpandable(row) && row.type !== "computer" && row.type !== "project") onToggle(row.key);
-        else onOpen(row);
+        if (togglesOnClick(row)) onToggle(row.key);
+        else if (!(row.type === "session" && row.inert)) onOpen(row);
       },
     };
     let element: RowElement;
@@ -184,20 +202,36 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         break;
       case "session": {
         const sessionRow = row;
-        const editing = editingKey === row.key && Boolean(onRenameSession);
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"}
+        const renamable = Boolean(onRenameSession) && !row.inert;
+        const editing = editingKey === row.key && renamable;
+        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline"}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
-          tooltip={`ID ${row.session.id.split(":").pop() ?? row.session.id}`}
+          tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
+          expanded={row.expanded}
+          onToggleChildren={row.expanded !== undefined ? () => onToggle(row.key) : undefined}
+          agent={row.session.agent} process={row.session.process} sub={sessionSub(row)} lines={row.lines}
+          variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}
+          agentLink={row.pane?.agentLink ? { name: row.pane.agentLink.name, agent: row.pane.agentLink.agent } : undefined}
           editing={editing}
           onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); focusRow(sessionRow.key); }}
           onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(sessionRow.key); }}
-          onDoubleClick={onRenameSession ? () => setEditingKey(row.key) : undefined}
+          onDoubleClick={renamable ? () => setEditingKey(row.key) : undefined}
         />;
+        // Nothing to act on: no row menu for a discovered Herdr terminal or an agent with no terminal listed.
+        if (row.inert) return <div key={row.key} style={style} role="none">{element}</div>;
         break;
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} icon={row.pinned ? Globe : undefined} />;
+        element = <SessionRow {...common} level={row.depth + 1} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} />;
+        break;
+      case "space":
+        element = <SpaceRow {...common} level={2} name={row.space.name} color={row.space.color} meta={row.space.meta} indent={14} />;
+        break;
+      case "group":
+        // "In <space>" heads the scoped list like a section header (Figma 95.1); the others are collapsible heads.
+        if (!row.collapsible) return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.group} /></div>;
+        element = <GroupRow {...common} level={row.depth + 1} expanded={row.expanded} group={row.group} label={row.label} count={row.count} meta={row.meta} indent={row.depth * 14} />;
         break;
       case "section":
         return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;

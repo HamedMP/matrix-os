@@ -31,6 +31,36 @@ describe("New… menu (L7.1)", () => {
     expect(result.current[0]!.items[1]!.shortcut).toBe("Alt+Shift+T");
   });
 
+  // Hamed (13:0x): New agent session ⌘⇧N and New folder ⌘⌥N show their keys in the New… menu, in the form this
+  // platform binds (the Herdr form off macOS: Ctrl+Alt+Shift+N, Ctrl+Alt+N). Fault: a registered action's key
+  // missing from the menu, or shown as Ctrl+Shift+N (the browser's private window on Web).
+  it("a registered create action shows its key in this platform's form", () => {
+    registerCreateAction({ id: "new-agent-session", label: "New agent session", icon: Rabbit, run: vi.fn(), shortcut: "Mod+Shift+N" });
+    registerCreateAction({ id: "files.new-folder", label: "New folder", icon: FileText, run: vi.fn(), group: "file", shortcut: "Mod+Alt+N" });
+    const { result } = renderHook(() => useNewMenuSections({ isFlagOn: () => true }));
+    const items = result.current.flatMap((section) => section.items);
+    const mac = /mac/i.test(navigator.platform);
+    expect(items.find((item) => item.id === "new-agent-session")?.shortcut).toBe(mac ? "Mod+Shift+N" : "Ctrl+Alt+Shift+N");
+    expect(items.find((item) => item.id === "files.new-folder")?.shortcut).toBe(mac ? "Mod+Alt+N" : "Ctrl+Alt+N");
+  });
+
+  // Figma L7.1 (WS-4): New agent session is in the first group, after New terminal, registered by its owner (no host
+  // wiring). Fault: a registered start action landing under New project, or above the host's chat/terminal.
+  it("a registered start action shows in the first group after the host's New chat and New terminal", () => {
+    registerCreateAction({ id: "new-agent-session", label: "New agent session", icon: Rabbit, run: vi.fn(), group: "start", shortcut: "Mod+Shift+N" });
+    registerCreateAction({ id: "rabbits.new", label: "New rabbit", icon: Rabbit, run: vi.fn() });
+    const { result } = renderHook(() => useNewMenuSections({
+      isFlagOn: () => true,
+      newChat: { run: vi.fn() },
+      newTerminal: { run: vi.fn() },
+      newProject: { run: vi.fn() },
+    }));
+    expect(result.current.map((section) => section.items.map((item) => item.label))).toEqual([
+      ["New chat", "New terminal", "New agent session"],
+      ["New project", "New rabbit"],
+    ]);
+  });
+
   it("+ opens the menu and an item runs its action; without a menu + still runs onNew", async () => {
     const newTerminal = vi.fn();
     const onNew = vi.fn();

@@ -1,6 +1,7 @@
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
+import type { ComputerColor } from "../computers/computer-identity.js";
 
 /** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
 export const SIDEBAR_ROW_CAP = 10_000;
@@ -14,6 +15,9 @@ export interface TreeSession {
   /** "2m", "Needs you", "exit 1". */
   meta?: string;
   ref?: StudioTabRef;
+  /** Live process (Figma 95.14): the agent running in it (its logo shows) and the foreground program ("zsh", "bun"). */
+  agent?: string | null;
+  process?: string | null;
 }
 
 export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
@@ -44,13 +48,67 @@ export interface TreeComputer {
 
 export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef }
 
+/** Where a space comes from (sidebar option A): a user space, an adopted Herdr space, a repo-bound project, or the
+ * computer's catch-all "Terminals" space for terminals in no other space. Only user spaces are editable. */
+export type SidebarSpaceKind = "user" | "herdr" | "project" | "terminals";
+
+export interface SidebarSpace {
+  id: string;
+  name: string;
+  kind: SidebarSpaceKind;
+  /** The 10 px square's accent (a computer identity color token). */
+  color: ComputerColor;
+  /** Repo or branch shown at the row's end. */
+  meta?: string;
+  projectId?: string;
+  readOnly: boolean;
+  /** Terminals and chats listed in the space, and how many of them are working or need you. */
+  count: number;
+  running: number;
+}
+
+/** Group heads: "In <space>" (not collapsible), a project, No project, a folder, Chats, Pinned, and the Idle shelf. */
+export type SidebarGroupKind = "in-space" | "project" | "no-project" | "folder" | "chats" | "pinned" | "idle" | "herdr" | "herdr-space" | "herdr-tab";
+
+/** Sidebar option A slice 2: a WS-4 agent node shown as a row (Figma 95.1 `3566:282258`). */
+export interface SidebarNodeDecoration {
+  nodeId: string;
+  /** A root agent reads "name · project"; a subagent "name subagent". */
+  role: "agent" | "subagent";
+  name: string;
+  project?: string;
+  harness?: string | null;
+}
+
+/** A pane of a split terminal ("gateway · 3 panes"); a pane that is an agent's terminal links to it. */
+export interface SidebarPaneDecoration {
+  paneId: string;
+  agentLink?: { nodeId: string; name: string; agent: string | null };
+}
+
 export type SidebarRow =
   | { type: "computer"; key: string; depth: 0; computer: TreeComputer; running: number; meta: string; expanded: boolean }
   | { type: "project"; key: string; depth: 1; computerId: string; project: TreeProject; expanded: boolean }
   | { type: "workspace"; key: string; depth: 2; computerId: string; projectId: string; workspace: TreeWorkspace; expanded: boolean }
-  | { type: "session"; key: string; depth: 2 | 3; computerId: string; projectId: string; session: TreeSession }
+  | {
+      type: "session"; key: string; depth: number; computerId: string; projectId: string; session: TreeSession;
+      /** An agent row stands for its terminal: the host's `t:` key for that terminal selects it. */
+      terminalKey?: string;
+      node?: SidebarNodeDecoration;
+      /** A split terminal's row ("<name> · N panes"); its panes follow as children. */
+      split?: { panes: number };
+      pane?: SidebarPaneDecoration;
+      /** Set when the row has children (agents, splits): the chevron toggles them. */
+      expanded?: boolean;
+      /** Tree guides, one per nesting level under the top item: true draws that level's vertical line. */
+      lines?: readonly boolean[];
+      /** Nothing to open, rename or act on (a discovered Herdr terminal, an agent whose terminal is not listed). */
+      inert?: boolean;
+    }
   | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
-  | { type: "chat"; key: string; depth: 1; chat: TreeChat; pinned: boolean }
+  | { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean }
+  | { type: "space"; key: string; depth: 1; computerId: string; space: SidebarSpace; selected: boolean }
+  | { type: "group"; key: string; depth: number; group: SidebarGroupKind; label: string; count: number; collapsible: boolean; expanded: boolean; meta?: string; computerId?: string; projectId?: string }
   | { type: "cap"; key: string; depth: 0; shown: number };
 
 export interface SessionTreeInput {

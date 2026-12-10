@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { combineStudioFlags, STUDIO_V2_FIRST_RUN_FLAG, STUDIO_V2_FLAG, STUDIO_V2_SHELL_FLAG } from "@matrix-os/contracts/studio";
 import { FEATURE_FLAG_TIMEOUT_MS, useFeatureFlag, type FeatureFlagSource } from "../feature-flags.js";
+import { applyStudioDensity, useStudioDensity } from "./density.js";
 
 export interface StudioFlagOptions {
   /**
@@ -48,6 +49,7 @@ export function applyStudioRootAttributes(root: HTMLElement, enabled: boolean, t
     root.removeAttribute("data-studio-v2");
     root.removeAttribute("data-studio-theme");
     root.removeAttribute("data-studio-material");
+    root.removeAttribute("data-studio-density");
     return;
   }
   root.setAttribute("data-studio-v2", "");
@@ -137,4 +139,10 @@ export function useStudioRootAttributes(enabled: boolean, theme?: StudioThemePre
       applyHolders(root);
     };
   }, [enabled, resolved, material]);
+  // Settings › Appearance › Density, for every view that holds the Studio attributes.
+  const [density] = useStudioDensity();
+  useEffect(() => {
+    if (typeof document === "undefined" || !enabled) return;
+    applyStudioDensity(document.documentElement, density);
+  }, [enabled, density]);
 }

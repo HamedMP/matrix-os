@@ -153,8 +153,10 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     const matchesPane = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === expectedIncarnation;
     if (expectedIncarnation && !await matchesPane()) return null;
     const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
-    if (expectedIncarnation && !await matchesPane()) return null;
-    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status?.reportedAt ? { reportedAt: status.reportedAt } : {}) };
+    const after = expectedIncarnation ? (await terminalAgents.verbs.get(ref)).tab : undefined;
+    if (after && after.incarnation !== expectedIncarnation) return null;
+    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status?.reportedAt ? { reportedAt: status.reportedAt } : {}),
+      ...(after ? { cwd: after.cwd } : {}) };
   } : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";

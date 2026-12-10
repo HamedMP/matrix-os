@@ -7,6 +7,9 @@ import { MachineChip } from "../primitives/MachineChip.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { Switch } from "../primitives/Switch.js";
+import { normalizeGitHubRepo, projectFolderName } from "./git-url.js";
+
+export { normalizeGitHubRepo, projectFolderName } from "./git-url.js";
 
 export type NewProjectResult = { ok: true } | { ok: false; message: string };
 
@@ -32,21 +35,7 @@ export interface NewProjectDialogProps {
   onClose(): void;
 }
 
-const OWNER_REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/;
 const FALLBACK_ERROR = "Couldn't create the project. Try again.";
-
-/** "github.com/o/r", "https://github.com/o/r.git", "o/r" → "https://github.com/o/r"; anything else → null. */
-export function normalizeGitHubRepo(input: string): string | null {
-  const trimmed = input.trim().replace(/^https?:\/\//i, "").replace(/^(www\.)?github\.com\//i, "");
-  const match = OWNER_REPO.exec(trimmed);
-  if (!match || match[2] === "." || match[2] === "..") return null;
-  return `https://github.com/${match[1]}/${match[2]}`;
-}
-
-/** The folder a project name gets on disk: lowercase letters, digits and dashes, at most 63 (the gateway's slug rule). */
-export function projectFolderName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
-}
 
 /** "~/code/", "code" → "code"; "" or "~" → "" (default ~/projects); absolute paths, "..", "." or empty segments → null. */
 export function normalizeProjectFolder(input: string): string | null {

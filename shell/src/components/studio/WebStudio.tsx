@@ -8,9 +8,10 @@ import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useSidebarConfig, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -29,6 +30,8 @@ import { isSettingsSectionId, settingsSectionForPage } from "@/components/settin
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
+import { getGatewayUrl } from "@/lib/gateway";
+import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
@@ -43,6 +46,7 @@ import { WebStudioNewProject } from "@/components/studio/WebStudioNewProject";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits } from "./use-web-sidebar-sources";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
 import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
@@ -59,8 +63,12 @@ import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
 const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
+/** Section 89: the account client for computer identities. Web has no This Mac, so no device key. */
+const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIdentityClient;
 
 const COMPUTER_ID = "computer:primary";
+/** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
+const AGENTS_FLAG = "studio_v2_agents";
 const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
@@ -100,6 +108,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   // Dev builds and the local-auth-bypass doors (QA, stable evidence) have no Clerk owner: a session-only rail there.
   // Each NEXT_PUBLIC_ variable is read literally so Next inlines it into the client bundle.
+  useComputerIdentitySync(startup.cacheScope?.userId ?? null, webIdentityClient);
   const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, {
     sessionFallback: webRailSessionFallback({ NODE_ENV: process.env.NODE_ENV, NEXT_PUBLIC_E2E_TEST_BYPASS: process.env.NEXT_PUBLIC_E2E_TEST_BYPASS }),
   });
@@ -134,7 +143,25 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
   const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? []), masters), [chat?.conversations, masters]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
+  // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
+  const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(startup.cacheScope?.userId ?? null);
+  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
+  // Slice 2: WS-4 agents with their subagents, split Terminal tabs with their panes, the read-only Herdr group, and
+  // each row's live process (presence).
+  const sidebarAgents = useWebSidebarAgents(shellFlagLookup(AGENTS_FLAG), COMPUTER_ID);
+  const sidebarSplits = useWebSidebarSplits();
+  const sidebarHerdr = useWebSidebarHerdr();
+  const sidebarComputers = useMemo(() => {
+    const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
+      (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
+    return [
+      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...nodeComputers.map(sidebarComputerFromTree),
+    ];
+  }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
+  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
+    [sidebarConfig, sidebarComputers, chats, sidebarAgents, selectedSpace, collapsed, search]);
+  const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -151,7 +178,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
-      terminalNames: () => terminals.sessions.map((session) => session.title),
+      terminalNames: () => terminals.sessions.flatMap((session) => (session.title ? [session.title] : [])),
       // The header shows where the terminal really started (a project's repo), not the pane tree's default.
       cwdOf: (sessionId) => (sessionId ? byName.get(sessionId)?.cwd ?? null : null),
       presenceOf: (sessionId) => {
@@ -241,11 +268,18 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The active context carries the active tab's project too (the right panel's identity), for actions outside the
   // panel such as L7.1 New folder (WS-9).
   const activeProject = panelContext?.project ?? null;
+  // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
+  const activeSession = activePath === "__terminal__" && openedTerminal ? terminals.sessions.find((session) => session.name === openedTerminal) : undefined;
+  const activeBranch = activeTabBranch({ session: activeSession, project: activeProject, projects: terminals.projects });
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId, project: activeProject }); }, [activeId, activeProject]);
+  // WS-16 growth surfaces bind to this page's gateway (the selected VM prefix kept) and are registered again, with
+  // the banner outlet remounted, for a new signed-in owner, so a previous owner's state or open dialog never carries over.
+  const growthScope = `${startup.cacheScope?.userId ?? ""}\u0000${getGatewayUrl()}`;
+  useEffect(() => registerGrowthStudioSurfaces(createGatewayGrowthClient({ baseUrl: getGatewayUrl() })), [growthScope]);
   // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
   const health = fleetHealth([
-    { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection },
-    ...nodeComputers.map((node) => ({ id: node.id, label: node.label, connection: node.connection })),
+    { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection, kind: "matrix" as const },
+    ...nodeComputers.map((node) => ({ id: node.id, label: node.label, connection: node.connection, kind: node.kind })),
   ], true);
 
   // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
@@ -353,7 +387,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // 6.5: the last 3 active Terminal tabs stay attached so switching back is instant; the rest suspend.
   const terminalTabIds = useMemo(() => windows.filter((win) => win.path.startsWith("__terminal__")).map((win) => win.id), [windows]);
   const warmTerminals = useWarmTerminalTabs(activeId ?? null, terminalTabIds);
-  const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? `s:${COMPUTER_ID}:${openedTerminal}` : null;
+  const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
@@ -429,7 +463,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
-        banner={<ShellBannerOutlet isFlagOn={shellFlagLookup} />}
+        banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
@@ -450,6 +484,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           <div className="ph-no-capture" style={{ display: "contents" }}>
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })} spaceRows={sidebar.spaces} onSelectSpace={setSelectedSpace}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
@@ -503,7 +538,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={() => setPaletteOpen(true)} />}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => setPaletteOpen(true)} />}
       />
       <StudioPalette
         open={paletteOpen}
@@ -531,6 +566,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <WebFileAuthorityRef target={fileAuthorityRef} />
       <OnboardingWidgetHost chatOnly accountId={startup.cacheScope?.userId ?? null} onOpenChat={openOnboardingChat} onOpenSettings={openSettings} />
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
+      {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
+      <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
       {newProjectFor ? <WebStudioNewProject computers={computers} thisComputerId={COMPUTER_ID} computerId={newProjectFor} onClose={() => setNewProjectFor(null)} /> : null}
     </div>

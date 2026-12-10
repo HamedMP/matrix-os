@@ -112,7 +112,7 @@ describe("provider settings shell transport", () => {
 
     await expect(transport.getSnapshot()).resolves.toEqual(snapshot);
     expect(fetcher).toHaveBeenCalledWith(
-      `${window.location.origin}/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true`,
+      `${window.location.origin}/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true&includeHarnessDiscovery=true`,
       expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),
     );
     expect(timeout).toHaveBeenCalledWith(FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs);
@@ -141,7 +141,7 @@ describe("provider settings shell transport", () => {
     const fetcher = vi.fn(async () => Response.json(snapshot));
     await createProviderSettingsTransport({ fetcher }).getSnapshot(undefined, { refresh: true });
     expect(fetcher).toHaveBeenCalledWith(
-      `${window.location.origin}/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true&refresh=true`, expect.any(Object),
+      `${window.location.origin}/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true&includeHarnessDiscovery=true&refresh=true`, expect.any(Object),
     );
   });
 

@@ -21,7 +21,8 @@ import { buildWebTheme } from '../../packages/brand/src/themes/web-theme';
 import { DEFAULT_APPEARANCE } from '../../packages/brand/src/themes/preferences';
 import { chromeToSemanticVars } from '../../desktop/src/renderer/src/design/themes/apply';
 it('keeps both clients first-paint status and interaction colors identical to their loaded Matrix theme', () => {
-  const desktop = readFileSync('desktop/src/renderer/src/design/tokens.css', 'utf8').split('[data-theme="dark"]');
+  // Split at the Dark rule itself, not at a comment that names the selector.
+  const desktop = readFileSync('desktop/src/renderer/src/design/tokens.css', 'utf8').split(/^\[data-theme="dark"\]\s*\{/m);
   const web = readFileSync('shell/src/app/theme-defaults.css', 'utf8').split('/* Generated dark palette */');
   for (const [index, mode] of ['light', 'dark'].entries()) {
     const resolved = mode as 'light' | 'dark';

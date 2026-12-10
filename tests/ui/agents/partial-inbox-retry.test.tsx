@@ -24,13 +24,15 @@ function computer(computerId: string, name: string) {
     return Response.json({ items, nextCursor: null, counts: { needsYou: items.length, open: items.length,
       byFilter: { all: items.length, agents: items.length, rabbits: 0, computers: 0 }, seq: items.length } });
   });
+  const markRead = vi.fn((_body: unknown) => Response.json({ itemIds: [item.id] }));
   const client = createAgentsClient({
-    request: async path => path.includes("/inbox") ? readInbox() : Response.json({ nodes: [] }),
+    request: async (path, init) => path === "/api/agents/inbox/read" ? markRead(JSON.parse(String(init.body)))
+      : path.includes("/inbox") ? readInbox() : Response.json({ nodes: [] }),
     socketUrl: () => "ws://localhost/ws/agents/stream",
     createSocket: () => ({ readyState: 0, send() {}, close() {}, addEventListener() {} }),
   });
   return {
-    computerId, name, client, readInbox,
+    computerId, name, client, readInbox, markRead,
     setOnline(next: boolean) { online = next; },
     setPopulated(next: boolean) { isPopulated = next; },
   };
@@ -94,7 +96,26 @@ it("identifies a timed-out Activity request without describing a service error a
     store.start();
     render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
     expect(await screen.findByText("Build server didn’t answer (10s timeout).")).toBeVisible();
-    expect(screen.getByText("Unreachable for 2m")).toBeVisible();
+    expect(screen.getByText("Unreachable · 2m ago")).toBeVisible();
     expect(clock).toHaveBeenCalledWith(10_000);
   } finally { store.stop(); clock.mockRestore(); }
+});
+
+
+it("marks only the selected computer's observed Activity items read", async () => {
+  const main = computer("main", "Main computer");
+  const build = computer("build", "Build server");
+  main.setPopulated(true);
+  build.setPopulated(true);
+  const store = createAgentsInboxStore({ computers: [main, build] });
+  try {
+    store.start();
+    await waitFor(() => expect(store.getSnapshot().map(state => state.status)).toEqual(["ready", "ready"]));
+    await store.markAllRead("electron", "build");
+    expect(build.markRead).toHaveBeenCalledExactlyOnceWith({ upToSeq: 1, device: "electron" });
+    expect(main.markRead).not.toHaveBeenCalled();
+    const [mainState, buildState] = store.getSnapshot();
+    expect(Object.values(mainState!.items)[0]?.readAt).toBeNull();
+    expect(Object.values(buildState!.items)[0]?.readDevice).toBe("electron");
+  } finally { store.stop(); }
 });

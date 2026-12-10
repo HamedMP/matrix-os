@@ -58,6 +58,13 @@ vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefi
 // The paired matrix-node machines the sidebar lists (empty unless a test adds some).
 const pairedNodes = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 vi.mock("@matrix-os/ui/compute-onboarding", async (load) => ({ ...(await load<object>()), useComputeNodeComputers: () => pairedNodes.list }));
+// WS-16 growth surfaces, recorded at the producer boundary: which client each registration binds, and unregisters.
+const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string }>, unregistered: 0 }));
+vi.mock("@matrix-os/ui/growth", async (load) => ({
+  ...(await load<object>()),
+  createGatewayGrowthClient: (options: { baseUrl?: string } = {}) => ({ options }),
+  registerGrowthStudioSurfaces: (client: { options: { baseUrl?: string } }) => { growth.registered.push(client.options); return () => { growth.unregistered += 1; }; },
+}));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
@@ -262,7 +269,7 @@ describe("Web Studio", () => {
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
       fireEvent.click(appsTab());
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
@@ -320,13 +327,13 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -460,7 +467,7 @@ describe("Web Studio", () => {
   it("the sidebar is excluded from session replay", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.getByRole("listbox", { name: "Computers" }).closest(".ph-no-capture")).not.toBeNull();
+    expect(screen.getByRole("tree", { name: "Spaces" }).closest(".ph-no-capture")).not.toBeNull();
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
@@ -589,8 +596,33 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
   });
 
+  // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to this host's own gateway (the selected VM
+  // prefix kept) and are registered again for a new signed-in owner, so a previous owner's state is never reused.
+  // Faults: the side-effect registration's same-origin client, one registration surviving an owner switch.
+  it("registers growth surfaces with this host's gateway client, again for a new owner", () => {
+    growth.registered.length = 0; growth.unregistered = 0;
+    useWebStudioShell.setState({ active: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = rtlRender(<QueryClientProvider client={client}><WebViewHost cacheScope={{ userId: "user_a" } as never} /></QueryClientProvider>);
+    expect(growth.registered).toEqual([{ baseUrl: `${window.location.origin}` }]);
+    view.rerender(<QueryClientProvider client={client}><WebViewHost cacheScope={{ userId: "user_b" } as never} /></QueryClientProvider>);
+    expect(growth.registered).toHaveLength(2);
+    expect(growth.unregistered).toBe(1);
+    view.unmount();
+    expect(growth.unregistered).toBe(2);
+  });
+
   // Fault (WS-3 receipt ws3-51 on stable c9de78e566): the sidebar listed Main and a paired machine, the status bar
   // said "1 computer". The status bar counts the computers the sidebar lists.
+  // Figma section 89 (3435:237907, t1jb): with one computer the status bar names it, not "1 computer".
+  it("with one computer the status bar names it", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const bar = screen.getByRole("contentinfo", { name: "Status" });
+    expect(bar).toHaveTextContent("Main computer");
+    expect(bar).not.toHaveTextContent("1 computer");
+  });
+
   it("the status bar counts the paired machines the sidebar lists", () => {
     pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
     try {

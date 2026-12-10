@@ -350,8 +350,9 @@ it("opens Accounts from its own header button and returns focus to it", async ()
 // fed by the V3 snapshot; Set path and the non-native rows stay hidden until WS-15's discovery backend exists).
 // Faults: 93.7 unreachable; its statuses drifting from 93.6; a Set path with nothing behind it.
 it("opens All harnesses with the same harnesses and statuses, and returns to Agents & providers", async () => {
+  const onRefresh = vi.fn();
   render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
-    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onRefresh={onRefresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
     studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
   const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
   const routeRows = within(routes).getAllByRole("row").slice(1).filter((row) => !row.classList.contains("matrix-ap-route-editor"))
@@ -366,6 +367,9 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   expect(catalogRows.map(([name]) => name)).toEqual(routeRows.map(([name]) => name));
   for (const [name, status] of routeRows) if (status) expect(catalogRows).toContainEqual([name, status]);
   expect(screen.queryByRole("button", { name: /Set path/ })).toBeNull();
+  // Lead qa10: Figma 93.7 has a Refresh in its header; it re-reads the harnesses.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "All harnesses" })));
   expect(within(screen.getByRole("table", { name: "Harnesses on this computer" })).queryByRole("columnheader", { name: "Found" })).toBeNull();
@@ -373,6 +377,61 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
   fireEvent.keyDown(await screen.findByRole("button", { name: "Back to agents and providers" }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+});
+
+// WS-15 93.7 discovery (a95ddeddd1, t14m): Found = version · path, every discovered harness has a row, Set path
+// saves through the host and says so when it didn't. Faults: Found without the path; extra harnesses dropped; a
+// failed save that looks saved.
+it("shows discovered harnesses with version · path and sets a path", async () => {
+  const data = snapshot();
+  data.harnessDiscovery = { state: "ready", revision: 4, canSetPath: true, harnesses: [
+    { id: data.harnesses[0]!.harness, displayName: "x", binary: { state: "found", version: "2.1.4", pathLabel: "~/.local/bin", source: "path" }, overrideSet: false, models: { count: 6, live: true } },
+    { id: "cursor", displayName: "Cursor", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  const onSetHarnessPath = vi.fn(async () => false);
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onSetHarnessPath={onSetHarnessPath} studioAccounts={<h2>Account pool</h2>} />);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).getByText("2.1.4 · ~/.local/bin")).toBeTruthy();
+  expect(within(catalog).getByRole("row", { name: /Cursor/ })).toBeTruthy();
+  fireEvent.click(within(catalog).getByRole("button", { name: "Set path for Cursor" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Path to Cursor" }), { target: { value: "/opt/cursor/bin/cursor" } });
+  fireEvent.submit(screen.getByRole("textbox", { name: "Path to Cursor" }).closest("form")!);
+  await waitFor(() => expect(onSetHarnessPath).toHaveBeenCalledWith("cursor", "/opt/cursor/bin/cursor"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
+});
+
+// Lead qa14: once discovery has answered, a harness the snapshot still has as 'Checking installation' settles (not
+// found → Not installed, found → Installed) on 93.6 and 93.7. Fault: a spinner next to 'Not found on PATH'.
+it("settles Checking installation from discovery on both tables", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  data.harnesses[0] = { ...harness, installState: "unknown", enabled: false, version: null };
+  data.harnessDiscovery = { state: "ready", revision: 1, canSetPath: false, harnesses: [
+    { id: harness.harness, displayName: "x", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  expect(within(routes).queryByText("Checking installation")).toBeNull();
+  expect(within(routes).getAllByText("Not installed").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).queryByText("Checking installation")).toBeNull();
+});
+
+// t14m 93.6: the This Mac card sits below the harness table and above Defaults, and leaves with the table.
+it("places the computer card above Defaults", () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioComputer={<h2>This Mac</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  expect(headings.indexOf("This Mac")).toBeGreaterThan(-1);
+  expect(headings.indexOf("This Mac")).toBeLessThan(headings.indexOf("Defaults"));
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  expect(screen.queryByRole("heading", { name: "This Mac" })).toBeNull();
 });
 
 // Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.

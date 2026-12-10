@@ -6,7 +6,7 @@
 .st-usage-popover p.st-usage-popover-sub { margin: 2px 0 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-usage-spark { width: 100%; height: 30px; margin-bottom: 12px; color: var(--studio-text-primary); }
 .st-usage-popover-list { display: flex; flex-direction: column; gap: 0; margin: 0 0 8px; padding: 4px 0 0; list-style: none; border-top: 1px solid var(--studio-border-default); }
-.st-usage-popover-list li { display: flex; align-items: center; gap: 8px; min-height: 28px; font: var(--studio-text-body); font-variant-numeric: tabular-nums; }
+.st-usage-popover-list li { display: flex; align-items: center; gap: 8px; min-height: var(--studio-size-row, 28px); font: var(--studio-text-body); font-variant-numeric: tabular-nums; }
 .st-usage-popover-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-usage-popover-open { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 4px; padding: 6px 0 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .st-usage-popover-open:hover { text-decoration: underline; text-underline-offset: 3px; }

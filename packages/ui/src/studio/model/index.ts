@@ -12,3 +12,7 @@ export * from "./palette-score.js";
 export * from "./rail-layout.js";
 export * from "./terminal-presence.js";
 export * from "./sidebar-collapsed.js";
+export * from "./sidebar-config.js";
+export * from "./sidebar-model.js";
+export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDiscovered } from "./sidebar-forest.js";
+export * from "./sidebar-sources.js";

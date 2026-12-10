@@ -6,7 +6,7 @@
 .org-app-toolbar > span, .org-app-card > span, .org-app-audience { color: var(--studio-text-muted); }
 /* A.1 (3145:91937): a 236 px Studio search field with its icon, right-aligned before New app. */
 .org-app-toolbar > .org-app-search { margin-left: auto; width: min(236px, 100%); }
-.org-app-search .st-sidebar-search { height: 28px; }
+.org-app-search .st-sidebar-search { height: var(--studio-size-control, 28px); }
 .org-app-groups { padding: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
 .org-app-groups > section { width: 100%; }
 .org-app-groups h2 { margin-bottom: 10px; font: var(--studio-text-title); }

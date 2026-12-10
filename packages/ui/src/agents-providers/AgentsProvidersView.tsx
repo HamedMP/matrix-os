@@ -57,6 +57,7 @@ function VerifiedAgentsProvidersView({
   snapshot,
   studioRoutes = false,
   studioDefaults,
+  studioComputer,
   studioAccounts,
   capabilityRefreshRevision,
   selectedHarnessId,
@@ -79,6 +80,7 @@ function VerifiedAgentsProvidersView({
   onOpenAuthorizationUrl,
   onLoadUsageHistory,
   speechClient,
+  onSetHarnessPath,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
   const poolRequest = useContext(AccountPoolNavigationContext);
@@ -106,6 +108,13 @@ function VerifiedAgentsProvidersView({
   const harnessesButton = useRef<HTMLButtonElement>(null);
   const harnessesBack = useRef<HTMLButtonElement>(null);
   const harnessesOpened = useRef(false);
+  const [harnessPathFailed, setHarnessPathFailed] = useState(false);
+  const setHarnessPath = onSetHarnessPath && snapshot.harnessDiscovery?.canSetPath && snapshot.access.mode !== "read_only"
+    ? (id: string, path: string) => {
+        setHarnessPathFailed(false);
+        void onSetHarnessPath(id, path).then((saved) => setHarnessPathFailed(!saved));
+      }
+    : undefined;
   useEffect(() => {
     if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); return; }
     if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); }
@@ -336,13 +345,15 @@ function VerifiedAgentsProvidersView({
             setHarnessesPage(false);
           }
         } : undefined}>
-        {harnessesPage ? (
+        {/* Its own row, so the workspace grid doesn't stretch the back link to full width (QA 64d1d1defe). */}
+        {harnessesPage ? <div className="matrix-ap-subview-head">
           <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
             onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
-        ) : null}
+        </div> : null}
+        {harnessesPage && harnessPathFailed ? <div className="matrix-ap-notice" data-tone="danger" role="alert">Couldn't set the path. Try again.</div> : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
-          catalogView={harnessesPage}
+          catalogView={harnessesPage} onCatalogRefresh={refreshSettings} catalogRefreshing={busy} onCatalogSetPath={setHarnessPath}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
             <Button ref={harnessesButton} tone="studio" size="sm" variant="ghost" onClick={() => setHarnessesPage(true)}>All harnesses</Button>
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
@@ -566,6 +577,8 @@ function VerifiedAgentsProvidersView({
             {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
+        {/* Figma 93.6: the computer's own card, then Defaults (t14m). */}
+        {studioRoutes && !harnessesPage && studioComputer}
         {studioRoutes && !readOnly && !harnessesPage && studioDefaults}
         </div>
         {/* Credit controls advertise their existing connection actions while the table is visible. */}

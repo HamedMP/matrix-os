@@ -34,6 +34,14 @@ vi.mock("@desktop/renderer/src/features/settings/SettingsView", async (importOri
   ),
 }));
 
+// WS-16 growth surfaces, recorded at the producer boundary: each registration's client options, and unregisters.
+const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string; fetchImpl?: typeof fetch }>, unregistered: 0 }));
+vi.mock("@matrix-os/ui/growth", async (load) => ({
+  ...(await load<object>()),
+  createGatewayGrowthClient: (options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}) => ({ options }),
+  registerGrowthStudioSurfaces: (client: { options: { baseUrl?: string; fetchImpl?: typeof fetch } }) => { growth.registered.push(client.options); return () => { growth.unregistered += 1; }; },
+}));
+
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
@@ -54,6 +62,33 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
+  // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
+  // same-origin client (no platform host), a previous computer's client reused after a switch.
+  it("registers growth surfaces with the platform host and selected computer, again on a switch", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    growth.registered.length = 0; growth.unregistered = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    try {
+      useConnection.setState({ userId: "user_a", platformHost: "https://app.example", runtimeSlot: "primary" });
+      const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(growth.registered.map((options) => options.baseUrl)).toEqual(["https://app.example"]);
+      act(() => { useConnection.setState({ runtimeSlot: "owned-7" }); });
+      expect(growth.registered).toHaveLength(2);
+      expect(growth.unregistered).toBe(1);
+      await growth.registered[1]!.fetchImpl!("https://app.example/api/growth/first-run", { method: "GET" });
+      expect(fetchSpy).toHaveBeenCalledWith("https://app.example/api/growth/first-run?runtime=owned-7", { method: "GET" });
+      act(() => { useConnection.setState({ userId: "user_b" }); });
+      expect(growth.registered).toHaveLength(3);
+      view.unmount();
+      expect(growth.unregistered).toBe(3);
+    } finally {
+      fetchSpy.mockRestore();
+      useConnection.setState({ userId: previous.userId, platformHost: previous.platformHost, runtimeSlot: previous.runtimeSlot });
+    }
+  });
+
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
     const { registerRailItem, registerStudioBuiltins, registerTabSurface, railItems, STUDIO_RAIL_ICONS, tabSurfaces } = await import("@matrix-os/ui/studio");
@@ -136,7 +171,7 @@ describe("Electron Studio root", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
-    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
   });
 
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
@@ -147,7 +182,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "settings", title: "Settings" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
     const settingsPane = () => screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"))!;
     expect(settingsPane()).toHaveAttribute("data-section", "agents-providers");
     fireEvent.click(within(nav).getByRole("button", { name: "Appearance" }));
@@ -155,7 +190,7 @@ describe("Electron Studio root", () => {
     act(() => { useUi.getState().requestSettingsSection("shortcuts"); });
     expect(settingsPane()).toHaveAttribute("data-section", "shortcuts");
     act(() => { runStudioShortcut("app.switch-1"); });
-    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
@@ -221,13 +256,13 @@ describe("Electron Studio root", () => {
     const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
-      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(screen.getByRole("tree", { name: "Spaces" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -350,6 +385,28 @@ describe("Electron Studio root", () => {
     if (!mac) {
       fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
       expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    }
+  });
+
+  // Hamed (13:0x): ⌘⇧N New agent session works on Electron too (Ctrl+Alt+Shift+N off macOS). A registered command's
+  // key runs from Studio's keys unless the catalog binds that id itself (brain.capture), so nothing runs twice.
+  // Faults: a registered key that does nothing on Electron; a catalog command run a second time.
+  it("a registered command's key runs on Electron; a command the catalog binds is left to the catalog", async () => {
+    const { registerStudioCommand, studioCommands } = await import("@matrix-os/ui/studio");
+    const newSession = vi.fn();
+    const capture = vi.fn();
+    const offSession = registerStudioCommand({ id: "agents.new-session", title: "New agent session", group: "Agents", shortcut: "Mod+Shift+N", run: newSession });
+    const offCapture = studioCommands.get("brain.capture") ? () => undefined : registerStudioCommand({ id: "brain.capture", title: "Capture", group: "Brain", shortcut: "Mod+Shift+C", run: capture });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const mac = /mac/i.test(navigator.platform);
+      fireEvent.keyDown(window, { code: "KeyN", key: "n", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(newSession).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(window, { code: "KeyC", key: "c", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      offSession();
+      offCapture();
     }
   });
 

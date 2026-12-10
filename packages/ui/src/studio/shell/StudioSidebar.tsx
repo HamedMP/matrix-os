@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -9,9 +9,12 @@ import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
 import { ComputerRow } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
+import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
+import { GroupBySwitcher } from "./GroupBySwitcher.js";
+import type { SidebarGroupBy } from "../model/sidebar-config.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
 export const TOP_PANE_MAX_ROWS = 6;
@@ -35,11 +38,67 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onNewChat?: () => void;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
+  /**
+   * Sidebar option A (Figma 95.1 / 95.1b): with a grouping, the sidebar shows the Group by switcher under search and
+   * renders `rows` from buildSidebarModel; Space adds the Spaces pane (`spaceRows`) above the selected space's list.
+   * Without it, the older Computers pane + session tree layout is kept (signed-out Electron, gallery).
+   */
+  groupBy?: SidebarGroupBy;
+  onGroupByChange?: (groupBy: SidebarGroupBy) => void;
+  spaceRows?: readonly SidebarRow[];
+  /** A space row was picked; the sidebar also targets its computer through `onSelect`. */
+  onSelectSpace?: (key: string, computerId: string) => void;
+}
+
+type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
+
+/** Sidebar option A: search, Group by, then Spaces › In <space> (Space) or one grouped list (Computer/Project/Folder). */
+function GroupedSidebar(props: OptionAProps) {
+  const { rows, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onSignIn, onNew, notice, groupBy, onGroupByChange, spaceRows = [], onSelectSpace, onSelect,
+    computers: _computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
+  const container = useRef<HTMLDivElement | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
+  const list = <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} />;
+  const selectedSpace = spaceRows.find((row) => row.type === "space" && row.selected)?.key ?? null;
+  return (
+    <div className="st-sidebar ph-no-capture" ref={container} data-group-by={groupBy}>
+      <SidebarSearch value={search} onChange={onSearch} />
+      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} />
+      {groupBy === "space" ? (
+        <>
+          <div className="st-sidebar-top st-sidebar-spaces" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
+            <SectionHeader label="Spaces" actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
+            <SidebarTree
+              rows={spaceRows}
+              {...tree}
+              label="Spaces"
+              selectedKey={selectedSpace}
+              initialHeight={Math.max(1, spaceRows.length) * SIDEBAR_ROW_HEIGHT}
+              onNewInComputer={onNewInComputer}
+              onOpen={(row) => {
+                if (row.type !== "space") return;
+                onSelectSpace?.(row.key, row.computerId);
+                onSelect(row.computerId);
+              }}
+            />
+            {signedIn ? null : (
+              <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
+            )}
+          </div>
+          <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
+          <div className="st-sidebar-bottom">{notice}{list}</div>
+        </>
+      ) : (
+        <div className="st-sidebar-bottom">{notice}{list}</div>
+      )}
+    </div>
+  );
 }
 
 function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac">) {
   return (
-    <div className="st-sidebar">
+    <div className="st-sidebar ph-no-capture">
       <SidebarSearch value={search} onChange={onSearch} />
       <SectionHeader label="Computers" count={0} />
       <EmptyState
@@ -153,11 +212,23 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  // Computer identity (Figma section 89): the same deterministic marks the tabs use, only with several computers.
+  // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
+  // with several computers. The sidebar publishes its computers so Settings, the computer page and the picker resolve
+  // the same identities.
+  const known = computers.map((computer) => `${computer.id}\t${computer.label}`).join("\n");
+  useEffect(() => {
+    computerIdentityStore.setKnown(known ? known.split("\n").map((line) => { const [id, name] = line.split("\t"); return { id: id!, name: name ?? id! }; }) : []);
+  }, [known]);
   const computerIds = computers.map((computer) => computer.id).join("\n");
-  const identities = useMemo(() => (computers.length > 1 ? assignComputerIdentities(computerIds.split("\n")) : null), [computerIds, computers.length]);
+  const { entries } = useComputerIdentityState();
+  const assigned = useMemo(() => {
+    const ids = computerIds ? computerIds.split("\n") : [];
+    return assignComputerIdentities(ids, computerIdentityStore.stored(ids, entries));
+  }, [computerIds, entries]);
+  const identities = computers.length > 1 ? assigned : null;
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
+  if (props.groupBy) return <GroupedSidebar {...props} groupBy={props.groupBy} />;
   const selected = computers.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();
@@ -165,7 +236,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const treeRows = firstSection < 0 ? rows : rows.slice(0, firstSection);
   const dockRows = firstSection < 0 ? [] : rows.slice(firstSection);
   return (
-    <div className="st-sidebar" ref={container}>
+    <div className="st-sidebar ph-no-capture" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={<>

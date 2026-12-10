@@ -1,0 +1,136 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { defaultUiConfig, UiConfigSchemas, type UiConfig, type UiConfigSurface } from "@matrix-os/contracts/studio";
+
+/**
+ * Composable UI (Hamed 14:0x): a host reads one surface's owner-global config through the root
+ * SDK (`client.studio.ui.*`), follows changes from other devices, agents and the CLI, and writes
+ * declarative patches. A failed read keeps the last good config; a patch that loses a race is
+ * reapplied once on the fresh config.
+ */
+export type UiConfigWriteResult = { ok: true } | { ok: false; reason: "invalid" | "conflict" | "failed" };
+
+export interface UiConfigSdkClient {
+  studio: {
+    ui: {
+      get(input: { surface: UiConfigSurface }): Promise<unknown>;
+      patch(input: { surface: UiConfigSurface; baseRevision: number; patch: Record<string, unknown> }): Promise<unknown>;
+      undo(input: { surface: UiConfigSurface; baseRevision: number }): Promise<unknown>;
+      reset(input: { surface: UiConfigSurface; baseRevision: number }): Promise<unknown>;
+    };
+  };
+}
+
+export interface UiConfigSource {
+  get<S extends UiConfigSurface>(surface: S): Promise<UiConfig<S>>;
+  write<S extends UiConfigSurface>(surface: S, action: "patch" | "undo" | "reset", input: { baseRevision: number; patch?: Record<string, unknown> }):
+    Promise<{ ok: true; config: UiConfig<S> } | { ok: false; reason: "invalid" | "conflict" | "failed" }>;
+  /** Calls `onInvalidate` when live, on each committed change and when the window regains focus. */
+  subscribe(onInvalidate: () => void): () => void;
+}
+
+function errorCode(err: unknown): string | undefined {
+  return typeof err === "object" && err !== null && "code" in err && typeof err.code === "string" ? err.code : undefined;
+}
+
+export function createSdkUiConfigSource(client: UiConfigSdkClient, options: {
+  /** `ui.config.changed` from the account stream, once it carries it. */
+  events?: (onEvent: () => void) => () => void;
+  target?: Pick<Window, "addEventListener" | "removeEventListener">;
+} = {}): UiConfigSource {
+  return {
+    async get(surface) {
+      return UiConfigSchemas[surface].parse(await client.studio.ui.get({ surface })) as never;
+    },
+    async write(surface, action, input) {
+      try {
+        const raw = action === "patch"
+          ? await client.studio.ui.patch({ surface, baseRevision: input.baseRevision, patch: input.patch ?? {} })
+          : await client.studio.ui[action]({ surface, baseRevision: input.baseRevision });
+        return { ok: true, config: UiConfigSchemas[surface].parse(raw) as never };
+      } catch (err: unknown) {
+        const code = errorCode(err);
+        if (code === "conflict") return { ok: false, reason: "conflict" };
+        if (code === "invalid_request") return { ok: false, reason: "invalid" };
+        console.warn("[studio] ui config write failed", code ?? "unknown");
+        return { ok: false, reason: "failed" };
+      }
+    },
+    subscribe(onInvalidate) {
+      let active = true;
+      const fire = () => { if (active) onInvalidate(); };
+      queueMicrotask(fire);
+      const stopEvents = options.events?.(fire);
+      const target = options.target ?? (typeof window === "undefined" ? undefined : window);
+      target?.addEventListener("focus", fire);
+      return () => {
+        active = false;
+        stopEvents?.();
+        target?.removeEventListener("focus", fire);
+      };
+    },
+  };
+}
+
+export interface UiConfigSnapshot<S extends UiConfigSurface> {
+  config: UiConfig<S>;
+  ready: boolean;
+}
+
+export function createUiConfigStore<S extends UiConfigSurface>(source: UiConfigSource, surface: S) {
+  let snapshot: UiConfigSnapshot<S> = { config: defaultUiConfig(surface), ready: false };
+  const listeners = new Set<() => void>();
+  const emit = (next: UiConfigSnapshot<S>) => {
+    snapshot = next;
+    for (const listener of listeners) listener();
+  };
+  const refresh = async () => {
+    try {
+      const config = await source.get(surface);
+      if (config.revision !== snapshot.config.revision || !snapshot.ready) emit({ config, ready: true });
+    } catch (err: unknown) {
+      // Keep the last good config; the next change or focus reads again.
+      console.warn("[studio] ui config read failed", errorCode(err) ?? "unknown");
+    }
+  };
+  const write = async (action: "patch" | "undo" | "reset", patch?: Record<string, unknown>): Promise<UiConfigWriteResult> => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await source.write(surface, action, { baseRevision: snapshot.config.revision, ...(patch ? { patch } : {}) });
+      if (result.ok) {
+        emit({ config: result.config, ready: true });
+        return { ok: true };
+      }
+      if (result.reason !== "conflict" || attempt > 0) return { ok: false, reason: result.reason };
+      await refresh();
+    }
+    return { ok: false, reason: "conflict" };
+  };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    start: () => source.subscribe(() => { void refresh(); }),
+    patch: (patch: Record<string, unknown>) => write("patch", patch),
+    undo: () => write("undo"),
+    reset: () => write("reset"),
+  };
+}
+
+/** One surface's config for a host component; null source renders the defaults. */
+export function useUiConfig<S extends UiConfigSurface>(source: UiConfigSource | null, surface: S) {
+  const store = useMemo(() => (source ? createUiConfigStore(source, surface) : null), [source, surface]);
+  useEffect(() => store?.start(), [store]);
+  const fallback = useMemo(() => ({ config: defaultUiConfig(surface), ready: false }), [surface]);
+  const snapshot = useSyncExternalStore(store?.subscribe ?? noopSubscribe, store?.getSnapshot ?? (() => fallback), store?.getSnapshot ?? (() => fallback));
+  return useMemo(() => ({
+    ...snapshot,
+    patch: store?.patch ?? notWired,
+    undo: store?.undo ?? notWiredAction,
+    reset: store?.reset ?? notWiredAction,
+  }), [store, snapshot]);
+}
+
+const noopSubscribe = () => () => undefined;
+const notWired = async (_patch: Record<string, unknown>): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });
+const notWiredAction = async (): Promise<UiConfigWriteResult> => ({ ok: false, reason: "failed" });

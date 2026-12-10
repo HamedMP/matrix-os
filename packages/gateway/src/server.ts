@@ -853,6 +853,7 @@ export async function createGateway(config: GatewayConfig) {
     terminalOwnerIds: terminalRuntimeOwnerIds,
     projectAdmission: createTerminalWorkspaceProjectAdmission({
       runtime: terminalWorkspaceRuntime,
+      terminalOwnerIds: terminalRuntimeOwnerIds,
       ...(gatewayCollaboration ? { projectOperationAdmission: gatewayCollaboration.projectOperationAdmission } : {}),
     }),
     ...(herdrSessions ? { herdr: herdrSessions } : {}),
@@ -1774,6 +1775,7 @@ export async function createGateway(config: GatewayConfig) {
     internalBaseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken });
   const localChatImportLifecycle = registerCollaborationChatRoutes({
     homePath, fundedCredentialProvider, browserApprovals: supervisedBrowserRuntime?.control,
+    ownerDb: kyselyInstance, harnessDiscoveryEnabled: () => publicApiGate.isEnabled("studio_v2_lifecycle"),
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds,

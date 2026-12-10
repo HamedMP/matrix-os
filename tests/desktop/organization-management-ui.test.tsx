@@ -373,6 +373,24 @@ describe("Organization page switcher (Electron Desktop)", () => {
     expect(await screen.findByRole("heading", { name: "Acme Studio" })).toBeTruthy();
   });
 
+  it("uses Team's invite guidance when the account has no organization", async () => {
+    apiState.get.mockResolvedValue({ complete: true, organizations: [] });
+    render(<OrganizationSection />);
+    expect(await screen.findByRole("heading", { name: "No organization" })).toBeTruthy();
+    expect(screen.getByText("Open an invite link to join.")).toBeTruthy();
+    expect(screen.queryByText(/Select an organization/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Choose organization|Switch organization/ })).toBeNull();
+    cleanup();
+    apiState.get.mockResolvedValue({ complete: false, organizations: [] });
+    render(<OrganizationSection />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't load all your organizations.");
+    expect(screen.queryByText("Open an invite link to join.")).toBeNull();
+    apiState.get.mockResolvedValue({ complete: true, organizations: [] });
+    fireEvent.click(retry);
+    expect(await screen.findByText("Open an invite link to join.")).toBeTruthy();
+  });
+
   // Fault: a user on Personal is told to use a title-bar switcher that no longer exists.
   it("offers the switcher in the no-organization state", async () => {
     organizationsRoute();
@@ -381,7 +399,7 @@ describe("Organization page switcher (Electron Desktop)", () => {
 
     fireEvent.pointerDown(screen.getByRole("button", { name: /Switch organization/ }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /Personal/ }));
-    expect(await screen.findByText("Choose an organization with the switcher above to manage it here.")).toBeTruthy();
+    expect(await screen.findByText("Choose an organization to see its members and settings.")).toBeTruthy();
     expect(screen.queryByText(/title bar/)).toBeNull();
 
     fireEvent.pointerDown(screen.getByRole("button", { name: "Switch organization, current organization Personal" }), { button: 0, ctrlKey: false });

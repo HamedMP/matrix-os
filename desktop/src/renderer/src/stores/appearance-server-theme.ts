@@ -1,6 +1,7 @@
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import { deriveThemeVariant, getThemeVariant } from '@matrix-os/brand/themes';
 import { chromeToSemanticVars } from '@matrix-os/brand/themes/desktop-theme';
+import { paintStudioPalette, studioPaletteVars } from '@matrix-os/brand/themes/studio-palette';
 import { resolveThemeMode, type PaintedTheme } from '../design/themes/apply';
 
 /**
@@ -45,5 +46,6 @@ export function paintActiveTheme(active: ThemeActive): PaintedTheme {
   root.setAttribute('data-theme', effective);
   root.setAttribute('data-theme-id', paletteId);
   for (const [name, value] of Object.entries(chromeToSemanticVars(variant.chrome, paletteId))) root.style.setProperty(name, value);
-  return { mode: effective, chrome: variant.chrome, paletteId };
+  paintStudioPalette(root.style, studioPaletteVars(variant.chrome, effective));
+  return { mode: effective, chrome: variant.chrome, paletteId, variant };
 }

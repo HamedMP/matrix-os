@@ -3,7 +3,27 @@
 // Faults detected: Ctrl/Cmd+Alt+B and registered command keys swallowed by xterm, Studio stealing Ctrl+B / Ctrl+K
 // from the shell off macOS, the sheet and status bar showing keys that do nothing, macOS keys changing.
 import { describe, expect, it } from "vitest";
-import { platformShortcut, shortcutEntries, studioChordAction, studioCommandForEvent, STUDIO_CORE_SHORTCUTS } from "@matrix-os/ui/studio";
+import { DESKTOP_MENU_SHORTCUTS } from "@matrix-os/ui/desktop";
+import {
+  NEW_AGENT_SESSION_SHORTCUT, NEW_FOLDER_SHORTCUT, OPEN_IN_NEW_WINDOW_SHORTCUT,
+  platformShortcut, shortcutEntries, studioChordAction, studioCommandForEvent, STUDIO_CORE_SHORTCUTS,
+} from "@matrix-os/ui/studio";
+
+// Hamed via t14m (13:0x, supersedes Decision 41): ⌘⇧N New agent session (Figma L7.1 3184:125248), ⌘⌥N New folder,
+// ⌘⌥O Open in new window. Off macOS the Herdr forms, the same on both hosts (Ctrl+Shift+N is the browser's).
+// Faults: two actions on one chord, the New… menu and the sheet disagreeing, a browser-reserved key on Web.
+describe("L7.1 keys", () => {
+  it("are one shared set, with distinct chords, and the off-macOS forms Hamed chose", () => {
+    expect([NEW_AGENT_SESSION_SHORTCUT, NEW_FOLDER_SHORTCUT, OPEN_IN_NEW_WINDOW_SHORTCUT]).toEqual(["Mod+Shift+N", "Mod+Alt+N", "Mod+Alt+O"]);
+    expect(platformShortcut(NEW_AGENT_SESSION_SHORTCUT, false)).toBe("Ctrl+Alt+Shift+N");
+    expect(platformShortcut(NEW_FOLDER_SHORTCUT, false)).toBe("Ctrl+Alt+N");
+    expect(platformShortcut(OPEN_IN_NEW_WINDOW_SHORTCUT, false)).toBe("Ctrl+Alt+O");
+    expect(DESKTOP_MENU_SHORTCUTS).toMatchObject({ newFolder: NEW_FOLDER_SHORTCUT, openInNewWindow: OPEN_IN_NEW_WINDOW_SHORTCUT });
+    const chords = Object.values(DESKTOP_MENU_SHORTCUTS);
+    expect(new Set(chords).size).toBe(chords.length);
+    expect(chords).not.toContain(NEW_AGENT_SESSION_SHORTCUT);
+  });
+});
 
 const key = (code: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {}, keyName = code.replace(/^Key|^Digit/, "").toLowerCase()) =>
   ({ code, key: keyName, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });

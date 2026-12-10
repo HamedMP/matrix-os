@@ -17,6 +17,8 @@ export interface HerdrAdoptionEntry {
   name: string | null;
   title: string | null;
   cwd: string | null;
+  /** Herdr's own tab, for grouping inside the space. */
+  tab: { id: string; name: string | null } | null;
 }
 
 export interface HerdrAdoptionPlan {
@@ -49,7 +51,7 @@ export function planHerdrAdoption(input: {
     if (excluded.has(terminal.address)) plan.skipped.push({ address: terminal.address, reason: "excluded" });
     else if (terminal.adopted) plan.skipped.push({ address: terminal.address, reason: "adopted" });
     else if (plan.adopt.length < MAX_ADOPT) {
-      plan.adopt.push({ address: terminal.address, internalName: input.newInternalName(), name: terminal.name, title: terminal.title, cwd: terminal.cwd });
+      plan.adopt.push({ address: terminal.address, internalName: input.newInternalName(), name: terminal.name, title: terminal.title, cwd: terminal.cwd, tab: terminal.tab });
     }
   }
   return plan;
