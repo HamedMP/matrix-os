@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainAskResult, BrainAskSource } from "../../../packages/contracts/src/brain/index";
 import { AskView } from "../../../packages/ui/src/brain/AskView";
@@ -26,9 +26,9 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function setup(answer: Promise<BrainAskResult>) {
+function setup(answer: Promise<BrainAskResult>, preview = Promise.resolve({ sources, searched: { note: 312 } })) {
   const client = {
-    askSources: vi.fn(async () => ({ sources, searched: { note: 312 } })),
+    askSources: vi.fn(() => preview),
     ask: vi.fn(() => answer),
   };
   const onOpenNote = vi.fn();
@@ -55,6 +55,34 @@ describe("Brain AskView", () => {
     const h = setup(Promise.resolve(result({ status: "no_sources", answer: null, cited: [], sources: [], route: null })));
     fireEvent.click(await screen.findByRole("button", { name: "Search instead" }));
     expect(h.onSearch).toHaveBeenCalledWith("What did Maya and I decide about Lisbon?");
+  });
+
+  it("keeps final citation numbers and drops preview-only cards when retrieval finishes last", async () => {
+    const preview = deferred<{ sources: BrainAskSource[]; searched: { note: number } }>();
+    const finalSource = { ...sources[1]!, n: 1 };
+    const h = setup(Promise.resolve(result({
+      answer: "Maya joins on the 17th [1].", cited: [1], sources: [finalSource],
+      scope: { searched: { note: 311 }, droppedGoogle: 0 },
+    })), preview.promise);
+    await screen.findByRole("button", { name: "Source 1: Maya Chen" });
+
+    await act(async () => preview.resolve({ sources, searched: { note: 312 } }));
+
+    expect(screen.queryByRole("button", { name: "Source 1: Trip to Lisbon" })).not.toBeInTheDocument();
+    expect(screen.getByText("searched 311 notes · 2.1 s")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Source 1: Maya Chen" }));
+    expect(h.onOpenNote).toHaveBeenLastCalledWith("People/Maya Chen.md");
+  });
+
+  it("keeps a failed turn settled when the preview finishes late", async () => {
+    const preview = deferred<{ sources: BrainAskSource[]; searched: { note: number } }>();
+    setup(Promise.reject(new Error("request failed")), preview.promise);
+    await screen.findByRole("alert");
+
+    await act(async () => preview.resolve({ sources, searched: { note: 312 } }));
+
+    expect(screen.getByRole("article", { busy: false })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("never renders an ungrounded answer, but keeps the matches", async () => {
