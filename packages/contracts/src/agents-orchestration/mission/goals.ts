@@ -1,3 +1,4 @@
+import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { z } from "zod/v4";
 import { NodeIdSchema, SpawnHarnessSchema } from "#agents-orchestration/spawn";
 
@@ -101,6 +102,7 @@ export const GoalsListResponseSchema = z.strictObject({
 export type GoalsListResponse = z.infer<typeof GoalsListResponseSchema>;
 
 export const GoalChildSchema = z.strictObject({
+  runtimeSlot: MatrixComputerRuntimeSlotSchema.optional(),
   nodeId: NodeIdSchema,
   label: z.string().max(80),
   harness: z.string().max(32),

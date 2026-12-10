@@ -256,7 +256,8 @@ export function useTerminalWindow() {
     // In the same workspace and folder; a folder the stream had to shorten is not guessed at.
     const cwd = status.states[target.slot]?.tabs[terminalRefKey(target.ref)]?.cwd ?? "";
     try {
-      return `${machineId}|${await createComputerTab(api, "Terminal", { workspaceId: target.ref.workspaceId, cwd: cwd.length < 256 ? cwd : "" })}`;
+      const taken = Object.values(status.states[target.slot]?.tabs ?? {}).map((tab) => tab.name);
+      return `${machineId}|${await createComputerTab(api, { workspaceId: target.ref.workspaceId, cwd: cwd.length < 256 ? cwd : "" }, taken)}`;
     } catch (error: unknown) {
       console.warn("[terminal-window] pane terminal failed:", error instanceof Error ? error.name : "UnknownError");
       return null;

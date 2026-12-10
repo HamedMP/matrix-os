@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState, type Ref } from "react";
 import {
   POOL_HARNESSES,
   type AccountPool,
@@ -6,6 +6,7 @@ import {
   type PoolHarness,
 } from "@matrix-os/contracts/ai-accounts";
 import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
+import { AccountPoolTargetContext } from "./account-pool-navigation.js";
 import { AccountsOverview } from "./AccountsOverview.js";
 import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { Button } from "../Button.js";
@@ -17,11 +18,77 @@ import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { ChevronDown, Ellipsis, Plus } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "../RadioGroup.js";
+
+type LimitPolicy = AccountPool["onLimit"];
+const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string; switching?: boolean }> = [
+  { value: "ask", label: "Ask me", description: "Pause the agent and show the switch dialog." },
+  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below.", switching: true },
+  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff.", switching: true },
+];
+
+/**
+ * WS-15 5.5 contract (requests/ws15-mid-task-account-switch.md): an onLimit saved without `midTaskAutoSwitch` is a
+ * new-run policy, so mid-task it still asks.
+ */
+const midTaskChoice = (pool: AccountPool): LimitPolicy => pool.midTaskAutoSwitch === true ? pool.onLimit : "ask";
+
+/**
+ * Choosing a switching option is the explicit consent; asking clears it. Consent is written only to a gateway that
+ * reports it (an older one rejects the field).
+ */
+function midTaskPatch(pool: AccountPool, choice: LimitPolicy): PoolPatch {
+  if (choice !== "ask") return { onLimit: choice, midTaskAutoSwitch: true };
+  return { onLimit: "ask", ...(typeof pool.midTaskAutoSwitch === "boolean" ? { midTaskAutoSwitch: false } : {}) };
+}
+
+/**
+ * Figma 5.5 'When a limit is hit mid-task' (t14m: on the Accounts card, wired to the pool's onLimit; Ask me is the
+ * default, so auto-switch stays opt-in). The pool list below is the fallback order. The switching choices stay Coming
+ * soon until the host has a production continuation path (`available`, WS-5 hosted execution receipt).
+ */
+function LimitChoice({ value, available, onChange }: { value: LimitPolicy; available: boolean; onChange(value: LimitPolicy): void }) {
+  const titleId = useId();
+  return (
+    <div className="mx-limit-choice">
+      <div className="mx-limit-choice__head">
+        <span id={titleId}>When a limit is hit mid-task</span>
+        {/* Scrolls within Settings instead of a hash link, which would change the shell's URL. */}
+        <button type="button" className="mx-limit-choice__link"
+          onClick={() => document.getElementById(POOL_ORDER_ID)?.scrollIntoView({ block: "start",
+            behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}>
+          Fallback order
+        </button>
+      </div>
+      <RadioGroup aria-labelledby={titleId} value={value} onValueChange={(next) => onChange(next as LimitPolicy)}>
+        {LIMIT_CHOICES.map((choice) => {
+          const id = `${titleId}-${choice.value}`;
+          const comingSoon = choice.switching === true && !available;
+          return (
+            <div key={choice.value} className="mx-limit-choice__option" data-disabled={comingSoon ? "" : undefined}>
+              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={comingSoon}
+                aria-labelledby={`${id}-label`} aria-describedby={`${id}-description`} />
+              <label htmlFor={id}>
+                <strong id={`${id}-label`}>{choice.label}</strong>
+                <small id={`${id}-description`}>{choice.description}</small>
+              </label>
+              {comingSoon ? (
+                <InfoTip label={`About ${choice.label} (coming soon)`}>Coming soon. Today a limit pauses the run and offers to resume on another account.</InfoTip>
+              ) : null}
+            </div>
+          );
+        })}
+      </RadioGroup>
+    </div>
+  );
+}
+
+const POOL_ORDER_ID = "account-pool-order";
 
 export const POOL_UNDO_MS = 5_000;
 
 type Members = AccountPool["members"];
-type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo">>;
+type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo" | "midTaskAutoSwitch">>;
 const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) => ({
   harness: pool.harness,
   members: members.map(({ accountRef, label, provider, kind, enabled }) => ({ accountRef, label, provider, kind, enabled })),
@@ -30,6 +97,7 @@ const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) =>
   // Run preferences are written only when changed; an omitted one keeps its saved value (WS-15 contract).
   ...(patch.offerResumeOnAnotherAccount === undefined ? {} : { offerResumeOnAnotherAccount: patch.offerResumeOnAnotherAccount }),
   ...(patch.askBeforePayAsYouGo === undefined ? {} : { askBeforePayAsYouGo: patch.askBeforePayAsYouGo }),
+  ...(patch.midTaskAutoSwitch === undefined ? {} : { midTaskAutoSwitch: patch.midTaskAutoSwitch }),
   baseRevision: pool.revision,
 });
 
@@ -43,16 +111,24 @@ const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) =>
 type PoolCardProps = {
   client: AccountPoolClient;
   observations?: Readonly<Record<string, AccountObservation>>;
+  /** True once the host can continue a run on another account mid-task (WS-5 hosted execution receipt). */
+  midTaskSwitchAvailable?: boolean;
 };
 
 export function AccountPoolCard(props: PoolCardProps) {
-  const [harness, setHarness] = useState<PoolHarness>("claude");
-  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} />;
+  const target = useContext(AccountPoolTargetContext);
+  const [harness, setHarness] = useState<PoolHarness>(target ?? "claude");
+  const picker = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (target) picker.current?.focus();
+  }, [target]);
+  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} picker={picker} />;
 }
 
-function HarnessAccountPool({ client, observations, harness, setHarness }: PoolCardProps & {
+function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = false, harness, setHarness, picker }: PoolCardProps & {
   harness: PoolHarness;
   setHarness(harness: PoolHarness): void;
+  picker: Ref<HTMLButtonElement>;
 }) {
   const liveObservations = useProviderPoolObservations();
   const provider = useProviderSnapshot();
@@ -61,6 +137,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
   const [candidates, setCandidates] = useState<PoolCandidate[]>([]);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; label: string } | null>(null);
   const removalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const behaviorId = useId();
@@ -91,6 +168,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     if (!base) return;
     setLocal(members);
     setPool({ ...base, ...patch });
+    setSaveFailed(false);
     try {
       const saved = await client.update(toUpdate(base, members, patch));
       setPool(saved);
@@ -99,7 +177,10 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     } catch (failure: unknown) {
       if (failure instanceof PoolConflictError) { setConflict(true); return; }
       console.warn("[ai-accounts] pool save failed", failure instanceof Error ? failure.name : typeof failure);
-      setError(true);
+      // ui-review P2: roll back to the saved value and say the save failed (not "didn't load").
+      setPool(base);
+      setLocal(base.members);
+      setSaveFailed(true);
     }
   };
 
@@ -162,6 +243,10 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     }
   };
 
+  const limitChoice = pool ? (
+    <LimitChoice value={midTaskChoice(pool)} available={midTaskSwitchAvailable && typeof pool.midTaskAutoSwitch === "boolean"}
+      onChange={(choice) => void save(members, midTaskPatch(pool, choice))} />
+  ) : null;
   return (
     <section className="mx-pool" aria-label="Account pool">
       <header className="mx-settings-card__head">
@@ -184,19 +269,21 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         </p>
       ) : null}
       {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
-        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))} />
+        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))}
+        footer={limitChoice} />
       : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
+      {!provider ? limitChoice : null}
       {/* Figma 34.11 (revised 3148:94294, Hamed 15:10): an order for new runs; a running session never switches. */}
-      <div className="mx-pool__section">
+      <div className="mx-pool__section" id={POOL_ORDER_ID}>
       <header className="mx-pool__rules-head">
         <div>
           {/* Orchestrator 34.11: Figma's "Account pool · Claude"; the harness name is a compact picker, not a tab row. */}
           <h3>Account pool ·{" "}
             <Menu label="Harness" align="start" trigger={
-              <button type="button" className="mx-pool__harness-picker" aria-label={`Harness: ${HARNESS_LABELS[harness]}`}>
+              <button ref={picker} type="button" className="mx-pool__harness-picker" aria-label={`Harness: ${HARNESS_LABELS[harness]}`}>
                 {HARNESS_LABELS[harness]}<ChevronDown aria-hidden size={14} strokeWidth={1.75} />
               </button>
             } sections={[{ id: "harness", items: POOL_HARNESSES.map((id) => ({
@@ -209,6 +296,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       </header>
       {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
+      {saveFailed ? <p className="mx-pool__error" role="alert">Couldn't save. Try again.</p> : null}
       {failedResetLabel && <p className="mx-pool__error" role="alert">Couldn't reset {failedResetLabel}. Try again.</p>}
       {pool ? <PoolFallbackOrder members={members} observations={observations ?? liveObservations} now={provider?.now}
         onReorder={next => void save(next)} onRemove={removeMember}
@@ -246,7 +334,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
             <small>Off by default. Team seats, API keys or credit only.</small>
           </div>
           <Switch label="Auto-switch for new runs" checked={pool.onLimit !== "ask"}
-            onCheckedChange={(on) => void save(members, { onLimit: on ? "switch" : "ask" })} />
+            onCheckedChange={(on) => void save(members, on ? { onLimit: "switch" } : midTaskPatch(pool, "ask"))} />
         </div>
       {/* Shown only where the gateway saves them; an older gateway omits both. */}
       {typeof pool.offerResumeOnAnotherAccount === "boolean" ? (

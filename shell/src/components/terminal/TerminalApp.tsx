@@ -654,7 +654,11 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     try {
       const workspace = await ensureWorkspaceForCwd(requestedCwd);
       if (!workspace) return null;
-      const name = terminalSessionName(label);
+      // Clashes are checked against the names this computer's workspace and this Terminal's tabs already show.
+      const name = terminalSessionName(label, requestedCwd, [
+        ...workspace.tabs.map((tab) => tab.name),
+        ...tabsRef.current.map((tab) => tab.label),
+      ]);
       const res = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${workspace.id}/tabs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -14,6 +14,18 @@ describe("IPC server dependency registration", () => {
 
   afterEach(() => vi.clearAllMocks());
 
+  it("keeps memory off a new MCP server while leaving the other groups available", async () => {
+    await createIpcServer(db, undefined, undefined, undefined, undefined, undefined, undefined, ["matrix-memory"]);
+    const config = sdk.createSdkMcpServer.mock.calls[0]?.[0] as { tools: Array<{ name: string }> };
+    const tools = config.tools.map(tool => tool.name);
+    expect(tools).toContain("list_tasks");
+    expect(tools).not.toContain("remember");
+    expect(tools).not.toContain("memory_search");
+    await createIpcServer(db);
+    const next = sdk.createSdkMcpServer.mock.calls[1]?.[0] as { tools: Array<{ name: string }> };
+    expect(next.tools.map(tool => tool.name)).toContain("remember");
+  });
+
   it("omits owner audio transcription when its dependency is absent", async () => {
     await createIpcServer(db, "/home/matrix/home");
 

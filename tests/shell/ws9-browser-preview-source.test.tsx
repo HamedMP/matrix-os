@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); openTab.mockClear(); });
 describe("createWebBrowserPreviewSource", () => {
   it("shows the computer's streamed Chrome (PE-1)", () => {
     render(<>{createWebBrowserPreviewSource({ ports }).renderPage(context("computer:primary"), "http://localhost:5173/")}</>);
-    expect(JSON.parse(screen.getByTestId("stream").getAttribute("data-props")!)).toMatchObject({ surface: "browser", active: true });
+    expect(JSON.parse(screen.getByTestId("stream").getAttribute("data-props")!)).toMatchObject({ surface: "browser", active: true, chrome: "embedded" });
   });
 
   it("promotes to the Browser tab on the same computer", () => {

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { herdrImportFromEnv } from "./herdr-import.js";
 import { withTerminalGenerationLock } from "./generation-lock.js";
 import { TerminalEngineMigration } from "./engine-migration.js";
 import { createEngineMigrationControl } from "./engine-migration-service.js";
@@ -246,10 +248,12 @@ async function runInstalledRuntime(options: {
       return screen ? [...screen.scrollback, ...screen.viewport] : null;
     },
   });
+  const herdrImport = herdrImportFromEnv(process.env, homedir());
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
     agentStatus,
+    ...(herdrImport ? { herdrImport } : {}),
     engineStatus: {
       async status() {
         const status = await engineStatus.status();

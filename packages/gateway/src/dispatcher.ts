@@ -56,6 +56,7 @@ export interface DispatchOptions {
   terminalTools?: TerminalAgentKernelTools;
   documentTools?: KernelConfig["documentTools"];
   memoryPort?: KernelConfig["memoryPort"];
+  readDisabledMcpBuiltins?: () => Promise<NonNullable<KernelConfig["disabledMcpBuiltins"]>>;
 }
 
 export interface DispatchContext {
@@ -249,6 +250,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
         terminalTools: opts.terminalTools,
         documentTools: opts.documentTools,
         memoryPort: opts.memoryPort,
+        disabledMcpBuiltins: await opts.readDisabledMcpBuiltins?.(),
         ownerAudioTranscriber: opts.ownerAudioTranscriber,
       };
       try {
@@ -404,6 +406,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
             terminalTools: opts.terminalTools,
             documentTools: opts.documentTools,
             memoryPort: opts.memoryPort,
+            disabledMcpBuiltins: await opts.readDisabledMcpBuiltins?.(),
             ownerAudioTranscriber: opts.ownerAudioTranscriber,
           };
 

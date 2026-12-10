@@ -1,3 +1,4 @@
+import { missionWorkerBrokerRoutes } from "./mission-worker-broker.js";
 import { placementRoutes } from './placement-routes.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -48,6 +49,7 @@ export interface PlatformPublicApiDeps {
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
   apiAccessKeys: ApiAccessKeys | null;
+  workerChannel?: Omit<import('../substrates/runtime-host-channel.js').RuntimeHostChannelOptions, 'platformSecret'>;
   platformSecret: string;
   legacyContainerRoutingEnabled: boolean;
   gate: PlatformFeatureGate;
@@ -122,6 +124,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   }
 
   routes.route('/', placementRoutes(deps, identify));
+  routes.route('/', missionWorkerBrokerRoutes(deps));
 
   // Schema only, readable without a session (spec 2773 Security).
   routes.get('/api/v1/platform/openapi.json', (c) => {
@@ -158,6 +161,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (operation.kind !== 'call') return appOsFailure('invalid_request');
     const input = operation.input.safeParse(body);
     if (!input.success) return appOsFailure('invalid_request');
+    if (audit && (name === 'mcp.servers.list' || name === 'mcp.servers.retry') &&
+      (input.data as { includeDiagnostics?: boolean }).includeDiagnostics) return appOsFailure('denied');
 
     // Keep targets to validated identifiers. Other inputs can contain user content.
     const target = name === 'computers.get' ? `computer=${APP_OS_OPERATIONS['computers.get'].input.parse(input.data).computer}`

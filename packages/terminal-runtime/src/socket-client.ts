@@ -13,6 +13,7 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { TerminalEngineStatusSchema, type TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
+import { HerdrImportListSchema, type HerdrImportSession } from "@matrix-os/contracts/terminal-agent-status";
 import { TerminalDirectoryEntrySchema, TerminalSearchResultSchema, type TerminalDirectoryEntry, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
 import type { TerminalSearchRequest } from "./terminal-search.js";
 import { TERMINAL_DIRECTORY_MAX_ENTRIES } from "./terminal-directory.js";
@@ -90,6 +91,11 @@ export class TerminalRuntimeSocketClient {
       ...entry,
       ref: TerminalRefSchema.parse(entry.ref),
     }));
+  }
+
+  /** The owner's own Herdr sessions, read only (spec 2772 herdr-import); null when the runtime has the import off. */
+  async listHerdrImport(): Promise<HerdrImportSession[] | null> {
+    return HerdrImportListSchema.nullable().parse(await this.call("ListHerdrImport", {}));
   }
 
   /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */

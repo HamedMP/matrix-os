@@ -143,6 +143,13 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
   expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
+  // Figma 85.1: the subtitle counts goals on Board ("17 goals across 1 computer"; "1 goal").
+  expect(screen.getByText("17 goals across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 1, content: <p>Goals board</p> }} />);
+  expect(screen.getByText("1 goal across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: null, content: <p>Goals board</p> }} />);
+  expect(screen.getByText("across 1 computer")).toBeVisible();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   // Figma 85.1/85.13: Board keeps the page's grouping, computer filter and New agent; picking a grouping shows Running.
   expect(screen.getByRole("group", { name: "Group agents by" })).toBeVisible();
   expect(screen.getByRole("button", { name: /All computers/ })).toBeVisible();

@@ -1,3 +1,5 @@
+import { countKernelMcpTools } from "@matrix-os/kernel";
+import { createMcpBuiltinPreferences, createMcpBuiltinSettingsRoutes } from "./mcp-builtin-settings.js";
 import { withCapabilityLookupTimeout } from "./server/capability-lookup-timeout.js";
 import { readConnectedCapabilityIds } from "./server/integration-capability-reader.js";
 import { createTerminalLaunchRuntime } from "./terminal/launch-runtime.js";
@@ -122,9 +124,7 @@ import {
 import { ConversationRunRegistry } from "./conversation-run-registry.js";
 import { saveSummary, summarizeConversation } from "./conversation-summary.js";
 import { createConversationStore, type ConversationStore } from "./conversations.js";
-import { createCronChannelTrigger } from "./cron/channel-trigger.js";
-import { createCronService, type CronService } from "./cron/service.js";
-import { createCronStore } from "./cron/store.js";
+import { startGatewayCron } from "./startup/cron.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
 import { bindFleetAccounts } from "./ai-accounts/fleet-inventory.js";
 import { bindFleetCredit, createFundedAiServices } from "./server/funded-ai-services.js";
@@ -873,6 +873,9 @@ export async function createGateway(config: GatewayConfig) {
   // One document service for the kernel tools and the `/api/office` routes: one per-path lock.
   const officeDocuments = createGatewayOfficeDocuments({ homePath, projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission });
   const executionAdmissionFence = createExecutionAdmissionFence();
+  const mcpBuiltinPreferences = kyselyInstance && terminalRuntimeOwnerId
+    ? createMcpBuiltinPreferences(kyselyInstance, terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT || "primary")
+    : null;
   const dispatcher: Dispatcher = createDispatcher({
     homePath,
     executionAdmissionFence,
@@ -883,6 +886,7 @@ export async function createGateway(config: GatewayConfig) {
     fundedCredentialProvider,
     osViewTools,
     ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber,
+    readDisabledMcpBuiltins: mcpBuiltinPreferences?.readForRun,
     terminalTools: terminalAgents.kernelTools,
     documentTools: officeDocuments.routes,
   });
@@ -1093,13 +1097,10 @@ export async function createGateway(config: GatewayConfig) {
     pushTokens: ownerDatabaseServices?.pushTokens ?? null, notificationServices: ownerDatabaseServices,
   });
 
-  // Cron service -- scheduled tasks from ~/system/cron.json
-  const cronStore = createCronStore(join(homePath, "system", "cron.json"));
-  const cronService: CronService = createCronService({
-    store: cronStore, catchUpAfter: channelsReady,
-    onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure }),
-  });
-  cronService.start();
+  // Cron: ~/system/cron.json jobs; agent jobs run through the dispatcher with run history in owner Postgres.
+  const { cronService, cronRuns, stopCron } = await startGatewayCron({ homePath, ownerDatabase: kyselyInstance, dispatcher,
+    channelManager, conversations, finalize: finalizeWithSummary, catchUpAfter: channelsReady, logBestEffortFailure,
+    routines: () => botServices?.routines, ownerIds: terminalRuntimeOwnerIds });
 
   // Heartbeat runner -- periodic kernel invocation
   const heartbeatConfig = readHeartbeatConfig(configPath, logBestEffortFailure);
@@ -1319,6 +1320,14 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   const publicApi = registerPublicApi(app, { env: process.env, browserViewTicket: browserView.viewTicket, browserBrokerControl: async (id, action) => (await sharedBrowserRuntime?.broker.controlLedgerRun(id, action)) ?? false, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  app.route("/", createMcpBuiltinSettingsRoutes({
+    env: process.env, isEnabled: async () => Boolean(mcpBuiltinPreferences) && await publicApiGate.isEnabled("studio_v2_api"),
+    read: async () => await mcpBuiltinPreferences?.read() ?? [],
+    write: async (id, enabled) => await mcpBuiltinPreferences?.write(id, enabled) ?? [],
+    count: () => countKernelMcpTools({ db: dispatcher.db, homePath, osViewTools,
+      ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber, terminalTools: terminalAgents.kernelTools,
+      documentTools: officeDocuments.routes }),
+  }));
   browserRunLifecycle = publicApi.browserRunLifecycle;
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
@@ -1351,7 +1360,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerHomeUtilityRoutes({
-    app, homePath, conversations, canvasService, dispatcher, cronService,
+    app, homePath, conversations, canvasService, dispatcher, cronService, cronRuns,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
@@ -1802,6 +1811,7 @@ export async function createGateway(config: GatewayConfig) {
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
     appAiRoutes: appAiRuntime.routeRuntime,
+    readApiPublicKey: publicApiGate.apiPublicKey,
     readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
       providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),
     managedCredit: bindFleetCredit(fundedAiRuntimeConfig, process.env.MATRIX_RUNTIME_SLOT ?? "primary", providerSettingsStore),
@@ -1910,7 +1920,7 @@ export async function createGateway(config: GatewayConfig) {
       heartbeat.stop();
       watchdog.stop();
       proactiveHeartbeat.stop();
-      cronService.stop();
+      stopCron();
       await localChatImportLifecycle.close();
       await closeAppAiCapabilities(appAiRuntime, (error) => {
         logBestEffortFailure("App AI adapter shutdown failed", error);

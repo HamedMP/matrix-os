@@ -82,7 +82,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const machineCount = computerCount ?? computers.length;
   const across = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
   // Figma 3c.1: "10 across 3 computers" on Running; the count is left out until every computer answered.
-  const subtitle = tab === "running" && runningCount !== null ? `${runningCount} ${across}` : across;
+  // Figma 85.1: "17 goals across 3 computers" on Board, once the board knows its goal count.
+  const goals = tab === "board" && board?.count != null ? `${board.count} ${board.count === 1 ? "goal" : "goals"} ` : "";
+  const subtitle = tab === "running" && runningCount !== null ? `${runningCount} ${across}` : `${goals}${across}`;
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
   const activeTab = tab === "races" ? "running" : tab;
   const launchComputer = (activeTab === "running" ? scope : null) ?? computers.find(computer => store.clientFor(computer.computerId));

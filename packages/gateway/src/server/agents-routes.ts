@@ -39,6 +39,9 @@ import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
 import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
 import { createMissionHumanRoutes } from "../agents/mission/human-routes.js";
+import { MISSION_WORKER_TARGET_PATH } from "@matrix-os/contracts/mission-worker-grant";
+import { createMissionWorkerTargetRoutes } from "../public-api/mission-worker-target.js";
+import { isApiTokenRevoked, readApiJwtKeyConfig } from "../public-api/token-auth.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
@@ -350,6 +353,26 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       });
     };
     ctx.app.route("/api/agents", createMissionHumanRoutes({ context: mount.routeContext, services: missionServices, missionEnabled: missionGate }));
+    ctx.app.route(MISSION_WORKER_TARGET_PATH, createMissionWorkerTargetRoutes({
+      isEnabled: async () => await mount.enabled() && await missionGate()
+        && (await ctx.ports.get(FEATURE_GATE_PORT)?.isEnabled("studio_v2_api") ?? false),
+      local() {
+        const ownerId = ctx.ownerId;
+        const runtimeSlot = ctx.env.MATRIX_RUNTIME_SLOT;
+        const machineId = ctx.env.MATRIX_MACHINE_ID;
+        return ownerId && runtimeSlot && machineId ? { ownerId, runtimeSlot, machineId } : null;
+      },
+      verificationKey: async () => {
+        const key = readApiJwtKeyConfig(ctx.env, await ctx.readApiPublicKey?.());
+        return key && "publicKey" in key ? key.publicKey : null;
+      },
+      isTokenRevoked: isApiTokenRevoked,
+      read: async (ownerId, query, signal) => {
+        const services = await missionServices();
+        if (!services?.readVerifiedGoalWorkers || signal.aborted) return { status: "unavailable" };
+        return services.readVerifiedGoalWorkers(ownerId, query, signal);
+      },
+    }));
     mount.mountRoutes();
   } catch (error: unknown) {
     // The composer gets no handle from a module that failed to start (routes already sealed),

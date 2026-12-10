@@ -3,7 +3,7 @@ import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { clearPlatformOperationHandlers } from "../../packages/platform/src/public-api/operation-handlers.js";
-import { registerMcpServerOperations, type McpBrokerServer } from "../../packages/platform/src/public-api/mcp-servers.js";
+import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from "../../packages/platform/src/public-api/mcp-servers.js";
 import { CustomMcpBrokerError } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
 import { cleanupProxyRoutingTest, setupProxyRoutingTest, stubOrchestrator } from "./proxy-routing-test-utils.js";
 
@@ -62,6 +62,35 @@ describe("mcp.servers.list / retry (A5, M6)", () => {
     expect(sleeps).toEqual([500, 1500]);
     expect(text).not.toContain("ECONNREFUSED");
     expect(JSON.parse(text).result).toEqual({ attempts: 3, server: expect.objectContaining({ status: "unavailable", toolCount: null, reason: "unreachable" }) });
+  });
+
+  it("keeps opted-in retry diagnostics visible on a later owner list", async () => {
+    const attempts = new Map<string, RevisionedMcpDiagnostics>();
+    let revision = 1;
+    registerMcpServerOperations({
+      resolveUserId: async () => "u-alice",
+      list: async () => [server({ revision })],
+      discover: async () => {
+        throw Object.assign(new Error("private upstream error"), { code: "ECONNREFUSED" });
+      },
+      sleep: async () => undefined,
+      listDiagnostics: async () => attempts,
+      recordDiagnostics: async (_owner, id, diagnostics) => {
+        if (diagnostics.revision === revision) attempts.set(id, diagnostics);
+      },
+    });
+    const retry = await call("mcp.servers.retry", { serverId: "srv_1", includeDiagnostics: true });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ result: { server: { attempts: 3, lastError: "unreachable" } } });
+    const list = await call("mcp.servers.list", { includeDiagnostics: true });
+    const text = await list.text();
+    expect(text).not.toContain("private upstream error");
+    expect(JSON.parse(text)).toMatchObject({ result: { items: [{ status: "unavailable", attempts: 3, lastError: "unreachable" }] } });
+    const old = await (await call("mcp.servers.list")).json() as { result: { items: unknown[] } };
+    expect(old.result.items[0]).not.toHaveProperty("attempts");
+    revision++;
+    const edited = await (await call("mcp.servers.list", { includeDiagnostics: true })).json();
+    expect(edited).toMatchObject({ result: { items: [{ status: "ready", attempts: 0, lastError: null }] } });
   });
 
   it("returns the discovered server when a later try succeeds", async () => {

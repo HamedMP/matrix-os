@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown, Plus, type LucideIcon } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
@@ -13,6 +13,9 @@ interface RowBase {
   style?: CSSProperties;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
+  /** Native hover tooltip (a terminal row shows its ID). */
+  tooltip?: string;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   /** Hover action (⋯ menu, + new) shown on hover/focus. */
@@ -37,6 +40,8 @@ function rowProps(base: RowBase, label: string) {
     style: base.style,
     onClick: base.onClick,
     onKeyDown: base.onKeyDown,
+    onDoubleClick: base.onDoubleClick,
+    title: base.tooltip,
     onMouseEnter: base.onMouseEnter,
     onMouseLeave: base.onMouseLeave,
   };
@@ -130,17 +135,55 @@ export interface SessionRowProps extends RowBase {
   dim?: boolean;
   /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
   icon?: LucideIcon;
+  /** Inline rename: the label becomes a field while editing. */
+  editing?: boolean;
+  onRenameCommit?: (name: string) => void;
+  /** `via`: "key" (Escape, unchanged Enter) returns focus to the row; "blur" leaves focus where it went. */
+  onRenameCancel?: (via: "key" | "blur") => void;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
-export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, ...base }: SessionRowProps) {
+/** Inline rename (Hamed 2026-12-10): Enter saves a changed, non-empty name; Escape or a click away keeps the old one. */
+function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (name: string) => void; onCancel: (via: "key" | "blur") => void }) {
+  const [value, setValue] = useState(title);
+  const finish = () => {
+    const next = value.trim();
+    if (next && next !== title) onCommit(next);
+    else onCancel("key");
+  };
+  return (
+    <input
+      className="st-row-rename"
+      aria-label={`Rename ${title}`}
+      value={value}
+      maxLength={120}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setValue(event.target.value)}
+      onKeyDown={(event) => {
+        // The tree's arrow/Enter keys must not act while typing a name.
+        event.stopPropagation();
+        if (event.key === "Enter") { event.preventDefault(); finish(); }
+        else if (event.key === "Escape") { event.preventDefault(); onCancel("key"); }
+      }}
+      // A click elsewhere just closes the field; focus stays where the user put it.
+      onBlur={() => onCancel("blur")}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    />
+  );
+}
+
+export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel, ...base }: SessionRowProps) {
   const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   return (
     <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <Status status={status} />
       <Icon aria-hidden strokeWidth={1.75} />
-      <span className="st-row-label">{title}</span>
-      {meta ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
+      {editing && onRenameCommit && onRenameCancel
+        ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
+        : <span className="st-row-label">{title}</span>}
+      {meta && !editing ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
       {base.hoverAction}
     </div>
   );

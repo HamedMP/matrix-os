@@ -38,12 +38,14 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
   let projectId: string;
   const opened: string[] = [];
   const filesRequests: string[] = [];
+  let projectsDown = false;
   const ownerScope = { type: "user" as const, id: "owner" };
 
   beforeEach(async () => {
     clearFilesListingCacheForTests();
     opened.length = 0;
     filesRequests.length = 0;
+    projectsDown = false;
     homePath = mkdtempSync(join(tmpdir(), "ws9-panel-"));
     // An imported folder: its home-relative path ("work/site") is not projects/<slug>, so only the
     // gateway's answer can find it.
@@ -75,6 +77,7 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
       id: "computer:main", name: "Main computer", kind: "cloud", status: "online",
       provider: createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input));
+        if (url.pathname.startsWith("/api/projects/") && projectsDown) return new Response(null, { status: 503 });
         if (url.pathname.startsWith("/api/projects/")) return workspace.request(`${url.pathname}${url.search}`, { method: init?.method });
         filesRequests.push(url.searchParams.get("path") ?? url.searchParams.get("root") ?? "");
         return app.request(`${url.pathname}${url.search}`, { method: init?.method });
@@ -143,6 +146,19 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
     render(<Tab context={{ ...context(), project: { id: null, slug: "gone" } }} />);
     expect(await screen.findByText("This project's files aren't available on this computer.")).toBeTruthy();
     expect(screen.queryByRole("searchbox", { name: "Search in project" })).toBeNull();
+  });
+
+  // UI review P2: a failed lookup (offline, 5xx, timeout) is not "this computer can't place it"; it says so
+  // and offers Retry.
+  it("offers Retry when the project lookup fails, then shows the files", async () => {
+    projectsDown = true;
+    const Tab = tabs().find((entry) => entry.id === "files")!.component;
+    render(<Tab context={context()} />);
+    expect(await screen.findByText("Couldn't find the project's files.")).toBeTruthy();
+    expect(screen.queryByText("This project's files aren't available on this computer.")).toBeNull();
+    projectsDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(document.querySelector("[data-file-row='README.md']")).toBeTruthy());
   });
 
   it("uses the folder as given on a computer whose files are addressed by absolute path (This Mac)", async () => {

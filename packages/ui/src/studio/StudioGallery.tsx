@@ -14,6 +14,7 @@ import { SidebarSearch } from "./primitives/SidebarSearch.js";
 import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
+import { TerminalJumpGallery } from "./gallery/TerminalJumpGallery.js";
 import { FirstRunTerminalLookGallery } from "./gallery/FirstRunTerminalLookGallery.js";
 import { PaneThemeGallery } from "./gallery/PaneThemeGallery.js";
 import { SecretFindingGallery } from "./gallery/SecretFindingGallery.js";
@@ -21,6 +22,7 @@ import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { AccountPoolFigmaGallery } from "./gallery/AccountPoolFigmaGallery.js";
+import { ConnectAppsGallery, ConnectionExpiredGallery, McpServerFailedGallery } from "./gallery/SettingsConnectGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
@@ -118,13 +120,16 @@ export function StudioGallery({ children, showAgentFixtures = false, showTermina
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
-      {showTerminalFixtures && <><FirstRunTerminalLookGallery /><PaneThemeGallery /></>}
+      {showTerminalFixtures && <><TerminalJumpGallery /><FirstRunTerminalLookGallery /><PaneThemeGallery /></>}
       {showAgentFixtures && <SecretFindingGallery />}
       <ChatWorkGallery />
       <ArchivedGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
       <AccountPoolFigmaGallery />
+      <ConnectAppsGallery />
+      <ConnectionExpiredGallery />
+      <McpServerFailedGallery />
       <ExhaustedAccountsGallery />
       <AccountGallery />
       <FirstAgentGallery />

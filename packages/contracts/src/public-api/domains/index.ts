@@ -21,6 +21,7 @@ import * as rabbits from "#public-api/domains/rabbits";
 import * as studioRail from "#public-api/domains/studio-rail";
 import * as rabbitEmployees from "#public-api/domains/rabbit-employees";
 import * as tasks from "#public-api/domains/tasks";
+import * as schedules from "#public-api/domains/schedules";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -35,6 +36,7 @@ export const DOMAIN_SCOPES = {
   ...studioRail.SCOPES,
   ...rabbitEmployees.SCOPES,
   ...tasks.SCOPES,
+  ...schedules.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -50,6 +52,7 @@ export const DOMAIN_OPERATIONS = {
   ...studioRail.OPERATIONS,
   ...rabbitEmployees.OPERATIONS,
   ...tasks.OPERATIONS,
+  ...schedules.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -65,4 +68,5 @@ export const DOMAIN_BINDINGS = {
   ...studioRail.BINDINGS,
   ...rabbitEmployees.BINDINGS,
   ...tasks.BINDINGS,
+  ...schedules.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

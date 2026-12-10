@@ -59,7 +59,68 @@ describe("live schedule client", () => {
     expect(brief).toMatchObject({ enabled: false });
     expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable", open: "logs", chatId: "chat_routine2" });
     expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: true, target: { label: "Matrix" }, nextAt: "2026-12-10T02:00:00.000Z" });
-    expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Sent to Matrix" });
+    // A gateway without run history (before spec 2796) only knows the job fired, not what it did.
+    expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Fired, no run details" });
+  });
+
+  it("shows a cron job's real last run, notify switch, display target, and a reminder as sent", async () => {
+    const lastRun = { runId: "cr_0123456789abcdef0123456789abcdef", scheduleId: cronJob.id, startedAt: "2026-12-09T01:00:00.000Z", durationMs: 42_000, status: "failed", summary: "Failed: timed out", exitCode: null, open: "logs", chatId: null };
+    const reminder = { ...cronJob, id: "reminder-1", name: "Stand up", target: { channel: "push", chatId: "owner" }, notify: true };
+    const { request } = gateway({
+      "GET /api/bot-routines": () => json(center([])),
+      "GET /api/cron": () => json([{ ...cronJob, lastRun, notify: false, runAs: { kind: "agent", label: "Matrix", project: "matrix-os" } }, reminder]),
+    });
+    const [soak, standUp] = (await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).list()).items;
+    expect(soak).toMatchObject({ notify: false, target: { kind: "agent", label: "Matrix", project: "matrix-os" } });
+    expect(soak!.lastRun).toMatchObject({ runId: lastRun.runId, status: "failed", summary: "Failed: timed out", durationMs: 42_000, open: "logs", computer: { computerId: "local" } });
+    expect(standUp!.lastRun).toMatchObject({ status: "succeeded", summary: "Reminder sent" });
+  });
+
+  it("lists a cron job's recorded runs and falls back to its last run on an older gateway", async () => {
+    const run = (i: number, status: string) => ({ runId: `cr_${"0".repeat(31)}${i}`, scheduleId: cronJob.id, startedAt: `2026-12-0${i}T01:00:00.000Z`, durationMs: status === "running" ? null : 5_000, status, summary: status === "running" ? "Running" : "Done", exitCode: null, open: "chat", chatId: null });
+    const listed = { ...cronJob, lastRun: run(8, "running") };
+    const { request, calls } = gateway({
+      "GET /api/bot-routines": () => json(center([])),
+      "GET /api/cron": () => json([listed]),
+      [`GET /api/cron/${cronJob.id}/runs`]: () => json({ runs: [run(8, "running"), run(7, "succeeded")] }),
+    });
+    const { items } = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).runs();
+    expect(items.map((r) => [r.scheduleName, r.status, r.startedAt])).toEqual([
+      ["Nightly soak test", "running", "2026-12-08T01:00:00.000Z"],
+      ["Nightly soak test", "succeeded", "2026-12-07T01:00:00.000Z"],
+    ]);
+    expect(calls.some((c) => c.path === `/api/cron/${cronJob.id}/runs`)).toBe(true);
+
+    const older = gateway({ "GET /api/bot-routines": () => json(center([])), "GET /api/cron": () => json([listed]) });
+    const fallback = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(older.request), computer }).runs();
+    expect(fallback.items.map((r) => r.runId)).toEqual([run(8, "running").runId]);
+  });
+
+  it("runs a cron job now and explains why it can't", async () => {
+    const started = { runId: "cr_0123456789abcdef0123456789abcdef", scheduleId: cronJob.id, startedAt: "2026-12-09T10:00:00.000Z", durationMs: null, status: "running", summary: "Running", exitCode: null, open: "chat", chatId: null };
+    let answer: Response = json({ run: started }, 202);
+    const { request } = gateway({
+      "GET /api/cron": () => json([cronJob]),
+      [`POST /api/cron/${cronJob.id}/run`]: () => answer,
+    });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    expect(await client.runNow!(cronJob.id)).toMatchObject({ runId: started.runId, scheduleName: "Nightly soak test", status: "running", computer: { computerId: "local" } });
+    answer = json({ error: "This schedule is already running" }, 409);
+    await expect(client.runNow!(cronJob.id)).rejects.toThrow("This schedule is already running.");
+    answer = json({ error: "pg: relation missing at /srv" }, 500);
+    await expect(client.runNow!(cronJob.id)).rejects.toThrow("Schedules are unavailable right now.");
+    await expect(client.runNow!(AUDIT_ID)).rejects.toThrow("Run now isn't available for this schedule yet.");
+  });
+
+  it("sends notify and the project only when they differ from the defaults", async () => {
+    let posted: unknown;
+    const { request } = gateway({ "POST /api/cron": (init) => { posted = JSON.parse(String(init?.body)); return json({ ...cronJob, notify: false }, 201); } });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    await client.create({ name: "Nightly soak test", prompt: "Run the soak suite.", trigger: { kind: "interval", everyMs: 3_600_000 }, project: "matrix-os", computerId: "local", agent: "matrix", notify: false });
+    expect(posted).toEqual({
+      name: "Nightly soak test", message: "Run the soak suite.", schedule: { type: "interval", intervalMs: 3_600_000 },
+      notify: false, runAs: { kind: "agent", label: "Matrix", project: "matrix-os" },
+    });
   });
 
   it("still lists one source when the other is down", async () => {
@@ -130,7 +191,7 @@ describe("live schedule client", () => {
     expect(posted).toEqual({ name: "Weekday repo audit", message: "Check deps.", schedule: { type: "cron", cron: "0 9 * * 1-5", timezone: "Europe/Berlin" } });
     expect(created).toMatchObject({ name: "Weekday repo audit", trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" } });
     await expect(client.create({ name: "x", prompt: "y", trigger: { kind: "event", source: "email", description: "When mail arrives" }, project: null, computerId: "local", agent: "matrix", notify: true })).rejects.toThrow();
-    expect(client.runNow).toBeUndefined();
+    expect(typeof client.runNow).toBe("function");
     expect(client.runOnce).toBeUndefined();
   });
 });

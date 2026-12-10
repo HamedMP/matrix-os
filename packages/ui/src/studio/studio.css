@@ -185,6 +185,16 @@
 .st-checkbox-indicator { display: flex; }
 .st-checkbox-indicator svg { width: 10px; height: 10px; }
 
+/* Radio (Studio tone of the shared radix RadioGroup): 14 px ring, a primary dot when chosen. */
+.st-radio {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; cursor: pointer;
+  border: 1px solid var(--studio-border-strong); border-radius: 999px; background: var(--studio-surface-base);
+}
+.st-radio[data-state="checked"] { border-color: var(--studio-action-primary); }
+.st-radio:disabled { cursor: default; opacity: 0.5; }
+.st-radio:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-radio-indicator { display: block; width: 6px; height: 6px; border-radius: 999px; background: var(--studio-action-primary); }
+
 /* Switch `3030:199` */
 .st-switch {
   position: relative; width: 28px; height: 16px; border-radius: var(--studio-radius-full); border: 0; padding: 2px; cursor: pointer;

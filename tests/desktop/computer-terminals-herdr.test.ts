@@ -105,9 +105,10 @@ describe("Terminal window computer section", () => {
         ? { workspace: { id: WORKSPACE_ID } }
         : { tab: { id: created, name: "Terminal" } })),
     };
-    const refKey = await createComputerTab(client as never, "Terminal", { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, cwd: "/tmp" });
+    const refKey = await createComputerTab(client as never, { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, cwd: "/tmp" }, ["Home"]);
     expect(refKey).toBe(`${WORKSPACE_ID}:${created}`);
-    expect(client.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, { name: "Terminal", cwd: "" });
+    // It starts at home, so it is named home, numbered past the names already listed.
+    expect(client.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, { name: "home-2", cwd: "" });
     expect(client.post.mock.calls.some(([path]) => String(path).includes(HERDR_TERMINAL_WORKSPACE_ID))).toBe(false);
   });
 });

@@ -180,6 +180,39 @@ describe("AccountPoolCard", () => {
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
   });
 
+  // t14m 5.5 vs 34.11: the Accounts card carries Figma 5.5's 'When a limit is hit mid-task' choice, wired to the pool's
+  // onLimit (auto-switch stays opt-in: Ask me is the default); the pool list below is the fallback order.
+  // Fault: a choice that doesn't save, or one out of step with the Behavior card's auto-switch.
+  // ui-review 99bb91202a P2: the gateway records only asked/exhausted at a limit today, so the two switching choices are
+  // shown but disabled with a Coming soon tip until it honours them; Ask me stays the working default.
+  it("shows the limit choice with Ask me working and the switching choices coming soon", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const group = await screen.findByRole("radiogroup", { name: "When a limit is hit mid-task" });
+    expect(within(group).getByRole("radio", { name: "Ask me" }).getAttribute("aria-checked")).toBe("true");
+    for (const name of ["Switch account, same model", "Switch agent with a handoff"]) {
+      expect(within(group).getByRole("radio", { name }).hasAttribute("disabled")).toBe(true);
+    }
+    expect(screen.getAllByRole("button", { name: /About .* \(coming soon\)/ })).toHaveLength(2);
+    fireEvent.click(within(group).getByRole("radio", { name: "Switch agent with a handoff" }));
+    await act(async () => undefined);
+    expect(api.updates).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Fallback order" })).toBeTruthy();
+  });
+
+  // ui-review 99bb91202a P2: a failed save rolls back to the saved value and says so, instead of keeping the optimistic
+  // choice under a misleading "didn't load".
+  it("rolls back a failed save and says it couldn't save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const api = client({ update: vi.fn(async () => { throw new Error("down"); }) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Auto-switch for new runs" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(/didn't load/)).toBeNull();
+  });
+
   // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
   it("labels a Matrix AI credit row and explains when its daily spending period starts", async () => {
     const credit = pool(3, ["key-a"]);
@@ -231,6 +264,73 @@ describe("Revised 34.11 auto-switch", () => {
 // Revised 34.11 run preferences (WS-15 ae04355683): offer resume and ask before pay-as-you-go save per harness, and
 // stay hidden on a gateway that does not report them. Faults: a toggle with no saved preference behind it; a policy
 // write that resets the other preference.
+// WS-15 5.5 contract (requests/ws15-mid-task-account-switch.md, gateway 9eafd9b992): mid-task switching needs explicit
+// consent. Choosing Switch account / Switch agent saves {onLimit, midTaskAutoSwitch: true}; Ask me and the auto-switch
+// off toggle clear it; an onLimit saved without consent stays a new-run policy. The two choices stay Coming soon
+// until the host passes midTaskSwitchAvailable (WS-5 hosted execution receipt). Faults: a new-run policy shown as a
+// mid-task switch; turning auto-switch on that silently opts into mid-task switching; Ask me leaving consent on.
+describe("5.5 mid-task switch consent", () => {
+  const consented = (onLimit: AccountPool["onLimit"], midTaskAutoSwitch: boolean) =>
+    client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), onLimit, midTaskAutoSwitch })) });
+  const group = () => screen.findByRole("radiogroup", { name: "When a limit is hit mid-task" });
+
+  it("negotiates the consent on policy reads and writes", async () => {
+    const fetcher = vi.fn(async () => Response.json({ ...pool(3, []), midTaskAutoSwitch: false }));
+    const api = createAccountPoolClient(fetcher);
+    await api.get("claude");
+    await api.update({ harness: "claude", onLimit: "ask", autoContinue: false, baseRevision: 3, members: [], midTaskAutoSwitch: false });
+    for (const [, init] of fetcher.mock.calls as unknown as [string, RequestInit][]) {
+      expect(new Headers(init.headers).get("prefer")?.split(",").map((value) => value.trim()))
+        .toEqual(["include-member-limits", "include-mid-task-switch"]);
+    }
+  });
+
+  it("shows a policy saved without consent as Ask me, and a consented one as chosen", async () => {
+    render(<AccountPoolCard client={consented("switch", false)} />);
+    expect(within(await group()).getByRole("radio", { name: "Ask me" }).getAttribute("aria-checked")).toBe("true");
+    cleanup();
+    render(<AccountPoolCard client={consented("handoff", true)} />);
+    expect(within(await group()).getByRole("radio", { name: "Switch agent with a handoff" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("clears consent from Ask me and the off toggle; turning auto-switch on does not consent", async () => {
+    const api = consented("handoff", true);
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(within(await group()).getByRole("radio", { name: "Ask me" }));
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask", midTaskAutoSwitch: false }));
+    cleanup();
+    const off = consented("switch", true);
+    render(<AccountPoolCard client={off} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Auto-switch for new runs" }));
+    await vi.waitFor(() => expect(off.updates[0]).toMatchObject({ onLimit: "ask", midTaskAutoSwitch: false }));
+    cleanup();
+    const on = consented("ask", false);
+    render(<AccountPoolCard client={on} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Auto-switch for new runs" }));
+    await vi.waitFor(() => expect(on.updates[0]).toMatchObject({ onLimit: "switch" }));
+    expect(on.updates[0]!.midTaskAutoSwitch).not.toBe(true);
+  });
+
+  it("saves explicit consent from a switching choice once the host makes it available", async () => {
+    const api = consented("ask", false);
+    render(<AccountPoolCard client={api} midTaskSwitchAvailable />);
+    const choices = await group();
+    expect(screen.queryAllByRole("button", { name: /\(coming soon\)/ })).toHaveLength(0);
+    fireEvent.click(within(choices).getByRole("radio", { name: "Switch account, same model" }));
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "switch", midTaskAutoSwitch: true }));
+  });
+
+  it("keeps the switching choices coming soon on a gateway without the consent, and writes no consent there", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} midTaskSwitchAvailable />);
+    const choices = await group();
+    expect(within(choices).getByRole("radio", { name: "Switch account, same model" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(await screen.findByRole("switch", { name: "Auto-switch for new runs" }));
+    await vi.waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).not.toHaveProperty("midTaskAutoSwitch");
+  });
+});
+
 describe("Revised 34.11 run preferences", () => {
   it("binds both toggles where the gateway reports them and writes only the changed one", async () => {
     const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true })) });

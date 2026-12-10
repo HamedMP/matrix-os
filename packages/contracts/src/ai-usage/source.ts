@@ -45,6 +45,14 @@ export const historySchema = z.object({
         endDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         days: z.number().int().min(1).max(20000),
         summary: totalsSchema.extend({
+          costByType: z.object({
+            inputUsd: sum,
+            cacheReadUsd: sum,
+            cacheWriteUsd: sum,
+            outputUsd: sum,
+            cacheSavingsUsd: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+            requests: sum,
+          }).optional(),
           bySpeed: z.array(z.object({ speed: z.enum(["standard", "fast"]), requests: count, estimatedUsd: sum.nullable(), unpriced: count })).max(2).optional(),
           sessions: sum,
           activeDays: sum,

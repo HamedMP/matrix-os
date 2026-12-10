@@ -66,6 +66,8 @@ export interface StudioV2StartupContext {
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
   readFleetAccounts?: import("../agents/mission/fleet-accounts.js").ReadMissionFleetAccounts;
   managedCredit?: import("../agents/mission/operations.js").MissionCreditSource;
+  /** Platform API signing public key from the gateway's host snapshot, including rotations. */
+  readApiPublicKey?: () => Promise<string | null | undefined>;
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
@@ -152,6 +154,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
+  { id: "herdr-parity", start: (ctx) => import("../terminal-agent/herdr-parity-studio.js").then((m) => m.startHerdrParityStudio(ctx)) },
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
   { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },

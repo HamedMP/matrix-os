@@ -17,15 +17,16 @@ it("reads the request's subject from the approval title, without quotes", () => 
   expect(supervisedToolApprovalSubject(waiting("Run a command"))).toBeUndefined();
 });
 
-// Fault: Figma 3b.4 shows the command itself in mono under the tool name; ours shows prose and the command in the title.
-it("shows the command in a mono box under the tool name in Studio", () => {
+// Fault: Figma 4.2 (3064:23226) names the agent in the title and shows the command itself in mono; ours showed
+// prose with the command in the title. Without a known agent the title says Matrix.
+it("names the agent and shows the command in a mono box in Studio", () => {
   const approval = waiting("Run a command · “ls”");
   const { container } = render(
     <ChatApprovalDockProvider studio>
       <SupervisedToolApprovalCard approval={approval} onDecision={() => {}} />
     </ChatApprovalDockProvider>,
   );
-  expect(container.querySelector(".st-approval-title-head")?.textContent).toBe("Run a command");
+  expect(container.querySelector(".st-approval-title")?.textContent).toBe("Matrix wants to run a command");
   const command = container.querySelector("code.st-approval-command");
   expect(command?.textContent).toBe("ls");
   expect(container.querySelector(".st-approval")?.getAttribute("data-has-subject")).toBe("true");

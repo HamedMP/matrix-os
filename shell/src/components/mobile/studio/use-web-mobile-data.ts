@@ -48,6 +48,8 @@ export interface WebMobileData {
   updatedAt: Record<string, number>;
   /** Computers that cannot be reached right now: approvals there wait (Reconnect to approve). */
   unreachable: string[];
+  /** M2.12: false while the browser itself is offline; the screens keep the last known state. */
+  online: boolean;
   loading: boolean;
   failed: boolean;
   refresh: () => Promise<void>;
@@ -119,6 +121,7 @@ export function useWebMobileData(now: number): WebMobileData {
     connection,
     updatedAt,
     unreachable,
+    online,
     loading: computersQuery.isPending,
     failed: computersQuery.isError,
     refresh,

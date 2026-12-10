@@ -10,7 +10,11 @@ const ProjectsSchema = z.object({ projects: z.array(z.object({ id: z.string().mi
 const LocationSchema = z.object({
   path: z.string().min(1).max(4096).refine((path) => !path.startsWith("/") && !path.split("/").includes(".."), "Unsafe project folder"),
 });
-const EnsureSchema = z.object({ workspace: z.object({ id: z.string().regex(/^tws_[0-9a-f]{32}$/) }) });
+const EnsureSchema = z.object({ workspace: z.object({
+  id: z.string().regex(/^tws_[0-9a-f]{32}$/),
+  // The workspace's existing terminals, when listed: the new one is numbered past their names.
+  tabs: z.array(z.object({ name: z.string().max(512) }).passthrough()).max(10_000).optional().catch(undefined),
+}) });
 const TabSchema = z.object({ tab: z.object({ id: z.string().regex(/^tt_[0-9a-f]{32}$/) }) });
 
 export interface ProjectTerminalOptions {
@@ -45,7 +49,7 @@ export async function createProjectTerminal(project: { slug: string; id?: string
     // A managed project's code lives in projects/<slug>/repo; the gateway names the folder for every project kind.
     const { path: cwd } = LocationSchema.parse(await readJson(fetchImpl, `${gatewayUrl}/api/projects/${encodeURIComponent(project.slug)}/files-location?projectId=${encodeURIComponent(projectId)}`));
     const { workspace } = EnsureSchema.parse(await readJson(fetchImpl, `${gatewayUrl}/api/terminal/workspaces/ensure`, { method: "POST", body: JSON.stringify({ projectId }) }));
-    const { tab } = TabSchema.parse(await readJson(fetchImpl, `${gatewayUrl}/api/terminal/workspaces/${encodeURIComponent(workspace.id)}/tabs`, { method: "POST", body: JSON.stringify({ name: terminalSessionName(), cwd }) }));
+    const { tab } = TabSchema.parse(await readJson(fetchImpl, `${gatewayUrl}/api/terminal/workspaces/${encodeURIComponent(workspace.id)}/tabs`, { method: "POST", body: JSON.stringify({ name: terminalSessionName("", cwd, workspace.tabs?.map((tab) => tab.name) ?? []), cwd }) }));
     return terminalRefKey({ workspaceId: workspace.id, tabId: tab.id });
   } catch (error: unknown) {
     console.warn("[studio] project terminal failed:", error instanceof Error ? error.name : "UnknownError");

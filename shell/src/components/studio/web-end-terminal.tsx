@@ -4,9 +4,7 @@ import { create } from "zustand";
 import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { closeHerdrSession, loadHerdrSessions } from "@matrix-os/ui/herdr-sessions";
 import { isHerdrRefKey, shellHerdrRequest } from "../terminal/herdr-shell-session";
-import { getGatewayUrl } from "@/lib/gateway";
-
-const API_TIMEOUT_MS = 10_000;
+import { deleteStudioTerminalTab } from "@/lib/studio-terminal-host";
 
 export interface WebEndTerminalPending {
   terminalRef: string;
@@ -41,10 +39,7 @@ export async function deleteWebTerminal(terminalRef: string): Promise<boolean> {
       await closeHerdrSession(shellHerdrRequest, session.id);
       return true;
     }
-    const response = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}`, {
-      method: "DELETE", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS),
-    });
-    return response.ok;
+    return await deleteStudioTerminalTab(workspaceId, tabId);
   } catch (error: unknown) {
     console.warn("[studio] end terminal failed:", error instanceof Error ? error.name : "UnknownError");
     return false;
