@@ -1,7 +1,7 @@
 import { MatrixMcpEndpointCard, McpAddServicesSection, McpConnectionInventory, McpCustomServerForm, McpRowAction, McpSectionHeading, McpServerDiagnostics, McpToolPolicyList, RemoteMcpPresetPicker, connectedMcpServices, customMcpErrorMessage, matrixMcpEndpointUrl } from "@matrix-os/ui";
 import { Server } from "@renderer/lib/hugeicons";
 import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
-import { MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
+import { McpAddByUrl, MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { McpCustomAuthMode } from "@matrix-os/ui";
 import { AppError } from "../../../../shared/app-error";
@@ -22,7 +22,7 @@ function presetErrorMessage(error: unknown): string {
     : "The MCP operation failed. Check the server status and try again.";
 }
 
-export function McpServersSection() {
+export function McpServersSection({ view = "all" }: { view?: "all" | "core" | "connectors" } = {}) {
   const api = useConnection((state) => state.api);
   const platformHost = useConnection((state) => state.platformHost);
   // Figma 3g.19 Edit config from a failure card on the same page opens that server's row.
@@ -210,9 +210,18 @@ export function McpServersSection() {
 
   const inventory = inventoryFor(servers);
   const connectedServices = connectedMcpServices(inventory);
+  const presetPicker = (
+    <RemoteMcpPresetPicker presets={presets} state={catalogState} connections={servers.map((server) => ({ serverId: server.id, url: server.url, status: server.status }))}
+      connectingId={connectingPreset} disabled={busy} onConnect={(presetId) => { void connectPreset(presetId); }} onFinishSignIn={(serverId) => { void authorize(serverId); }} onRetry={loadCatalog} />
+  );
+  const customForm = (
+    <McpCustomServerForm name={name} url={url} authMode={authMode} credential={credential}
+      onNameChange={setName} onUrlChange={setUrl} onAuthModeChange={setAuthMode} onCredentialChange={setCredential}
+      canSubmit={Boolean(api) && !busy && Boolean(name.trim()) && Boolean(url.trim())} onSubmit={() => { void add(); }} />
+  );
 
   return <div className="space-y-8">
-    <div className="flex items-start gap-3"><Server size={20} style={{ color: "var(--text-secondary)" }} /><div><h3 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>MCP servers</h3><p className="text-sm" style={{ color: "var(--text-secondary)" }}>Connect your tools once. Every agent in Matrix can use them, and so can any MCP client you sign in with Matrix. Credentials never enter your computer.</p></div></div>
+    {view === "all" ? <div className="flex items-start gap-3"><Server size={20} style={{ color: "var(--text-secondary)" }} /><div><h3 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>MCP servers</h3><p className="text-sm" style={{ color: "var(--text-secondary)" }}>Connect your tools once. Every agent in Matrix can use them, and so can any MCP client you sign in with Matrix. Credentials never enter your computer.</p></div></div> : null}
     {error ? (
       <div className="flex items-center gap-3">
         <p role="alert" className="text-sm" style={{ color: "var(--text-secondary)" }}>{error}</p>
@@ -229,10 +238,10 @@ export function McpServersSection() {
       </div>
     ) : null}
     {loading ? <p role="status" className="text-sm" style={{ color: "var(--text-tertiary)" }}>Loading MCP servers…</p> : null}
-    <MatrixMcpEndpointCard endpointUrl={matrixMcpEndpointUrl(platformHost)} connectedServices={connectedServices} />
+    {view !== "core" ? <MatrixMcpEndpointCard endpointUrl={matrixMcpEndpointUrl(platformHost)} connectedServices={connectedServices} /> : null}
     <fieldset disabled={!loaded || loading || !api || diagnosing} className="min-w-0 space-y-8">
     {!api ? <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>Connect a Matrix computer to manage MCP servers.</p> : null}
-    {api && loadedFor === api && (servers.length > 0 || !error) ? <section className="space-y-3">
+    {view !== "connectors" && api && loadedFor === api && (servers.length > 0 || !error) ? <section className="space-y-3">
       <McpSectionHeading title="Connected services" count={inventory.length || undefined} description="Choose which tools agents and clients may use." />
       <McpConnectionInventory
       entries={inventory} openRequest={editRequest}
@@ -256,13 +265,12 @@ export function McpServersSection() {
         onToggleServer={() => queuePolicyUpdate(server.id, (current) => ({ ...current, enabled: !current.enabled }))} />
         </>;
       }} /></section> : null}
-    <McpAddServicesSection hasConnections={api && loadedFor === api && appsLoaded ? inventory.length > 0 : undefined}>
-      <RemoteMcpPresetPicker presets={presets} state={catalogState} connections={servers.map((server) => ({ serverId: server.id, url: server.url, status: server.status }))}
-        connectingId={connectingPreset} disabled={busy} onConnect={(presetId) => { void connectPreset(presetId); }} onFinishSignIn={(serverId) => { void authorize(serverId); }} onRetry={loadCatalog} />
-      <McpCustomServerForm name={name} url={url} authMode={authMode} credential={credential}
-      onNameChange={setName} onUrlChange={setUrl} onAuthModeChange={setAuthMode} onCredentialChange={setCredential}
-      canSubmit={Boolean(api) && !busy && Boolean(name.trim()) && Boolean(url.trim())} onSubmit={() => { void add(); }} />
-    </McpAddServicesSection>
+    {view === "all" ? (
+      <McpAddServicesSection hasConnections={api && loadedFor === api && appsLoaded ? inventory.length > 0 : undefined}>
+        {presetPicker}
+        {customForm}
+      </McpAddServicesSection>
+    ) : view === "connectors" ? presetPicker : <McpAddByUrl>{customForm}</McpAddByUrl>}
     </fieldset>
   </div>;
 }

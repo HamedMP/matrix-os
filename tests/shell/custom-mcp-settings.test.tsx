@@ -192,8 +192,8 @@ describe("Studio MCP views", () => {
   });
 
   it("opens on Core MCP and switches to Connectors", async () => {
-    const { McpStudioPage } = await import("../../shell/src/components/settings/sections/McpStudioPage");
-    render(<McpStudioPage core={<p>core view</p>} connectors={<p>connectors view</p>} />);
+    const { McpStudioPage } = await import("@matrix-os/ui/mcp-settings");
+    render(<McpStudioPage>{tab => <p>{tab} view</p>}</McpStudioPage>);
     expect(screen.getByRole("tab", { name: "Core MCP" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText("core view")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
