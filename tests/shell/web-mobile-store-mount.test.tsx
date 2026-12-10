@@ -65,16 +65,16 @@ describe("Web Mobile More → Store mounts the WS-8 host (D32)", () => {
 
   it("opens the Store for the selected home computer, and Back returns to More", async () => {
     renderSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: /^Store/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Matrix Store/ }));
     expect(await screen.findByTestId("store-host")).toHaveTextContent(/\/vm\/alice$/);
     act(() => mounted!.onBack());
     expect(screen.queryByTestId("store-host")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Store/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Matrix Store/ })).toBeInTheDocument();
   });
 
   it("Open launches the installed app in the launcher on this computer", async () => {
     renderSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: /^Store/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Matrix Store/ }));
     await screen.findByTestId("store-host");
     act(() => mounted!.onOpenApp("/apps/notes/", "Notes"));
     expect(screen.getByTestId("classic-mobile-shell")).toHaveTextContent("/apps/notes/");
@@ -82,16 +82,9 @@ describe("Web Mobile More → Store mounts the WS-8 host (D32)", () => {
 
   it("Build it with Matrix opens Chat in place, inside Studio", async () => {
     renderSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: /^Store/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Matrix Store/ }));
     await screen.findByTestId("store-host");
     act(() => mounted!.onBuildWithMatrix("A habit tracker"));
-    expect(screen.getByTestId("mobile-chat-app")).toBeInTheDocument();
-    expect(screen.queryByTestId("classic-mobile-shell")).toBeNull();
-  });
-
-  it("More › Chats opens Chat in place, inside Studio (M5)", async () => {
-    renderSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
     expect(screen.getByTestId("mobile-chat-app")).toBeInTheDocument();
     expect(screen.queryByTestId("classic-mobile-shell")).toBeNull();
   });
@@ -100,6 +93,6 @@ describe("Web Mobile More → Store mounts the WS-8 host (D32)", () => {
     mockStoreFlag = false;
     renderSwitch();
     expect(await screen.findByRole("heading", { name: "More" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Store/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Matrix Store/ })).toBeNull();
   });
 });

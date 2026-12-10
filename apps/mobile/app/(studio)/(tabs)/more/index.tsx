@@ -1,44 +1,59 @@
 import { useRouter } from "expo-router";
-import { SectionList, Text } from "react-native";
+import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import CalendarClockIcon from "@hugeicons/core-free-icons/CalendarClockIcon";
+import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
+import WorkflowCircle04Icon from "@hugeicons/core-free-icons/WorkflowCircle04Icon";
+import type { MoreLinkId } from "@matrix-os/contracts/mobile";
 
 import { MNavBar } from "@/components/m/NavBar";
-import { ItemRow } from "@/components/ui";
+import { SettingsCard, SettingsLinkRow, SettingsSectionTitle } from "@/components/studio-settings/SettingsChrome";
+import { AppsTabIcon, FolderIcon, SettingsTabIcon, SharedIcon, SkillIcon, type IconData } from "@/components/ui";
 import { mTokens } from "@/lib/m-tokens";
 import { MORE_GROUPS } from "@/lib/studio/more-links";
 
-const SECTIONS = MORE_GROUPS.map((group) => ({ title: group.title, data: group.links }));
-// A short, fixed list: render every row (and its section header) at once, so Settings at the end is there on first paint.
-const ROW_COUNT = SECTIONS.reduce((count, section) => count + section.data.length + 2, 0);
+const ROW_ICONS: Record<MoreLinkId, IconData> = {
+  agents: WorkflowCircle04Icon,
+  schedules: CalendarClockIcon,
+  shared: SharedIcon,
+  browser: GlobeIcon,
+  store: SkillIcon,
+  files: FolderIcon,
+  apps: AppsTabIcon,
+  settings: SettingsTabIcon,
+};
 
 export default function MoreTab() {
   const router = useRouter();
   return (
-    <SectionList
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      sections={SECTIONS}
-      keyExtractor={(link) => link.id}
-      initialNumToRender={ROW_COUNT}
-      ListHeaderComponent={<MNavBar title="More" />}
-      renderSectionHeader={({ section }) => (
-        <Text accessibilityRole="header" style={styles.groupTitle}>{section.title}</Text>
-      )}
-      renderItem={({ item }) => (
-        <ItemRow
-          testID={`more-${item.id}`}
-          title={item.label}
-          subtitle={item.detail}
-          onPress={() => router.push(item.href as never)}
-        />
-      )}
-      stickySectionHeadersEnabled={false}
-    />
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <MNavBar title="More" subtitle="Everything that isn't a tab" />
+      <View style={styles.groups}>
+        {MORE_GROUPS.map((group) => (
+          <View key={group.title} style={styles.group}>
+            {group.title ? <SettingsSectionTitle>{group.title}</SettingsSectionTitle> : null}
+            <SettingsCard>
+              {group.links.map((item) => (
+                <SettingsLinkRow
+                  key={item.id}
+                  testID={`more-${item.id}`}
+                  label={item.label}
+                  icon={ROW_ICONS[item.id]}
+                  detail={item.detail}
+                  onPress={() => router.push(item.href as never)}
+                />
+              ))}
+            </SettingsCard>
+          </View>
+        ))}
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
   screen: { flex: 1, backgroundColor: theme.v2.colors.background },
-  content: { paddingHorizontal: mTokens.margin, paddingBottom: theme.v2.space[24] },
-  groupTitle: { ...theme.v2.text.captionMedium, color: theme.v2.colors.textSubtle, paddingTop: theme.v2.space[16], paddingBottom: theme.v2.space[4] },
+  content: { paddingBottom: theme.v2.space[24] },
+  groups: { gap: theme.v2.space[24], paddingHorizontal: mTokens.margin },
+  group: { gap: theme.v2.space[16] },
 }));

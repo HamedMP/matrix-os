@@ -24,6 +24,14 @@ import PaintBoardData from "@hugeicons/core-free-icons/PaintBoardIcon";
 import UserData from "@hugeicons/core-free-icons/UserIcon";
 import CreditCardData from "@hugeicons/core-free-icons/CreditCardIcon";
 import KeyData from "@hugeicons/core-free-icons/Key01Icon";
+import ShareKnowledgeData from "@hugeicons/core-free-icons/ShareKnowledgeIcon";
+import Calendar03Data from "@hugeicons/core-free-icons/Calendar03Icon";
+import UserGroupData from "@hugeicons/core-free-icons/UserGroupIcon";
+import Globe02Data from "@hugeicons/core-free-icons/Globe02Icon";
+import PackageData from "@hugeicons/core-free-icons/PackageIcon";
+import Folder01Data from "@hugeicons/core-free-icons/Folder01Icon";
+import GridViewData from "@hugeicons/core-free-icons/GridViewIcon";
+import Settings01Data from "@hugeicons/core-free-icons/Settings01Icon";
 
 /** The Web Mobile M/* icons, the same set the native app draws. */
 export type MobileIcon = (props: { className?: string; "aria-hidden"?: boolean }) => React.ReactElement;
@@ -60,6 +68,15 @@ export const PaintBoardGlyph = icon(PaintBoardData as IconSvgElement);
 export const UserGlyph = icon(UserData as IconSvgElement);
 export const CreditCardGlyph = icon(CreditCardData as IconSvgElement);
 export const KeyGlyph = icon(KeyData as IconSvgElement);
+// M12.1 More row icons.
+export const AgentsGlyph = icon(ShareKnowledgeData as IconSvgElement);
+export const ScheduleGlyph = icon(Calendar03Data as IconSvgElement);
+export const TeamGlyph = icon(UserGroupData as IconSvgElement);
+export const GlobeGlyph = icon(Globe02Data as IconSvgElement);
+export const PackageGlyph = icon(PackageData as IconSvgElement);
+export const FolderGlyph = icon(Folder01Data as IconSvgElement);
+export const AppsGlyph = icon(GridViewData as IconSvgElement);
+export const SettingsGlyph = icon(Settings01Data as IconSvgElement);
 
 /** M2.1's bare `>_` session glyph: the prompt without the window frame. */
 const BARE_TERMINAL = [

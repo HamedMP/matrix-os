@@ -84,7 +84,7 @@ async function openSettings() {
 
 describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", () => {
   beforeEach(() => {
-    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
+    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null, sharedWithMe: null });
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
   });
   afterEach(() => {
@@ -92,14 +92,20 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     vi.restoreAllMocks();
   });
 
-  it("groups More like Native: Agents (Browser runs), Apps, then You with Settings", async () => {
+  it("groups More as Figma M12.1: Team and Browser runs, then Apps, then You, each row with an icon and a chevron", async () => {
     renderMore();
     await screen.findByRole("heading", { name: "More" });
-    // Store and Browser runs appear once the home computer is known.
-    expect(await screen.findByRole("button", { name: /^Store/ })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Agents", "Apps", "You"]);
-    expect(screen.getByRole("button", { name: /^Browser runs/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Files/ }));
+    // Matrix Store and Browser runs appear once the home computer is known.
+    expect(await screen.findByRole("button", { name: /^Matrix Store/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Apps", "You"]);
+    const rows = screen.getAllByRole("button").filter((b) => b.dataset.moreRow);
+    expect(rows.map((b) => b.dataset.moreRow)).toEqual(["shared", "browser", "store", "files", "apps", "settings"]);
+    for (const row of rows) expect(row.querySelectorAll("svg")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /^Chats|^Terminal|^Academy/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
+    expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Files/ }));
     expect(useMobileShellStore.getState()).toMatchObject({ classic: true, classicLaunch: "__file-browser__" });
   });
 

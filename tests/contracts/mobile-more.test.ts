@@ -4,20 +4,22 @@ import { billingPlanName, moreGroupsFor, profileDetail, profileInitials, SETTING
 
 describe("M12.1 More groups", () => {
   it("leaves out rows a surface cannot open, and groups that end up empty", () => {
-    const groups = moreGroupsFor(new Set(["chats", "files", "settings"]));
+    const groups = moreGroupsFor(new Set(["files", "settings"]));
     expect(groups.map((group) => [group.title, group.links.map((link) => link.label)])).toEqual([
-      ["Apps", ["Chats", "Files"]],
+      ["Apps", ["Files"]],
       ["You", ["Settings"]],
     ]);
   });
 
-  it("puts Shared with me under Agents, where Figma's M12.1 has Team (ENG-767 §19)", () => {
-    const groups = moreGroupsFor(new Set(["agents", "schedules", "shared"]));
-    expect(groups).toEqual([{ title: "Agents", links: [
-      { id: "agents", label: "Agents", detail: "Every agent and what it waits on" },
-      { id: "schedules", label: "Schedules", detail: "Routines that run on their own" },
-      { id: "shared", label: "Shared with me", detail: "Folders, chats and terminals people share with you" },
-    ] }]);
+  it("follows Figma M12.1: an untitled Agents group with Team, then Apps, then You (Phase 1 rows only)", () => {
+    const all = moreGroupsFor(new Set(["agents", "schedules", "shared", "browser", "store", "files", "apps", "settings"]));
+    expect(all.map((group) => [group.title, group.links.map((link) => link.label)])).toEqual([
+      ["", ["Agents", "Schedules", "Team", "Browser runs"]],
+      ["Apps", ["Matrix Store", "Files", "My apps"]],
+      ["You", ["Settings"]],
+    ]);
+    // Team opens what is shared with you on a phone (ENG-767 §19).
+    expect(all[0]!.links[2]).toEqual({ id: "shared", label: "Team", detail: "Folders, chats and terminals shared with you" });
   });
 });
 

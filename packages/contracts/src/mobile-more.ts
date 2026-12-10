@@ -5,7 +5,7 @@ import { FREE_PLAN_COPY } from "./free-plan-copy.js";
  * both Native and Web Mobile show, in order. Each surface maps a row id to its
  * own screen or route; labels and order live here so they cannot drift.
  */
-export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
+export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "apps" | "files" | "settings";
 
 export interface MoreLinkCopy {
   id: MoreLinkId;
@@ -18,26 +18,28 @@ export interface MoreGroupCopy {
   links: readonly MoreLinkCopy[];
 }
 
+/**
+ * Figma M12.1 order. Phase 1 adaptations: Team opens what is shared with you on a
+ * phone (ENG-767 §19); Browser runs stays (a Phase 1 journey); Mail and Calendar
+ * (Phase 2) and Help and feedback (no destination yet) are left out. Chat and
+ * Terminal open from Studio, so they are not repeated here.
+ */
 export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
   {
-    title: "Agents",
+    title: "",
     links: [
       { id: "agents", label: "Agents", detail: "Every agent and what it waits on" },
       { id: "schedules", label: "Schedules", detail: "Routines that run on their own" },
-      // ENG-767 §19: Figma's M12.1 has Team here; on phones that is what people share with you.
-      { id: "shared", label: "Shared with me", detail: "Folders, chats and terminals people share with you" },
+      { id: "shared", label: "Team", detail: "Folders, chats and terminals shared with you" },
       { id: "browser", label: "Browser runs", detail: "What your agents do on the web" },
     ],
   },
   {
     title: "Apps",
     links: [
-      { id: "store", label: "Store", detail: "Free apps for your computer" },
-      { id: "academy", label: "Academy", detail: "Short lessons from your own history" },
-      { id: "chats", label: "Chats", detail: "Your conversations with Matrix" },
-      { id: "apps", label: "Apps", detail: "Apps on your computer" },
+      { id: "store", label: "Matrix Store", detail: "Free apps for your computer" },
       { id: "files", label: "Files", detail: "Files on your computer" },
-      { id: "terminal", label: "Terminal", detail: "Terminal tabs on your computer" },
+      { id: "apps", label: "My apps", detail: "Apps on your computer" },
     ],
   },
   {
