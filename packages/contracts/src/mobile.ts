@@ -26,6 +26,7 @@ export * from "./mobile-session-agents.js";
 export * from "./mobile-races.js";
 export * from "./mobile-own-computer.js";
 export * from "./mobile-offline.js";
+export * from "./mobile-account.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";

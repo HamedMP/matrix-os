@@ -6,6 +6,7 @@ import { homeComputer, profileDetail, profileInitials, SETTINGS_HOME_ROWS, type 
 import { Settings } from "@/components/Settings";
 import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
+import { useShellAccount } from "@/lib/shell-account";
 import { useShellProfile } from "@/lib/shell-profile";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import { AccountScreen, AppearanceScreen, ComputersScreen, NotificationsScreen, ProvidersScreen, ScreenHeader, useProviderRows } from "./WebMobileSettingsScreens";
@@ -38,6 +39,7 @@ function Row({ id, label, value, onPress }: { id: string; label: string; value?:
 /** M12.2 Settings home `3233:10423` on Web Mobile, from the same rows as Native. */
 export function WebMobileSettings({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
   const profile = useShellProfile();
+  const account = useShellAccount();
   const appearance = useAppearanceMode();
   const providerRows = useProviderRows();
   const setTab = useMobileShellStore((state) => state.setTab);
@@ -49,7 +51,7 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   const sharedSettings = section ? <Settings open onOpenChange={(open) => { if (!open) setSection(null); }} defaultSection={section} /> : null;
   if (screen === "computers") return <ComputersScreen computers={computers} onBack={home} />;
   if (screen === "appearance") return <AppearanceScreen onBack={home} />;
-  if (screen === "account") return <AccountScreen email={profile.email} onBack={home} />;
+  if (screen === "account") return <AccountScreen account={account} onBack={home} />;
   if (screen === "providers") {
     return (
       <>

@@ -13,6 +13,10 @@ import ArrowLeftData from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import SearchData from "@hugeicons/core-free-icons/Search01Icon";
 import AddData from "@hugeicons/core-free-icons/Add01Icon";
 import CancelData from "@hugeicons/core-free-icons/Cancel01Icon";
+import ChevronRightData from "@hugeicons/core-free-icons/ArrowRight01Icon";
+import DownloadData from "@hugeicons/core-free-icons/Download04Icon";
+import LogoutData from "@hugeicons/core-free-icons/Logout01Icon";
+import DeleteData from "@hugeicons/core-free-icons/Delete02Icon";
 
 /** The Web Mobile M/* icons, the same set the native app draws. */
 export type MobileIcon = (props: { className?: string; "aria-hidden"?: boolean }) => React.ReactElement;
@@ -37,6 +41,10 @@ export const BackGlyph = icon(ArrowLeftData as IconSvgElement);
 export const SearchGlyph = icon(SearchData as IconSvgElement);
 export const AddGlyph = icon(AddData as IconSvgElement);
 export const CloseGlyph = icon(CancelData as IconSvgElement);
+export const ChevronGlyph = icon(ChevronRightData as IconSvgElement);
+export const DownloadGlyph = icon(DownloadData as IconSvgElement);
+export const SignOutGlyph = icon(LogoutData as IconSvgElement);
+export const DeleteGlyph = icon(DeleteData as IconSvgElement);
 
 /** M2.1's bare `>_` session glyph: the prompt without the window frame. */
 const BARE_TERMINAL = [

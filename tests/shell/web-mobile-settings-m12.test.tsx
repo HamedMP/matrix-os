@@ -10,6 +10,9 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalA
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => true }));
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: "Hamed Example", email: "hamed@example.com", canSignOut: true }) }));
+vi.mock("../../shell/src/lib/shell-account.js", () => ({
+  useShellAccount: () => ({ email: "hamed@example.com", signInMethods: "Apple, Google", devices: { count: 2, detail: "This device, Chrome on Mac" } }),
+}));
 const mockSignOut = vi.fn(async () => undefined);
 vi.mock("../../shell/src/lib/use-shell-sign-out.js", () => ({ useShellSignOut: () => ({ signingOut: false, error: null, signOut: mockSignOut }) }));
 const mockChange = vi.fn(async () => undefined);
@@ -197,21 +200,29 @@ describe("Web Mobile Account) (M12.10 3233:11519)", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows who is signed in and signs out", async () => {
+  it("shows the email, sign-in methods and devices card, and signs out of this device", async () => {
     await openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Account/ }));
     expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
-    expect(screen.getByText("hamed@example.com")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const card = screen.getByRole("list", { name: "Account" });
+    expect(within(card).getByText("Email").closest("li")).toHaveTextContent("hamed@example.com");
+    expect(within(card).getByText("Apple, Google")).toBeInTheDocument();
+    expect(within(card).getByText("This device, Chrome on Mac")).toBeInTheDocument();
+    expect(within(card).getByText("2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of this device" }));
     expect(mockSignOut).toHaveBeenCalled();
   });
 
-  it("M12.10: opens account export and deletion on the platform page Web Desktop uses", async () => {
+  it("M12.10: Export everything and Delete account open the platform page Web Desktop uses, as separate actions", async () => {
     await openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Account/ }));
-    const link = await screen.findByRole("link", { name: /Export or delete your account/ });
-    expect(link).toHaveAttribute("href", "https://app.matrix-os.com/account/delete");
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noreferrer");
+    const exportLink = await screen.findByRole("link", { name: /Export everything/ });
+    expect(exportLink).toHaveTextContent("Backed-up files and account records");
+    const deleteLink = screen.getByRole("link", { name: "Delete account" });
+    for (const link of [exportLink, deleteLink]) {
+      expect(link).toHaveAttribute("href", "https://app.matrix-os.com/account/delete");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noreferrer");
+    }
   });
 });
