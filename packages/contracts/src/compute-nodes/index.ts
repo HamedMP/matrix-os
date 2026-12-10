@@ -242,4 +242,4 @@ export function fromNodeHost(host: NodeHostReport): ComputeOs {
   return host.arch === "armv7" ? "raspberry_pi" : "linux";
 }
 
-export * from "./node-wire.js";
+export * from "#compute-nodes/node-wire";

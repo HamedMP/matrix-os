@@ -318,7 +318,7 @@ describe("Electron Studio root", () => {
 
   // Spec 2789 §19 (ENG-767). Fault: a restored shared-item tab leaving the Computers pane instead of Team (where Shared
   // with me lives), the tab getting no shared host (it would say "Open … in Studio"), or a reopen adding a second tab.
-  it("a restored __shared__ tab selects the Team rail and re-authorizes; reopening the item focuses its one tab", async () => {
+  it("a restored shared tab selects the Team rail and re-authorizes; reopening the item focuses its one tab, a newer generation updates it in place", async () => {
     const { openStudioShared, registerRailItem, registerSidebarPane, registerStudioBuiltins, studioSharedRef } = await import("@matrix-os/ui/studio");
     const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
     const { Users } = await import("lucide-react");
@@ -336,7 +336,15 @@ describe("Electron Studio root", () => {
       // The restored tab keeps its exact locator and waits on the host's check (the organization is still loading here).
       expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
       act(() => { openStudioShared(locator); openStudioShared({ ...locator }); });
-      expect(useTabs.getState().tabs.filter((tab) => tab.kind === "studio" && tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__shared__")).toHaveLength(1);
+      const shared = () => useTabs.getState().tabs.filter((tab) => tab.kind === "studio" && tab.studioRef?.kind === "shared");
+      expect(shared()).toHaveLength(1);
+      const id = shared()[0]!.id;
+      act(() => { openStudioShared({ ...locator, authorityGeneration: 5, runtimeId: "owned-new" }); });
+      expect(shared()).toHaveLength(1);
+      expect(shared()[0]).toMatchObject({ id, studioRef: { kind: "shared", authorityGeneration: 5, runtimeId: "owned-new" } });
+      // An older generation never rolls the tab back.
+      act(() => { openStudioShared(locator); });
+      expect(shared()[0]!.studioRef).toMatchObject({ authorityGeneration: 5 });
     } finally {
       cleanup();
       unbind();

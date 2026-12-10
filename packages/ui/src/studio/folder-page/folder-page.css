@@ -49,3 +49,17 @@
   border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md);
   background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); color: var(--studio-text-primary); font: var(--studio-text-small);
 }
+
+/* ENG-767 Share… popover (100.1): WS-11's picker, then the reviewed inventory in the same popover. */
+.st-folder-share-popover { width: 360px; max-height: min(560px, 80vh); overflow: auto; padding: 14px 16px; }
+.st-folder-share-review { display: flex; flex-direction: column; gap: 10px; }
+.st-folder-share-review h2 { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); }
+.st-folder-share-review-meta { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); overflow-wrap: anywhere; }
+.st-folder-share-review ul {
+  margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; list-style: none;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken);
+  font: var(--studio-text-mono); color: var(--studio-text-primary);
+}
+.st-folder-share-review li { overflow-wrap: anywhere; }
+.st-folder-share-review [role="alert"] { margin: 0; font: var(--studio-text-small); color: var(--studio-text-primary); }
+.st-folder-share-review footer { display: flex; justify-content: flex-end; gap: 8px; }

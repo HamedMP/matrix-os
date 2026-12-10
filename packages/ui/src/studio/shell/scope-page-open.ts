@@ -45,6 +45,8 @@ export interface StudioScopePageHost {
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
   openFolder?: (target: { computerId: string; path: string }) => void;
+  /** ENG-767: Share… for a project's folder (`studioFolderShareOpener(isFlagOn)`); absent hides it. */
+  shareFolder?: (target: { computerId: string; path: string }) => void;
   /**
    * Starts a terminal on a computer, in `folder` (home-relative) when given: the space page passes its linked project's
    * root, so the terminal joins the space by its repo rule. Without it, no New terminal button.

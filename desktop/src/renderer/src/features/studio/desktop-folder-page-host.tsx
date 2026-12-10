@@ -11,6 +11,7 @@ import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-s
 import { useTabs } from "../../stores/tabs";
 import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { activateStudioTab } from "./studio-actions";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -59,13 +60,27 @@ export async function registerDesktopShareFolder(computerId: string, path: strin
 }
 
 /** Share… on a folder page: the current Matrix computer only, when the account has an organization. */
-function DesktopFolderShare({ computerId, path, name, onRegistered, shareRequest }: { computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }) {
+interface DesktopFolderShareProps { computerId: string; computerName: string; path: string; name: string; onRegistered(): void; shareRequest: number }
+
+function DesktopFolderShare(props: DesktopFolderShareProps) {
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const current = computerId === studioComputerIdForSlot(runtimeSlot ?? "primary");
+  const current = props.computerId === studioComputerIdForSlot(runtimeSlot ?? "primary");
   const sharing = useDesktopProjectSharingContext(current);
-  if (!current || !sharing) return null;
+  return current && sharing ? <DesktopFolderShareReady {...props} sharing={sharing} /> : null;
+}
+
+/** Mounted only for the current computer with collaboration available, so the membership listing is read only then. */
+function DesktopFolderShareReady({ computerId, computerName, path, name, onRegistered, shareRequest, sharing }: DesktopFolderShareProps & {
+  sharing: NonNullable<ReturnType<typeof useDesktopProjectSharingContext>>;
+}) {
+  const ownerActorId = useConnection((state) => state.userId);
+  const listing = useDesktopOrganizations();
+  const organizationName = listing.state === "loaded" ? listing.organizations.find((entry) => entry.organizationId === sharing.organizationId)?.name : undefined;
+  const organization = sharing.organizationId && organizationName ? { id: sharing.organizationId, name: organizationName } : null;
+  // No folder grant-confirm authority yet (WS-15): the picker stays unavailable, and nothing falls back to the legacy dialog.
   return (
-    <FolderShareButton api={sharing.api} runtimeId={sharing.runtimeId} organizationId={sharing.organizationId} path={path} folderName={name}
+    <FolderShareButton api={sharing.api} runtimeId={sharing.runtimeId} organization={organization} ownerActorId={ownerActorId}
+      computerName={computerName} path={path} folderName={name}
       register={(signal) => registerDesktopShareFolder(computerId, path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
   );
 }

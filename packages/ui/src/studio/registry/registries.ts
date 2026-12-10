@@ -187,7 +187,7 @@ export const registerCreateAction = (action: CreateAction) => createActions.regi
 // ── Sidebar row menus (L10.6 order) ─────────────────────────────────────────
 export const ROW_MENU_GROUPS = ["open", "place", "share", "edit", "destructive"] as const;
 export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
-export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
+export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team" | "folder";
 
 export interface RowMenuContext {
   incarnation?: string;
@@ -196,6 +196,8 @@ export interface RowMenuContext {
   computerId?: string;
   projectId?: string;
   ref?: StudioTabRef;
+  /** Folder rows (a project or folder group header): the home-relative folder it stands for, on that computer. */
+  folder?: { computerId: string; path: string };
   /** Chat rows: the chat is in the sidebar's Pinned section (Pin vs Unpin). */
   pinned?: boolean;
 }
@@ -215,6 +217,8 @@ export const ROW_MENU_MAX_CHILDREN = 50;
 interface SidebarRowMenuItemBase extends Flagged {
   id: string;
   rowKinds: readonly SidebarRowKind[];
+  /** More owner flags that must ALL be on, beside `flag` (ENG-767 Share…: team sharing and folder share). */
+  flags?: readonly string[];
   group: RowMenuGroup;
   label: string;
   icon?: LucideIcon;
@@ -282,7 +286,7 @@ const EMPTY_RESOLVED: ReadonlySet<string> = new Set();
 
 /** The entries that apply to this row (flag, row kind, `when`), before any `resolve` answer. */
 export function rowMenuCandidates(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): SidebarRowMenuItem[] {
-  return visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
+  return visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.flags || item.flags.every(isFlagOn)) && (!item.when || item.when(ctx)));
 }
 
 /** Builds a row menu in L10.6 order: open, place, share, edit, then destructive below a line. */

@@ -1,4 +1,4 @@
-import { WorkComputerAllocationSchema, WorkComputerQuoteSchema } from "../../work-computers.js";
+import { WorkComputerAllocationSchema, WorkComputerQuoteSchema } from "@matrix-os/contracts/work-computers";
 import { OsViewDesktopIconSchema, OsViewWindowGeometrySchema, OsViewAppStateSchema } from "#os-view";
 import { RabbitComputerIdSchema } from "#rabbits/ids";
 import { z } from "zod/v4";

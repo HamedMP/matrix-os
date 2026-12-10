@@ -50,7 +50,7 @@
     "packages/ui/src/collaboration/direct-api.ts": 3,
     "packages/ui/src/collaboration/direct-client.ts": 8,
     "packages/ui/src/collaboration/direct-streams.ts": 1,
-    "packages/ui/src/collaboration/folder-share-members.ts": 1,
+    "packages/ui/src/collaboration/folder-share-preparation.ts": 2,
     "packages/ui/src/collaboration/LegacyLiveAccessButton.tsx": 3,
     "packages/ui/src/collaboration/LegacyResourceAccessButton.tsx": 1,
     "packages/ui/src/collaboration/ProjectSharingDialog.tsx": 2,

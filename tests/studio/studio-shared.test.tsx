@@ -1,22 +1,23 @@
 // @vitest-environment jsdom
-// Spec 2789 §19 (ENG-767): a shared item (chat, terminal, project, folder, file) opens in one Studio builtin tab,
-// `__shared__`, that carries only the item's directory locator, follows the Team rail, and re-authorizes against the
-// owner runtime on every mount before showing anything of the resource.
-// Faults detected: a tab ref carrying an organization id, role or label (or ids the tab contract refuses); a reopen
-// building a different ref (a second tab instead of focus); a restored tab losing its exact locator; the tab not
-// selecting the Team rail; the reauthorize adapter accepting a scope for another id/owner/kind/organization, rolling
-// back to an older authority generation, or showing a server message; the surface rendering resource content before
-// "ok", auto-retrying after revocation, retrying without bound, or caching across locators; the terminal incarnation
-// not reaching the per-kind view (ENG-570); the surface not registered with the Studio builtins.
+// Spec 2789 §19 (ENG-767): a shared item (chat, terminal, project, folder, file) opens in one Studio tab whose ref is
+// the contract's first-class `{ kind: "shared" }` locator (WS-3 59a522654f), follows the Team rail, and re-authorizes
+// against the owner runtime on every mount before showing anything of the resource.
+// Faults detected: a tab ref carrying an organization id, role or label (or failing the tab contract); a reopen
+// building a different tab key (a second tab instead of focus); a newer generation opening a second tab or an older one
+// rolling the tab back; a restored tab losing its exact locator (window/os-view path round trip) or a tampered path
+// restoring; the tab not selecting the Team rail; the reauthorize adapter accepting a scope for another
+// id/owner/kind/organization/runtime, rolling back to an older authority generation, or showing a server message; the
+// surface rendering resource content before "ok", auto-retrying after revocation, retrying without bound, or caching
+// across locators; the terminal incarnation not reaching the per-kind view or not flowing back to the tab (ENG-570).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { StudioTabRefSchema, studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { StudioTabRefSchema, studioTabKey, type StudioSharedTabRef, type StudioTabRef } from "@matrix-os/contracts/studio";
 import {
-  createStudioSharedReauthorize, isStudioSharedRef, openStudioShared, registerStudioBuiltins, STUDIO_SHARED_PATH, StudioSharedContext,
-  StudioSharedSurface, studioHost, studioSharedLocator, studioSharedRef, tabSurfaceMeta, tabSurfaces, verifyStudioSharedScope,
-  type StudioSharedAccess, type StudioSharedHost, type StudioSharedLocator,
+  createStudioSharedReauthorize, isStudioSharedRef, mergeStudioSharedRef, openStudioShared, parseStudioSharedPath, registerStudioBuiltins,
+  StudioSharedContext, StudioSharedSurface, studioHost, studioSharedLocator, studioSharedPath, studioSharedRef, tabSurfaceMeta, tabSurfaces,
+  verifyStudioSharedScope, type StudioSharedAccess, type StudioSharedHost, type StudioSharedLocator,
 } from "@matrix-os/ui/studio";
 import { CollaborationDirectError } from "@matrix-os/ui";
 
@@ -43,9 +44,16 @@ function scope(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+/** A host read: the scope plus the runtime of the signed direct session that answered (here, the tab's). */
+const read = (overrides: Record<string, unknown> = {}) => ({ scope: scope(overrides), runtimeId: LOCATOR.runtimeId });
+
+const SHARED_REF: StudioSharedTabRef = {
+  kind: "shared", resourceKind: "terminal", scopeId: SCOPE_ID, runtimeId: LOCATOR.runtimeId, ownerId: LOCATOR.ownerId,
+  authorityGeneration: 4, terminalIncarnation: "inc_7f3a",
+};
 
 describe("openStudioShared", () => {
-  it("opens one builtin tab whose params hold only the locator ids, valid for the tab contract, and restorable exactly", () => {
+  it("opens the contract's shared ref, holding only the locator, valid for the tab contract, and restorable exactly", () => {
     const openTab = vi.fn();
     const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
     try {
@@ -55,9 +63,8 @@ describe("openStudioShared", () => {
     const [ref, options] = openTab.mock.calls[0] as [StudioTabRef, { title?: string }];
     expect(options).toEqual({ title: "deploy logs" });
     expect(StudioTabRefSchema.safeParse(ref).success).toBe(true);
-    expect(ref).toMatchObject({ kind: "builtin", path: STUDIO_SHARED_PATH });
-    const params = ref.kind === "builtin" ? ref.params ?? {} : {};
-    expect(Object.keys(params).sort()).toEqual(["gen", "inc", "kind", "owner", "runtime", "scope"]);
+    expect(ref).toEqual(SHARED_REF);
+    expect(studioTabKey(ref)).toBe(`shared|${SCOPE_ID}`);
     // No organization id, role, label or content travels in the ref.
     const serialized = JSON.stringify(ref);
     for (const leaked of [ORG, "editor", "viewer", "deploy logs"]) expect(serialized).not.toContain(leaked);
@@ -66,19 +73,19 @@ describe("openStudioShared", () => {
     expect(isStudioSharedRef(ref)).toBe(true);
   });
 
-  it("builds the same ref for the same locator, so a reopen focuses the existing tab, and a different one otherwise", () => {
+  it("keys a tab by scope: the same item (any generation) shares a key, another item does not", () => {
     const a = studioSharedRef(LOCATOR)!;
-    const again = studioSharedRef({ ...LOCATOR })!;
-    expect(studioTabKey(again)).toBe(studioTabKey(a));
+    expect(studioTabKey(studioSharedRef({ ...LOCATOR })!)).toBe(studioTabKey(a));
+    expect(studioTabKey(studioSharedRef({ ...LOCATOR, authorityGeneration: 9 })!)).toBe(studioTabKey(a));
     expect(studioTabKey(studioSharedRef({ ...LOCATOR, scopeId: "0d3b5f7a-1c2e-4f6a-8b9c-0d1e2f3a4b5c" })!)).not.toBe(studioTabKey(a));
     const chat = studioSharedRef({ scopeId: SCOPE_ID, runtimeId: "owned-ab12", ownerId: "user_abc", kind: "chat", authorityGeneration: 1 })!;
-    expect(chat.kind === "builtin" ? Object.keys(chat.params ?? {}) : []).not.toContain("inc");
+    expect(chat).not.toHaveProperty("terminalIncarnation");
   });
 
   it.each<[string, Record<string, unknown>]>([
     ["a traversal owner id", { ownerId: "../user" }],
     ["a runtime id with a space", { runtimeId: "vps: x" }],
-    ["an owner id too long to encode", { ownerId: "U".repeat(60) }],
+    ["an owner id too long for the contract", { ownerId: "U".repeat(129) }],
     ["a non-uuid scope id", { scopeId: "scope-1" }],
     ["an unshareable kind", { kind: "app" }],
     ["a zero generation", { authorityGeneration: 0 }],
@@ -94,32 +101,74 @@ describe("openStudioShared", () => {
     expect(openTab).not.toHaveBeenCalled();
   });
 
-  it("reads no locator from a tampered or foreign ref", () => {
-    const ref = studioSharedRef(LOCATOR)!;
-    if (ref.kind !== "builtin") throw new Error("expected builtin");
-    expect(studioSharedLocator({ ...ref, path: "__inbox__" })).toBeNull();
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, owner: "iuser_1x" } })).toBeNull(); // decodes to "user:x", not an actor id
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, owner: "user-x" } })).toBeNull(); // not an encoded value
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, owner: "iuser_9" } })).toBeNull(); // unknown escape
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, gen: "0" } })).toBeNull();
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, kind: "app" } })).toBeNull();
-    expect(studioSharedLocator({ ...ref, params: { ...ref.params, extra: "x" } })).toBeNull();
+  it("reads no locator from a foreign ref or a shared ref the directory would refuse", () => {
+    expect(studioSharedLocator({ kind: "builtin", computerId: "local", path: "__inbox__" })).toBeNull();
+    expect(studioSharedLocator(null)).toBeNull();
+    // The contract allows generation 0 and SafeId owners with '.' or ':'; a directory locator does not.
+    expect(studioSharedLocator({ ...SHARED_REF, authorityGeneration: 0 })).toBeNull();
+    expect(studioSharedLocator({ ...SHARED_REF, ownerId: "user:x" })).toBeNull();
+    expect(studioSharedLocator({ ...SHARED_REF, resourceKind: "chat" })).toBeNull(); // an incarnation on a chat
   });
 });
 
-describe("the __shared__ surface registration", () => {
-  it("registers with the Studio builtins and belongs to the Team rail", () => {
+describe("mergeStudioSharedRef (one tab per scope)", () => {
+  it("a newer generation replaces the tab's ref in place and keeps an established incarnation", () => {
+    const next = { ...SHARED_REF, authorityGeneration: 7, runtimeId: "owned-new" };
+    delete (next as Partial<StudioSharedTabRef>).terminalIncarnation;
+    expect(mergeStudioSharedRef(SHARED_REF, next)).toEqual({ ...next, terminalIncarnation: "inc_7f3a" });
+    expect(mergeStudioSharedRef(SHARED_REF, { ...next, terminalIncarnation: "inc_new" }).terminalIncarnation).toBe("inc_new");
+  });
+
+  it("an older generation never rolls the tab back", () => {
+    expect(mergeStudioSharedRef(SHARED_REF, { ...SHARED_REF, authorityGeneration: 2, runtimeId: "owned-old" })).toBe(SHARED_REF);
+  });
+
+  it("another scope is not merged", () => {
+    const other = { ...SHARED_REF, scopeId: "0d3b5f7a-1c2e-4f6a-8b9c-0d1e2f3a4b5c", authorityGeneration: 9 };
+    expect(mergeStudioSharedRef(SHARED_REF, other)).toBe(SHARED_REF);
+  });
+});
+
+describe("shared window/os-view paths (Web windows, Electron native restore)", () => {
+  it("encode the full ref reversibly", () => {
+    const path = studioSharedPath(SHARED_REF)!;
+    expect(path.startsWith("__shared__:")).toBe(true);
+    expect(parseStudioSharedPath(path)).toEqual(SHARED_REF);
+    const chat: StudioSharedTabRef = { kind: "shared", resourceKind: "chat", scopeId: SCOPE_ID, runtimeId: "owned-ab12", ownerId: "user_abc", authorityGeneration: 0 };
+    expect(parseStudioSharedPath(studioSharedPath(chat)!)).toEqual(chat);
+    for (const leaked of [ORG, "editor"]) expect(path).not.toContain(leaked);
+  });
+
+  it.each<[string, string]>([
+    ["the bare built-in path", "__shared__"],
+    ["another built-in", "__inbox__:kind=chat"],
+    ["an unknown key", `${studioSharedPath(SHARED_REF)}&org=org_x`],
+    ["a duplicate key", `${studioSharedPath(SHARED_REF)}&gen=9`],
+    ["a non-decimal generation", studioSharedPath(SHARED_REF)!.replace("gen=4", "gen=0x4")],
+    ["a negative generation", studioSharedPath(SHARED_REF)!.replace("gen=4", "gen=-1")],
+    ["a non-uuid scope", studioSharedPath(SHARED_REF)!.replace(SCOPE_ID, "scope-1")],
+    ["an unshareable kind", studioSharedPath(SHARED_REF)!.replace("kind=terminal", "kind=app")],
+    ["a missing owner", studioSharedPath(SHARED_REF)!.replace(/&owner=[^&]*/, "")],
+    ["an over-long path", `${studioSharedPath(SHARED_REF)}${"x".repeat(2048)}`],
+  ])("refuses %s", (_name, path) => {
+    expect(parseStudioSharedPath(path)).toBeNull();
+  });
+});
+
+describe("the shared surface registration", () => {
+  it("registers with the Studio builtins for kind 'shared' and belongs to the Team rail", () => {
     registerStudioBuiltins();
-    expect(tabSurfaces.get(`builtin:${STUDIO_SHARED_PATH}`)?.component).toBe(StudioSharedSurface);
-    // A restored tab (params or not) resolves to the Team rail, so activation re-selects the Team pane.
-    expect(tabSurfaceMeta(studioSharedRef(LOCATOR)).railId).toBe("team");
-    expect(tabSurfaceMeta({ kind: "builtin", computerId: "local", path: STUDIO_SHARED_PATH }).railId).toBe("team");
+    expect(tabSurfaces.get("shared")?.component).toBe(StudioSharedSurface);
+    // The builtin `__shared__` path is retired: nothing resolves it.
+    expect(tabSurfaces.get("builtin:__shared__")).toBeUndefined();
+    // A restored tab resolves to the Team rail, so activation re-selects the Team pane.
+    expect(tabSurfaceMeta(SHARED_REF).railId).toBe("team");
   });
 });
 
 describe("verifyStudioSharedScope", () => {
   it("accepts the exact scope for the selected organization", () => {
-    expect(verifyStudioSharedScope(scope(), LOCATOR, ORG)).toMatchObject({ status: "ok", role: "editor", generation: 4 });
+    expect(verifyStudioSharedScope(read(), LOCATOR, ORG)).toMatchObject({ status: "ok", role: "editor", generation: 4 });
   });
 
   it.each<[string, Record<string, unknown>, string | null, string]>([
@@ -132,21 +181,35 @@ describe("verifyStudioSharedScope", () => {
     ["no read capability", { capabilities: { read: false, discuss: false, manageMembers: false, requestAi: false } }, ORG, "revoked"],
     ["a malformed body", { revision: "x" }, ORG, "not_found"],
   ])("refuses %s", (_name, change, organizationId, reason) => {
-    expect(verifyStudioSharedScope(scope(change), LOCATOR, organizationId)).toEqual({ status: "unavailable", reason });
+    expect(verifyStudioSharedScope(read(change), LOCATOR, organizationId)).toEqual({ status: "unavailable", reason });
   });
 
   it("refuses without a selected organization", () => {
-    expect(verifyStudioSharedScope(scope(), LOCATOR, null)).toEqual({ status: "unavailable", reason: "wrong_org" });
+    expect(verifyStudioSharedScope(read(), LOCATOR, null)).toEqual({ status: "unavailable", reason: "wrong_org" });
   });
 
   it("accepts a newer authority generation as a fresh resolution", () => {
-    expect(verifyStudioSharedScope(scope({ authorityGeneration: "9" }), LOCATOR, ORG)).toMatchObject({ status: "ok", generation: 9 });
+    expect(verifyStudioSharedScope(read({ authorityGeneration: "9" }), LOCATOR, ORG)).toMatchObject({ status: "ok", generation: 9 });
+  });
+
+  // WS-11 (ENG-767): exact-runtime restore. The read must name the runtime its signed direct session reached; a bare
+  // scope (no runtime) can't prove it and is refused.
+  it("refuses a bare scope that names no runtime", () => {
+    expect(verifyStudioSharedScope(scope(), LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
+    expect(verifyStudioSharedScope({ scope: scope() }, LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
+  });
+
+  it("checks a read that names its runtime against the tab's runtime (logical forms agree)", () => {
+    expect(verifyStudioSharedScope({ scope: scope(), runtimeId: LOCATOR.runtimeId }, LOCATOR, ORG)).toMatchObject({ status: "ok" });
+    expect(verifyStudioSharedScope({ scope: scope(), runtimeId: "vps-0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }, LOCATOR, ORG)).toMatchObject({ status: "ok" });
+    expect(verifyStudioSharedScope({ scope: scope(), runtimeId: "owned-elsewhere" }, LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
+    expect(verifyStudioSharedScope({ scope: scope(), runtimeId: 42 }, LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
   });
 });
 
 describe("createStudioSharedReauthorize", () => {
   it("reads the exact scope with an abortable signal and verifies it", async () => {
-    const readScope = vi.fn(async () => scope());
+    const readScope = vi.fn(async () => read());
     const reauthorize = createStudioSharedReauthorize(readScope);
     const result = await reauthorize(LOCATOR, { organizationId: ORG, signal: new AbortController().signal });
     expect(result).toMatchObject({ status: "ok" });
@@ -154,7 +217,7 @@ describe("createStudioSharedReauthorize", () => {
   });
 
   it("makes no request without a selected organization", async () => {
-    const readScope = vi.fn(async () => scope());
+    const readScope = vi.fn(async () => read());
     const result = await createStudioSharedReauthorize(readScope)(LOCATOR, { organizationId: null, signal: new AbortController().signal });
     expect(result).toEqual({ status: "unavailable", reason: "wrong_org" });
     expect(readScope).not.toHaveBeenCalled();
@@ -370,7 +433,46 @@ describe("StudioSharedSurface", () => {
     mount(null);
     expect(screen.getByRole("region", { name: "Open this shared item in Studio" })).toBeInTheDocument();
     cleanup();
-    mount(makeHost(), { kind: "builtin", computerId: "local", path: STUDIO_SHARED_PATH });
+    mount(makeHost(), { kind: "builtin", computerId: "local", path: "__shared__" });
     expect(screen.getByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument();
+  });
+
+  it("a newer generation on the same tab re-authorizes with it", async () => {
+    const host = makeHost();
+    const view = mount(host);
+    await screen.findByTestId("resource");
+    view.update(host, { ...REF, authorityGeneration: 6 } as StudioTabRef);
+    await waitFor(() => expect(host.reauthorize).toHaveBeenCalledTimes(2));
+    expect(host.reauthorize.mock.calls[1]![0]).toEqual({ ...LOCATOR, authorityGeneration: 6 });
+  });
+
+  it("ENG-570: the view's bound incarnation flows back to the host for this tab; an incarnation change alone does not re-check", async () => {
+    const bindTerminalIncarnation = vi.fn();
+    const host = makeHost({
+      bindTerminalIncarnation,
+      renderShared: (_access, locator, view) => (
+        <button type="button" data-testid="resource" onClick={() => view?.onTerminalBound("inc_9b2c")}>{locator.terminalIncarnation ?? "-"}</button>
+      ),
+    });
+    const ref = mount(host);
+    fireEvent.click(await screen.findByTestId("resource"));
+    expect(bindTerminalIncarnation).toHaveBeenCalledWith("tab-1", "inc_9b2c");
+    // The host writes it into the tab's ref; the mounted view keeps its access and sees the new incarnation.
+    ref.update(host, { ...REF, terminalIncarnation: "inc_9b2c" } as StudioTabRef);
+    expect(await screen.findByText("inc_9b2c")).toBeInTheDocument();
+    expect(host.reauthorize).toHaveBeenCalledTimes(1);
+  });
+
+  it("ENG-570: an invalid or unchanged incarnation is not reported", async () => {
+    const bindTerminalIncarnation = vi.fn();
+    mount(makeHost({
+      bindTerminalIncarnation,
+      renderShared: (_access, _locator, view) => (
+        <><button type="button" onClick={() => view?.onTerminalBound("bad id!")}>bad</button><button type="button" onClick={() => view?.onTerminalBound("inc_7f3a")}>same</button></>
+      ),
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "bad" }));
+    fireEvent.click(screen.getByRole("button", { name: "same" }));
+    expect(bindTerminalIncarnation).not.toHaveBeenCalled();
   });
 });
