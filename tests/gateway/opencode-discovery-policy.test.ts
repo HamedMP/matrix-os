@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.js";
+import { createGenericHarnessModelCatalogReader } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
 import { createOpenCodeCodingAgentProvider } from "../../packages/gateway/src/coding-agents/opencode-provider.js";
 import { createNativeCodingModelCatalogSource } from "../../packages/gateway/src/chat/native-coding-model-catalog.js";
 import { openCodeOwnerDisabled, shouldDiscoverOpenCodeForMutation } from "../../packages/gateway/src/ai-providers/opencode-discovery-policy.js";
@@ -41,6 +42,13 @@ describe("disabled OpenCode passive discovery", () => {
       const readModels = createNativeCodingModelCatalogSource({ homePath, openCodeCommand: command, runCommand });
       expect(await readModels({ ...summary, availability: "available" })).toBeNull();
       expect(runCommand).not.toHaveBeenCalled();
+
+      const listModels = vi.fn(async () => ({ stdout: "opencode/big-pickle\n", stderr: "" }));
+      const reader = createGenericHarnessModelCatalogReader({ homePath, enabledHarnesses: ["opencode"], run: listModels });
+      expect((await reader.getCatalog({ refresh: true })).accessSources).toEqual([]);
+      expect(listModels).not.toHaveBeenCalled();
+      expect((await reader.getCatalog({ includeDisabledOpenCodeDiscovery: true })).accessSources).toHaveLength(1);
+      expect(listModels).toHaveBeenCalledOnce();
 
       route.enablementOrigin = "generated_default";
       await writeFile(settingsPath, JSON.stringify(settings));

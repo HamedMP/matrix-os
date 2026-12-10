@@ -42,7 +42,7 @@ describe("generic harness model catalog", () => {
       return { stdout: command === "opencode" ? `opencode/${model}\n` : `provider model\nlocal ${model}\n`, stderr: "" };
     });
     const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
-      enabledHarnesses: ["pi", "opencode"], run, now: () => new Date(time) });
+      enabledHarnesses: ["pi", "opencode"], run, now: () => new Date(time), openCodeDisabled: async () => false });
     await reader.getCatalog();
     time += 60_001;
     updating = true;
@@ -55,6 +55,7 @@ describe("generic harness model catalog", () => {
       for (const result of stale) expect(result.providers.flatMap(provider => provider.models.map(model => model.id)).sort())
         .toEqual(["local:old", "opencode:old"]);
       const forced = reader.getCatalog({ refresh: true });
+      await Promise.resolve(); // Let the forced read cross the saved-policy check before the CLI finishes.
       listed.resolve();
       expect((await forced).accessSources.flatMap(source => source.eligibleModelIds).sort()).toEqual(["local:new", "opencode:new"]);
       expect((await reader.getCatalog()).providers).toEqual((await forced).providers);
@@ -87,7 +88,8 @@ describe("generic harness model catalog", () => {
       const cold = new Promise<{ stdout: string; stderr: string }>(resolve => { finish = resolve; });
       const run = vi.fn(async (command: string) => command === "opencode" ? cold
         : { stdout: "provider model\nlocal example\n", stderr: "" });
-      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", enabledHarnesses: ["pi", "opencode"], run });
+      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+        enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => false });
       const first = reader.getCatalog();
       await vi.waitFor(() => expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 })));
       await vi.advanceTimersByTimeAsync(5_000);
@@ -195,6 +197,7 @@ not a model
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run,
       now: () => new Date("2026-08-31T12:00:00.000Z"),
     });
@@ -237,11 +240,13 @@ not a model
   });
 
   it("caps the merged provider catalog when Pi and OpenCode expose disjoint model sets", async () => {
-    const piModels = Array.from({ length: 256 }, (_, index) => `openai model-${index} 128K 16K yes no`).join("\n");
+    const piModels = ["provider model context max-out thinking images",
+      ...Array.from({ length: 256 }, (_, index) => `openai model-${index} 128K 16K yes no`)].join("\n");
     const openCodeModels = Array.from({ length: 256 }, (_, index) => `openai/model-${index + 256}`).join("\n");
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
         stdout: command === "opencode" ? openCodeModels : piModels,
         stderr: "",
@@ -269,6 +274,7 @@ not a model
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
         stdout: command === "opencode" ? openCodeModels : piModels,
         stderr: "",
