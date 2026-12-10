@@ -1,4 +1,5 @@
 import { attachPlacementTicket } from "../../packages/platform/src/public-api/placement-ticket.js";
+import { createOwnedSlotActions } from "../../packages/platform/src/owned-machines/slot-actions.js";
 import { buildForwardedProxyHeaders } from "../../packages/platform/src/session-routing-proxy.js";
 import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ async function machine(slot: string, clerkUserId = "user_alice", handle = `alice
 function app(env: Record<string, string> = { MATRIX_FLAGS: "studio_v2,studio_v2_api" }, user = "user_alice") {
   return createApp({
     db, orchestrator: stubOrchestrator(), platformSecret: SECRET,
+    ownedSlotActions: createOwnedSlotActions(db, []),
     clerkAuth: createClerkAuth({ verifyToken: vi.fn().mockResolvedValue({ sub: user }) }),
     env: { ...process.env, ...env },
   });
@@ -36,6 +38,32 @@ beforeEach(async () => { db = await setupProxyRoutingTest(); });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
 describe("platform computers.list / computers.get", () => {
+  it("renames an owner's slot and checks the current name before revoking access", async () => {
+    const slot = "owned-1234abcd";
+    await machine(slot);
+    const machineId = "m-alice-" + slot;
+    await db.executor.updateTable("user_machines").set({ substrate: "owned", provisioning_class: "owned", hetzner_server_id: null })
+      .where("machine_id", "=", machineId).execute();
+    await sql`INSERT INTO owned_machine_links (machine_id,clerk_user_id,display_name) VALUES
+      (${machineId}, 'user_alice', 'Build server')`.execute(db.executor);
+    const target = app();
+    const change = { runtimeSlot: slot, label: "My server" };
+    const crossSite = await target.request("/api/v1/computers.update", {
+      method: "POST", headers: { cookie: "__session=test", origin: "https://other.example", "content-type": "application/json" },
+      body: JSON.stringify(change),
+    });
+    expect(crossSite.status).toBe(403);
+    expect((await call(app(undefined, "user_bob"), "computers.update", change)).status).toBe(404);
+    const renamed = await call(target, "computers.update", change);
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toMatchObject({ result: change });
+    expect(await (await call(target, "computers.get", { computer: slot })).json()).toMatchObject({ result: { label: "My server" } });
+    expect((await call(target, "computers.remove", { runtimeSlot: slot, confirmName: "Build server" })).status).toBe(409);
+    expect((await call(target, "computers.remove", { runtimeSlot: "primary", confirmName: "My server" })).status).toBe(400);
+    expect((await call(app(undefined, "user_bob"), "computers.remove", { runtimeSlot: slot, confirmName: "My server" })).status).toBe(404);
+    expect((await call(target, "computers.remove", { runtimeSlot: slot, confirmName: "My server" })).status).toBe(200);
+    expect((await call(target, "computers.get", { computer: slot })).status).toBe(404);
+  });
   it("returns a public Chat share base for the requested slot only when negotiated", async () => {
     await machine("build");
     const target = app({ MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_APP_ORIGIN: "https://app.example.test" });

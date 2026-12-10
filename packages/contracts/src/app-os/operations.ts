@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { OwnedMachineRuntimeSlotSchema, OwnedMachineDisplayNameSchema, OwnedMachineNameSchema } from "#owned-machine";
 import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
 import { APP_OS_RISKY_SCOPE_NAMES, type AppOsScope } from "#app-os/scopes";
@@ -227,6 +228,16 @@ const coreOperations = {
     output: ComputersListOutputSchema,
   },
   /** One computer by runtime slot. */
+  "computers.update": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.manage",
+    input: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, label: OwnedMachineNameSchema }),
+    output: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, label: OwnedMachineDisplayNameSchema }),
+  },
+  "computers.remove": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.manage",
+    input: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, confirmName: OwnedMachineDisplayNameSchema }),
+    output: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, removed: z.literal(true) }),
+  },
   "computers.get": {
     since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
     input: ComputersGetInputSchema,
