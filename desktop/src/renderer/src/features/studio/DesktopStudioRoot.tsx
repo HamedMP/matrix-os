@@ -4,7 +4,7 @@ import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
-  masterChatTabViews, withoutMasterChats,
+  masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -65,6 +65,8 @@ const AGENTS_FLAG = "studio_v2_agents";
 let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
+/** After a chat's Delete is confirmed by the server: no tab keeps showing it. */
+const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getState().tabs) if (tab.chatId === chatId) closeStudioTab(tab.id); };
 
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
@@ -190,6 +192,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
   const api = useConnection((s) => s.api);
+  const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
@@ -292,8 +295,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     void patchSidebar(patch).then((result) => { if (!result.ok) console.warn("[studio] sidebar config not saved", result.reason); });
   }, [patchSidebar]);
   // Figma 3b.2 + L10.1: this computer's chats under Chats, with the chat row menu; master chats stay tab-only (5.1).
-  const studioChats = useDesktopStudioChats(computerId);
-  const chats = useMemo(() => withoutMasterChats([...studioChats.pinned, ...studioChats.chats], masters), [studioChats.pinned, studioChats.chats, masters]);
+  const masterChatIds = useMemo(() => new Set(masters.map((row) => row.chatId)), [masters]);
+  const { chats, dialog: chatDeleteDialog } = useDesktopStudioChats({ computerId, api, runtimeSlot: data.runtimeSlot, authGeneration,
+    projects: data.projects, openChat: openStudioChatTab, closeChatTabs: closeStudioChatTabs, masterChatIds });
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
@@ -618,7 +622,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
-      {studioChats.dialog}
+      {chatDeleteDialog}
     </div>
   );
 }

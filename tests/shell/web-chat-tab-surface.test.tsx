@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanonicalProviderCatalogSchema } from "@matrix-os/contracts";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
+import { requestChatAction } from "@matrix-os/ui";
 
 const flag = vi.hoisted(() => ({ value: true as boolean | null }));
 vi.mock("@clerk/nextjs", () => ({ useOrganization: () => ({ organization: null }), useAuth: () => ({ userId: null, sessionId: null }) }));
@@ -168,6 +169,18 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
       fireEvent.keyDown(editor, { key: "Enter" });
       await waitFor(() => expect(chat.renameConversation).toHaveBeenCalledWith("chat_tab", "Ship sprint", expect.any(Function)));
       await waitFor(() => expect(within(screen.getByTestId("host-title")).queryByRole("textbox")).toBeNull());
+    });
+
+    // Studio row menu Rename (Figma L10.1) opens the chat and asks its header title for the editor.
+    // Fault: Rename from the sidebar opened the chat but no editor, or edited another chat's title.
+    it("starts the title editor when the row menu asked to rename this chat, and only this chat", async () => {
+      requestChatAction("chat_elsewhere", "rename");
+      const first = render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost>);
+      expect(within(screen.getByTestId("host-title")).getByRole("button", { name: "Rename Plan sprint" })).toBeInTheDocument();
+      first.unmount();
+      requestChatAction("chat_tab", "rename");
+      render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost>);
+      expect(await within(screen.getByTestId("host-title")).findByRole("textbox", { name: "Rename Plan sprint" })).toHaveValue("Plan sprint");
     });
 
     it("puts sharing, the inspector toggle and Offline in the host's right actions", () => {

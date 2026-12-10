@@ -1,25 +1,29 @@
 // @vitest-environment jsdom
-// Outcome (Figma L10.1 `3186:141825`, Electron Studio): the Studio sidebar lists this computer's chats under Pinned
-// and Chats, and right-clicking one shows Rename · Pin · Move to project › · Fork · Share… | Archive · Delete, each
-// running the Electron chat action through the canonical chat client.
+// Outcome (Figma L10.1 `3186:141825`, Electron Studio): the Studio sidebar lists this computer's chats, and
+// right-clicking one shows Rename · Pin · Move to project › · Fork · Share… | Archive · Delete, each running the
+// Electron chat action through the canonical chat client.
 // Faults detected: no chat rows (nothing to right-click), entries out of Figma order, Archive drawn red, a pinned chat
 // offered Pin, Delete without its confirmation or removed before the server confirms, moving/archiving/deleting a
-// running chat, a Move submenu that moves to the current project, Rename/Share that open nothing.
+// running chat, a Move submenu that moves to the current project, Rename/Share that open nothing, a menu that acts on
+// the master chat or on another computer's row, and a stale Delete confirmation that deletes through another computer.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalChatNavigationResponse } from "@matrix-os/contracts";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
-  TabPane: ({ tab }: { tab: { title: string } }) => <div data-testid="pane">{tab.title}</div>,
+  TabPane: ({ tab }: { tab: { title: string } }) => <div data-testid="pane">{tab.title}<textarea aria-label={`${tab.title} draft`} /></div>,
   TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+/** Recent: the sidebar drops idle chats untouched for a week (slice 1b). */
+const recent = () => new Date(Date.now() - 5 * 60_000).toISOString();
+
 function item(id: string, title: string, options: { pinned?: boolean; running?: boolean; projectId?: string } = {}) {
   return {
-    chat: { id, title, titleVersion: 1, revision: 3, lifecycle: "active", attention: "none", messageCount: 2, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+    chat: { id, title, titleVersion: 1, revision: 3, lifecycle: "active", attention: "none", messageCount: 2, createdAt: recent(), updatedAt: recent(),
       userState: { readThroughSeq: 0, pinned: options.pinned ?? false, muted: false } },
     readState: { version: 1, unread: false, markedUnread: false, latestIncomingSeq: 4, readThroughSeq: 4 },
     classification: { kind: "ordinary" }, persistence: "personal",
@@ -28,21 +32,27 @@ function item(id: string, title: string, options: { pinned?: boolean; running?: 
   };
 }
 
+const defaultNavigation = async (): Promise<CanonicalChatNavigationResponse> => ({ version: 1, truncated: false, items: [
+  item("chat_week", "Plan my week", { projectId: "proj_home" }), item("chat_pinned", "Pinned notes", { pinned: true }), item("chat_busy", "Long build", { running: true }),
+] }) as unknown as CanonicalChatNavigationResponse;
 const client = {
-  navigation: vi.fn(async (): Promise<CanonicalChatNavigationResponse> => ({ version: 1, truncated: false, items: [
-    item("chat_week", "Plan my week", { projectId: "proj_home" }), item("chat_pinned", "Pinned notes", { pinned: true }), item("chat_busy", "Long build", { running: true }),
-  ] }) as unknown as CanonicalChatNavigationResponse),
+  navigation: vi.fn(defaultNavigation),
   updateUserState: vi.fn(async (id: string, input: { pinned: boolean }) => ({ ...item(id, "x", { pinned: input.pinned }), chat: { ...item(id, "Plan my week", { pinned: input.pinned }).chat, revision: 4 } })),
   updateLifecycle: vi.fn(async (id: string) => ({ ...item(id, "Plan my week"), chat: { ...item(id, "Plan my week").chat, revision: 4, lifecycle: "archived" } })),
   delete: vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" })),
   updateReadState: vi.fn(async (id: string) => ({ ...item(id, "Plan my week"), readState: { version: 2, unread: true, markedUnread: true, latestIncomingSeq: 4, readThroughSeq: 4 } })),
   updateProject: vi.fn(async (id: string, input: { projectId: string }) => ({ ...item(id, "Plan my week", { projectId: input.projectId }), chat: { ...item(id, "Plan my week").chat, revision: 4 } })),
 };
+let replacementClient: typeof client | null = null;
 vi.mock("@desktop/renderer/src/lib/canonical-chat-client", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  createCanonicalChatClient: () => client,
+  createCanonicalChatClient: () => replacementClient ?? client,
 }));
 const fork = vi.fn();
+const masterList = vi.fn(async (): Promise<Array<{ scope: "global"; record: { chat: { id: string } } }>> => []);
+const masterClient = { ensureMaster: vi.fn(async () => undefined), listMasters: masterList };
+vi.mock("@matrix-os/ui", async (importOriginal) => ({ ...(await importOriginal<object>()), createWs5ChatClient: () => masterClient }));
+vi.mock("@desktop/renderer/src/features/chat/use-desktop-studio-v2-chat", () => ({ useDesktopStudioV2Chat: () => true }));
 vi.mock("@desktop/renderer/src/features/chat/use-desktop-row-fork", () => ({
   useDesktopRowFork: (_api: unknown, open: (record: { chat: { id: string; title: string } }) => void) => ({
     error: null,
@@ -51,6 +61,8 @@ vi.mock("@desktop/renderer/src/features/chat/use-desktop-row-fork", () => ({
 }));
 
 import { clearChatNavigationScopes, takeChatActionRequest } from "@matrix-os/ui";
+import { buildRowMenu, RegistryRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+import { useDesktopStudioChats } from "@desktop/renderer/src/features/studio/desktop-studio-chats";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useBoard } from "@desktop/renderer/src/stores/board";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
@@ -59,6 +71,7 @@ import { useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-
 
 const initialConnection = useConnection.getState();
 beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("HTTP disabled in synthetic fixture"); }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -68,7 +81,10 @@ beforeEach(() => {
   useBoard.setState({ projects: [{ id: "proj_home", slug: "home", name: "home", kind: "scratch" }, { id: "proj_matrix", slug: "matrix-os", name: "matrix-os", kind: "scratch" }] });
   useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: {} as never });
   for (const fn of Object.values(client)) fn.mockClear();
+  client.navigation.mockImplementation(defaultNavigation);
+  replacementClient = null;
   fork.mockClear();
+  masterList.mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); clearChatNavigationScopes(); useConnection.setState(initialConnection); });
 
@@ -83,6 +99,58 @@ const entry = (menu: HTMLElement, name: string) => within(menu).getByRole("menui
 const chatTab = (chatId: string) => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId && tab.kind === "work" && tab.workRoute === "chat" && tab.chatId === chatId);
 
 describe("Electron Studio chat row menu (L10.1)", () => {
+  it("the first menu after a StrictMode mount still runs its chat action", async () => {
+    render(<React.StrictMode><DesktopStudioRoot onViewChange={vi.fn()} /></React.StrictMode>);
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Pin"));
+    await waitFor(() => expect(client.updateUserState).toHaveBeenCalledWith("chat_week", { pinned: true }));
+  });
+
+  it("unmounting an older host does not clear a replacement host's actions", async () => {
+    // Two Studio roots cannot mount at once (their shell banners register once), so the hosts here are the chat hook.
+    function MenuHost({ api }: { api: object }) {
+      const { chats, dialog } = useDesktopStudioChats({ computerId: "computer:primary", api: api as never, runtimeSlot: "primary", authGeneration: 1,
+        projects: [], openChat: vi.fn(), closeChatTabs: vi.fn() });
+      const chat = chats.find((row) => row.id === "chat_week");
+      return <>{dialog}{chat ? <RegistryRowMenu isFlagOn={() => true} row={{ type: "chat", key: "chat:chat_week", depth: 1, pinned: false, chat }}>
+        <button role="treeitem">Plan my week</button>
+      </RegistryRowMenu> : null}</>;
+    }
+    const older = render(<MenuHost api={{}} />);
+    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    const nextPin = vi.fn(async (id: string, input: { pinned: boolean }) => ({ ...item(id, "Plan my week", input), chat: { ...item(id, "Plan my week", input).chat, revision: 4 } }));
+    replacementClient = { ...client, updateUserState: nextPin };
+    const replacement = render(<MenuHost api={{}} />);
+    await within(replacement.container).findByRole("treeitem", { name: /Plan my week/ });
+    older.unmount();
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Pin"));
+    await waitFor(() => expect(nextPin).toHaveBeenCalledWith("chat_week", { pinned: true }));
+    expect(client.updateUserState).not.toHaveBeenCalled();
+  });
+
+  it("the master chat stays a tab, never a row, and the chat entries never act on it", async () => {
+    masterList.mockResolvedValue([{ scope: "global", record: { chat: { id: "chat_global" } } }]);
+    client.navigation.mockResolvedValue({ version: 1, truncated: false, items: [item("chat_global", "Global master"), item("chat_week", "Plan my week")] } as unknown as CanonicalChatNavigationResponse);
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    await waitFor(() => expect(useTabs.getState().tabs[0]?.chatId).toBe("chat_global"));
+    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    expect(screen.queryByRole("treeitem", { name: /Global master/ })).toBeNull();
+    // A stale or forged context for the master chat finds no entry to run.
+    const ctx = { rowKind: "chat" as const, id: "chat_global", ref: { kind: "chat" as const, computerId: "computer:primary", chatId: "chat_global" } };
+    expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
+    act(() => sidebarRowMenus.get("chat.delete")?.run?.(ctx));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // An ordinary row still opens its own chat.
+    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    expect(chatTab("chat_week")).toBeDefined();
+  });
+
+  it("a chat row of another computer gets no chat entries from this computer", async () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    const ctx = { rowKind: "chat" as const, id: "chat_week", ref: { kind: "chat" as const, computerId: "computer:build-server", chatId: "chat_week" } };
+    expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
+  });
+
   it("lists the computer's chats and shows the Figma entries in order, with only Delete red", async () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const menu = await openRowMenu("Plan my week");
@@ -139,6 +207,70 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat" }));
     await waitFor(() => expect(client.delete).toHaveBeenCalledWith("chat_week", expect.any(String)));
     await waitFor(() => expect(screen.queryByRole("treeitem", { name: /Plan my week/ })).toBeNull());
+  });
+
+  it("a pending A confirmation cannot delete the same chat id through client B", async () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
+    const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
+    replacementClient = { ...client, delete: bDelete };
+    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
+    // Exercise a retained confirmation if the host failed to invalidate it.
+    const stale = screen.queryByRole("alertdialog");
+    if (stale) fireEvent.click(within(stale).getByRole("button", { name: "Delete chat" }));
+    await act(async () => undefined);
+    expect(bDelete).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("late A success after host replacement preserves B's same-id tab and confirmation", async () => {
+    let finishA!: (value: { chatId: string; deletedAt: string }) => void;
+    const responseA = new Promise<{ chatId: string; deletedAt: string }>((resolve) => { finishA = resolve; });
+    client.delete.mockImplementationOnce(() => responseA);
+    const a = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
+    expect(client.delete).toHaveBeenCalledTimes(1);
+    a.unmount();
+    const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
+    replacementClient = { ...client, delete: bDelete };
+    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("treeitem", { name: /Plan my week/ }));
+    const bTabId = useTabs.getState().activeTabId;
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
+    const bDialog = await screen.findByRole("alertdialog");
+    await act(async () => { finishA({ chatId: "chat_week", deletedAt: "2026-12-01T01:00:00Z" }); await responseA; });
+    expect(useTabs.getState().tabs.some((tab) => tab.id === bTabId && tab.chatId === "chat_week")).toBe(true);
+    expect(bDialog).toBeInTheDocument();
+    expect(within(bDialog).getByRole("button", { name: "Delete chat" })).toBeEnabled();
+    expect(bDelete).not.toHaveBeenCalled();
+  });
+
+  it("late A success after a connection switch preserves B's same-id tab and confirmation", async () => {
+    let finishA!: (value: { chatId: string; deletedAt: string }) => void;
+    const responseA = new Promise<{ chatId: string; deletedAt: string }>((resolve) => { finishA = resolve; });
+    client.delete.mockImplementationOnce(() => responseA);
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
+    expect(client.delete).toHaveBeenCalledTimes(1);
+    const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
+    replacementClient = { ...client, delete: bDelete };
+    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
+    fireEvent.click(await screen.findByRole("treeitem", { name: /Plan my week/ }));
+    const bTabId = useTabs.getState().activeTabId;
+    fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
+    const bDialog = await screen.findByRole("alertdialog");
+    await act(async () => { finishA({ chatId: "chat_week", deletedAt: "2026-12-01T01:00:00Z" }); await responseA; });
+    expect(useTabs.getState().tabs.some((tab) => tab.id === bTabId && tab.chatId === "chat_week")).toBe(true);
+    // Nonclosable tabs survive in the store even when closeStudioTab hides them.
+    expect(useStudioTabsView.getState().hidden).not.toContain(bTabId);
+    expect(useTabs.getState().activeTabId).toBe(bTabId);
+    expect(bDialog).toBeInTheDocument();
+    expect(within(bDialog).getByRole("button", { name: "Delete chat" })).toBeEnabled();
+    expect(bDelete).not.toHaveBeenCalled();
   });
 
   it("Archive archives the chat at its revision and drops the row", async () => {

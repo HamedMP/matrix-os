@@ -3,18 +3,19 @@
 // Rename · Pin · Move to project › · Fork · Share… | Archive · Delete, and each entry runs the Web chat action.
 // Faults detected: no menu on chat rows, entries out of Figma order, Archive drawn red, a pinned chat offered Pin,
 // Delete without its confirmation (or clearing before the server confirms), moving/archiving/deleting a running
-// chat, a Move submenu that moves to the current project, Rename/Share that open nothing.
+// chat, a Move submenu that moves to the current project, Rename/Share that open nothing, a menu that acts on the
+// master chat or on another computer's row, and a stale Delete confirmation that deletes through another computer.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
-vi.mock("@/components/studio/WebTabSurfaces", () => ({ WebTabSurface: ({ win }: { win: { path: string } }) => <div data-testid="surface">{win.path}</div> }));
+vi.mock("@/components/studio/WebTabSurfaces", () => ({ WebTabSurface: ({ win }: { win: { path: string } }) => <div data-testid="surface">{win.path}{win.path === "__chat__" ? <textarea aria-label="Chat draft" /> : null}</div> }));
 vi.mock("@/components/Settings", () => ({ Settings: () => null }));
-vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => true }));
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: [], projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: vi.fn(),
@@ -31,18 +32,26 @@ vi.mock("@/components/chat/web-projects", async (importOriginal) => ({
   ] }),
 }));
 const fork = vi.fn(async (_chatId: string, _input: { clientRequestId: string }) => ({ record: { chat: { id: "chat_forked" } } }));
-vi.mock("@/components/chat/web-ws5-chat-client", () => ({ webWs5ChatClient: () => ({ fork }) }));
+// The current host also loads master chats. Preserve the real client's stable
+// identity, otherwise an incomplete client causes an endless effect/retry loop.
+const masterList = vi.fn(async (): Promise<Array<{ scope: "global"; record: { chat: { id: string } } }>> => []);
+const sdkClient = { fork, ensureMaster: vi.fn(async () => undefined), listMasters: masterList };
+vi.mock("@/components/chat/web-ws5-chat-client", () => ({ webWs5ChatClient: () => sdkClient }));
 vi.mock("@/components/chat/use-web-studio-v2-chat", () => ({ useWebStudioV2Chat: () => true }));
 
-function render(ui: React.ReactElement) {
+function render(ui: React.ReactElement, strict = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return rtlRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>, reactStrictMode: strict });
 }
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
 let useWindowManager: typeof import("../../shell/src/hooks/useWindowManager").useWindowManager;
 let takeChatActionRequest: typeof import("@matrix-os/ui").takeChatActionRequest;
+let useWebStudioChatRowMenu: typeof import("../../shell/src/components/studio/web-chat-row-menu").useWebStudioChatRowMenu;
+let RegistryRowMenu: typeof import("@matrix-os/ui/studio").RegistryRowMenu;
+let sidebarRowMenus: typeof import("@matrix-os/ui/studio").sidebarRowMenus;
+let buildRowMenu: typeof import("@matrix-os/ui/studio").buildRowMenu;
 
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
@@ -50,10 +59,14 @@ beforeAll(async () => {
   ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
   ({ takeChatActionRequest } = await import("@matrix-os/ui"));
+  ({ useWebStudioChatRowMenu } = await import("../../shell/src/components/studio/web-chat-row-menu"));
+  ({ RegistryRowMenu } = await import("@matrix-os/ui/studio"));
+  ({ sidebarRowMenus, buildRowMenu } = await import("@matrix-os/ui/studio"));
   (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
 });
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("HTTP disabled in synthetic fixture"); }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   // Focus moves happen at once, so a key that also moved the sidebar's focus would close the menu here too.
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
@@ -61,6 +74,7 @@ beforeEach(() => {
   useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
   fork.mockClear();
+  masterList.mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -74,16 +88,19 @@ function record(id: string, title: string, options: { pinned?: boolean; running?
   };
 }
 
+/** Minutes ago: the sidebar drops idle chats untouched for a week (slice 1b), so the rows are recent. */
+const ago = (minutes: number) => Date.now() - minutes * 60_000;
+
 function chatState() {
   const conversations = [
-    { id: "chat_week", preview: "Plan my week", messageCount: 2, createdAt: 1, updatedAt: 3, canonicalRecord: record("chat_week", "Plan my week", { projectId: "proj_home" }) },
-    { id: "chat_pinned", preview: "Pinned notes", messageCount: 2, createdAt: 1, updatedAt: 2, canonicalRecord: record("chat_pinned", "Pinned notes", { pinned: true }) },
-    { id: "chat_busy", preview: "Long build", messageCount: 2, createdAt: 1, updatedAt: 1, canonicalRecord: record("chat_busy", "Long build", { running: true }) },
+    { id: "chat_week", preview: "Plan my week", messageCount: 2, createdAt: ago(60), updatedAt: ago(3), canonicalRecord: record("chat_week", "Plan my week", { projectId: "proj_home" }) },
+    { id: "chat_pinned", preview: "Pinned notes", messageCount: 2, createdAt: ago(60), updatedAt: ago(4), canonicalRecord: record("chat_pinned", "Pinned notes", { pinned: true }) },
+    { id: "chat_busy", preview: "Long build", messageCount: 2, createdAt: ago(60), updatedAt: ago(5), canonicalRecord: record("chat_busy", "Long build", { running: true }) },
   ];
   const state = {
-    conversations, messages: [], sessionId: undefined, busy: false, currentTool: null, connected: true, queue: [],
+    conversations, messages: [], sessionId: undefined as string | undefined, busy: false, currentTool: null, connected: true, queue: [],
     composerDraftRequest: null, requestComposerDraft: vi.fn(), consumeComposerDraft: vi.fn(), submitMessage: vi.fn(), newChat: vi.fn(async () => undefined),
-    switchConversation: vi.fn(), abortCurrent: vi.fn(),
+    switchConversation: vi.fn((id: string): void => { state.sessionId = id; }), abortCurrent: vi.fn(),
     renameConversation: vi.fn(async () => true),
     deleteConversation: vi.fn(async () => true),
     archiveConversation: vi.fn(async (id: string) => ({ chatId: id, revision: 4 })),
@@ -103,6 +120,66 @@ const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map(
 const item = (menu: HTMLElement, name: string) => within(menu).getByRole("menuitem", { name: new RegExp(`^${name}`) });
 
 describe("Web Studio chat row menu (L10.1)", () => {
+  it("the first menu after a StrictMode mount still runs its chat action", async () => {
+    const chat = chatState();
+    // Keep this boundary free of unrelated async master/navigation updates, which
+    // could accidentally rebind the host and mask StrictMode's effect replay.
+    function StrictMenuHost() {
+      const dialog = useWebStudioChatRowMenu({ chat, computerId: "computer:primary", openChat: vi.fn() });
+      return <>{dialog}<RegistryRowMenu isFlagOn={() => true} row={{ type: "chat", key: "chat:chat_week", depth: 1, pinned: false,
+        chat: { id: "chat_week", title: "Plan my week", status: "idle", ref: { kind: "chat", computerId: "computer:primary", chatId: "chat_week" } } }}>
+        <button role="treeitem">Plan my week</button>
+      </RegistryRowMenu></>;
+    }
+    render(<StrictMenuHost />, true);
+    fireEvent.click(item(await openRowMenu("Plan my week"), "Pin"));
+    expect(chat.chatRowActions.pin).toHaveBeenCalledWith("chat_week", true);
+  });
+
+  it("replacement actions survive older hook cleanup without a host rerender", async () => {
+    const oldChat = chatState();
+    const nextChat = chatState();
+    function MenuHost({ chat }: { chat: ReturnType<typeof chatState> }) {
+      const dialog = useWebStudioChatRowMenu({ chat, computerId: "computer:primary", openChat: vi.fn() });
+      return <>{dialog}<RegistryRowMenu isFlagOn={() => true} row={{ type: "chat", key: "chat:chat_week", depth: 1, pinned: false,
+        chat: { id: "chat_week", title: "Plan my week", status: "idle", ref: { kind: "chat", computerId: "computer:primary", chatId: "chat_week" } } }}>
+        <button role="treeitem">Plan my week</button>
+      </RegistryRowMenu></>;
+    }
+    const older = render(<MenuHost chat={oldChat} />);
+    render(<MenuHost chat={nextChat} />);
+    older.unmount();
+    fireEvent.click(item(await openRowMenu("Plan my week"), "Pin"));
+    expect(nextChat.chatRowActions.pin).toHaveBeenCalledWith("chat_week", true);
+    expect(oldChat.chatRowActions.pin).not.toHaveBeenCalled();
+  });
+
+  it("the master chat stays a tab, never a row, and the chat entries never act on it", async () => {
+    masterList.mockResolvedValue([{ scope: "global", record: { chat: { id: "chat_global" } } }]);
+    const chat = Object.assign(chatState(), { navigationFresh: true });
+    chat.conversations.push({ id: "chat_global", preview: "Global master", messageCount: 0, createdAt: ago(60), updatedAt: ago(1), canonicalRecord: record("chat_global", "Global master") });
+    render(<WebViewHost chat={chat} />);
+    await waitFor(() => expect(chat.switchConversation).toHaveBeenCalledWith("chat_global"));
+    expect(await screen.findByRole("tab", { name: /Matrix · global/ })).toBeInTheDocument();
+    expect(screen.queryByRole("treeitem", { name: /Global master/ })).toBeNull();
+    // A stale or forged context for the master chat finds no entry to run.
+    const ctx = { rowKind: "chat" as const, id: "chat_global", ref: { kind: "chat" as const, computerId: "computer:primary", chatId: "chat_global" } };
+    const entries = buildRowMenu(ctx, sidebarRowMenus.list(), () => true).flatMap((section) => section.items);
+    expect(entries).toEqual([]);
+    act(() => sidebarRowMenus.get("chat.delete")?.run?.(ctx));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // An ordinary row still opens its own chat.
+    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    expect(chat.switchConversation).toHaveBeenLastCalledWith("chat_week");
+  });
+
+  it("a chat row of another computer gets no chat entries from this computer", async () => {
+    render(<WebViewHost chat={chatState()} />);
+    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    const ctx = { rowKind: "chat" as const, id: "chat_week", ref: { kind: "chat" as const, computerId: "computer:build-server", chatId: "chat_week" } };
+    expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
+  });
+
   it("shows the Figma entries in order, with only Delete red", async () => {
     render(<WebViewHost chat={chatState()} />);
     const menu = await openRowMenu("Plan my week");
@@ -111,7 +188,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
     expect(item(menu, "Delete")).toHaveAttribute("data-destructive", "true");
   });
 
-  it("a pinned chat sits under Pinned and offers Unpin, which unpins it on the server", async () => {
+  it("a pinned ordinary chat offers Unpin, which unpins it on the server", async () => {
     const chat = chatState();
     render(<WebViewHost chat={chat} />);
     const menu = await openRowMenu("Pinned notes");
@@ -154,6 +231,47 @@ describe("Web Studio chat row menu (L10.1)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat" }));
     await waitFor(() => expect(chat.deleteConversation).toHaveBeenCalledWith("chat_week"));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("a pending A confirmation cannot delete the same chat id through client B", async () => {
+    const chatA = Object.assign(chatState(), { authorityKey: "scope-a", gatewayUrl: "https://scope-a.invalid" });
+    const chatB = Object.assign(chatState(), { authorityKey: "scope-b", gatewayUrl: "https://scope-b.invalid" });
+    const mounted = render(<WebViewHost chat={chatA} />);
+    fireEvent.click(item(await openRowMenu("Plan my week"), "Delete"));
+    mounted.rerender(<WebViewHost chat={chatB} />);
+    const stale = screen.queryByRole("alertdialog");
+    if (stale) fireEvent.click(within(stale).getByRole("button", { name: "Delete chat" }));
+    await act(async () => undefined);
+    expect(chatB.deleteConversation).not.toHaveBeenCalled();
+    expect(chatA.deleteConversation).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("late A success preserves B's replacement confirmation and active Chat window", async () => {
+    let finishA!: (value: boolean) => void;
+    const responseA = new Promise<boolean>((resolve) => { finishA = resolve; });
+    const chatA = Object.assign(chatState(), { authorityKey: "scope-a", gatewayUrl: "https://scope-a.invalid" });
+    chatA.deleteConversation.mockImplementationOnce(() => responseA);
+    const mounted = render(<WebViewHost chat={chatA} />);
+    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    fireEvent.click(item(await openRowMenu("Plan my week"), "Delete"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
+    expect(chatA.deleteConversation).toHaveBeenCalledTimes(1);
+    const chatB = Object.assign(chatState(), { authorityKey: "scope-b", gatewayUrl: "https://scope-b.invalid", sessionId: "chat_week" });
+    mounted.rerender(<WebViewHost chat={chatB} />);
+    const bWindowId = useWindowManager.getState().focusedWindowId;
+    // Deliver B's action through the production registry. This isolates response
+    // ownership even if the earlier dialog incorrectly still blocks pointer input.
+    const deleteAction = sidebarRowMenus.get("chat.delete");
+    if (!deleteAction?.run) throw new Error("Chat delete action was not registered");
+    act(() => deleteAction.run?.({ rowKind: "chat", id: "chat_week", ref: { kind: "chat", computerId: "computer:primary", chatId: "chat_week" } }));
+    const bDialog = await screen.findByRole("alertdialog");
+    await act(async () => { finishA(true); await responseA; });
+    expect(bDialog).toBeInTheDocument();
+    expect(within(bDialog).getByRole("button", { name: "Delete chat" })).toBeEnabled();
+    expect(useWindowManager.getState().windows.some((window) => window.id === bWindowId)).toBe(true);
+    expect(useWindowManager.getState().focusedWindowId).toBe(bWindowId);
+    expect(chatB.deleteConversation).not.toHaveBeenCalled();
   });
 
   it("Archive archives the chat", async () => {

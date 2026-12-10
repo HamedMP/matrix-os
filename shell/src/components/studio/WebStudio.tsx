@@ -325,7 +325,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [chat, openMatrixChat]);
   // Figma L10.1: right-click a chat row (Rename, Pin, Move to project ›, Fork, Share… | Archive, Delete).
   const openChatRow = useCallback((chatId: string) => { chat?.switchConversation(chatId); openMatrixChat(); }, [chat, openMatrixChat]);
-  const chatDeleteDialog = useWebStudioChatRowMenu({ chat, computerId: COMPUTER_ID, openChat: openChatRow });
+  const masterChatIds = useMemo(() => new Set(masters.map((row) => row.chatId)), [masters]);
+  const chatDeleteDialog = useWebStudioChatRowMenu({ chat, computerId: COMPUTER_ID, openChat: openChatRow, masterChatIds });
   const openMatrixModelSettings = useCallback(() => openSettings("agents-providers"), [openSettings]);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.

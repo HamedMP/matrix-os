@@ -31,6 +31,7 @@ export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
 export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHost } from "./studio-chat-row-menu.js";
 export { requestChatAction, takeChatActionRequest, useChatActionRequest, type ChatActionRequestKind } from "./chat-action-request.js";
+export { useChatDeleteConfirmation } from "./use-chat-delete-confirmation.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
 export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";
