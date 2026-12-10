@@ -26,7 +26,7 @@ export const OPERATIONS = {
   "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId }), output: GoalDetailSchema },
   "agents.programs.create": { ...call, scope: "agents.write", input: BoardProgramCreateRequestSchema, output: BoardProgramSchema },
   "agents.goals.create": { ...call, scope: "agents.write", input: BoardGoalCreateRequestSchema, output: GoalSummarySchema },
-  "agents.fleet.get": { ...call, scope: "agents.read", input: z.strictObject({ includeAccountsSource: z.literal(true).optional() }), output: FleetSnapshotSchema },
+  "agents.fleet.get": { ...call, scope: "agents.read", input: z.strictObject({ includeAccountsSource: z.literal(true).optional(), includeNullableAgentCounts: z.literal(true).optional() }), output: FleetSnapshotSchema },
   "agents.moves.list": { ...call, scope: "agents.read", input: empty, output: z.strictObject({ moves: z.array(MoveSchema).max(50) }) },
   "agents.moves.options": { ...call, scope: "agents.read", input: z.strictObject({ nodeId: MissionId }), output: MoveOptionsResponseSchema },
   "agents.moves.start": { ...call, scope: "agents.approve", input: MoveRequestSchema, output: z.strictObject({ moves: z.array(MoveSchema).max(10) }) },

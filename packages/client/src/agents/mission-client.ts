@@ -146,11 +146,16 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
     fleet: {
       async get(o) {
         const bound = localComputer();
-        const snapshot = await a.fleet.get({ includeAccountsSource: true }, o).catch((error: unknown) => {
-          // Older gateways accept only {}. Retry this read only on a strict-input rejection.
-          if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
-          return a.fleet.get({}, o);
-        });
+        const read = async (input: { includeAccountsSource?: true; includeNullableAgentCounts?: true }) => {
+          try {
+            return await a.fleet.get(input, o);
+          } catch (error) {
+            if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
+            return undefined;
+          }
+        };
+        const snapshot = await read({ includeAccountsSource: true, includeNullableAgentCounts: true })
+          ?? await read({ includeAccountsSource: true }) ?? await a.fleet.get({}, o);
         const fleet: FleetSnapshot = { ...snapshot,
           accountsSource: snapshot.accountsSource ?? (snapshot.accounts.length > 0 ? "ok" : "unavailable"),
         };
