@@ -31,6 +31,11 @@ export async function renameStudioSession(name: string, nextName: string): Promi
   return useShellSessions.getState().rename(api, name, nextName);
 }
 
+/** The display names of the current computer's terminals the sidebar lists: a new one is numbered past them. */
+export function studioTerminalNames(): string[] {
+  return useShellSessions.getState().sessions.flatMap((session) => (session.subtitle ? [session.subtitle] : []));
+}
+
 /** Adds a terminal created outside the session store (a split's new pane) to the sidebar list. */
 export function adoptStudioSession(name: string): void {
   useShellSessions.getState().adoptCreatedSession(name);

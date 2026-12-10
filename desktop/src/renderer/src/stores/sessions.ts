@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { twoWordShellSessionName } from "../lib/shell-session-names";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 import {
   mergeAttachableSessions,
   type AttachableSession,
@@ -79,9 +79,6 @@ function asArray<T>(value: unknown): T[] {
 
 let loadSequence = 0;
 
-function nextSessionName(): string {
-  return twoWordShellSessionName();
-}
 
 function parseAttachRef(value: string): { workspaceId: string; tabId: string } | null {
   const [workspaceId, tabId, extra] = value.split(":");
@@ -89,8 +86,9 @@ function parseAttachRef(value: string): { workspaceId: string; tabId: string } |
   return { workspaceId: workspaceId!, tabId: tabId! };
 }
 
-async function createTerminalTab(api: ApiClient, workspaceId?: string): Promise<{ name: string; attachName: string }> {
-  const displayName = nextSessionName();
+/** Starts a terminal in `projects`, named after that folder and numbered past `takenNames` (the listed names). */
+async function createTerminalTab(api: ApiClient, takenNames: readonly string[], workspaceId?: string): Promise<{ name: string; attachName: string }> {
+  const displayName = terminalNameForFolder("projects", takenNames);
   let resolvedWorkspaceId = workspaceId;
   if (!resolvedWorkspaceId) {
     const ensured = await api.post<{ workspace?: { id?: unknown } }>("/api/terminal/workspaces/ensure", {});
@@ -192,7 +190,7 @@ export const useSessions = create<SessionsState>()((set, get) => ({
     set({ creating: true, error: null, createError: null });
     try {
       if (!input) {
-        const { name, attachName } = await createTerminalTab(api);
+        const { name, attachName } = await createTerminalTab(api, get().sessions.map((session) => session.name));
         if (!isCurrentRuntimeGeneration(runtimeGeneration)) return null;
         const refreshSequence = loadSequence + 1;
         await get().load(api);
@@ -415,7 +413,7 @@ export const useSessions = create<SessionsState>()((set, get) => ({
         return { sessionId, attachName: nextAttachName };
       }
       const oldRef = parseAttachRef(attachName);
-      const response = await createTerminalTab(api, oldRef?.workspaceId);
+      const response = await createTerminalTab(api, get().sessions.map((session) => session.name), oldRef?.workspaceId);
       if (!isCurrentRuntimeGeneration(runtimeGeneration)) return null;
       const restarted = response.attachName;
       await get().load(api);

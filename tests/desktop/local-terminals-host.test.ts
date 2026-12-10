@@ -454,6 +454,18 @@ describe("local terminal host against a scripted core", () => {
     }
     expect(argv.slice(-2)).toEqual(["/bin/zsh", "-l"]);
     expect(Object.keys(runs[0]!.params.env as object).sort()).toEqual(["COLORTERM", "PATH", "TERM", "TERM_PROGRAM"]);
+    // Named after the folder it starts in (home), for every client of the core.
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "home" });
+  });
+
+  it("names a plain shell started in a folder after that folder", async () => {
+    const runs: Call[] = [];
+    const { host, root } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    mkdirSync(join(root, "projects", "site", "repo"), { recursive: true });
+    await host.create({ cols: 100, rows: 30 }, { folder: "projects/site/repo" });
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "site" });
   });
 
   // Fault detected: an agent started from the window runs a command the renderer
