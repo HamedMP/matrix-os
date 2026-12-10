@@ -1,8 +1,9 @@
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { Button, ConfirmDialog, Dialog, FLOAT_SURFACE, Icon, Input, Menu, MenuItem, MenuSeparator } from "@matrix-os/studio-ui";
-import { Archive, ArchiveRestore, ChevronRight, Folder, FolderMinus, GitFork, Pencil, Pin, PinOff, Share2, Trash2 } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Folder, FolderMinus, GitFork, Package, Paperclip, Pencil, PinOff, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
+import { openAddProject } from "@/features/studio/AddProject";
 import { useClient } from "@/platform/client";
 import { notify } from "@/platform/notifications";
 import { useWorkspace } from "@/platform/workspace";
@@ -123,9 +124,10 @@ function ChatMenuPopover({ target, point }: { target: ChatMenuTarget; point: Poi
   return (
     <>
       <span ref={anchor} aria-hidden className="pointer-events-none fixed size-px" style={{ left: point.x, top: point.y }} />
-      <Menu anchor={anchor} open onClose={close} label={`${record.chat.title} actions`} width={212}>
+      {/* Figma L10.1: 220 wide; Pin is a paperclip, Share people, Archive a box. */}
+      <Menu anchor={anchor} open onClose={close} label={`${record.chat.title} actions`} width={220}>
         <MenuItem icon={Pencil} shortcut="F2" onSelect={() => useMenuStore.setState({ mode: "rename" })}>Rename</MenuItem>
-        <MenuItem icon={pinned ? PinOff : Pin} onSelect={() => void run(pinned ? "Couldn't unpin" : "Couldn't pin", () => api.setPinned(record.chat.id, !pinned))}>
+        <MenuItem icon={pinned ? PinOff : Paperclip} onSelect={() => void run(pinned ? "Couldn't unpin" : "Couldn't pin", () => api.setPinned(record.chat.id, !pinned))}>
           {pinned ? "Unpin" : "Pin"}
         </MenuItem>
         <div
@@ -154,22 +156,21 @@ function ChatMenuPopover({ target, point }: { target: ChatMenuTarget; point: Poi
                   {project.name}
                 </MenuItem>
               ))}
+              <MenuSeparator />
               {record.projectId ? (
-                <>
-                  <MenuSeparator />
-                  <MenuItem icon={FolderMinus} onSelect={() => void run("Couldn't move the chat", () => api.setProject(record.chat.id, null, record.chat.revision))}>No project</MenuItem>
-                </>
+                <MenuItem icon={FolderMinus} onSelect={() => void run("Couldn't move the chat", () => api.setProject(record.chat.id, null, record.chat.revision))}>No project</MenuItem>
               ) : null}
+              <MenuItem icon={Plus} onSelect={() => { close(); openAddProject(slot); }}>New project…</MenuItem>
             </div>
           ) : null}
         </div>
         <MenuItem icon={GitFork} onSelect={() => void fork()}>Fork</MenuItem>
-        <MenuItem icon={Share2} onSelect={() => useMenuStore.setState({ mode: "share" })}>Share…</MenuItem>
+        <MenuItem icon={Users} onSelect={() => useMenuStore.setState({ mode: "share" })}>Share…</MenuItem>
         <MenuSeparator />
         {archived ? (
           <MenuItem icon={ArchiveRestore} onSelect={() => void run("Couldn't restore", () => api.setLifecycle(record.chat.id, "active", record.chat.revision))}>Restore</MenuItem>
         ) : (
-          <MenuItem icon={Archive} onSelect={() => void run("Couldn't archive", () => api.setLifecycle(record.chat.id, "archived", record.chat.revision))}>Archive</MenuItem>
+          <MenuItem icon={Package} onSelect={() => void run("Couldn't archive", () => api.setLifecycle(record.chat.id, "archived", record.chat.revision))}>Archive</MenuItem>
         )}
         <MenuItem icon={Trash2} destructive shortcut="⌫" onSelect={() => useMenuStore.setState({ mode: "delete" })}>Delete</MenuItem>
       </Menu>
