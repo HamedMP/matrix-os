@@ -17,13 +17,28 @@ const mockSignOut = vi.fn(async () => undefined);
 vi.mock("../../shell/src/lib/use-shell-sign-out.js", () => ({ useShellSignOut: () => ({ signingOut: false, error: null, signOut: mockSignOut }) }));
 const mockChange = vi.fn(async () => undefined);
 vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "dark" }, resolvedMode: "dark", loaded: true, loadError: false, busy: false, error: null, change: mockChange }) }));
+// A V3 snapshot complete enough for the desktop's status rule (@matrix-os/ui/provider-harness-status).
+const unreported = { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "provider_does_not_report", asOf: null };
 const mockSnapshot = {
-  accounts: [{ id: "acc_1", displayName: "ChatGPT Pro", accessSourceId: "src_1" }],
-  accessSources: [{ id: "src_1", displayName: "Pro", usage: { kind: "subscription_allowance", authority: "provider_allowance", state: "current", scope: "account", usedBasisPoints: 1_800, resetsAt: "2026-12-11T09:00:00.000Z", asOf: "2026-12-09T12:00:00.000Z" } }],
-  access: { mode: "writable" }, supportedActions: ["start_login"],
+  accounts: [{ id: "acc_1", displayName: "ChatGPT Pro", accessSourceId: "src_1", providerId: "openai", authState: "authenticated" }],
+  accessSources: [
+    { id: "src_1", kind: "harness_profile", harness: "codex", providerId: "openai", accountId: "acc_1", displayName: "Pro", fundingKind: "owner_account", eligibleModelIds: ["gpt-5"],
+      usage: { kind: "subscription_allowance", authority: "provider_allowance", state: "current", scope: "account", usedBasisPoints: 1_800, resetsAt: "2026-12-11T09:00:00.000Z", asOf: "2026-12-09T12:00:00.000Z" },
+      readiness: { state: "ready", checkedAt: "2026-12-09T12:00:00.000Z", staleAfter: "2099-01-01T00:00:00.000Z", action: "none", safeReason: "ready" } },
+    { id: "src_oc", kind: "harness_profile", harness: "opencode", providerId: "opencode", accountId: null, displayName: "OpenCode account", fundingKind: "owner_account", eligibleModelIds: ["opencode:big-pickle"], usage: unreported,
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "not_required", checkedAt: "2026-12-09T12:00:00.000Z", staleAfter: "2099-01-01T00:00:00.000Z" } },
+  ],
+  modelProviders: [
+    { id: "openai", displayName: "OpenAI", models: [{ id: "gpt-5", displayName: "GPT-5", enabled: true }] },
+    { id: "opencode", displayName: "OpenCode", models: [{ id: "opencode:big-pickle", displayName: "Big Pickle", enabled: true }] },
+  ],
+  gatewayPolicy: null, configurationHarnessKinds: ["codex", "pi", "opencode"], access: { mode: "writable" }, supportedActions: ["start_login", "set_harness_enabled"], refreshedAt: "2026-12-09T12:00:00.000Z",
   harnesses: [
-    { id: "h_codex", harness: "codex", displayName: "Codex", installState: "installed", authState: "authenticated", enabled: true, selectedAccountId: "acc_1", accessSourceId: "src_1", loginMethods: ["browser"] },
-    { id: "h_pi", harness: "pi", displayName: "Pi", installState: "installed", authState: "unauthenticated", enabled: true, selectedAccountId: null, accessSourceId: null, loginMethods: ["browser"] },
+    { id: "h_codex", harness: "codex", displayName: "Codex", installState: "installed", authState: "authenticated", connectivity: "connected", enabled: true, configuredEnabled: true, selectedAccountId: "acc_1", accountIds: ["acc_1"], accessSourceId: "src_1", loginMethods: ["browser"], route: { kind: "configurable", providerId: "openai", modelId: "gpt-5" } },
+    { id: "h_pi", harness: "pi", displayName: "Pi", installState: "installed", authState: "unauthenticated", connectivity: "unknown", enabled: true, configuredEnabled: true, selectedAccountId: null, accountIds: [], accessSourceId: null, loginMethods: ["browser"], route: { kind: "configurable", providerId: "openai", modelId: "gpt-5" } },
+    // Free OpenCode: authState stays unknown, yet desktop reads it Ready (QA c12cf3d727 showed mobile '0 ready' here).
+    { id: "h_oc", harness: "opencode", displayName: "OpenCode", installState: "installed", authState: "unknown", connectivity: "unknown", enabled: true, configuredEnabled: true, selectedAccountId: null, accountIds: [], accessSourceId: "src_oc", loginMethods: ["terminal"], route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } },
   ],
 };
 vi.mock("../../shell/src/lib/provider-settings-transport.js", () => ({ createProviderSettingsTransport: () => ({ getSnapshot: async () => mockSnapshot }) }));
@@ -167,12 +182,15 @@ describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
 
   it("lists each harness with its account and what pays, and Sign in opens the provider settings", async () => {
     await openSettings();
-    expect(await screen.findByText("1 ready")).toBeInTheDocument();
+    // The desktop's rule: Codex and the free OpenCode route are ready (QA c12cf3d727 showed '0 ready').
+    expect(await screen.findByText("2 ready")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Agents and providers/ }));
     const codex = await screen.findByRole("listitem", { name: "Codex" });
     expect(codex).toHaveTextContent("ChatGPT Pro · Ready");
     expect(codex).toHaveTextContent("Paid through Pro");
+    expect(screen.getByRole("listitem", { name: "OpenCode" })).toHaveTextContent("Ready");
     const pi = screen.getByRole("listitem", { name: "Pi" });
+    expect(pi).toHaveTextContent("Not connected");
     fireEvent.click(within(pi).getByRole("button", { name: "Sign in" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
   });

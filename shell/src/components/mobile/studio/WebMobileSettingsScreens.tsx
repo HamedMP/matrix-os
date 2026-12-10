@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
 import {
   ACCOUNT_SCREEN,
   accountUsageRows,
@@ -160,7 +161,7 @@ function useProviderSnapshot() {
 /** The harness rows, shared with Native's M12.5 derivation. */
 export function useProviderRows() {
   const snapshot = useProviderSnapshot();
-  return snapshot ? harnessRowsFromSnapshot(snapshot) : null;
+  return snapshot ? harnessRowsFromSnapshot(snapshot, (harness) => harnessRowStatusFromSnapshot(harness, snapshot)) : null;
 }
 
 /**

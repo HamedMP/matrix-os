@@ -72,7 +72,7 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   const values: Partial<Record<SettingsRowId, string>> = {
     computers: String(computers.length),
     ...(appearance.loaded ? { appearance: MODE_LABEL[appearance.value.mode] } : {}),
-    ...(providerRows ? { providers: `${providerRows.filter((row) => row.status === "Ready").length} ready` } : {}),
+    ...(providerRows ? { providers: `${providerRows.filter((row) => row.ready).length} ready` } : {}),
   };
   const open = (id: SettingsRowId) => {
     const shared = SHARED_SECTION[id];
