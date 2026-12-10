@@ -56,6 +56,9 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     managedFeatureRestart: service("managed feature restart"),
     githubDeveloperSetup: service("GitHub developer setup"),
     studioV2: service("Studio v2"),
+    // Later teardown steps in server.ts close(): keep the harness in step with the production body.
+    terminalTabCredentials: service("terminal tab credentials"), stopCron: vi.fn(), browserView: service("browser view"),
+    publicApi: service("public API"),
     jevInboxRuntime: null, chatDriveContext: service("drive"), matrixMcpCapabilities: service("mcp"),
     workspaceStartupRecoveryController: service("recovery"), terminalPasteAssetCleanup: service("paste"),
     chatIdleReaper: null, chatAttachmentCleanup: service("attachments"),
@@ -87,13 +90,18 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
   // Exercise the actual production teardown sequence without booting a gateway.
   const source = ts.createSourceFile("server.ts", await readFile("packages/gateway/src/server.ts", "utf8"), ts.ScriptTarget.Latest, true);
   let body = "";
+  let parameters = "";
   function visit(node: ts.Node): void {
-    if (ts.isMethodDeclaration(node) && node.name.getText(source) === "close" && node.body?.getText(source).includes("appAiRuntime")) body = node.body.getText(source);
+    if (ts.isMethodDeclaration(node) && node.name.getText(source) === "close" && node.body?.getText(source).includes("appAiRuntime")) {
+      body = node.body.getText(source);
+      // close(options = {}) reads its own parameters (drainForRestart); keep them so the body runs as written.
+      parameters = node.parameters.map(parameter => parameter.getText(source)).join(", ");
+    }
     node.forEachChild(visit);
   }
   visit(source);
   expect(body).not.toBe("");
-  const script = ts.transpileModule(`const close = async () => ${body};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const script = ts.transpileModule(`const close = async (${parameters}) => ${body};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const close = new Function(...Object.keys(dependencies), `${script};return close;`)(...Object.values(dependencies)) as () => Promise<void>;
   return { close, calls, logBestEffortFailure, terminalLaunchRuntime, nativeClaudeChatRuntime, officeDocuments: dependencies.officeDocuments };
 }
@@ -133,7 +141,8 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   expect(shutdown.calls.indexOf("push.dispose")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("push.dispose")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   expect(shutdown.calls.at(-1)).toBe("HTTP.close");
-  expect(shutdown.calls.slice(0, 3)).toEqual(["native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
+  // Terminal tab credentials are revoked first, then native Claude stops taking new work.
+  expect(shutdown.calls.slice(0, 4)).toEqual(["terminal tab credentials.close", "native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
 });
 
 it("logs an office documents close failure and still finishes gateway teardown", async () => {
@@ -212,7 +221,7 @@ export class ModelRuntime {
     expect(shutdown.calls).toContain("company bots.close");
     expect(shutdown.calls).toContain("platform database.destroy");
     expect(shutdown.calls.at(-1)).toBe("HTTP.close");
-    expect(shutdown.calls.slice(0, 3)).toEqual(["native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
+    expect(shutdown.calls.slice(0, 4)).toEqual(["terminal tab credentials.close", "native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
     const fence = join(dirname(home), ".matrix-private", basename(home), "native-writers/pi.json");
     expect(await readFile(fence, "utf8")).toBeTruthy();
     await expect(createGenericNativeWriter(home).acquire("pi")).rejects.toThrow();
