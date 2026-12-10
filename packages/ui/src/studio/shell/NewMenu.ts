@@ -39,6 +39,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newAgentSes
         ...hostEntry("new-chat", "New chat", MessageSquare, newChat),
         ...hostEntry("new-terminal", "New terminal", Terminal, newTerminal),
         ...hostEntry("new-agent-session", "New agent session", AgentsSwarm, newAgentSession),
+        ...visible.filter((action) => action.group === "start").map(registeredEntry),
       ] },
       { id: "create", items: [
         ...hostEntry("new-project", "New project", FolderGit2, newProject),
