@@ -15,7 +15,7 @@ import {
 afterEach(cleanup);
 
 const main: TerminalChooserComputer = { id: "computer:primary", name: "Main computer", kind: "matrix", connection: "connected" };
-const laptop: TerminalChooserComputer = { id: "computer:owned-9a7e0001", name: "QA Laptop", kind: "laptop", connection: "connected" };
+const laptop: TerminalChooserComputer = { id: "computer:owned-9a7e0001", name: "QA Laptop", kind: "owned", connection: "connected" };
 const agents: TerminalChooserAgent[] = [
   { id: "claude", label: "Claude", state: "installed" },
   { id: "codex", label: "Codex", state: "installed" },

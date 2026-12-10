@@ -160,8 +160,11 @@ export function ChatBrowserRuns({
   useLiveRefresh(variant === "overlay" ? runs.status !== "loading" : active || health.failing, runs.reload, interval);
   // Figma 84.1: the right panel's Agent browser tab follows the run this Chat shows (its newest active one), the
   // same request Review makes; it only points the panel, it never opens it.
+  // t1jb: never another Chat's run; a Chat with none active (finished, stopped, or on another computer) leaves the
+  // panel empty. Only once this Chat's runs have loaded, so a slow load doesn't blank the panel early.
   const following = variant === "thread" ? [...list].reverse().find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state))?.runId ?? null : null;
-  useEffect(() => { if (following) showRunInAgentPanel(following); }, [following]);
+  const loaded = variant === "thread" && runs.data !== undefined;
+  useEffect(() => { if (loaded) showRunInAgentPanel(following); }, [loaded, following, chatId]);
   if (list.length === 0) return null;
   return (
     <div className="bu-thread st-root ph-no-capture" data-testid="chat-browser-runs">
