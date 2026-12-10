@@ -161,6 +161,8 @@ export interface ContextMenuProps {
   /** One focusable element: the row. Right-click and ⇧F10 open the menu. */
   children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
   label?: string;
+  /** Opened or closed (row menus start their `resolve` checks on open and abort them on close). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** Figma Menu `3032:269` as a right-click menu (also exported as `ContextMenu`). */
@@ -168,7 +170,7 @@ function isTextEntry(element: Element | null): boolean {
   return Boolean(element && (element.matches("input, textarea") || (element as HTMLElement).isContentEditable));
 }
 
-export function ContextMenu({ sections, children, label }: ContextMenuProps) {
+export function ContextMenu({ sections, children, label, onOpenChange }: ContextMenuProps) {
   if (sections.length === 0) return children;
   const child = isValidElement(children)
     ? cloneElement(children, {
@@ -179,7 +181,7 @@ export function ContextMenu({ sections, children, label }: ContextMenuProps) {
       })
     : children;
   return (
-    <ContextMenuPrimitive.Root modal={false}>
+    <ContextMenuPrimitive.Root modal={false} {...(onOpenChange ? { onOpenChange } : {})}>
       <ContextMenuPrimitive.Trigger asChild>{child}</ContextMenuPrimitive.Trigger>
       <ContextMenuPrimitive.Portal>
         <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}
