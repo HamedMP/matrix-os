@@ -5,7 +5,7 @@ import { rabbitsInitialView, registerRabbitsStudio, type RabbitsStudioHost } fro
 afterEach(() => { railItems.clear(); sidebarPanes.clear(); studioCommands.clear(); tabSurfaces.clear(); createActions.clear(); });
 
 describe("Rabbits in the Studio registries", () => {
-  it("gives path-keyed Web windows a separate, restorable Hatch surface and a new launch key", () => {
+  it("gives path-keyed Web windows a separate and restorable Hatch surface", () => {
     const gallery = () => null;
     const hatch = () => null;
     const openTab = vi.fn<RabbitsStudioHost["openTab"]>();
@@ -17,8 +17,8 @@ describe("Rabbits in the Studio registries", () => {
 
     const [openedGallery, firstHatch, secondHatch] = openTab.mock.calls.map(([ref]) => ref);
     expect(openedGallery).toMatchObject({ kind: "builtin", path: "__rabbits__" });
-    expect(firstHatch).toMatchObject({ kind: "builtin", path: "__rabbit-hatch__", params: { hatchLaunch: "1" } });
-    expect(secondHatch).toMatchObject({ kind: "builtin", path: "__rabbit-hatch__", params: { hatchLaunch: "2" } });
+    expect(firstHatch).toMatchObject({ kind: "builtin", path: "__rabbit-hatch__", params: { view: "hatch" } });
+    expect(secondHatch).toEqual(firstHatch);
     expect(tabSurfaces.get("builtin:__rabbit-hatch__")).toMatchObject({ component: hatch, flag: "studio_v2_rabbits" });
     expect(rabbitsInitialView({ kind: "builtin", path: "__rabbit-hatch__" })).toBe("hatch");
   });
