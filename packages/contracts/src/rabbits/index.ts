@@ -19,3 +19,4 @@ export * from "#rabbits/template-transfer";
 export * from "#rabbits/warrens";
 export * from "#rabbits/relationships";
 export * from "#rabbits/routine";
+export * from "#rabbits/template-session";
