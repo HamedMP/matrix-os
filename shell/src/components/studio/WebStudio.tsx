@@ -10,7 +10,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -305,22 +305,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }), [chat, openSettings]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const mod = event.metaKey || event.ctrlKey;
-    if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
-      event.preventDefault();
-      onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
-    } else if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
-      event.preventDefault();
-      const rp = useWebStudioShell.getState().layout.rightPanel;
-      setLayout({ rightPanel: { ...rp, open: !rp.open } });
-    } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-      event.preventDefault();
-      setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
-    } else if (mod && !event.shiftKey && /^[1-9]$/.test(event.key)) {
-      const list = useWindowManager.getState().windows;
-      const target = event.key === "9" ? list.at(-1) : list[Number(event.key) - 1];
-      if (target) { event.preventDefault(); activate(target.id); }
-    } else if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
+    if (event.key === "?" && !event.metaKey && !event.ctrlKey && !isTypingTarget(event.target)) {
       event.preventDefault();
       setSheetOpen(true);
     }
@@ -378,12 +363,31 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
   const agentEnabled = useShellMatrixAgentEnabled();
 
-  // Studio's own ⌘K palette (3b.9–3b.11). The capture listener claims ⌘K while Studio is mounted and prevents it,
-  // so the shell's global handler (which skips prevented events) never opens the Desktop palette here.
+  // Studio's palette (3b.9–3b.11), sidebar, right panel, tab N, view switch and registered command keys, captured
+  // before a focused terminal (t14m). The hook prevents what it handles, so the shell's global handler (which skips
+  // prevented events) never opens the Desktop palette here.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useStudioChordKeys({
+    isFlagOn: shellFlagLookup,
+    palette: () => setPaletteOpen((current) => !current),
+    sidebar: () => setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed }),
+    rightPanel: () => {
+      const rp = useWebStudioShell.getState().layout.rightPanel;
+      setLayout({ rightPanel: { ...rp, open: !rp.open } });
+    },
+    view: onViewChange,
+    tab: (index) => {
+      const list = useWindowManager.getState().windows;
+      const target = index === 9 ? list.at(-1) : list[index - 1];
+      return target ? () => activate(target.id) : null;
+    },
+  });
+  // Off macOS bare Ctrl+K is a focused terminal's (kill-line). Anywhere else in Studio it still opens Studio's
+  // palette, never the Desktop palette that the shell's global handler would open.
   useEffect(() => {
     const onCapture = (event: KeyboardEvent) => {
-      if (event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      if (event.defaultPrevented || event.repeat || isMacPlatform() || !matchesShortcut(event, "Ctrl+K", false)) return;
+      if (event.target instanceof Element && event.target.closest(".xterm, [data-terminal]")) return;
       event.preventDefault();
       setPaletteOpen((current) => !current);
     };

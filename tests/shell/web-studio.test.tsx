@@ -411,7 +411,8 @@ describe("Web Studio", () => {
     const { container } = render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(container.querySelector(".st-page-covered")).not.toHaveAttribute("inert");
-    fireEvent.keyDown(window, { key: "1", metaKey: true });
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: mac, ctrlKey: !mac });
     expect(screen.getByRole("tab", { name: /Notes/ })).toHaveAttribute("aria-selected", "true");
     expect(appsTab()).toHaveAttribute("aria-selected", "false");
   });
@@ -583,6 +584,41 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenLastCalledWith("tws_a:tt_api");
     fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac, altKey: true });
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
+  });
+
+  // t14m: every Studio chord is the app's before a focused terminal; off macOS bare Ctrl keys stay the shell's.
+  // Fault: Ctrl/Cmd+Alt+B, the sidebar or the palette swallowed by xterm, or Studio stealing Ctrl+B / Ctrl+K from the shell.
+  it("Studio chords win over a focused terminal, and bare Ctrl keys reach the shell off macOS", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    // A stand-in for xterm: it takes every key that reaches it, as the real terminal does.
+    const terminal = document.createElement("div");
+    terminal.className = "xterm";
+    const reached: string[] = [];
+    terminal.addEventListener("keydown", (event) => { reached.push(event.code); event.stopPropagation(); event.preventDefault(); });
+    document.body.appendChild(terminal);
+    const press = (code: string, mods: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true, ...mods });
+      act(() => { terminal.dispatchEvent(event); });
+      return event;
+    };
+    const panelOpen = useWebStudioShell.getState().layout.rightPanel.open;
+    press("KeyB", { metaKey: mac, ctrlKey: !mac, altKey: true });
+    expect(useWebStudioShell.getState().layout.rightPanel.open).toBe(!panelOpen);
+    const collapsed = useWebStudioShell.getState().layout.sidebarCollapsed;
+    press("KeyB", mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true });
+    expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(!collapsed);
+    press("KeyK", mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeInTheDocument();
+    expect(reached).toEqual([]);
+    if (!mac) {
+      press("KeyB", { ctrlKey: true });
+      press("KeyK", { ctrlKey: true });
+      expect(reached).toEqual(["KeyB", "KeyK"]);
+      expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(!collapsed);
+    }
+    terminal.remove();
   });
 
   // Fault: the palette focusing an already-open app left Apps covering it.
