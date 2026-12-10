@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { recentAppsPaneList } from "../../../packages/ui/src/store/apps-pane-recent.js";
 import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
 import { registerStoreAppsPane } from "../../../packages/ui/src/store/apps-pane-registration.js";
-import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
+import { createActions, sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 import { STORE_STUDIO_FLAG } from "../../../packages/ui/src/store/studio-registrations.js";
 
 afterEach(cleanup);
@@ -146,5 +146,21 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(sidebarPanes.get("apps")).toBeTruthy();
     dispose();
     expect(sidebarPanes.get("apps")).toBeUndefined();
+  });
+
+  it("adds New app to the New… menu (L7.1) behind the Store flag, opening the agent like the pane's New app row", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    const newApp = vi.fn();
+    const dispose = registerStoreAppsPane(host, source({ newApp }));
+    const action = createActions.get("store.new-app");
+    expect(action).toMatchObject({ label: "New app", flag: STORE_STUDIO_FLAG });
+    action!.run();
+    expect(newApp).toHaveBeenCalledTimes(1);
+    dispose();
+    expect(createActions.get("store.new-app")).toBeUndefined();
+    // A host with no way to start an app gets no row.
+    const without = registerStoreAppsPane(host, source({ newApp: undefined }));
+    expect(createActions.get("store.new-app")).toBeUndefined();
+    without();
   });
 });
