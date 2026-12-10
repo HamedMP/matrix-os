@@ -581,6 +581,23 @@ describe("Electron Studio root", () => {
     }
     const localCalls = () => vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create");
 
+    // fid-harness 25.1 (t1jb ruling): the tab-bar + is L7.1's New… menu, and its New terminal opens the agent chooser
+    // in place (useDesktopTerminalChooser, 859b2bb41e), with Electron's ⌘T on the plain Shell row. Faults: New terminal
+    // starting a bare shell with no choice on Electron while Web offers it, or the chooser missing the Shell row.
+    it("the tab-bar New… menu's New terminal opens the agent chooser on This computer", async () => {
+      const { restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:agents" ? { status: "unavailable" } : { value: null }) as never);
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
+        expect(shell).toHaveTextContent(/⌘T|Ctrl\+T/);
+        expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
     it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockClear();
