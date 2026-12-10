@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock, type StoreInstallSource } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock, type StoreInstallSource } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -18,8 +18,9 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { authorizePublication, createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
+import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
+import { starterRelease } from "./scope-digest.js";
 import { storeComputerName } from "./computer-name.js";
 
 export interface StoreRouteOptions {
@@ -233,20 +234,36 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // is published (`authorize`): an approval can be revoked, or never have covered this release,
   // while it was downloaded, staged and migrated. A refusal or an unreadable policy fails the job
   // with nothing installed. A starter is asked about once more by the gallery itself, with the
-  // owner-file lock held, right before it copies (`authorize`, bounded: the lock is held across
-  // it): an approval revoked while the publication waited for that lock publishes nothing. The
-  // first question stays, so a refusal is known before the wait.
-  const approvedGallery: AppGalleryService = {
-    list: () => gallery.list(),
-    install: async id => {
-      const allowed = () => approval.require(firstPartyListingId(id));
-      await allowed();
-      return gallery.install(id, { authorize: () => authorizePublication(allowed, options.installJobTiming?.authorizeMs) });
-    },
-    ...(gallery.recoverIncomplete ? { recoverIncomplete: (id: string) => gallery.recoverIncomplete!(id) } : {}),
+  // owner-file lock held, right before it copies (bounded: the lock is held across it): an
+  // approval revoked while the publication waited for that lock publishes nothing. The first
+  // question stays, so a refusal is known before the wait.
+  //
+  // A starter downloads nothing, so the platform has no request of its to refuse when installs
+  // are paused. Each of its questions therefore also asks the platform for the install switch as
+  // it is now (not the answer of up to a minute ago that admitted the install): a definite "off"
+  // is `paused`, and no answer is `unavailable`. Nothing is published on either.
+  const requireInstallNow = async (): Promise<void> => {
+    const state = await switches.current("install");
+    if (state === "off") throw new StoreError("paused");
+    if (state === "unknown") throw new StoreError("unavailable");
+  };
+  // The org is asked about a starter by the release and the scope set this computer's bundled
+  // catalog declares for it, which is what the install grants from (starterRelease): the platform
+  // refuses when its stored release declares another set. A community listing names its release
+  // once it is downloaded; before that the live one is judged.
+  type StarterListing = { id: string; version: string; worksWith: readonly { id: string; actions: readonly string[] }[] };
+  const requireOrgForStarter = (listing: StarterListing): Promise<void> => {
+    const release = starterRelease(listing);
+    return approval.require(listing.id, release.versionId, "approval_required", release.scopesDigest);
+  };
+  const authorizeStarter = async (listing: StarterListing): Promise<void> => {
+    // Both are asked at once: the lock may be held, and each is bounded by the platform client.
+    const [install, org] = await Promise.allSettled([requireInstallNow(), requireOrgForStarter(listing)]);
+    if (install.status === "rejected") throw install.reason;
+    if (org.status === "rejected") throw org.reason;
   };
   const jobs = createStoreInstallJobs({
-    gallery: approvedGallery,
+    gallery, authorizeStarter,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
     namespaceExists,
@@ -290,7 +307,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
-      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await approval.decide(listing.id)));
+      const release = listing.firstParty ? starterRelease(listing) : undefined;
+      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await approval.decide(listing.id, release?.versionId, release?.scopesDigest)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -301,7 +319,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
       // The plan's org answer can be minutes old: an approval revoked since then starts nothing.
-      await approval.require(stored.listing.id);
+      await (stored.listing.firstParty ? requireOrgForStarter(stored.listing) : approval.require(stored.listing.id));
       await ready;
       return c.json(await jobs.start(stored, body.data.skipped, body.data.source), 202);
     } catch (error) { return mapStoreError(c, error); }
@@ -357,6 +375,10 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
+      // An earlier publication of this app that waits for its commit result is asked about first,
+      // under the app guard. The update below starts from what that decision left, and answers
+      // `busy` while the database still cannot say (createStoreUpdates).
+      await jobs.decidePending(slug.data);
       // The platform gates the download too: its `paused` means this computer's allow is out of date.
       return c.json(await mutateApp(slug.data, () => notingPause(switches, "install", () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess))));
     } catch (error) { return mapStoreError(c, error); }

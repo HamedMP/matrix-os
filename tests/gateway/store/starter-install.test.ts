@@ -1,3 +1,4 @@
+import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
-import { installCommunityApp, ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
+import { installCommunityApp, ownerDatabaseHasStoreNamespace, reconcileInterruptedInstalls, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 
@@ -386,6 +387,35 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(await readdir(join(homePath, "data/store-staging/checkpoints"))).toEqual([]);
     });
 
+    // Outcome: an install that stopped leaves nothing of itself, and nothing of the owner's is undone.
+    // Fault (Codex r9, r8 P0-3 partial): a starter's checkpoint did not say what the install
+    // wrote, so its rollback could not tell the install's grant from one the owner set since.
+    it("a stop between writing the grant and the record leaves no grant; a grant the owner set in between is kept", async () => {
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const real = realGallery();
+      const stopped = buildRuntime({ gallery: { list: () => real.list(), install: async () => { reached.resolve(); return never; } } });
+      const { id } = await startJob(stopped.app, "folio");
+      await reached.promise;
+      await waitForState(stopped.app, id, "publishing");
+      const stopHere = async (name: string, change: (home: string) => Promise<void>) => {
+        const copy = join(root, name);
+        cpSync(homePath, copy, { recursive: true });
+        // The stop came one write earlier: the grant is there, the install record is not yet.
+        await rm(join(copy, "data/store-installs/folio.json"));
+        await change(copy);
+        return copy;
+      };
+      const grantsIn = async (home: string) => (JSON.parse(await readFile(join(home, "system/app-capabilities.json"), "utf8")) as { apps: object }).apps;
+      const untouched = await stopHere("stop-untouched", async () => undefined);
+      const narrowed = await stopHere("stop-narrowed", home => writeFile(join(home, "system/app-capabilities.json"), JSON.stringify({ apps: { folio: { services: {} } } })));
+
+      expect(await reconcileInterruptedInstalls(untouched, { committed: null })).toEqual({ restored: [], cleared: ["folio"], pending: [] });
+      expect(await grantsIn(untouched)).toEqual({});
+      expect(await reconcileInterruptedInstalls(narrowed, { committed: null })).toEqual({ restored: [], cleared: ["folio"], pending: [] });
+      expect(await grantsIn(narrowed)).toEqual({ folio: { services: {} } });
+    });
+
     it("after a shutdown that could not wait for it", async () => {
       const never = new Promise<never>(() => undefined);
       const reached = Promise.withResolvers<void>();
@@ -595,5 +625,59 @@ describe.skipIf(process.platform !== "linux")("grant entries are for installed a
     expect((await undo(app, "notes", token)).status).toBe(200);
     expect(await readAppCapabilityAccess(homePath, "notes")).toEqual({ kind: "trusted-default" });
     await expect(readFile(join(homePath, "data/store-installs/notes.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+/**
+ * Outcome: once installs are paused for this owner, no starter is installed, however far its
+ * install had got. Fault (ENG-764 Codex r9 P1-6): the switch was read when the install was
+ * accepted (from an answer up to a minute old) and never again. A starter downloads nothing, so
+ * the platform had no request to refuse, and one that waited in the queue or for the owner-file
+ * lock was published after the pause.
+ */
+describe.skipIf(process.platform !== "linux")("a starter install and a pause that arrives while it waits (ENG-764 Codex r9 P1-6)", () => {
+  const nothingInstalled = async () => {
+    expect(await readdir(homePath)).not.toContain("apps");
+    expect(await policyApps()).toEqual([]);
+    await expect(readFile(join(homePath, "data/store-installs/folio.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  };
+
+  it("paused before the install runs: nothing is provisioned, and the job says paused", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const answer = { current: { install: true, publish: true } as { install: boolean; publish: boolean } | null };
+    const register = vi.fn(async () => undefined);
+    const { app } = buildRuntime({ platform: switchPlatform(answer), appRegistry: { register } });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+    // Installs are switched off; this computer's last answer (seconds old) still says on.
+    answer.current = { install: false, publish: true };
+    const started = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(started.status).toBe(202);
+    expect(await waitForTerminal(app, StoreInstallJobSchema.parse(await started.json()).id)).toMatchObject({ state: "failed", errorCode: "paused", launchPath: null });
+    expect(register).not.toHaveBeenCalled();
+    await nothingInstalled();
+    // The pause is known to the computer from then on: the next request is refused at the door.
+    expect((await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).status).toBe(503);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["paused", { install: false, publish: true }, "paused"],
+    ["unanswered", null, "publish_failed"],
+  ] as const)("the switch is %s when the publication has the lock: nothing is published", async (_state, then, errorCode) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const answer = { current: { install: true, publish: true } as { install: boolean; publish: boolean } | null };
+    const real = realGallery();
+    // The switch changes after the install's own checks, while its publication waits for the lock.
+    const gallery: AppGalleryService = { list: () => real.list(), install: (id, options) => { answer.current = then; return real.install(id, options); } };
+    const { app } = buildRuntime({ platform: switchPlatform(answer), gallery });
+    expect(await installStarter(app, "folio")).toMatchObject({ state: "failed", errorCode, launchPath: null });
+    await nothingInstalled();
+    vi.restoreAllMocks();
+  });
+
+  it("with installs on throughout, the starter installs", async () => {
+    const answer = { current: { install: true, publish: true } };
+    const { app } = buildRuntime({ platform: switchPlatform(answer) });
+    expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
   });
 });

@@ -124,7 +124,13 @@ export function createStoreCatalogService(options: {
   }
   function view(listing: StoreListing, local: Map<string, StoreListingView>): StoreListingView {
     const mine = local.get(listing.id);
-    if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount, ...(listing.permalink ? { permalink: listing.permalink } : {}) };
+    // The release date is the platform's too, but only when it is about the release this
+    // computer bundles: the date of any other release would be shown against the wrong version.
+    if (mine) return {
+      ...mine, rating: listing.rating, installCount: listing.installCount,
+      ...(listing.permalink ? { permalink: listing.permalink } : {}),
+      ...(listing.releasedAt && listing.version === mine.version ? { releasedAt: listing.releasedAt } : {}),
+    };
     const { minMatrixVersion, ...shown } = listing;
     const path = installedCommunity.get(listing.id);
     if (path) return { ...shown, installed: true, launchPath: path };

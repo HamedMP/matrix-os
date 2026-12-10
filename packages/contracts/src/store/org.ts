@@ -43,21 +43,27 @@ export function storeScopeSet(capabilities: readonly { id: string; actions: read
  * publish. The platform judges the live release only and always names it; it sends the decision
  * and its reasons, not the release's scope list (`scopes` is accepted for older answers and read
  * by nothing).
+ *
+ * `scopesDigest` is present only in the answer to a computer that named the scope set it is about
+ * to grant (a bundled starter's, from its own catalog): the digest of the set the platform judged,
+ * which it has compared with the computer's. A computer that asked with one accepts no answer
+ * without it. Computers that do not ask with one never receive the field.
  */
+/** SHA-256 over a release's whole scope set, as the platform computes it (hex). */
+export const StoreScopeDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const StoreOrgGateAnswerSchema = z.strictObject({
   decision: z.enum(["instant", "approval_required"]),
   risk: z.enum(["low", "broad"]),
   reasons: z.array(z.string().max(80)).max(16),
   versionId: z.string().min(1).max(120).nullable(),
   scopes: z.array(z.string().max(130)).max(256).optional(),
+  scopesDigest: StoreScopeDigestSchema.optional(),
 });
 export type StoreOrgGateAnswer = z.infer<typeof StoreOrgGateAnswerSchema>;
 export const StoreVersionIdSchema = z.string().min(1).max(120);
 
 /** The most scopes one release can declare: 8 services with 16 actions each (StoreWorksWithSchema). */
 export const STORE_SCOPE_SET_MAX = 128;
-/** SHA-256 over a release's whole scope set, as the platform computes it (hex). */
-export const StoreScopeDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
 /**
  * A member's request, for one release of a listing. `scopes` is that release's complete scope set

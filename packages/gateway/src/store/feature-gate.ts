@@ -60,6 +60,13 @@ export interface StoreSwitches {
   enabled(name: StoreSwitchName): Promise<boolean>;
   state(name: StoreSwitchName): Promise<StoreSwitchState>;
   /**
+   * The switch as the platform says it now, for a step that must not act on an answer that can be
+   * a minute old (a publication that waited in a queue or for a lock). The platform is asked for
+   * this question; "unknown" when it does not answer, whatever it said before. Its answer also
+   * replaces the remembered one.
+   */
+  current(name: StoreSwitchName): Promise<StoreSwitchState>;
+  /**
    * The platform itself refused a call as `paused` while this computer still held an allow for
    * `name`: that allow is out of date. The switch is off, and the platform is asked again at the
    * next question instead of after the rest of the cache lifetime.
@@ -101,16 +108,19 @@ export function createStoreSwitches(options: {
   const ttlMs = options.ttlMs ?? STORE_SWITCH_TTL_MS;
   const platform = options.platform;
   let known: { at: number; value: Record<StoreSwitchName, boolean> } | null = null;
-  let refreshing: Promise<void> | null = null;
+  let refreshing: Promise<boolean> | null = null;
 
-  async function refresh(read: () => Promise<Record<StoreSwitchName, boolean>>): Promise<void> {
+  /** Whether the platform answered. */
+  async function refresh(read: () => Promise<Record<StoreSwitchName, boolean>>): Promise<boolean> {
     try {
       const value = await read();
       known = { at: now(), value: { install: value.install === true, publish: value.publish === true } };
+      return true;
     } catch (error) {
       // Only a Store answer (unreachable, refused, malformed) is an outage; anything else is a bug.
       if (!(error instanceof StoreError)) throw error;
       console.warn("[store] runtime switches unavailable", known ? "keeping the last answer" : "off until the platform answers");
+      return false;
     }
   }
 
@@ -130,6 +140,15 @@ export function createStoreSwitches(options: {
     // "unknown" is off for a mutation (fail closed).
     async enabled(name) { return await state(name) === "on"; },
     state,
+    async current(name) {
+      if (!isStoreFlagEnabled(`matrix_store_${name}`, options.env)) return "off";
+      if (!platform) return "on";
+      if (!platform.storeSwitches) return "off";
+      refreshing ??= refresh(() => platform.storeSwitches!()).finally(() => { refreshing = null; });
+      // An earlier answer is not this question's: without one now, nobody knows.
+      if (!await refreshing || !known) return "unknown";
+      return known.value[name] ? "on" : "off";
+    },
     refused(name) {
       // Off from now on, and due: the next question asks the platform, whose answer replaces this.
       known = { at: Number.NEGATIVE_INFINITY, value: { install: known?.value.install === true, publish: known?.value.publish === true, [name]: false } };

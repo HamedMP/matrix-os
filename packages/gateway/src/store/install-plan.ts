@@ -24,18 +24,28 @@ export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
  * An approval is for a release (R-OR-3). Before anything is downloaded the live release is judged.
  * Once the computer holds a release it names it (`versionId`), and only an answer about that same
  * release counts: one about any other release is "unavailable".
+ *
+ * A Made by Matrix app is granted from this computer's bundled catalog, not from a download. Its
+ * questions name the scope set that catalog declares (`scopesDigest`, starterRelease): the
+ * platform refuses when the release it stored declares another, and only an answer that repeats
+ * the digest counts. Anything else is "unavailable": an approval is never taken to cover access
+ * the platform did not judge.
  */
 export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "orgs" | "orgGate"> | null | undefined) {
   /** The org's answer and the release the platform judged (null: it named none). */
-  async function judge(listingId: string, versionId?: string): Promise<{ decision: StoreOrgDecision; versionId: string | null }> {
+  async function judge(listingId: string, versionId?: string, scopesDigest?: string): Promise<{ decision: StoreOrgDecision; versionId: string | null }> {
     if (!platform) return { decision: null, versionId: null };
     if (!platform.orgs || !platform.orgGate) return { decision: "unavailable", versionId: null };
     try {
       const [org] = await platform.orgs();
       if (!org) return { decision: null, versionId: null };
-      const gate = await platform.orgGate(org.id, listingId, versionId);
+      const gate = await platform.orgGate(org.id, listingId, versionId, scopesDigest);
       if (versionId !== undefined && gate.versionId !== versionId) {
         console.warn("[store] org install policy answered for another release");
+        return { decision: "unavailable", versionId: null };
+      }
+      if (scopesDigest !== undefined && gate.scopesDigest !== scopesDigest) {
+        console.warn("[store] org install policy did not judge this computer's scope set");
         return { decision: "unavailable", versionId: null };
       }
       return { decision: { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons }, versionId: gate.versionId };
@@ -47,7 +57,7 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
       return { decision: "unavailable", versionId: null };
     }
   }
-  const decide = async (listingId: string, versionId?: string): Promise<StoreOrgDecision> => (await judge(listingId, versionId)).decision;
+  const decide = async (listingId: string, versionId?: string, scopesDigest?: string): Promise<StoreOrgDecision> => (await judge(listingId, versionId, scopesDigest)).decision;
   return {
     decide,
     /**
@@ -59,8 +69,8 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
      * The refusal carries the org, the listing and the release the platform judged
      * (StoreOrgApprovalBlock), so the member can ask for exactly that release.
      */
-    async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required"): Promise<void> {
-      const { decision, versionId: judged } = await judge(listingId, versionId);
+    async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required", scopesDigest?: string): Promise<void> {
+      const { decision, versionId: judged } = await judge(listingId, versionId, scopesDigest);
       if (decision === "unavailable") throw new StoreError("unavailable");
       if (decision?.decision !== "approval_required") return;
       throw new StoreError(refusal, undefined, judged ? { block: { org: { id: decision.id, name: decision.name }, listingId, versionId: judged } } : undefined);
