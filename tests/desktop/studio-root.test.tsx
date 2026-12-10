@@ -648,6 +648,20 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    it("the tab-bar New terminal keeps the SSH host's shell action", async () => {
+      const { vpsCreate, restore, useStudioTarget } = await setup({ status: "ready", id: "build-server/t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menuitem", { name: /^Shell/ })).toBeNull();
+      } finally { restore(); }
+    });
+
     it("All computers: the active tab's computer decides (a This Mac tab → This Mac)", async () => {
       const { vpsCreate, restore } = await setup({ status: "ready", id: "t4" });
       vi.mocked(invoke).mockClear();
