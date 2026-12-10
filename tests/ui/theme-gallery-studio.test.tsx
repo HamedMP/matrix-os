@@ -50,6 +50,7 @@ describe("ThemeGallery (3g.13)", () => {
     ]);
     expect(swatches[0]?.getAttribute("aria-label")).toBe("Accent: theme default, applied");
     expect(swatches[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(swatches[0]?.getAttribute("title")).toBe("Use theme accent");
     fireEvent.click(screen.getByRole("button", { name: "Accent: grey" }));
     expect(onApply).toHaveBeenLastCalledWith({ accent: "#5b5b5b" });
     rerender(<ThemeGallery themes={themes} active={{ ...active, mode: "dark", accent: "#5b5b5b" }} onApply={onApply} />);

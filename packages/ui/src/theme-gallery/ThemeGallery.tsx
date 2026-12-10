@@ -149,6 +149,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
                 type="button"
                 aria-pressed={selected}
                 aria-label={`Accent: ${ACCENT_NAMES[hex]}${selected ? ", applied" : ""}`}
+                title={accent === null ? "Use theme accent" : undefined}
                 disabled={disabled}
                 onClick={() => onApply({ accent: selected ? null : accent })}
                 className="h-6 w-6 rounded-full disabled:opacity-60"
