@@ -1,0 +1,66 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { discoverHarnessBinaries, validateHarnessExecutable } from "../../packages/gateway/src/ai-providers/harness-binary-discovery.js";
+
+let home: string;
+
+beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "matrix-harness-discovery-")); });
+afterEach(async () => { await rm(home, { recursive: true, force: true }); });
+
+async function executable(path: string, version: string) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o700 });
+  return path;
+}
+
+it("finds known and configured ACP executables across PATH, the Matrix prefix and common install directories", async () => {
+  const path = join(home, "login-bin");
+  const nodePrefix = join(home, "matrix-node");
+  await Promise.all([
+    executable(join(path, "cursor-agent"), "cursor-agent 2026.12.2"),
+    executable(join(nodePrefix, "bin", "kiro-cli"), "kiro-cli 1.7.2"),
+    executable(join(home, ".local", "bin", "fx"), "fx 0.1.5"),
+    executable(join(home, ".local", "bin", "muse"), "muse 0.2.1-beta.3"),
+    executable(join(home, ".local", "bin", "my-acp"), "my-acp release unknown"),
+  ]);
+  const rows = await discoverHarnessBinaries({ home, path, nodePrefix, systemDirectories: [],
+    acpAgents: [{ id: "local-agent", displayName: "Local agent", executable: "my-acp" }] });
+  const binary = (id: string) => rows.find(row => row.id === id)?.binary;
+  expect(binary("cursor")).toMatchObject({ state: "found", version: "2026.12.2", source: "path" });
+  expect(binary("kiro")).toMatchObject({ state: "found", version: "1.7.2", source: "runtime" });
+  expect(binary("fx")).toMatchObject({ state: "found", version: "0.1.5", source: "common" });
+  expect(binary("muse")).toMatchObject({ state: "found", version: "0.2.1-beta.3", source: "common" });
+  expect(binary("acp:local-agent")).toMatchObject({ state: "found", version: null });
+  expect(binary("antigravity")).toEqual({ state: "not_found_on_path" });
+  expect(JSON.stringify(rows)).not.toContain(home);
+});
+
+it("uses the override as one executable path and keeps a vanished override distinct from auto-discovery", async () => {
+  const path = join(home, "bin");
+  const override = await executable(join(home, "special tools", "custom codex"), "codex 4.0.0");
+  await executable(join(path, "codex"), "codex 3.0.0");
+  const env = { home, path, systemDirectories: [], nodePrefix: join(home, "isolated-prefix") };
+  const first = await discoverHarnessBinaries({ ...env, overrides: { codex: override } });
+  expect(first.find(row => row.id === "codex")?.binary).toMatchObject({ state: "found", version: "4.0.0", source: "override" });
+  await rm(override);
+  const second = await discoverHarnessBinaries({ ...env, overrides: { codex: override } });
+  expect(second.find(row => row.id === "codex")?.binary).toEqual({ state: "not_found_on_path" });
+  const cleared = await discoverHarnessBinaries(env);
+  expect(cleared.find(row => row.id === "codex")?.binary).toMatchObject({ state: "found", version: "3.0.0", source: "path" });
+});
+
+it("rejects relative, control-bearing, non-executable and writable executable paths before probing", async () => {
+  const plain = join(home, "plain");
+  const writable = join(home, "writable");
+  await writeFile(plain, "fixture", { mode: 0o600 });
+  await writeFile(writable, "fixture", { mode: 0o700 });
+  const link = join(home, "link");
+  await symlink(writable, link);
+  const { chmod } = await import("node:fs/promises");
+  await chmod(writable, 0o722);
+  for (const invalid of ["bin/tool", "~/bad\npath", "~/plain", "~/link", home]) {
+    expect(await validateHarnessExecutable(home, invalid)).toBeNull();
+  }
+});
