@@ -1,0 +1,111 @@
+.team-teleport-preview { display: flex; flex-direction: column; font: var(--studio-text-body); color: var(--studio-text-primary); }
+.team-teleport-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  color: var(--studio-brand-on-accent);
+  background: var(--studio-brand-accent);
+  font: var(--studio-text-small);
+}
+.team-teleport-banner .st-btn:first-of-type { margin-inline-start: auto; }
+.team-teleport-banner .st-btn[data-variant="ghost"] { color: inherit; }
+.team-teleport-scene {
+  position: relative;
+  display: grid;
+  grid-template-columns: 90px minmax(0, 600px) minmax(0, 520px) minmax(0, 1fr);
+  grid-template-rows: minmax(340px, 1fr) 64px;
+  align-items: start;
+  flex: 1;
+  gap: 20px;
+  padding: 32px 32px 10px 24px;
+  overflow: auto;
+  background:
+    radial-gradient(ellipse at 92% 84%, color-mix(in srgb, var(--studio-brand-accent) 24%, transparent), transparent 50%),
+    radial-gradient(ellipse at 5% 2%, color-mix(in srgb, var(--studio-status-working) 7%, transparent), transparent 35%),
+    var(--studio-surface-chrome);
+}
+.team-teleport-apps, .team-teleport-dock { margin: 0; padding: 0; list-style: none; }
+.team-teleport-apps { display: grid; justify-items: start; gap: 20px; }
+.team-teleport-apps li { display: grid; justify-items: center; gap: 5px; width: 64px; font: var(--studio-text-small); }
+.team-teleport-apps :is(img, svg, .team-teleport-projects-mark) { width: 44px; height: 44px; object-fit: contain; }
+.team-teleport-projects-mark { display: block; background: url("./marks/gallery-projects.png") center / contain no-repeat; }
+.team-teleport-dock {
+  grid-column: 1 / -1;
+  z-index: 1;
+  place-self: end center;
+  display: flex;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl);
+  box-shadow: var(--studio-shadow-float);
+}
+.team-teleport-dock :is(img, svg, .team-teleport-projects-mark) { width: 38px; height: 38px; display: block; object-fit: contain; }
+.team-teleport-window {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl);
+  box-shadow: var(--studio-shadow-float);
+}
+.team-teleport-window[data-window="terminal"] { min-height: 400px; }
+.team-teleport-window[data-window="files"] { min-height: 320px; }
+.team-teleport-window[data-window="chat"] {
+  position: absolute;
+  inset: clamp(180px, 26%, 225px) 12% 82px auto;
+  width: min(640px, 54%);
+  z-index: 1;
+}
+.team-teleport-window-header {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--studio-border-default);
+}
+.team-teleport-window-header h2 { margin: 0; font: var(--studio-text-body-medium); }
+.team-teleport-window-header > .team-teleport-muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-teleport-window-controls, .team-teleport-lights { display: flex; align-items: center; gap: 8px; }
+.team-teleport-window-controls { margin-inline-start: auto; color: var(--studio-text-muted); }
+.team-teleport-lights { margin-inline-end: 12px; }
+.team-teleport-lights i { width: 11px; height: 11px; border-radius: 50%; background: var(--studio-status-idle); }
+[data-window="chat"] .team-teleport-lights i:first-child { background: var(--studio-status-failed); }
+[data-window="chat"] .team-teleport-lights i:nth-child(2) { background: var(--studio-status-needs-you); }
+[data-window="chat"] .team-teleport-lights i:last-child { background: var(--studio-status-done); }
+.team-teleport-muted { color: var(--studio-text-muted); font: var(--studio-text-small); }
+.team-teleport-terminal-body { padding: 10px 14px; font: var(--studio-text-mono); }
+.team-teleport-terminal-body p { margin: 0 0 16px; }
+.team-teleport-terminal-body code { font: inherit; color: var(--studio-tint-text-info); }
+.team-teleport-running { color: var(--studio-tint-text-needs-you); }
+.team-teleport-file-browser { display: grid; grid-template-columns: minmax(112px, 32%) minmax(0, 1fr); flex: 1; }
+.team-teleport-file-browser > section { padding: 9px 10px; }
+.team-teleport-file-browser > section:first-child { background: var(--studio-surface-sunken); border-inline-end: 1px solid var(--studio-border-default); }
+.team-teleport-file-browser p { margin: 0 0 5px; }
+.team-teleport-file-browser ul { list-style: none; padding: 0; margin: 0; }
+.team-teleport-file-browser li { display: flex; align-items: center; gap: 7px; padding: 4px 7px; }
+.team-teleport-file-browser li:first-child { border-radius: var(--studio-radius-sm); background: var(--studio-surface-hover); }
+.team-teleport-chat-body { min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 16px 38px; }
+.team-teleport-chat-body p { margin: 0; }
+.team-teleport-chat-question { align-self: flex-end; width: min(82%, 448px); padding: 10px 12px; border-radius: var(--studio-radius-xl); background: var(--studio-surface-hover); }
+.team-teleport-chat-composer { margin-block-start: auto; display: grid; gap: 14px; padding: 14px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); }
+.team-teleport-chat-composer > span:last-child { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+
+@media (max-width: 930px) {
+  .team-teleport-scene { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .team-teleport-apps { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+  .team-teleport-window[data-window="chat"] { position: static; grid-column: 1 / -1; width: auto; }
+}
+@media (max-width: 580px) {
+  .team-teleport-scene { display: flex; flex-direction: column; padding: 14px; }
+  .team-teleport-window { width: 100%; }
+  .team-teleport-window[data-window="terminal"], .team-teleport-window[data-window="files"] { min-height: 0; }
+  .team-teleport-chat-body { padding: 16px; }
+  .team-teleport-dock { margin-inline: auto; gap: 4px; }
+  .team-teleport-dock :is(img, svg, .team-teleport-projects-mark) { width: 28px; height: 28px; }
+}

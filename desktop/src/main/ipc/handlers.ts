@@ -16,6 +16,8 @@ import { AgentThreadSnapshotSchema } from "@matrix-os/contracts";
 import { clampZoomFactor, DEFAULT_ZOOM_FACTOR } from "../platform/zoom";
 import { AppError, categoryMessage, type AppErrorCategory } from "../../shared/app-error";
 import { BuildSourceSchema, type BuildSource } from "@matrix-os/contracts";
+import { homedir } from "node:os";
+import { detectGhosttyThemes } from "../local-terminals/ghostty-themes";
 
 interface IpcMainLike {
   handle(
@@ -288,6 +290,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("app:get-dev-run", async () => (await ctx.getDevRunSummary?.()) ?? null);
   handle("app:get-version", () => ({ version: ctx.getAppVersion(), source: buildSource, channel: ctx.desktopChannel ?? "stable" }));
   handle("app:get-device-name", () => ({ deviceName }));
+  let detectingThemes: ReturnType<typeof detectGhosttyThemes> | undefined;
+  handle("terminal-look:detect-ghostty", async () => {
+    detectingThemes ??= detectGhosttyThemes(homedir(), process.env.XDG_CONFIG_HOME).finally(() => { detectingThemes = undefined; });
+    return { themes: await detectingThemes };
+  });
 
   handle("runtime:list-computers", () => ctx.auth.listRuntimeComputers());
   handle("runtime:select", async ({ slot }) => {

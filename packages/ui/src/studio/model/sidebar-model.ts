@@ -66,6 +66,8 @@ export interface SidebarTerminalSource {
    * no presence, so attention falls back to its activity while its status reads as a reply.
    */
   lastReplyAt?: string | null;
+  /** WS-1: the program's exit code once it ended (null: ended without one); a failed one reads "Exited with code N". */
+  exitCode?: number | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
   agent?: string | null;
@@ -389,6 +391,7 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
       ...(presence && presence.lastReplyAt !== undefined ? { lastReplyAt: presence.lastReplyAt } : {}),
+      ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
       ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),
       ...(meta ? { meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     };

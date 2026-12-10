@@ -45,6 +45,7 @@
     "./speech/chat-dictation": "./src/speech/chat-dictation.tsx",
     "./chat/dictation": "./src/chat/dictation.ts",
     "./provider-settings-transport": "./src/agents-providers/bound-settings-transport.ts",
+    "./provider-harness-status": "./src/agents-providers/harness-row-status.ts",
     "./matrix-agent": "./src/matrix-agent/index.ts",
     "./voice": "./src/voice/index.ts",
     "./voice-settings": "./src/voice-settings/index.ts",

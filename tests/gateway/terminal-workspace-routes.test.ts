@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import {
   createTerminalWorkspaceRoutes,
   terminalRuntimeOwnerAccess,
@@ -32,6 +33,70 @@ describe("terminal workspace gateway routes", () => {
     getPrincipal: () => ({ userId: "user_owner", source: "jwt" as const }),
     terminalOwnerIds: ["user_owner"],
   };
+
+  it("binds Restart to the ended ref and request ID on the owner's admitted computer", async () => {
+    const ref = { workspaceId: workspace.id, tabId: `tt_${"1".repeat(32)}` };
+    const input = { expectedIncarnation: `ti_${"2".repeat(32)}`, requestId: "e123c027-eaeb-414c-ae73-e66e10625983" };
+    const fresh = { id: `tt_${"3".repeat(32)}`, workspaceId: workspace.id, status: "running" };
+    const restartEndedTab = vi.fn(async () => fresh);
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime: { listWorkspaces: async () => [workspace], restartEndedTab } as never,
+      ...ownerOptions,
+      ...(preview ? { getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }), getPreviewTerminalOwner: () => "user_owner" } : {}),
+    }));
+    const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/restart`;
+    const restart = (app: Hono, body: object) => app.request(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await restart(mount(true), input)).status).toBe(404);
+    expect((await restart(mount(), { ...input, cwd: "projects/other" })).status).toBe(400);
+    expect(restartEndedTab).not.toHaveBeenCalled();
+    const response = await restart(mount(), input);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ tab: fresh });
+    expect(restartEndedTab).toHaveBeenCalledExactlyOnceWith(ref, input);
+  });
+
+  it("binds chooser ensure and create to the exact runtime before either can write", async () => {
+    const identity = { machineId: "machine-laptop", runtimeSlot: "owned-9a7e0001" as const };
+    const tab = { id: "tt_0123456789abcdef0123456789abcdef" };
+    const ensureWorkspace = vi.fn(async () => workspace);
+    const createTab = vi.fn(async () => tab);
+    const runtime = { ensureWorkspace, createTab } as never;
+    const mount = (machineId: string | null = identity.machineId) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions, runtimeIdentity: () => ({ ...identity, machineId }),
+    }));
+    const owner = { ownerId: "user_owner", ...identity };
+    const paths = [
+      ["/api/terminal/workspaces/ensure", {}],
+      [`/api/terminal/workspaces/${workspace.id}/tabs`, { name: "Terminal", cwd: "" }],
+    ] as const;
+    const post = (app: Hono, path: string, input: object, header: string) => app.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: header },
+      body: JSON.stringify(input),
+    });
+    for (const [path, input] of paths) {
+      const app = mount();
+      for (const wrong of [
+        { ...owner, machineId: "machine-main" },
+        { ...owner, runtimeSlot: "primary" as const },
+        { ...owner, ownerId: "user_other" },
+      ]) {
+        expect((await post(app, path, input, encodeChatExpectedTargetHeader(wrong))).status).toBe(409);
+      }
+      expect((await post(app, path, input, "invalid target")).status).toBe(400);
+      expect((await post(mount(null), path, input, encodeChatExpectedTargetHeader(owner))).status).toBe(503);
+    }
+    expect(ensureWorkspace).not.toHaveBeenCalled();
+    expect(createTab).not.toHaveBeenCalled();
+    for (const [path, input] of paths) {
+      const response = await post(mount(), path, input, encodeChatExpectedTargetHeader(owner));
+      expect(response.status).toBe(path.endsWith("ensure") ? 200 : 201);
+    }
+    expect(ensureWorkspace).toHaveBeenCalledOnce();
+    expect(createTab).toHaveBeenCalledOnce();
+  });
 
   it("adds the matching live folder to owner opt-in listings while preserving launch data", async () => {
     const id = "tt_0123456789abcdef0123456789abcdef";

@@ -16,8 +16,8 @@ import {
   ChatPromptInput,
   ChatSteerQueueSwitch,
   CHAT_QUEUE_PLACEHOLDER,
-  CHAT_STEER_SEND_LABEL,
   useChatFollowUpMode,
+  useChatComposerFocusRequest,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -137,9 +137,10 @@ export function ChatInput({
   const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
   const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
   const steerAvailable = Boolean(studio?.steerAvailable);
-  // Which action the Send button takes while a run is active; ↵ always queues and ⌘↵ always steers.
+  // What ↵ does while a run is active (Queue by default; Steer now when picked); ⌘↵ always steers. The round action
+  // stays Stop during the run (Figma 5.12), so there is no Send button to retarget.
   const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
-  const sendSteers = followUpMode.sendSteers;
+  const enterSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -245,6 +246,14 @@ export function ChatInput({
     // react-doctor-disable-next-line react-doctor/no-event-handler -- focusing a DOM ref when the composer mounts or autoFocus turns on is a legitimate effect, not a user-event side effect that belongs in a parent handler
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
+
+  // Inbox Reply (openTab(chat, { composerFocus: true })): the host passes `focusChatId` only once this chat is the
+  // visible tab with its transcript mounted; each request taken focuses the composer once.
+  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId));
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-event-handler -- the request comes from another surface (the Inbox), so focusing after commit is the only place it can happen
+    if (replyFocus > 0) textareaRef.current?.focus();
+  }, [replyFocus]);
 
   useEffect(() => {
     if (!draftRequest || consumedDraftRequest.current === draftRequest.id) return;
@@ -476,12 +485,12 @@ export function ChatInput({
         <ChatPromptInput
           value={input}
           onChange={setInput}
-          onSubmit={() => void handleSubmit(sendSteers)}
+          onSubmit={() => void handleSubmit()}
           onAbort={canAbort ? onAbortCurrent : undefined}
           busy={busy}
-          submitWhileBusy={mayQueue}
+          submitWhileBusy={mayQueue && !queueWhileRunning}
           canSubmit={canSend}
-          sendLabel={sendSteers ? CHAT_STEER_SEND_LABEL : busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={busy && mayQueue && !queueWhileRunning ? "Queue next" : "Send"}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -510,7 +519,7 @@ export function ChatInput({
                         return;
                       }
                     }
-                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(),
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(enterSteers),
                       ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
                   }}
                   placeholder={suggestion ? "" : editorPlaceholder}

@@ -162,6 +162,23 @@ describe("sidebar model with real attention state", () => {
     expect(rows(ago(5)).sections["needs-you"].items.map(item => item.title)).toContain("alpha");
   });
 
+  // Fault: an inventory that does not send lastReplyAt (an older gateway) read as "never replied", so an until-reply
+  // snooze on that agent never woke. Absent keeps the activity heuristic; only a sent value (null included) replaces it.
+  it("an agent whose node carries no lastReplyAt falls back to the activity heuristic", () => {
+    const id = `main:${tid("a")}:${inc("a")}`;
+    const ref = { kind: "agent", computerId: "computer:main", nodeId: id } as const;
+    const states = statesOf(state(ref, { snoozedAt: ago(10), snooze: "until-reply" }));
+    const node = {
+      id, computerId: "main", workspaceId: ws("a"), tabId: tab("a"), parentNodeId: null,
+      state: "live", name: "alpha", harness: "claude", exitCode: null, archived: false,
+      agentStatus: "blocked", lastProgressAt: ago(1),
+    };
+    const agents = sidebarAgentsFromNodes("computer:main", "main", [node], NOW);
+    const sources = { computers: [MAIN], agents, now: NOW };
+    const model = buildInboxModel(withAttention(sources, attentionEntries(sources), states), { now: NOW });
+    expect(model.sections["needs-you"].items.map(item => item.title)).toContain("alpha");
+  });
+
   it("a stored settle hides a done item until newer activity brings it back", () => {
     const settled = statesOf(state(refOf("charlie"), { settledAt: ago(10), settleReason: "visit" }));
     expect(liveTitles(withAttention(SOURCES, entries, settled))).not.toContain("charlie");

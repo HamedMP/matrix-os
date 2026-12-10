@@ -19,12 +19,15 @@ import { createCodingAgentThreadStore } from "../../packages/gateway/src/coding-
 import { completionEvents } from "../../packages/gateway/src/coding-agents/codex-terminal-events";
 import { codexTerminalFailureReason } from "../../packages/gateway/src/coding-agents/codex-terminal-failure.mjs";
 import type { StudioV2ModuleContext } from "../../packages/gateway/src/server/studio-v2-startup";
-import { accountSettings, scriptedAdapter, settingsSource, switchCatalog } from "../fixtures/chat-account-switch";
+import { scriptedAdapter, switchCatalog } from "../fixtures/chat-account-switch";
+import { createNativeCodexSettings, NATIVE_CODEX_ACCOUNT_ID, PI_KEY_ACCOUNT_ID } from "../fixtures/native-codex-settings";
 
 // 5.5 mid-task switch, step 4 (ENG-771): the joint fake-provider receipt. The production
-// Chat runtime (runtime.ts wiring, run admission, orchestrator, limit producer, executor)
-// and WS-15's real account switcher and stores run together; only the providers are fake.
-// A Codex run on the owner's ChatGPT subscription stops at its usage limit; the owner's
+// Chat runtime (runtime.ts wiring, run admission, orchestrator, limit producer, executor),
+// the real Provider Settings store and projector, and WS-15's real account switcher and
+// stores run together; only the providers and the native Codex identity reader are fake.
+// A Codex run on the owner's native ChatGPT login (the canonical V3 account id, as WS-15
+// seeds the pool) stops at its usage limit; the owner's
 // saved choice ("Switch agent", handoff, opted in) moves the task to Pi on their Anthropic
 // API key in a fresh run, and the switch event records the completed handoff.
 // Storage: PGlite, or disposable loopback PostgreSQL when MATRIX_TEST_POSTGRES_URL is set
@@ -83,12 +86,12 @@ describe("joint mid-task switch receipt", () => {
     const events = new SwitchEventRepository(ownerDb);
     await pool.bootstrap();
     await events.bootstrap();
-    await pool.update({ harness: "codex", onLimit: "handoff", autoContinue: false, baseRevision: 0, midTaskAutoSwitch: true,
+    const codexPool = await pool.update({ harness: "codex", onLimit: "handoff", autoContinue: false, baseRevision: 0, midTaskAutoSwitch: true,
       askBeforePayAsYouGo: false, members: [
-        { accountRef: "owner_openai_profile", label: "ChatGPT Pro", provider: "openai", kind: "personal_subscription", enabled: true },
+        { accountRef: NATIVE_CODEX_ACCOUNT_ID, label: "ChatGPT Pro", provider: "openai", kind: "personal_subscription", enabled: true },
       ] });
     const piPool = await pool.update({ harness: "pi", onLimit: "ask", autoContinue: false, baseRevision: 0, askBeforePayAsYouGo: false,
-      members: [{ accountRef: "owner_anthropic", label: "Anthropic key", provider: "anthropic", kind: "api_key", enabled: true }] });
+      members: [{ accountRef: PI_KEY_ACCOUNT_ID, label: "Anthropic key", provider: "anthropic", kind: "api_key", enabled: true }] });
     const switcher = createAccountSwitcher({ homePath, pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
 
     // Fake providers: Codex fails with the recorded native usage-limit error; Pi records its input.
@@ -108,7 +111,9 @@ describe("joint mid-task switch receipt", () => {
       },
     }] });
     const pi = scriptedAdapter("pi");
-    const settings = settingsSource(accountSettings({ codex: "owner_openai_profile", pi: "owner_anthropic_key" }));
+    // The real Settings store: Codex on the owner's consented native login, Pi on their Anthropic key.
+    const settings = await createNativeCodexSettings();
+    closers.push(() => settings.close());
     const catalog = switchCatalog([{ id: "codex_default", driverKind: "codex" }, { id: "pi_default", driverKind: "pi" }]);
     const root = (projectId: string) => ({ ref: { kind: "project" as const, projectId }, fingerprint: "b".repeat(64),
       primaryWorkspaceRoot: "/safe/project", projectSlug: projectId });
@@ -119,7 +124,7 @@ describe("joint mid-task switch receipt", () => {
       adapters: new CanonicalChatProviderRegistry([createCanonicalCodingChatProviderAdapter({ providerId: "codex", threads }), pi]),
       executionRoots: { resolve: async (_owner, ref) => root(String((ref as { projectId: string }).projectId)),
         revalidate: async (_owner, provenance) => root(String((provenance.ref as { projectId: string }).projectId)) },
-      harnessSettings: settings, runtimeSlot: "primary",
+      harnessSettings: settings.store, runtimeSlot: "primary",
     });
     closers.push(() => runtime.orchestrator.close(), () => runtime.closeMemoryUsage());
     const module = await startChatAccountSwitchStudio({
@@ -140,19 +145,20 @@ describe("joint mid-task switch receipt", () => {
 
     // The source stopped at the limit and stays paused as it was.
     const sourceRuns = await chatRepository.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", "chat_joint").execute();
-    expect(sourceRuns.map((run) => [run.status, run.account_ref])).toEqual([["failed", "owner_openai_profile"]]);
+    expect(sourceRuns.map((run) => [run.status, run.account_ref])).toEqual([["failed", NATIVE_CODEX_ACCOUNT_ID]]);
 
     // WS-15 recorded one event and the completed handoff after the fresh run's receipt.
     const recorded = await events.recent();
     expect(recorded).toHaveLength(1);
+    // The limit names the seeded native Codex member, so the saved automatic handoff can act (QA receipt #24e).
     expect(recorded[0]).toMatchObject({ sessionRef: `chat:chat_joint/${admitted.run.id}`, harness: "codex", outcome: "handoff",
-      toMemberId: piPool.members[0]!.id, window: "unknown", model: "gpt-5.6-sol" });
+      fromMemberId: codexPool.members[0]!.id, toMemberId: piPool.members[0]!.id, window: "unknown", model: "gpt-5.6-sol" });
 
     // One fresh run, in a fork, on the proven account, with the source modes and root.
     const forks = await chatRepository.kysely.selectFrom("chats").select(["id", "fork_provenance"]).where("id", "!=", "chat_joint").execute();
     expect(forks).toHaveLength(1);
     const [run] = await chatRepository.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", forks[0]!.id).execute();
-    expect(run).toMatchObject({ driver_kind: "pi", instance_id: "pi_default", account_ref: "owner_anthropic", interaction_mode: "plan",
+    expect(run).toMatchObject({ driver_kind: "pi", instance_id: "pi_default", account_ref: PI_KEY_ACCOUNT_ID, interaction_mode: "plan",
       permission_mode: "full_access", status: "completed" });
 
     // The new harness's recorded input: the fixed instruction, then the summary as its own data part.

@@ -76,7 +76,24 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
 
 function scopeEntry(item: MenuEntry, scoped: Readonly<Record<string, () => void>>): MenuEntry {
   const children = item.children?.map((child) => scopeEntry(child, scoped));
-  return { ...item, ...(scoped[item.id] ? { onSelect: scoped[item.id]! } : {}), ...(children ? { children } : {}) };
+  const onSelect = scoped[item.id];
+  // Menu panels take precedence over onSelect. A scoped row action replaces both global paths.
+  return { ...item, ...(onSelect ? { onSelect, panel: undefined } : {}), ...(children ? { children } : {}) };
+}
+
+/**
+ * A place's New… entries other than New terminal, submenus flattened to their choices, for a "+" that opens the terminal
+ * chooser instead (item 7, t1jb): New chat, New folder and From a Git URL stay one click away under it.
+ */
+export function newMenuExtras(sections: readonly MenuSection[]): { id: string; label: string; icon?: MenuEntry["icon"]; onSelect: () => void }[] {
+  const out: { id: string; label: string; icon?: MenuEntry["icon"]; onSelect: () => void }[] = [];
+  const add = (item: MenuEntry) => {
+    if (item.id === "new-terminal" || item.disabled || item.panel) return;
+    if (item.children) { item.children.forEach(add); return; }
+    out.push({ id: item.id, label: item.label, ...(item.icon ? { icon: item.icon } : {}), onSelect: item.onSelect });
+  };
+  for (const section of sections) section.items.forEach(add);
+  return out;
 }
 
 /**

@@ -17,11 +17,18 @@ function render(ui: React.ReactElement) {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
+// The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
+const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
+  function HostProbe() {
+    hostProbe.inbox.push(useContext(StudioInboxContext));
+    hostProbe.scope.push(useContext(StudioScopePageContext));
+    return null;
+  }
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -32,7 +39,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
         {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
-        {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
+        {win.path === "__inbox__" ? <><StudioInboxSurface /><HostProbe /></> : null}
         {/* The real scope pages (slice 5), with the ref the window was opened with, so StudioScopePageContext is exercised. */}
         {win.path === "__space__" ? <StudioSpacePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
@@ -60,6 +67,9 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   openNewWebTerminal: () => openNewWebTerminal(),
   openWebTerminalInFolder: vi.fn(async () => true),
 }));
+// The inline New folder's exclusive mkdir (POST /api/projects/mkdir), mocked at the host call; the real module otherwise.
+const createWebFolder = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web-new-project", async (load) => ({ ...(await load<object>()), createWebFolder }));
 // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
 vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
 vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<object>()), useAuth: () => ({ userId: "user_web", sessionId: "sess_web" }) }));
@@ -511,6 +521,22 @@ describe("Web Studio", () => {
     }
   });
 
+  // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
+  // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
+  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    const before = { inbox: hostProbe.inbox.at(-1), scope: hostProbe.scope.at(-1) };
+    hostProbe.inbox.length = 0;
+    hostProbe.scope.length = 0;
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "a" } });
+    expect(hostProbe.inbox.length).toBeGreaterThan(0);
+    expect(before.inbox).toBeTruthy();
+    expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
+    expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+  });
+
   // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Web, the space/computer tab not getting the
   // host's sources (it would say "Open this … in Studio"), a page row not opening its terminal, a project ↗ with no
   // known folder shown as a dead button, or a project ↗ not reaching fid-team's folder page.
@@ -844,6 +870,29 @@ describe("Web Studio", () => {
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
     expect(within(git).getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
+  });
+
+  // ui-review (8d7fd812c4). Fault: a folder made in the inline row is created but nothing opens, so the user has to
+  // find it in the sidebar; Web must open the new folder's page (one __folder__ window, titled and keyed by its path).
+  it("a computer row's New folder, named and confirmed with Enter, opens the new folder's page", async () => {
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    createWebFolder.mockReset();
+    createWebFolder.mockResolvedValue({ ok: true, folder: "projects/kiki-notes" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await groupByComputer();
+    const plus = screen.getByRole("button", { name: "New in Main computer" });
+    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "New folder" })); });
+    const input = within(screen.getByRole("group", { name: "New in Main computer" })).getByRole("textbox", { name: "Folder name" });
+    fireEvent.change(input, { target: { value: "kiki-notes" } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    await waitFor(() => expect(useWindowManager.getState().windows.some((win) => win.path === "__folder__")).toBe(true));
+    expect(createWebFolder).toHaveBeenCalledWith(expect.objectContaining({ name: "kiki-notes" }), expect.anything());
+    const folderWindow = useWindowManager.getState().windows.find((win) => win.path === "__folder__")!;
+    expect(folderWindow.title).toBe("kiki-notes");
+    expect(useWindowManager.getState().focusedWindowId).toBe(folderWindow.id);
+    expect(webWindowRef(folderWindow.path, "computer:staging")).toMatchObject({ kind: "builtin", path: "__folder__", params: { path: "projects/kiki-notes" } });
   });
 
   // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).
