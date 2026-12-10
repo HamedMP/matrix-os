@@ -1,12 +1,18 @@
 import { createContext, type ReactNode } from "react";
-import { CollaborationScopeSchema, type CollaborationScope } from "@matrix-os/contracts";
+import { CollaborationScopeSchema, toLogicalRuntimeId, type CollaborationScope } from "@matrix-os/contracts";
 import { StudioSharedLocatorSchema, type StudioSharedLocator } from "./shared-open.js";
 
 /**
- * Spec 2789 §19 (ENG-767): how a `__shared__` tab re-authorizes. The host adapter reads the exact scope from the owner
+ * Spec 2789 §19 (ENG-767): how a shared tab re-authorizes. The host adapter reads the exact scope from the owner
  * runtime (`GET /api/collaboration/scopes/:scopeId`, routed by the platform to the scope's registered runtime), never
  * a directory row; this module verifies the answer against the tab's locator and the live selected organization.
+ *
+ * Runtime: the scope body (CollaborationScopeSchema, strict) names no runtime, so hosts return `{ scope, runtimeId }`
+ * with the runtime of the signed direct session that answered (validated against the platform-signed ticket in the
+ * direct client's exchange). It must equal the tab's runtime in logical form (`vps:<id>` and `vps-<id>` agree); a missing
+ * or different runtime is unavailable, so a tab persisted for one runtime never restores against another (WS-11).
  */
+export interface StudioSharedScopeRead { scope: unknown; runtimeId?: unknown }
 export type StudioSharedRole = "viewer" | "editor" | "owner";
 export type StudioSharedUnavailableReason = "offline" | "revoked" | "not_found" | "unauthenticated" | "wrong_org" | "stale";
 export type StudioSharedAccess =
@@ -16,6 +22,11 @@ export type StudioSharedAccess =
   /** `lastSeen`: ISO time of the last verified availability, when the host knows it. */
   | { status: "unavailable"; reason: StudioSharedUnavailableReason; lastSeen?: string };
 export type StudioSharedOkAccess = Extract<StudioSharedAccess, { status: "ok" }>;
+/** What the surface hands a per-kind view. */
+export interface StudioSharedViewCallbacks {
+  /** ENG-570: the terminal incarnation the view attached to; ignored when invalid or unchanged. */
+  onTerminalBound(incarnation: string): void;
+}
 
 /** What both hosts provide around their tab panels (StudioSharedContext). */
 export interface StudioSharedHost {
@@ -23,9 +34,12 @@ export interface StudioSharedHost {
   reauthorize(locator: StudioSharedLocator, options: { organizationId: string | null; signal: AbortSignal }): Promise<StudioSharedAccess>;
   /**
    * The native view per kind (WS-5 chat, WS-1 terminal, fid-team project/folder/file). Called only after "ok"; a
-   * terminal locator keeps its `terminalIncarnation` (ENG-570). Absent: the surface says the kind's view is coming.
+   * terminal locator keeps its `terminalIncarnation` (ENG-570). `view.onTerminalBound(incarnation)` reports the
+   * incarnation a terminal view attached to, so the tab keeps it. Absent: the surface says the kind's view is coming.
    */
-  renderShared?(access: StudioSharedOkAccess, locator: StudioSharedLocator): ReactNode;
+  renderShared?(access: StudioSharedOkAccess, locator: StudioSharedLocator, view?: StudioSharedViewCallbacks): ReactNode;
+  /** ENG-570: writes a terminal tab's bound incarnation into that tab's ref (it survives a restore). */
+  bindTerminalIncarnation?(tabId: string, incarnation: string): void;
   /** The invitation preview for a pending item (WS-11). Absent: a generic "Waiting for you to accept". */
   renderInvitation?(preview: unknown, locator: StudioSharedLocator): ReactNode;
   /** Directory or authority events for this locator; each one re-authorizes. Returns an unsubscribe. */
@@ -47,10 +61,23 @@ export const STUDIO_SHARED_MAX_RETRIES = 3;
 
 const unavailable = (reason: StudioSharedUnavailableReason): StudioSharedAccess => ({ status: "unavailable", reason });
 
-/** Verifies an owner's scope answer against the tab's locator and the selected organization. */
+/** A `{ scope, runtimeId }` read; a bare scope has no `scope` key (CollaborationScopeSchema is strict). */
+function isScopeRead(raw: unknown): raw is StudioSharedScopeRead {
+  return typeof raw === "object" && raw !== null && "scope" in raw;
+}
+
+/**
+ * Verifies an owner's scope answer (a bare scope, or `{ scope, runtimeId }`) against the tab's locator and the selected
+ * organization: id, owner, kind, organization, runtime when named, lifecycle, read capability, and a generation never
+ * older than the tab's (a newer one is a fresh resolution).
+ */
 export function verifyStudioSharedScope(raw: unknown, locator: StudioSharedLocator, organizationId: string | null): StudioSharedAccess {
   if (!organizationId) return unavailable("wrong_org");
-  const parsed = CollaborationScopeSchema.safeParse(raw);
+  // Exact runtime: the read must name the signed session's runtime, and it must be the tab's.
+  if (!isScopeRead(raw)) return unavailable("not_found");
+  const { runtimeId } = raw;
+  if (typeof runtimeId !== "string" || toLogicalRuntimeId(runtimeId) !== toLogicalRuntimeId(locator.runtimeId)) return unavailable("not_found");
+  const parsed = CollaborationScopeSchema.safeParse(raw.scope);
   if (!parsed.success) return unavailable("not_found");
   const scope = parsed.data;
   if (scope.id !== locator.scopeId || scope.ownerId !== locator.ownerId || scope.kind !== locator.kind) return unavailable("not_found");

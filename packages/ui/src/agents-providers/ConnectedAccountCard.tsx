@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isKeylessNativeHarnessRoute, type ProviderAccount, type ProviderAccessSource, type ProviderHarnessInstance } from "@matrix-os/contracts";
+import { isUndiscoveredFreeOpenCode } from "./studio-route-presentation.js";
 import { AllowanceMeter } from "./AllowanceMeter.js";
 import { connectedAccountLabel, providerName, shortDate, usageLines } from "./utils.js";
 
@@ -17,7 +18,7 @@ export function ConnectedAccountCard({ harness, account, source, action, disable
   onRefresh: () => void;
 }) {
   // A free OpenCode route has no account, usage or sign-in to show or re-check.
-  if (!account && source && isKeylessNativeHarnessRoute(harness, source)) {
+  if (!account && (source ? isKeylessNativeHarnessRoute(harness, source) : isUndiscoveredFreeOpenCode(harness, source))) {
     return <section className="matrix-ap-connected" aria-label={`${harness.displayName} connection`}>
       <h3>Connection</h3>
       <div className="matrix-ap-account">

@@ -20,6 +20,8 @@ export interface StudioComputerPageProps extends ScopeRowsActions {
   model: ComputerPageModel | null;
   onOpenSpace?: (spaceId: string) => void;
   onOpenFolder?: (target: { computerId: string; path: string }) => void;
+  /** ENG-767: Share… for a project's folder (never home); absent while team sharing or folder share is off. */
+  onShareFolder?: (target: { computerId: string; path: string }) => void;
   onNewTerminal?: () => void;
 }
 
@@ -50,7 +52,7 @@ function Stat({ label, value, detail }: { label: string; value: string; detail?:
   );
 }
 
-export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onNewTerminal, ...actions }: StudioComputerPageProps) {
+export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFolder, onNewTerminal, ...actions }: StudioComputerPageProps) {
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -99,9 +101,11 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onNewTerm
                 {model.projects.map((project) => {
                   const folder = project.folder;
                   const detail = [folder === null ? "" : sidebarFolderLabel(folder), project.branch, ...project.checkouts.map((checkout) => `worktree ${checkout}`)].filter(Boolean).join(" · ");
+                  const open = folder !== null && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder({ computerId: model.id, path: folder })}>Open project</Button> : null;
+                  const share = folder && onShareFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Share project ${project.name}`} onClick={() => onShareFolder({ computerId: model.id, path: folder })}>Share…</Button> : null;
                   return (
                     <ScopeFact key={project.id} icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name} detail={detail}
-                      action={folder !== null && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder({ computerId: model.id, path: folder })}>Open project</Button> : undefined} />
+                      action={open || share ? <>{share}{open}</> : undefined} />
                   );
                 })}
               </ul>

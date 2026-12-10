@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { RabbitLookSchema } from "../rabbits/look.js";
-import { AcademyIdSchema } from "./base.js";
+import { RabbitLookSchema } from "#rabbits/look";
+import { AcademyIdSchema } from "#academy/base";
 
 /**
  * Live workshops (spec 2796 §11, Figma 86.13, 86.14, 86.16): a facilitator console over a cohort of seats,

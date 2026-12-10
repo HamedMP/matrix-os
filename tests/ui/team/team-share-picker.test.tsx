@@ -21,7 +21,7 @@ describe("Studio Team Share picker", () => {
     expect(share.disabled).toBe(true);
     expect(screen.getByRole("heading", { name: "Share web" })).toBeTruthy();
     expect(screen.getByText(/Access to parent and sibling folders stays as it is/)).toBeTruthy();
-    expect(screen.getByText(folder.path)).toBeTruthy();
+    expect(screen.getByText(folder.path).getAttribute("title")).toBe(folder.path);
     expect(screen.getByText("Studio VM · Acme")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Riley Hart" }));
@@ -45,6 +45,8 @@ describe("Studio Team Share picker", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
     expect(screen.getByText(/same permissions as the shell user/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /allow everyone in Acme to run commands/i }));
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
       audience: { kind: "organization" }, role: "editor",
@@ -61,4 +63,29 @@ describe("Studio Team Share picker", () => {
     expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it("keeps the selection when the owner goes back from the review step", async () => {
+    const onConfirm = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new DOMException("Back", "AbortError"))
+      .mockResolvedValueOnce(undefined);
+    render(<TeamSharePicker organization={organization} resource={folder} members={members} ready onConfirm={onConfirm} />);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Riley Hart" }));
+    const share = screen.getByRole("button", { name: "Share" }) as HTMLButtonElement;
+    fireEvent.click(share);
+    await waitFor(() => expect(share.disabled).toBe(false));
+    expect(screen.getByRole("checkbox", { name: "Riley Hart" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(share);
+    expect(await screen.findByText("Shared")).toBeTruthy();
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["code/kiki", "~/code/kiki"], ["/home/user/kiki", "/home/user/kiki"], ["", "~"]])(
+    "shows the full display path for %s",
+    (path, display) => {
+      render(<TeamSharePicker organization={organization} resource={{ ...folder, path }} members={members}
+        ready onConfirm={vi.fn(async () => {})} />);
+      expect(screen.getByTitle(display).textContent).toBe(display);
+    },
+  );
 });

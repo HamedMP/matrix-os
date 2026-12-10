@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { z } from "zod/v4";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount } from "@matrix-os/ui/files-explorer";
 import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
@@ -62,21 +63,30 @@ export async function registerWebShareFolder(
   return folderRegistrationFromResponse(response.status, body);
 }
 
+interface WebFolderShareProps {
+  thisComputerId: string; computerId: string; computerName: string; path: string; name: string; onRegistered(): void; shareRequest: number;
+}
+
 /** Share… on a folder page: this computer only (Web reaches only its own gateway), when the account has an organization. */
-function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered, shareRequest }: {
-  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number;
-}) {
-  const platformHost = useBrowserOrigin();
+function WebFolderShare(props: WebFolderShareProps) {
   const { status } = useCollaborationOrganization();
-  const enabled = status !== "none" && computerId === thisComputerId;
-  const api = useShellCollaborationApi(platformHost, enabled);
-  const runtimeId = useWebCollaborationRuntimeId(enabled);
-  if (!enabled || !api) return null;
+  // A status other than "none" means Clerk is mounted (the layout provides "none" without it), so useAuth is safe below.
+  return status !== "none" && props.computerId === props.thisComputerId ? <WebFolderShareSignedIn {...props} /> : null;
+}
+
+function WebFolderShareSignedIn({ computerName, path, name, onRegistered, shareRequest }: WebFolderShareProps) {
+  const platformHost = useBrowserOrigin();
+  const { userId } = useAuth();
+  const api = useShellCollaborationApi(platformHost, true);
+  const runtimeId = useWebCollaborationRuntimeId(true);
+  if (!api) return null;
+  // No folder grant-confirm authority yet (WS-15): the picker stays unavailable, and nothing falls back to the legacy dialog.
   return (
     <CollaborationOrganization>
       {(organizationId, organizationName) => (
-        <FolderShareButton api={api} runtimeId={runtimeId} organizationId={organizationId} organizationName={organizationName}
-          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
+        <FolderShareButton api={api} runtimeId={runtimeId} organization={organizationId ? { id: organizationId, name: organizationName ?? "your organization" } : null}
+          ownerActorId={userId ?? null} computerName={computerName} path={path} folderName={name}
+          register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
       )}
     </CollaborationOrganization>
   );

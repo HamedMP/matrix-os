@@ -12,6 +12,7 @@ import { updateWorkflowRowStatus } from "./workflow-row-status.js";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Users } from "lucide-react";
 import { isKeylessNativeHarnessRoute, type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
+import { isUndiscoveredFreeOpenCode } from "./studio-route-presentation.js";
 import type { PoolHarness } from "@matrix-os/contracts/ai-accounts";
 import { RetainedHarnessAction } from "./RetainedHarnessAction.js";
 import { AccountsPanel } from "./AccountsPanel.js";
@@ -444,6 +445,10 @@ function VerifiedAgentsProvidersView({
               await enablement.connectSaved(harness);
             };
             const connected = nativeSource && (hasConfiguredConnection(harness, source) || hasStaleHermesConnection(harness, source));
+            // Off, on OpenCode's free route, with its source unlisted while off (ENG-787): Turn on, and the connection
+            // choices only once that fails (lead #14d).
+            const undiscoveredFree = isUndiscoveredFreeOpenCode(harness, source);
+            const showChoices = !undiscoveredFree || Boolean(enablement.error);
             const savedNativeAccount = nativeSource && harness.harness === "codex" && selectedAccount?.authState === "authenticated" && !connected;
             const canUseExistingCodexAccount = nativeCodexReconnect && capability?.connectionOptions?.some(isCodexExistingAccountOption);
             const catalog = snapshot.harnessCatalog?.find(item => item.harness === harness.harness);
@@ -456,7 +461,7 @@ function VerifiedAgentsProvidersView({
                 {savedNativeAccount ? <ConnectedAccountCard harness={harness} account={selectedAccount} source={source} saved
                   savedReason={canUseExistingCodexAccount ? "existing_codex"
                     : harness.authState === "expired" || (source && ["auth_required", "expired"].includes(source.readiness.state)) ? "sign_in" : "off"} showRefresh={!codexActionsOwnRefresh} disabled={mutationsDisabled} onRefresh={refreshSettings} /> : null}
-                {!guided ? <ConnectionChoices
+                {!guided && showChoices ? <ConnectionChoices
                   snapshot={snapshot}
                   harness={harness}
                   gatewaySource={gatewaySource}
@@ -475,13 +480,13 @@ function VerifiedAgentsProvidersView({
                   || (!guided && harness.installState === "missing" && harness.harness !== "codex" && harness.harness !== "claude")) ? <CatalogSetupPanel
                   entry={catalog ?? { harness: harness.harness as "pi" | "opencode" | "hermes" | "openclaw", displayName: harness.displayName, installState: "missing", available: false, runnable: false, setupAction: "none", safeReason: "runtime_unavailable" }}
                   disabled={mutationsDisabled} onSetupHarness={onSetupHarness} onRefresh={refreshSettings} /> : null}
-                {!guided ? <>{connected || legacyNative ? connectionCard() : <ConnectionFallback harness={harness} source={source} workflowPermission={workflowPermission} disabled={mutationsDisabled} onRefresh={refreshSettings} onSetupHarness={onSetupHarness} />}</> : null}
+                {!guided ? <>{connected || legacyNative || (undiscoveredFree && !enablement.error) ? connectionCard() : <ConnectionFallback harness={harness} source={source} workflowPermission={workflowPermission} disabled={mutationsDisabled} onRefresh={refreshSettings} onSetupHarness={onSetupHarness} />}</> : null}
                 {!guided && allowedSavedConnection && (!workflowClient || workflowPermission === "available")
                   && supports("set_harness_enabled") && (harness.configuredEnabled ?? harness.enabled) === false
-                  && hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) ?
+                  && (hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) || undiscoveredFree) ?
                   <button type="button" className="matrix-ap-button"
                     disabled={mutationsDisabled || workflowPermission === "forbidden" || !onRefreshForConnection}
-                    onClick={() => void connectSaved()}>{isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null}
+                    onClick={() => void connectSaved()}>{isKeylessNativeHarnessRoute(harness, source) || undiscoveredFree ? "Turn on" : "Connect saved connection"}</button> : null}
                 {!guided && harness.harness !== "codex" && (harness.configuredEnabled ?? harness.enabled) && supports("set_harness_enabled") ?
                   <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label={isKeylessNativeHarnessRoute(harness, source) ? "Turn off" : "Disconnect"} appearance={isKeylessNativeHarnessRoute(harness, source) ? "button" : "link"} disabled={mutationsDisabled || workflowPermission === "forbidden"}
                     action={() => onMutate({ type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: false })}
@@ -530,7 +535,7 @@ function VerifiedAgentsProvidersView({
                       disabled={operationDisabled || workflowPermission === "forbidden"}
                       canLogout={supports("logout_account")} canRemove={supports("remove_account")} canReassign={supports("reassign_account")}
                       onMutate={onMutate} onRefresh={refreshSettings} />}
-                    onConnectSaved={allowedSavedConnection && supports("set_harness_enabled") && (savedNativeAccount && nativeCodexReconnect || (harness.configuredEnabled ?? harness.enabled) === false && hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source)) ? connectSaved : undefined}
+                    onConnectSaved={allowedSavedConnection && supports("set_harness_enabled") && (savedNativeAccount && nativeCodexReconnect || (harness.configuredEnabled ?? harness.enabled) === false && (hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) || undiscoveredFree)) ? connectSaved : undefined}
                     connectSavedDisabled={workflowPermission === "forbidden" || !onRefreshForConnection}
                     source={source}
                     harness={harness}

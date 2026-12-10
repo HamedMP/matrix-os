@@ -51,6 +51,18 @@ describe("harnessRowStatus", () => {
     expect(harnessRowStatusFromSnapshot(off.harnesses[0]!, off, NOW)).toMatchObject({ status: "Disabled", ready: false });
   });
 
+  // Lead #14d on 1bd5da8848 (QA Laptop): the owner-disabled OpenCode row read 'Not signed in · opencode:big-pickle
+  // opencode · Route unavailable · Disabled'. While off, discovery is skipped by design, so the saved route is shown
+  // by its label, free routes say so, and Disabled stands alone. Faults: a raw model id; two problems for one state.
+  it("presents an owner-disabled free route by its label, free, with only Disabled", () => {
+    const data = freeOpenCode(false);
+    const off = { ...data, accessSources: [], modelProviders: [],
+      harnesses: [{ ...data.harnesses[0]!, accessSourceId: null, configuredAccessSourceId: "harness_opencode_opencode" }] } as unknown as ProviderSettingsSnapshot;
+    const row = harnessRowStatusFromSnapshot(off.harnesses[0]!, off, NOW);
+    expect(row).toMatchObject({ status: "Disabled", model: "Big Pickle", modelProvider: "OpenCode", loginHere: "Free · no sign-in needed" });
+    expect(row.unavailable).toBeFalsy();
+  });
+
   it("without Studio routes gives the legacy row status, which is never a Studio 'Ready'", () => {
     const data = freeOpenCode();
     const row = harnessRowStatus(data.harnesses[0]!, { sources: data.accessSources, accounts: data.accounts }, NOW);
