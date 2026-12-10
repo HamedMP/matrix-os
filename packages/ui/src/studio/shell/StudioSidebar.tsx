@@ -227,10 +227,15 @@ export function StudioSidebar(props: StudioSidebarProps) {
     return assignComputerIdentities(ids, computerIdentityStore.stored(ids, entries));
   }, [computerIds, entries]);
   const identities = computers.length > 1 ? assigned : null;
+  // Hamed: computers rename; the sidebar shows the owner's name for each, else its default label.
+  const named = useMemo(() => computers.map((computer) => {
+    const name = computerIdentityStore.nameOf(computer.id, computer.label, { ...computerIdentityStore.getSnapshot(), entries });
+    return name === computer.label ? computer : { ...computer, label: name };
+  }), [computers, entries]);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   if (props.groupBy) return <GroupedSidebar {...props} groupBy={props.groupBy} />;
-  const selected = computers.find((c) => c.id === selection);
+  const selected = named.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();
   const firstSection = rows.findIndex((row) => row.type === "section");
@@ -245,7 +250,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
           <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />
           {onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
         </>} />
-        <ComputersList computers={computers} selection={selection} onSelect={onSelect} identities={identities} />
+        <ComputersList computers={named} selection={selection} onSelect={onSelect} identities={identities} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}

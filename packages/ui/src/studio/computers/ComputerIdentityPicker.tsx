@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
-import type { ComputerIdentityChoice } from "@matrix-os/contracts/studio";
+import { COMPUTER_NAME_MAX, type ComputerIdentityChoice } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
 import { ComputerGlyph, ComputerMark } from "../primitives/ComputerMark.js";
 import { COMPUTER_COLORS, COMPUTER_EMOJI, COMPUTER_ICONS, type ComputerColor, type ComputerIcon, type ComputerIdentity } from "./computer-identity.js";
@@ -53,19 +53,23 @@ function RovingRadioGroup<T extends string>({ label, values, value, onChange, la
 
 /**
  * Figma Studio/Icon and color picker `3433:237374`: the computer's mark and name, 8 colors, then 24 emoji or 16 icons.
- * Done returns the choice; Auto returns null (the deterministic default). `hosted` when a dialog already wraps it.
- * The draft lives here, so a failed save (conflict) keeps what the owner picked.
+ * Done returns the choice and the name; Auto returns null for the icon (its deterministic default) and keeps the name.
+ * `hosted` when a dialog already wraps it. The draft lives here, so a failed save (conflict) keeps what the owner picked.
  */
-export function ComputerIdentityPicker({ name, identity, busy = false, error, hosted = false, onDone, onClose }: {
+export function ComputerIdentityPicker({ name, nameEditable = true, identity, busy = false, error, hosted = false, onDone, onClose }: {
   name: string;
+  /** False where names can't be stored (a platform from before them): the name shows read-only. */
+  nameEditable?: boolean;
   identity: ComputerIdentity;
   busy?: boolean;
   error?: string | null;
   hosted?: boolean;
-  onDone: (choice: ComputerIdentityPickerChoice | null) => void;
+  onDone: (choice: ComputerIdentityPickerChoice | null, name: string) => void;
   onClose: () => void;
 }) {
   const ids = useId();
+  const [draftName, setDraftName] = useState(name);
+  const nameValid = !nameEditable || draftName.trim().length > 0;
   const [color, setColor] = useState<ComputerColor>(identity.color);
   const [emoji, setEmoji] = useState<PickerEmoji>(isPickerEmoji(identity.emoji) ? identity.emoji : COMPUTER_EMOJI[0]);
   const [icon, setIcon] = useState<ComputerIcon | undefined>(identity.icon);
@@ -83,7 +87,10 @@ export function ComputerIdentityPicker({ name, identity, busy = false, error, ho
       </div>
       <div className="st-identity-picker-preview">
         <ComputerMark identity={draft} size="lg" />
-        <span className="st-identity-picker-name" aria-label="Computer name">{name}</span>
+        {nameEditable
+          ? <input className="st-identity-picker-name" aria-label="Computer name" value={draftName} maxLength={COMPUTER_NAME_MAX}
+            onChange={(event) => setDraftName(event.target.value)} />
+          : <span className="st-identity-picker-name" aria-label="Computer name">{name}</span>}
       </div>
       <span className="st-identity-picker-label">Color</span>
       <RovingRadioGroup label="Color" values={COMPUTER_COLORS} value={color} onChange={setColor} labelOf={(item) => `${capitalized(item)} color`}
@@ -114,9 +121,9 @@ export function ComputerIdentityPicker({ name, identity, busy = false, error, ho
       </div>
       {error ? <p role="alert" className="st-identity-picker-error">{error}</p> : null}
       <div className="st-identity-picker-foot">
-        <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => onDone(null)}>Auto</Button>
+        <Button tone="studio" variant="ghost" size="sm" disabled={busy || !nameValid} onClick={() => onDone(null, draftName)}>Auto</Button>
         <span className="st-section-header-spacer" />
-        <Button tone="studio" variant="primary" size="sm" disabled={busy || (tab === "icon" && !icon)} onClick={() => onDone(choice)}>Done</Button>
+        <Button tone="studio" variant="primary" size="sm" disabled={busy || !nameValid || (tab === "icon" && !icon)} onClick={() => onDone(choice, draftName)}>Done</Button>
       </div>
     </div>
   );

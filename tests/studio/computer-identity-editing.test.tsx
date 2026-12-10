@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityEditor, ComputerIdentityMarkButton, ComputerIdentityPicker, computerIdentityStore,
-  ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, sidebarRowMenus, StudioSidebar,
+  ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, setComputerName, sidebarRowMenus, StudioSidebar, validateComputerName,
 } from "@matrix-os/ui/studio";
 import { ComputeNodeRow } from "../../packages/ui/src/compute-onboarding/ComputeNodeRows.js";
 
@@ -20,9 +20,22 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); computerIdentityStore.reset(); });
 
-function fakeClient(items: Array<{ computerId: string; identity: unknown; revision: number }> = []) {
-  const set = vi.fn(async (input: { computerId: string; identity: unknown; baseRevision: number }) => ({ computerId: input.computerId, identity: input.identity, revision: input.baseRevision + 1 }));
-  return { set, client: { computers: { identity: { list: vi.fn(async () => ({ items })), set } } } };
+/** A platform client; `named: false` acts like a platform from before computer names (no named operations). */
+function fakeClient(items: Array<{ computerId: string; identity: unknown; name?: string | null; revision: number }> = [], options: { named?: boolean } = {}) {
+  const echo = (input: { computerId: string; identity?: unknown; name?: unknown; baseRevision: number }) => {
+    const before = items.find((item) => item.computerId === input.computerId);
+    return { computerId: input.computerId, identity: input.identity !== undefined ? input.identity : (before?.identity ?? null),
+      name: input.name !== undefined ? input.name : (before?.name ?? null), revision: input.baseRevision + 1 };
+  };
+  const set = vi.fn(async (input: { computerId: string; identity?: unknown; name?: unknown; baseRevision: number }) => echo(input));
+  const legacySet = vi.fn(async (input: { computerId: string; identity: unknown; baseRevision: number }) => {
+    const { name: _name, ...legacy } = echo(input);
+    return legacy;
+  });
+  const legacyList = vi.fn(async () => ({ items: items.map(({ name: _name, ...legacy }) => legacy) }));
+  const namedList = vi.fn(async () => ({ items: items.map((item) => ({ ...item, name: item.name ?? null })) }));
+  const identity = { list: legacyList, set: legacySet, ...(options.named === false ? {} : { named: { list: namedList, set } }) };
+  return { set: options.named === false ? legacySet : set, legacySet, client: { computers: { identity } } };
 }
 
 describe("stored identities", () => {
@@ -35,18 +48,18 @@ describe("stored identities", () => {
   });
 
   it("save against the revision read, reload on conflict, and map This Mac to this device", async () => {
-    const { client, set } = fakeClient([{ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, revision: 3 }]);
+    const { client, set } = fakeClient([{ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, name: null, revision: 3 }]);
     computerIdentityStore.bind(() => client, { deviceKey: "device:mac-abcdef12" });
     await act(async () => { await computerIdentityStore.refresh(); });
     expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "cyan", emoji: "🦊" });
-    expect(await computerIdentityStore.save("computer:primary", { color: "pink", icon: "server" })).toEqual({ ok: true });
+    expect(await computerIdentityStore.save("computer:primary", { identity: { color: "pink", icon: "server" } })).toEqual({ ok: true });
     expect(set).toHaveBeenLastCalledWith({ computerId: "computer:primary", identity: { color: "pink", icon: "server" }, baseRevision: 3 });
     expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "pink", emoji: "🐇", icon: "server" });
-    await computerIdentityStore.save("local", { color: "lime", emoji: "🐸" });
+    await computerIdentityStore.save("local", { identity: { color: "lime", emoji: "🐸" } });
     expect(set).toHaveBeenLastCalledWith({ computerId: "device:mac-abcdef12", identity: { color: "lime", emoji: "🐸" }, baseRevision: 0 });
     set.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "conflict" }));
-    expect(await computerIdentityStore.save("computer:primary", null)).toEqual({ ok: false, reason: "conflict" });
-    expect(client.computers.identity.list).toHaveBeenCalledTimes(2);
+    expect(await computerIdentityStore.save("computer:primary", { identity: null })).toEqual({ ok: false, reason: "conflict" });
+    expect(client.computers.identity.named!.list).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -60,14 +73,14 @@ describe("Icon and color picker", () => {
     fireEvent.click(within(picker).getByRole("radio", { name: "Cyan color" }));
     fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🦊" }));
     fireEvent.click(within(picker).getByRole("button", { name: "Done" }));
-    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", emoji: "🦊" });
+    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", emoji: "🦊" }, "build-server");
     fireEvent.click(within(picker).getByRole("tab", { name: "Icon" }));
     expect(within(picker).getAllByRole("radio", { name: /^Icon / })).toHaveLength(COMPUTER_ICONS.length);
     fireEvent.click(within(picker).getByRole("radio", { name: "Icon server" }));
     fireEvent.click(within(picker).getByRole("button", { name: "Done" }));
-    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", icon: "server" });
+    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", icon: "server" }, "build-server");
     fireEvent.click(within(picker).getByRole("button", { name: "Auto" }));
-    expect(onDone).toHaveBeenLastCalledWith(null);
+    expect(onDone).toHaveBeenLastCalledWith(null, "build-server");
     view.unmount();
   });
 });
@@ -135,7 +148,7 @@ describe("Icon and color picker keyboard and conflicts", () => {
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
     fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🧊" }));
     set.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "conflict" }));
-    client.computers.identity.list.mockResolvedValueOnce({ items: [{ computerId: "ssh:build-server", identity: { color: "pink", emoji: "🐙" }, revision: 4 }] });
+    client.computers.identity.named!.list.mockResolvedValueOnce({ items: [{ computerId: "ssh:build-server", identity: { color: "pink", emoji: "🐙" }, name: null, revision: 4 }] });
     await act(async () => { fireEvent.click(within(picker).getByRole("button", { name: "Done" })); });
     const still = await screen.findByRole("dialog", { name: "Icon and color" });
     expect(within(still).getByRole("alert")).toHaveTextContent(/another device/);
@@ -154,7 +167,7 @@ describe("Settings rows and the computer page", () => {
     render(<><StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} /><ComputerIdentityEditor /></>);
     act(() => { computerIdentityStore.open("ssh:build-server"); });
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
-    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("build-server");
+    expect(within(picker).getByLabelText("Computer name")).toHaveValue("build-server");
     const shown = assignComputerIdentities(computers.map((c) => c.id)).get("ssh:build-server")!;
     expect(within(picker).getByRole("radio", { name: `Emoji ${shown.emoji}` })).toHaveAttribute("aria-checked", "true");
   });
@@ -165,7 +178,7 @@ describe("Settings rows and the computer page", () => {
     render(<><ComputerIdentityMarkButton computerId={`node:${"84a35041-c77f-4272-887c-bda44724ae09"}`} name="old-thinkpad" /><ComputerIdentityEditor /></>);
     fireEvent.click(screen.getByRole("button", { name: "Change icon and color for old-thinkpad" }));
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
-    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("old-thinkpad");
+    expect(within(picker).getByLabelText("Computer name")).toHaveValue("old-thinkpad");
   });
 
   it("Settings › Computers node rows and the computer page lead with the editable mark", () => {
@@ -192,11 +205,89 @@ describe("Settings › Computers Main and owned rows", () => {
     render(<><OwnedComputersPanel scope="owner" transport={transport as never} leadingRow={<HostedComputerRow computerId="computer:primary" name="Main computer" detail="Matrix computer" connection="connected" onOpen={onOpenMain} />} /><ComputerIdentityEditor /></>);
     fireEvent.click(await screen.findByRole("button", { name: "Change icon and color for Lab server" }));
     const picker = await screen.findByRole("dialog", { name: "Icon and color" });
-    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("Lab server");
+    expect(within(picker).getByLabelText("Computer name")).toHaveValue("Lab server");
     fireEvent.click(within(picker).getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Change icon and color for Main computer" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Main computer" }));
     expect(onOpenMain).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Open Lab server" })).toBeInTheDocument();
+  });
+});
+
+// Hamed (2026-12-10): any computer renames, incl. this one; the name lives with the identity (synced) and on this
+// device when there is no account. fid-settings and fid-shell read and write it through this API.
+describe("computer names", () => {
+  it("resolve as the owner's name, else the label, and save on their own", async () => {
+    const { client, set } = fakeClient([{ computerId: "computer:primary", identity: null, name: "Build box", revision: 2 }]);
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Build box");
+    expect(computerIdentityStore.nameOf("ssh:build-server", "build-server")).toBe("build-server");
+    expect(await setComputerName("ssh:build-server", "  Lab  ")).toEqual({ ok: true });
+    expect(set).toHaveBeenLastCalledWith({ computerId: "ssh:build-server", name: "Lab", baseRevision: 0 });
+    expect(computerIdentityStore.nameOf("ssh:build-server", "build-server")).toBe("Lab");
+    expect(await setComputerName("computer:primary", null)).toEqual({ ok: true });
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Main computer");
+    expect(validateComputerName("")).toEqual({ ok: false, error: expect.any(String) });
+    expect(validateComputerName("x".repeat(65))).toEqual({ ok: false, error: expect.any(String) });
+    expect(validateComputerName(" Kiki ")).toEqual({ ok: true, value: "Kiki" });
+  });
+
+  it("are kept on this device when there is no account", async () => {
+    window.localStorage.clear();
+    computerIdentityStore.bindLocal({ deviceKey: "device:mac-abcdef12" });
+    expect(await setComputerName("local", "Hamed's MacBook")).toEqual({ ok: true });
+    expect(await computerIdentityStore.save("local", { identity: { color: "lime", emoji: "🐸" } })).toEqual({ ok: true });
+    computerIdentityStore.reset();
+    computerIdentityStore.bindLocal({ deviceKey: "device:mac-abcdef12" });
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.nameOf("local", "This computer")).toBe("Hamed's MacBook");
+    expect(computerIdentityStore.stored(["local"]).get("local")).toEqual({ color: "lime", emoji: "🐸" });
+  });
+
+  it("are edited in the picker, which keeps the name when Auto restores the icon", () => {
+    const onDone = vi.fn();
+    render(<ComputerIdentityPicker name="build-server" identity={{ color: "brown", emoji: "🐙" }} onDone={onDone} onClose={vi.fn()} />);
+    const field = screen.getByRole("textbox", { name: "Computer name" });
+    fireEvent.change(field, { target: { value: "Lab" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDone).toHaveBeenLastCalledWith({ color: "brown", emoji: "🐙" }, "Lab");
+    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    expect(onDone).toHaveBeenLastCalledWith(null, "Lab");
+    fireEvent.change(field, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+  });
+
+  it("show on the sidebar's computer rows", async () => {
+    const { client } = fakeClient([{ computerId: "ssh:build-server", identity: null, name: "Lab", revision: 1 }]);
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    const computers = FIXTURE_COMPUTERS.filter((c) => c.id === "computer:main" || c.id === "ssh:build-server");
+    render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    expect(screen.getByRole("option", { name: /^Lab/ })).toBeInTheDocument();
+  });
+});
+
+// WS-15 P1 follow-up: a new Studio against a platform from before computer names keeps showing icons and revisions,
+// saves icons through the released operation, and says renaming isn't available rather than failing silently.
+describe("against a platform from before computer names", () => {
+  it("falls back to the released operations: icons show and save, names report unsupported", async () => {
+    const { client, legacySet } = fakeClient([{ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, revision: 3 }], { named: false });
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "cyan", emoji: "🦊" });
+    expect(computerIdentityStore.getSnapshot().namesSupported).toBe(false);
+    expect(await setComputerName("computer:primary", "Build box")).toEqual({ ok: false, reason: "unsupported" });
+    expect(await computerIdentityStore.save("computer:primary", { identity: { color: "pink", emoji: "🐙" } })).toEqual({ ok: true });
+    expect(legacySet).toHaveBeenLastCalledWith({ computerId: "computer:primary", identity: { color: "pink", emoji: "🐙" }, baseRevision: 3 });
+    expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "pink", emoji: "🐙" });
+  });
+
+  it("falls back when the named list fails (an older platform answering not found), keeping the icons", async () => {
+    const { client } = fakeClient([{ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, revision: 3 }]);
+    client.computers.identity.named!.list.mockRejectedValueOnce(Object.assign(new Error("not_found"), { code: "not_found" }));
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "cyan", emoji: "🦊" });
   });
 });
