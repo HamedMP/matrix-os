@@ -29,6 +29,7 @@ const BATCH = 50;
 const SCAN_CACHE_MAX = 16;
 const SCAN_CACHE_TTL_MS = 30 * 60_000;
 const MIN_SESSIONS_FOR_REPORT = 10;
+const CHECKPOINT_PAUSE = "Import paused at a checkpoint. Resume picks up here.";
 const decompressCodexRollout = promisify(zstdDecompress);
 
 export class SetupImportError extends Error {
@@ -135,7 +136,7 @@ export function createSetupImportService(deps: {
     for (const item of run.items) {
       if (item.kind !== "transcript_batch" || item.status !== "running") continue;
       const files = (tools.find((tool) => tool.source === item.source)?.transcriptFiles ?? []).slice(0, MAX_FILES_PER_RUN);
-      const startDone = run.progress.done;
+      const completedBeforeItem = Math.max(0, run.progress.done - (item.progress?.done ?? 0));
       let imported = 0;
       let duplicates = 0;
       let failed = 0;
@@ -149,12 +150,26 @@ export function createSetupImportService(deps: {
         }
         if ((index + 1) % BATCH === 0 || index === files.length - 1) {
           const latest = await deps.store.getRun(ownerId, runId);
-          if (latest.status !== "running" || closing) return;
-          const progress = { done: Math.min(latest.progress.total, startDone + index + 1), total: latest.progress.total };
+          if (latest.status !== "running") return;
+          const pauseAtCheckpoint = closing;
+          const progress = {
+            done: Math.min(latest.progress.total, Math.max(latest.progress.done, completedBeforeItem + index + 1)),
+            total: latest.progress.total,
+          };
+          const items: ImportRunItem[] = latest.items.map((entry) => entry.id === item.id ? {
+            ...entry,
+            progress: {
+              done: Math.min(files.length, Math.max(entry.progress?.done ?? 0, index + 1)),
+              total: files.length, unit: "items", ratePerSec: null,
+            },
+          } : entry);
           run = await deps.store.saveRun(ownerId, latest.revision, {
-            ...latest, progress, checkpointAt: now().toISOString(), corruptLines: latest.corruptLines + (index === files.length - 1 ? failed : 0),
-            items: latest.items.map((entry) => (entry.id === item.id ? { ...entry, progress: { done: index + 1, total: files.length, unit: "items", ratePerSec: null } } : entry)),
+            ...latest, progress, items, checkpointAt: now().toISOString(),
+            status: pauseAtCheckpoint ? "paused" : "running",
+            pausedReason: pauseAtCheckpoint ? CHECKPOINT_PAUSE : null,
+            corruptLines: latest.corruptLines + (index === files.length - 1 ? failed : 0),
           });
+          if (pauseAtCheckpoint) return;
         }
       }
       const latest = await deps.store.getRun(ownerId, runId);
@@ -186,7 +201,7 @@ export function createSetupImportService(deps: {
       console.warn("[setup-import] import stopped:", error instanceof Error ? error.name : "unknown");
       try {
         const latest = await deps.store.getRun(ownerId, runId);
-        if (latest.status === "running") await deps.store.saveRun(ownerId, latest.revision, { ...latest, status: "paused", pausedReason: "Import paused at a checkpoint. Resume picks up here." });
+        if (latest.status === "running") await deps.store.saveRun(ownerId, latest.revision, { ...latest, status: "paused", pausedReason: CHECKPOINT_PAUSE });
       } catch (saveError: unknown) {
         console.warn("[setup-import] could not mark the run paused:", saveError instanceof Error ? saveError.name : "unknown");
       }
