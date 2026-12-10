@@ -8,12 +8,18 @@ const FAILURE: Record<Exclude<QueuedTurnAction, "move">, string> = {
   steer: "Queued message could not be steered. Try again.",
 };
 
-/** Web Chat's queued turns, attached above the composer like Electron Desktop. Editing and reordering stay Electron-only. */
-export function WebChatQueuedTurns({ turns, canSteer = false, onCancel, onSteer }: {
+/**
+ * Web Chat's queued turns, attached above the composer like Electron Desktop. Edit puts a turn's text in the composer
+ * (the host owns the edit, as on Electron); while a turn is being edited the rows hold their actions. Reordering stays
+ * Electron-only.
+ */
+export function WebChatQueuedTurns({ turns, canSteer = false, onCancel, onSteer, onEdit, editingQueuedTurnId = null }: {
   turns: CanonicalChatQueuedTurn[];
   canSteer?: boolean;
   onCancel?: (id: string) => Promise<boolean>;
   onSteer?: (id: string) => Promise<boolean>;
+  onEdit?: (id: string) => void;
+  editingQueuedTurnId?: string | null;
 }) {
   const [pendingAction, setPendingAction] = useState<{ queuedTurnId: string; action: QueuedTurnAction } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,12 +37,14 @@ export function WebChatQueuedTurns({ turns, canSteer = false, onCancel, onSteer 
   return <>
     <QueuedTurnsPanel
       turns={turns}
-      disabled={!onCancel}
+      disabled={!onCancel || Boolean(editingQueuedTurnId)}
       canSteer={canSteer && Boolean(onSteer)}
-      canEdit={false}
+      canEdit={Boolean(onEdit)}
       pendingAction={pendingAction}
+      editingQueuedTurnId={editingQueuedTurnId}
       onSteer={(id) => void run(id, "steer", onSteer)}
       onCancel={(id) => void run(id, "cancel", onCancel)}
+      {...(onEdit ? { onEdit } : {})}
     />
     {error ? <p role="alert" className="relative z-[2] mt-3 px-1 text-xs text-destructive">{error}</p> : null}
   </>;

@@ -7,9 +7,11 @@ import { hasChatMentionParts } from "../../chat-agents/mentions.js";
 import { SubmittedBotAnswers, isBotAnswerContinuation } from "../../chat-agents/bots/SubmittedBotAnswers.js";
 import "./chat-steer-queue.css";
 
+/** The row names the turn by its text when it has any; an edited turn keeps its references ahead of its text. */
 function queuedTurnLabel(turn: CanonicalChatQueuedTurn): string {
+  const text = turn.parts.find((part) => part.type === "text" && part.text.trim());
+  if (text?.type === "text") return text.text.trim();
   for (const part of turn.parts) {
-    if (part.type === "text" && part.text.trim()) return part.text.trim();
     if (part.type === "attachment_reference") return part.label;
     if (part.type === "resource_reference") return part.resource.label;
     if (part.type === "invocation_reference") return part.invocation.invocation;

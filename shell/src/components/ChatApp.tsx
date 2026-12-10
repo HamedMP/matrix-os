@@ -6,6 +6,7 @@ import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, routineOriginChatEligible } from "@matrix-os/ui";
 import { BrowserPermissionReviewProvider, chatReplyMetaFor, type ChatReplyRun } from "@matrix-os/ui";
+import { queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
@@ -193,6 +194,8 @@ interface ChatAppProps {
   onCancelQueuedTurn?: (id: string) => Promise<boolean>;
   onSteerQueuedTurn?: (id: string) => Promise<boolean>;
   canSteerQueuedTurns?: boolean;
+  /** The chat state saves `editQueuedTurnId` sends as queued-turn edits (canonical Chat); enables the row's Edit. */
+  canEditQueuedTurns?: boolean;
   /** The Chat's project, or the project a new Chat will be created in. */
   chatProjectId?: string;
   chatFileScope?: import("@matrix-os/contracts").CanonicalChatFileScope;
@@ -255,7 +258,7 @@ function ChatAppContent({
   executionControls,
   boundProviderInstanceId,
   replyRuns,
-  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
+  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, canEditQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
   onSubmitInput,
@@ -321,6 +324,18 @@ function ChatAppContent({
   const onSwitchConversation = (id: string) => { if (isCurrentAuthority && !isCurrentAuthority()) return; botDraftNavigation.clearNotice(); agentsNavigation?.close(); setArchivesOpen(false); switchConversation(id); };
   const archiveStudio = useWebArchiveStudio((id) => onSwitchConversation(id));
   const composer = useChatComposerDraft(composerScope, draftIdentity, composerKey);
+  // Queued-row Edit (parity with Electron Desktop): the queued turn being edited in the composer. Edit mode ends by
+  // itself once the turn leaves the queue (the run claimed it) or the chat changes; the draft then stays as it is.
+  const [editingQueued, setEditingQueued] = useState<CanonicalChatQueuedTurn | null>(null);
+  const activeQueuedEdit = editingQueued && queuedTurnStillQueued(editingQueued, sessionId, queuedTurns) ? editingQueued : null;
+  const editQueuedTurn = (queuedTurnId: string) => {
+    // Electron's rule: only from an empty composer, one edit at a time.
+    if (activeQueuedEdit || composer.text.trim() || composer.resources.length || composer.attachments.length) return;
+    const turn = queuedTurns.find((candidate) => candidate.id === queuedTurnId);
+    if (!turn) return;
+    setEditingQueued(turn);
+    composer.setDraft({ text: queuedTurnEditText(turn), resources: [] });
+  };
   const botDraftNavigation = useWebBotDraftNavigation({client:summaryClient,identityKey:authorityKey ?? projectGatewayUrl,scope:composerScope,sourceChatId:sessionId,newChatSequence,seed:composer.seedChatDraft,open:onSwitchConversation,
     restore:source=>{ agentsNavigation?.close(); if(source.chatId) switchConversation(source.chatId); else {setNewChatSequence(source.sequence);setAgentDraftRequest(null);createChat();} },
   });
@@ -506,8 +521,11 @@ function ChatAppContent({
     if (projectSetup.introduction) return Promise.resolve(false);
     if (botIdentityUnknown) return Promise.resolve(false);
     if (directBotId && !botPresentation?.available) return Promise.resolve(false);
+    const editQueuedTurnId = mentionOptions?.editQueuedTurnId;
     const callbacks = {
-      ...(mentionOptions?.onAccepted ? { onAccepted: mentionOptions.onAccepted } : {}),
+      // A saved queued-turn edit ends edit mode, as on Electron Desktop.
+      ...(editQueuedTurnId ? { onAccepted: (chatId?: string) => { setEditingQueued(null); mentionOptions?.onAccepted?.(chatId); } }
+        : mentionOptions?.onAccepted ? { onAccepted: mentionOptions.onAccepted } : {}),
       ...(mentionOptions?.onShown ? { onShown: mentionOptions.onShown } : {}),
       ...(mentionOptions?.onAdmissionUnconfirmed ? { onAdmissionUnconfirmed: mentionOptions.onAdmissionUnconfirmed } : {}),
     };
@@ -516,7 +534,7 @@ function ChatAppContent({
     }
     const submit = (submission: PreparedChatSubmission) => {
       mentionOptions?.onPrepared?.(submission);
-      return onSubmit(text, files, { ...submission, ...callbacks });
+      return onSubmit(text, files, { ...submission, ...(editQueuedTurnId ? { editQueuedTurnId } : {}), ...callbacks });
     };
     if (directBotId && botPresentation) {
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
@@ -647,10 +665,12 @@ function ChatAppContent({
   const projectControl = onSetChatProject && !collaborationView && !directBotId
     ? <WebChatProjectPicker projectId={chatProjectId} projects={webProjects} connected={connected} disabled={Boolean(activeRunId)} onSelect={onSetChatProject} />
     : undefined;
-  const queuePanel = <WebChatQueuedTurns key={`queue:${sessionId ?? "new"}`} turns={queuedTurns} canSteer={canSteerQueuedTurns}
-    onCancel={onCancelQueuedTurn} onSteer={onSteerQueuedTurn} />;
+  const queuePanel = <WebChatQueuedTurns key={`queue:${sessionId ?? "new"}`} turns={queuedTurns} canSteer={canSteerQueuedTurns && !activeQueuedEdit}
+    onCancel={onCancelQueuedTurn} onSteer={onSteerQueuedTurn} {...(canEditQueuedTurns ? { onEdit: editQueuedTurn } : {})}
+    editingQueuedTurnId={activeQueuedEdit?.id ?? null} />;
   const chatProject = webProjects.projects.find(project => project.id === chatProjectId || project.slug === chatProjectId);
-  const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
+  const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel,
+    ...(activeQueuedEdit ? { editingQueuedTurnId: activeQueuedEdit.id } : {}), attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
     ...(studioTab ? { studio: { steerAvailable: canSteerQueuedTurns && Boolean(onSteerQueuedTurn),
       // Inbox Reply focuses the composer only once this chat is the visible tab and its own transcript is mounted.
