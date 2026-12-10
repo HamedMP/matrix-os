@@ -99,6 +99,18 @@ export interface ComputerCard {
 const STATE: Record<StudioComputer["health"], CardState> = { online: "connected", reconnecting: "reconnecting", offline: "offline" };
 
 /** 3f.2: platform computers (by runtime slot) first, then the machines paired with matrix-node. */
+const IMAGE_FILE = /\.(zst|img|iso|qcow2|raw|vhdx?|vmdk|gz|xz|tar)$/i;
+
+/**
+ * A node's name as people read it. A host that kept its install image's file name
+ * ("Ubuntu-noble-latest-amd64-base.zst") reads as "Ubuntu 24.04 node" instead.
+ */
+export function nodeName(node: Pick<ComputeNode, "displayName" | "osLabel" | "os">): string {
+  const name = node.displayName.trim();
+  if (name && !IMAGE_FILE.test(name)) return name;
+  return `${node.osLabel ?? OS_NAME[node.os]} node`;
+}
+
 export function computerCards(computers: readonly StudioComputer[], nodes: readonly ComputeNode[], rows: readonly SessionRow[], now: number): ComputerCard[] {
   const running = (slot: string) => rows.filter((row) => row.computer === slot && row.status !== "offline").length;
   const fromInventory = computers.map<ComputerCard>((computer) => {
@@ -122,7 +134,7 @@ export function computerCards(computers: readonly StudioComputer[], nodes: reado
   });
   const fromNodes = nodes.map<ComputerCard>((node) => ({
     id: `node:${node.id}`,
-    name: node.displayName,
+    name: nodeName(node),
     badge: "Node",
     state: node.online ? "connected" : "offline",
     kind: "node",

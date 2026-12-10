@@ -9,7 +9,7 @@ import { useAllSessionRows } from "@/features/studio/use-sessions";
 import { Button, ConfirmDialog, cx, EmptyState, Icon, InfoTip, Pill, Select, Switch } from "@matrix-os/studio-ui";
 import { errorCopy, type ComputeNode } from "./api";
 import { withCardFixture } from "./fixtures";
-import { capacityChips, computerCards, nodeFootnote, nodeStatus, osLine, relativeTime, transportLabel, type ComputerCard } from "./model";
+import { capacityChips, computerCards, nodeFootnote, nodeName, nodeStatus, osLine, relativeTime, transportLabel, type ComputerCard } from "./model";
 import { openAddComputer, openComputerTab } from "./open";
 import { ComputerTile, StateChip } from "./parts";
 import { computeApi, useComputeNodes, useNodesStore } from "./store";
@@ -159,12 +159,13 @@ function NodeCard({ node, selected, onSelect }: { node: ComputeNode; selected: b
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const status = nodeStatus(node);
+  const name = nodeName(node);
   const remove = async () => {
     setRemoving(false);
     setBusy(true);
     try {
       await computeApi.remove(node.id, node.displayName);
-      notify({ tone: "success", title: `${node.displayName} removed`, body: "Its keys are revoked." });
+      notify({ tone: "success", title: `${name} removed`, body: "Its keys are revoked." });
       await useNodesStore.getState().refresh();
     } catch (error: unknown) {
       notify({ tone: "error", title: "Couldn't remove", body: errorCopy(error) });
@@ -180,14 +181,14 @@ function NodeCard({ node, selected, onSelect }: { node: ComputeNode; selected: b
   return (
     <article
       role="listitem"
-      aria-label={node.displayName}
+      aria-label={name}
       aria-selected={selected}
       onClick={onSelect}
       className={cx("flex h-[132px] flex-col rounded-lg bg-surface-base px-[15px] pt-[15px] pb-3", selected ? "border-2 border-text-primary" : "border border-border-default")}
     >
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="type-body-strong truncate text-text-primary">{node.displayName}</span>
+          <span className="type-body-strong truncate text-text-primary">{name}</span>
           <span className="type-caption truncate text-text-muted">{osLine(node)}</span>
         </div>
         <span className="type-caption mt-1 rounded-md bg-surface-sunken px-1.5 py-0.5 text-text-muted">{transportLabel(node)}</span>
@@ -199,13 +200,13 @@ function NodeCard({ node, selected, onSelect }: { node: ComputeNode; selected: b
       </div>
       <div className="mt-auto flex items-center gap-2.5">
         <span className="type-caption min-w-0 flex-1 truncate text-text-muted">{nodeFootnote(node)}</span>
-        <Button variant="outline" className="h-8 px-3" onClick={(event) => { event.stopPropagation(); openComputerTab({ id: `node:${node.id}`, name: node.displayName, slot: null, node }); }}>Configure</Button>
+        <Button variant="outline" className="h-8 px-3" onClick={(event) => { event.stopPropagation(); openComputerTab({ id: `node:${node.id}`, name, slot: null, node }); }}>Configure</Button>
         <Button variant="outline" className="h-8 px-3" onClick={(event) => { event.stopPropagation(); update(); }}>Update</Button>
         <Button variant="outline" className="mr-[42px] h-8 px-3" loading={busy} onClick={(event) => { event.stopPropagation(); setRemoving(true); }}>Remove</Button>
       </div>
       <ConfirmDialog
         open={removing}
-        title={`Remove ${node.displayName}?`}
+        title={`Remove ${name}?`}
         description="Revokes its keys. Files on the machine stay."
         confirmLabel="Remove"
         onConfirm={() => void remove()}

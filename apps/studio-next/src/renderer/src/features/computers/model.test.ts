@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { toStudioComputers } from "@/platform/computers";
 import type { SessionRow } from "@/platform/feature";
 import { ComputeApiError, createComputeApi, type ComputeNode, type Fetcher } from "./api";
-import { capacityChips, computerCards, formatBytes, nodeFootnote, nodeStatus, readinessRows, relativeTime, runningSummary, transportLabel } from "./model";
+import { capacityChips, computerCards, formatBytes, nodeFootnote, nodeName, nodeStatus, readinessRows, relativeTime, runningSummary, transportLabel } from "./model";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 const GB = 1e9;
@@ -16,6 +16,14 @@ const node = (patch: Partial<ComputeNode> = {}): ComputeNode => ({
     cpu: { cores: 4, load1m: 0.6 }, disk: { freeBytes: 142 * GB }, power: { onAc: true, batteryPct: null, lidInhibitActive: true }, maxConcurrentAgents: 3,
   },
   issues: [], revision: 1, ...patch,
+});
+
+describe("node names", () => {
+  it("keeps a chosen name and replaces an install image's file name with the OS", () => {
+    expect(nodeName({ displayName: "old-thinkpad", osLabel: "Ubuntu 24.04", os: "linux" })).toBe("old-thinkpad");
+    expect(nodeName({ displayName: "Ubuntu-noble-latest-amd64-base.zst", osLabel: "Ubuntu 24.04", os: "linux" })).toBe("Ubuntu 24.04 node");
+    expect(nodeName({ displayName: "base.img", osLabel: null, os: "linux" })).toBe("Linux node");
+  });
 });
 
 describe("formatting", () => {
