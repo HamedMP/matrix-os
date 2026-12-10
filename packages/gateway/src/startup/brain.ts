@@ -196,7 +196,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null, apps, analytics }),
+          ask: new BrainAskService({ db, index, vault, answer: options.answer ?? null, apps, analytics }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,8 +44,8 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
     });
     return createKernelBrainAnswer({ appAi: () => appAi });
   }
-  async function seeded(answer: BrainAnswerPort): Promise<BrainHarness> {
-    h = await createBrainHarness({ answer });
+  async function seeded(answer: BrainAnswerPort, watchVault = true): Promise<BrainHarness> {
+    h = await createBrainHarness({ answer, watchVault });
     await h.request("/notes", { method: "PUT", body: json({ path: "Areas/Travel.md", content: "# Travel\nMy passport expires in March 2027.", baseEtag: null }) });
     return h;
   }
@@ -74,6 +74,28 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
     expect(String(fetchImpl.mock.calls[0]![0])).toBe("https://relay.invalid/v1/chat/completions");
     expect(sentBody().model).toBe(CHOSEN);
     expect(sentBody().messages.at(-1)!.content).toContain("My passport expires in March 2027.");
+  });
+
+  it("omits a vault note from the sources preview once its file is gone", async () => {
+    const harness = await seeded(port(), false);
+    const preview = () => harness.request("/ask/sources", { method: "POST", body: json({ question: "passport" }) });
+    expect(await (await preview()).json()).toMatchObject({
+      sources: [{ type: "note", path: "Areas/Travel.md" }],
+    });
+    await unlink(join(harness.home, "brain/Areas/Travel.md"));
+    expect(await (await preview()).json()).toMatchObject({ sources: [] });
+  });
+
+  it("rechecks the vault after credential admission before sending the prompt", async () => {
+    await grant({ apps: [] });
+    const harness = await seeded(port(), false);
+    getCredential.mockImplementationOnce(async () => {
+      await writeFile(join(harness.home, "brain/Areas/Travel.md"), "# Travel\nPassport renewal complete.");
+      return { token: "synthetic", relayBaseUrl: "https://relay.invalid" };
+    });
+    expect(await ask(harness)).toMatchObject({ status: "failed", answer: null, sources: [] });
+    expect(getCredential).toHaveBeenCalledOnce();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("follows the owner's selection instead of a fixed model", async () => {
