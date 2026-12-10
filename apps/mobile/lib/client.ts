@@ -90,6 +90,7 @@ import {
 import { fetchComputers } from "@/lib/requests/computers";
 import { createSettingsClient, type SettingsClientMembers } from "@/lib/settings-client";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
+import { createTerminalEventsClient, type TerminalEventsSocket, type TerminalEventsState } from "@matrix-os/ui/terminal-agents";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -235,6 +236,8 @@ export interface ComputerClient {
     rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
+    /** Watch owner-scoped terminal facts for the same gateway that supplied the inventory. */
+    watchAgentPresence(baseUrl: string, onState: (state: TerminalEventsState) => void): (() => void) | undefined;
     /** Creates a terminal tab in `inWorkspace`, or the computer's `main` workspace; returns its session id. */
     create(name: string, inWorkspace?: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
@@ -584,6 +587,25 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
       },
       terminals: {
+        watchAgentPresence: (baseUrl, onState) => {
+          const entry = known.get(computerId);
+          if (!entry || entry.computer.baseUrl !== baseUrl) return undefined;
+          let gateway: GatewayClient;
+          try {
+            gateway = new GatewayClient(baseUrl, entry.token);
+          } catch (error: unknown) {
+            console.warn("[mobile] terminal presence unavailable", error instanceof Error ? error.name : "unknown_error");
+            return undefined;
+          }
+          const controller = new AbortController();
+          const events = createTerminalEventsClient({
+            url: () => gateway.getTerminalEventsUrl(controller.signal),
+            createSocket: (url) => gateway.openTerminalEventsWebSocket(url) as unknown as TerminalEventsSocket,
+            onState,
+          });
+          events.start();
+          return () => { controller.abort(); events.stop(); };
+        },
         create: async (name, inWorkspace) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);

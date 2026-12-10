@@ -5,10 +5,14 @@ import { useInbox, type InboxState } from "@/lib/inbox/use-inbox";
 import type { DecisionView } from "@/lib/inbox/decide";
 import type { ApprovalOption } from "@/lib/inbox/contract";
 import type { MergedInboxItem } from "@/lib/inbox/model";
-import { useStudioComputers } from "@/lib/studio/use-studio-computers";
+import { studioTotals } from "@matrix-os/contracts/mobile";
+import { mergeTerminalAgentPresence } from "@/lib/studio/terminal-agent-presence";
+import { useTerminalAgentStreams } from "@/lib/studio/terminal-agent-streams";
+import { useStudioComputers, type StudioComputersState } from "@/lib/studio/use-studio-computers";
 
 export interface InboxContextValue {
   inbox: InboxState;
+  studio: StudioComputersState;
   computerCount: number;
   /** Whether a computer's connection is down past the grace window (approve is disabled, MB-I4). */
   isOffline: (computerId: string) => boolean;
@@ -29,6 +33,8 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, []);
   const inbox = useInbox(studio, now);
+  const terminalStreams = useTerminalAgentStreams(studio.computers);
+  const presence = mergeTerminalAgentPresence(studio.computers, studio.states, terminalStreams.states, inbox.merged, now);
   const { decide: send, undo, viewOf, decidedItem } = useDecide(() => void inbox.refresh());
   // Unreachable: the computer's connection is down, or its Inbox did not answer the last read (MB-I4).
   const isOffline = (computerId: string) => {
@@ -36,7 +42,12 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     return view === "offline" || view === "reconnecting" || (inbox.failing?.includes(computerId) ?? false);
   };
   const value: InboxContextValue = {
-    inbox,
+    inbox: { ...inbox, merged: presence.inbox },
+    studio: {
+      ...studio,
+      states: presence.states,
+      totals: studioTotals(studio.computers.filter((computer) => computer.availability === "available").map((computer) => presence.states[computer.id] ?? { kind: "loading" })),
+    },
     computerCount: studio.computers.length,
     isOffline,
     // Checked again on submit: the screen may still show controls from before the failure.
@@ -48,7 +59,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     viewOf,
     decidedItem,
   };
-  return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;
+  return <InboxContext.Provider value={value}>{terminalStreams.subscriptions}{children}</InboxContext.Provider>;
 }
 
 export function useInboxContext(): InboxContextValue {

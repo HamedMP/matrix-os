@@ -15,7 +15,7 @@ import {
 import { logMobileCodingAgentWarning } from "@/lib/coding-agent-diagnostics";
 import { twoWordShellSessionName } from "@/lib/shell-session-names";
 import { combineAbortSignals, fetchWithRuntimeWake, RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS, RUNTIME_WAKE_ERROR_CODES } from "@matrix-os/contracts/runtime-lifecycle";
-import { runtimeWakeTracker, type RuntimeWakeHandler, type RuntimeWakeTracker } from "@/lib/requests/http";
+import { createRequestTimeout, runtimeWakeTracker, type RuntimeWakeHandler, type RuntimeWakeTracker } from "@/lib/requests/http";
 
 export type { RuntimeWakeEvent } from "@/lib/requests/http";
 
@@ -209,6 +209,34 @@ export class GatewayClient {
 
   get terminalWsUrl(): string {
     return this.withBaseQuery(`${this.wsBaseUrl}/ws/terminal/tab`);
+  }
+
+  /** Presence uses the same canonical upgrade origin with a token minted for this exact computer. */
+  async getTerminalEventsUrl(signal?: AbortSignal): Promise<string | null> {
+    const url = new URL(this.withBaseQuery(`${this.wsBaseUrl}/ws/terminal/events`));
+    if (this.hostedPlatformOrigin) {
+      const timeout = createRequestTimeout(10_000);
+      const combined = signal ? combineAbortSignals(signal, timeout.signal) : null;
+      try {
+        const response = await this.fetchGateway("/api/auth/ws-token", { signal: combined?.signal ?? timeout.signal });
+        if (!response.ok) return null;
+        const payload = (await response.json()) as { token?: unknown } | null;
+        if (typeof payload?.token !== "string" || payload.token.length === 0 || payload.token.length > 8_192) return null;
+        url.searchParams.set("token", payload.token);
+      } finally {
+        timeout.cancel();
+        combined?.dispose();
+      }
+    } else {
+      await this.refreshAuthToken();
+    }
+    return url.toString();
+  }
+
+  openTerminalEventsWebSocket(url: string): WebSocket {
+    const WebSocketWithOptions = WebSocket as unknown as ReactNativeWebSocketConstructor;
+    const authorization = this.hostedPlatformOrigin ? undefined : formatAuthorizationHeader(this.token);
+    return new WebSocketWithOptions(url, [], authorization ? { headers: { Authorization: authorization } } : undefined);
   }
 
   setWebSocketToken(token: string | null, expiresAt?: number): void {

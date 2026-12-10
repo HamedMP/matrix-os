@@ -18,6 +18,7 @@ import type { InboxState } from "@/lib/inbox/use-inbox";
 import { mTokens } from "@/lib/m-tokens";
 import { inboxItemHref, raceHref } from "@/lib/inbox/routes";
 import { sessionHref } from "@/lib/studio/session-routes";
+import { TERMINAL_PRESENCE_SOURCE } from "@/lib/studio/terminal-agent-presence";
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -201,7 +202,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
           }
           const item = row.item;
           const view = viewOf(item);
-          const action = primaryAction(item);
+          const action = item.source === TERMINAL_PRESENCE_SOURCE ? "Open" : primaryAction(item);
           return (
             <MInboxRow
               testID={`inbox-row-${item.computerId}/${item.id}`}

@@ -91,6 +91,20 @@ describe("GatewayClient", () => {
     fetchMock.mockRestore();
   });
 
+  it("scopes terminal presence to the selected hosted computer and never falls back to another computer", async () => {
+    const fetchMock = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ token: "computer-ws-token" }))
+      .mockResolvedValueOnce(jsonResponse({}));
+    const client = new GatewayClient("https://app.matrix-os.com/vm/laptop?runtime=laptop", "clerk-token");
+
+    await expect(client.getTerminalEventsUrl()).resolves.toBe("wss://app.matrix-os.com/ws/terminal/events?runtime=laptop&token=computer-ws-token");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://app.matrix-os.com/vm/laptop/api/auth/ws-token?runtime=laptop",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer clerk-token" }) }),
+    );
+    await expect(client.getTerminalEventsUrl()).resolves.toBeNull();
+  });
+
   it("allows only local self-hosted token transport over HTTP and keeps Matrix OS Cloud HTTPS-only", () => {
     expect(() => new GatewayClient("https://app.matrix-os.com", "token")).not.toThrow();
     expect(() => new GatewayClient("http://localhost:4000", "token")).not.toThrow();
