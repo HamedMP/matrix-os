@@ -1,3 +1,6 @@
+import {
+  effectiveAttention, type AttentionItemFacts, type AttentionItemRef, type AttentionSettleReason, type AttentionState, type EffectiveAttention,
+} from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 
 /**
@@ -19,14 +22,60 @@ export type SidebarStatusShelf = (typeof SIDEBAR_STATUS_SHELVES)[number]["id"];
 export interface SidebarPrFact { state: "open" | "merged" | "closed" }
 
 /**
- * Snooze and settle facts (UX research CONFIRMED 14:3x; Inbox 97.9). Typed until the data owners send them (WS-5
- * chats, WS-4 agents): a snoozed item waits on Snoozed until `snoozedUntil` or, with `snooze: "until-reply"`, until it
- * replies; `settledAt` is when a done item settled (visit, PR merge or 7 idle days).
+ * Snooze, settle and Archive facts (UX research CONFIRMED 14:3x; Inbox 97.9). The hosts fill them from the owner's
+ * stored attention state (`withAttention`, studio.attention.get): a snoozed item waits on Snoozed until `snoozedUntil`
+ * or, with `snooze: "until-reply"`, until it replies (`lastReplyAt` newer than `snoozedAt`); `settledAt` is when a done
+ * item settled (visit, PR merge or idle days); `archivedAt` is sticky until unarchived. `item` names the attention item
+ * (owner-scoped), so a derived settle can be persisted. Placement always goes through `effectiveAttention`.
  */
 export interface SidebarLifecycleFacts {
+  snoozedAt?: string | null;
   snoozedUntil?: string | null;
   snooze?: "until-reply" | null;
   settledAt?: string | null;
+  settleReason?: AttentionSettleReason | null;
+  archivedAt?: string | null;
+  /** The item's last reply (a turn ending, a question); wakes an until-reply snooze. */
+  lastReplyAt?: string | null;
+  item?: AttentionItemRef;
+}
+
+const EPOCH = "1970-01-01T00:00:00.000Z";
+const NO_ITEM: AttentionItemRef = { kind: "chat", computerId: "local", chatId: "none" };
+
+/**
+ * The stored state `effectiveAttention` reads, from lifecycle facts. Facts without a snooze or settle start (older
+ * sources set only `snoozedUntil` / `snooze` / `settledAt`) read as snoozed or settled since the epoch.
+ */
+export function lifecycleAttentionState(lifecycle: SidebarLifecycleFacts | null | undefined): AttentionState | null {
+  if (!lifecycle) return null;
+  const snoozed = Boolean(lifecycle.snoozedUntil || lifecycle.snooze);
+  return {
+    item: lifecycle.item ?? NO_ITEM,
+    snoozedAt: lifecycle.snoozedAt ?? (snoozed ? EPOCH : null),
+    snoozedUntil: lifecycle.snoozedUntil ?? null,
+    snooze: lifecycle.snooze ?? null,
+    settledAt: lifecycle.settledAt ?? null,
+    settleReason: lifecycle.settleReason ?? (lifecycle.settledAt ? "manual" : null),
+    archivedAt: lifecycle.archivedAt ?? null,
+    scopes: [], revision: 0, updatedAt: EPOCH,
+  };
+}
+
+/** The attention status a Studio status stands for (offline, unknown and idle read as idle). */
+export function attentionStatusOf(status: StudioStatusKind): AttentionItemFacts["status"] {
+  return status === "needs-you" || status === "failed" || status === "working" || status === "done" ? status : "idle";
+}
+
+/** One item's placement: effectiveAttention over its lifecycle facts and what the host knows about it. */
+export function lifecycleAttention(
+  lifecycle: SidebarLifecycleFacts | null | undefined,
+  facts: { status: AttentionItemFacts["status"]; updatedAt?: string | null; pr?: SidebarPrFact | null },
+  options: { nowMs: number; idleSettleDays?: number },
+): EffectiveAttention {
+  return effectiveAttention(lifecycleAttentionState(lifecycle), {
+    status: facts.status, lastActivityAt: facts.updatedAt ?? null, lastReplyAt: lifecycle?.lastReplyAt ?? null, ...(facts.pr ? { pr: facts.pr } : {}),
+  }, options);
 }
 
 /**

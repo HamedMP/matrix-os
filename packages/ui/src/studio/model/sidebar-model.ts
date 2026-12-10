@@ -1,4 +1,4 @@
-import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import type { AttentionItemRef, AttentionSettleReason, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import type { ComputerColor } from "../computers/computer-identity.js";
@@ -7,7 +7,7 @@ import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, typ
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
 import { computerForest, type ForestItem, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  builder, filterItem, isSettled, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
+  builder, filterItem, isShelved, isStaleChat, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
@@ -140,9 +140,14 @@ export interface SidebarModelState {
   cap?: number;
 }
 
+/** A settle effectiveAttention derived (idle past idleShelfDays, merged PR) that the host should store. */
+export interface SidebarSettleRequest { item: AttentionItemRef; reason: AttentionSettleReason; activityAt?: string }
+
 export interface SidebarModel {
-  /** One list: Pinned, Live (grouped by the lens), Idle Nd+. */
+  /** One list: Pinned, then Live (grouped by the lens). */
   rows: SidebarRow[];
+  /** Derived settles not stored yet (empty without attention refs). */
+  settles: SidebarSettleRequest[];
 }
 
 function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[]): Item[] {
@@ -257,6 +262,7 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
     labels: new Map(sources.computers.map((computer) => [computer.id, computer.label])),
     offline: new Set(sources.computers.filter(isOffline).map((computer) => computer.id)),
     shelves: new Map(),
+    attention: new Map(),
   };
   const cap = state.cap ?? SIDEBAR_ROW_CAP;
   const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])), config.groupBy === "computer");
@@ -265,8 +271,9 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
   const byKey = new Map(everything.map((item) => [item.key, item]));
   const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
   const pinned = new Set(pinKeys);
-  // Settled done items (idleShelfDays / merged PR) leave Live; idle items stay on their group's Idle shelf.
-  const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isSettled(ctx, item));
+  // Archived, snoozed and settled items (visit, idleShelfDays, merged PR) leave Live; idle items stay on their Idle shelf.
+  const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isShelved(ctx, item));
+  const settles = derivedSettles(ctx, everything);
 
   const b = builder(cap);
   let capped = false;
@@ -305,7 +312,27 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
     }
   }
   if (capped || b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
-  return { rows: b.rows };
+  return { rows: b.rows, settles };
+}
+
+/** Bounds the derived settles reported per build (the host persists them a batch at a time). */
+const MAX_SETTLES = 200;
+
+/**
+ * Automatic settles (`pr-merged`, `idle`) that effectiveAttention derived but the store does not hold yet: the host
+ * persists each with `settle` so it reaches the Settled history. Only items with an attention ref (`lifecycle.item`).
+ */
+function derivedSettles(ctx: Ctx, items: readonly Item[]): SidebarSettleRequest[] {
+  const out: SidebarSettleRequest[] = [];
+  for (const item of items) {
+    if (out.length >= MAX_SETTLES) break;
+    const ref = itemLifecycle(item)?.item;
+    if (!ref) continue;
+    const attention = itemAttention(ctx, item);
+    if (!attention.settleUnstored || !attention.settledBy) continue;
+    out.push({ item: ref, reason: attention.settledBy, ...(item.updatedAt ? { activityAt: item.updatedAt } : {}) });
+  }
+  return out;
 }
 
 /** Live process for a terminal (both hosts' presence): the agent running in it and the foreground program. */

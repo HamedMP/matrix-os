@@ -37,7 +37,7 @@ export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = defaultUiConfig("sidebar");
 
 /**
  * Zones (t14m: idleShelfDays = 7 is the one auto-settle setting; no separate Idle zone): Pinned and Live. Idle items stay
- * on their group's Idle shelf; done items idle past `idleShelfDays` settle and leave Live (sidebar-items `isSettled`).
+ * on their group's Idle shelf; done items idle past `idleShelfDays` settle and leave Live (sidebar-items `itemAttention`).
  */
 export const SIDEBAR_ZONES = ["pinned", "live"] as const;
 export type SidebarZone = (typeof SIDEBAR_ZONES)[number];
