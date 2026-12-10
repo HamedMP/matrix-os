@@ -21,7 +21,8 @@ import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { WebAppsPage } from "./WebAppsPage";
-import { Settings } from "@/components/Settings";
+import { Settings, isSettingsSectionId } from "@/components/Settings";
+import { settingsSectionForPage } from "@/components/settings/settings-page-ids";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
@@ -275,7 +276,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       open("Preview", "__preview-window__");
     },
     openSettings(pageId) {
-      if (pageId === "billing" || pageId === "organization") openSettings(pageId);
+      // A named page opens that page (Studio ids, as on Electron; e.g. 'runtime' is Web's Computers). Unknown or
+      // absent ids open Settings generically.
+      const section = pageId ? settingsSectionForPage(pageId, isSettingsSectionId) : null;
+      if (section && isSettingsSectionId(section)) openSettings(section);
       else openSettings();
     },
     openRightPanel(tab) {
