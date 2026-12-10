@@ -746,7 +746,10 @@ mod tests {
         let [(native_name, native), (managed_name, managed)] = gateway_env(&paths).expect("offered");
         assert_eq!((native_name, managed_name), (NATIVE_HOME_ENV, MANAGED_HOME_ENV));
         assert_eq!(native, account.unwrap().canonicalize().unwrap());
-        assert_eq!(managed, paths.state_dir.join("harness-home"));
+        assert_eq!(managed, paths.state_dir.join("harness-home").canonicalize().unwrap());
+        for path in [&native, &managed] {
+            assert!(path.is_absolute() && path.canonicalize().unwrap() == *path, "{}", path.display());
+        }
         let meta = std::fs::metadata(&managed).unwrap();
         assert!(meta.is_dir() && meta.uid() == uid);
         assert_eq!(meta.mode() & 0o777, 0o700);

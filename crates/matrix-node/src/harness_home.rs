@@ -72,7 +72,10 @@ pub fn gateway_env(paths: &NodePaths) -> Option<[(&'static str, PathBuf); 2]> {
     if !private || !crate::fsutil::dir_is_unreplaceable(&homes.managed, uid) {
         return None;
     }
-    Some([(NATIVE_HOME_ENV, homes.native), (MANAGED_HOME_ENV, homes.managed)])
+    // Both as the absolute paths they resolve to, links followed: what the
+    // gateway checks is then exactly what it later uses.
+    let managed = homes.managed.canonicalize().ok().filter(|path| path.is_absolute())?;
+    Some([(NATIVE_HOME_ENV, homes.native), (MANAGED_HOME_ENV, managed)])
 }
 
 /// `home` must be an absolute path to a real folder that `uid` owns and
