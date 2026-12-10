@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+// Hamed 2026-12-10: computer icons must be editable (Figma section 89: Icon and color picker `3433:237374`, row menu
+// "Icon and color…"), saved per computer on the platform and shown everywhere the mark appears. Faults caught: a
+// saved identity is ignored; a stale picker overwrites a newer choice; This Mac shares one identity across devices;
+// the picker offers values the store refuses; the row menu never reaches the picker.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityPicker, computerIdentityStore, FIXTURE_COMPUTERS,
+  registerStudioBuiltins, sidebarRowMenus, StudioSidebar,
+} from "@matrix-os/ui/studio";
+
+// jsdom has no modal dialog API; the shared Dialog opens a native <dialog>.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
+afterEach(() => { cleanup(); computerIdentityStore.reset(); });
+
+function fakeClient(items: Array<{ computerId: string; identity: unknown; revision: number }> = []) {
+  const set = vi.fn(async (input: { computerId: string; identity: unknown; baseRevision: number }) => ({ computerId: input.computerId, identity: input.identity, revision: input.baseRevision + 1 }));
+  return { set, client: { computers: { identity: { list: vi.fn(async () => ({ items })), set } } } };
+}
+
+describe("stored identities", () => {
+  it("override the default and keep their color out of the defaults", () => {
+    const stored = new Map([["computer:owned-a1", { color: "violet" as const, emoji: "🐙" }]]);
+    const identities = assignComputerIdentities(["computer:primary", "computer:owned-a1"], stored);
+    expect(identities.get("computer:owned-a1")).toEqual({ color: "violet", emoji: "🐙" });
+    // Main computer's default violet is taken by the stored choice, so it moves on.
+    expect(identities.get("computer:primary")?.color).not.toBe("violet");
+  });
+
+  it("save against the revision read, reload on conflict, and map This Mac to this device", async () => {
+    const { client, set } = fakeClient([{ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, revision: 3 }]);
+    computerIdentityStore.bind(() => client, { deviceKey: "device:mac-abcdef12" });
+    await act(async () => { await computerIdentityStore.refresh(); });
+    expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "cyan", emoji: "🦊" });
+    expect(await computerIdentityStore.save("computer:primary", { color: "pink", icon: "server" })).toEqual({ ok: true });
+    expect(set).toHaveBeenLastCalledWith({ computerId: "computer:primary", identity: { color: "pink", icon: "server" }, baseRevision: 3 });
+    expect(computerIdentityStore.stored(["computer:primary"]).get("computer:primary")).toEqual({ color: "pink", emoji: "🐇", icon: "server" });
+    await computerIdentityStore.save("local", { color: "lime", emoji: "🐸" });
+    expect(set).toHaveBeenLastCalledWith({ computerId: "device:mac-abcdef12", identity: { color: "lime", emoji: "🐸" }, baseRevision: 0 });
+    set.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "conflict" }));
+    expect(await computerIdentityStore.save("computer:primary", null)).toEqual({ ok: false, reason: "conflict" });
+    expect(client.computers.identity.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Icon and color picker", () => {
+  it("offers Figma's colors, emoji and icons, and returns the choice, or null for Auto", () => {
+    const onDone = vi.fn();
+    const view = render(<ComputerIdentityPicker name="build-server" identity={{ color: "brown", emoji: "🐙" }} onDone={onDone} onClose={vi.fn()} />);
+    const picker = screen.getByRole("dialog", { name: "Icon and color" });
+    expect(within(picker).getAllByRole("radio", { name: /color$/ })).toHaveLength(8);
+    expect(within(picker).getAllByRole("radio", { name: /^Emoji / })).toHaveLength(24);
+    fireEvent.click(within(picker).getByRole("radio", { name: "Cyan color" }));
+    fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🦊" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Done" }));
+    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", emoji: "🦊" });
+    fireEvent.click(within(picker).getByRole("tab", { name: "Icon" }));
+    expect(within(picker).getAllByRole("radio", { name: /^Icon / })).toHaveLength(COMPUTER_ICONS.length);
+    fireEvent.click(within(picker).getByRole("radio", { name: "Icon server" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Done" }));
+    expect(onDone).toHaveBeenLastCalledWith({ color: "cyan", icon: "server" });
+    fireEvent.click(within(picker).getByRole("button", { name: "Auto" }));
+    expect(onDone).toHaveBeenLastCalledWith(null);
+    view.unmount();
+  });
+});
+
+describe("row menu → picker → every mark", () => {
+  it("opens from a computer row's 'Icon and color…' and updates the sidebar mark once saved", async () => {
+    registerStudioBuiltins();
+    const item = sidebarRowMenus.get("computer.identity");
+    expect(item).toMatchObject({ rowKinds: ["computer"], label: "Icon and color…" });
+    const { client, set } = fakeClient();
+    const computers = FIXTURE_COMPUTERS.slice(0, 2);
+    // This Mac (`local`) has no identity without this device's key, so its menu leaves the entry out.
+    computerIdentityStore.bind(() => client, {});
+    expect(item!.when!({ rowKind: "computer", id: "local", computerId: "local" })).toBe(false);
+    computerIdentityStore.bind(() => client, { deviceKey: "device:mac-abcdef12" });
+    expect(item!.when!({ rowKind: "computer", id: "local", computerId: "local" })).toBe(true);
+    render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    act(() => { item!.run!({ rowKind: "computer", id: computers[1]!.id, computerId: computers[1]!.id }); });
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    fireEvent.click(within(picker).getByRole("radio", { name: "Emoji 🧊" }));
+    await act(async () => { fireEvent.click(within(picker).getByRole("button", { name: "Done" })); });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Icon and color" })).toBeNull());
+    expect(screen.getByRole("option", { name: new RegExp(computers[1]!.label) })).toHaveTextContent("🧊");
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ computerId: "device:mac-abcdef12", baseRevision: 0 }));
+  });
+});

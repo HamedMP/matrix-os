@@ -74,6 +74,10 @@ export function harnessCatalogRows(
     const entry = entries.find((item) => item.id === row.harness);
     if (!entry) return snapshotRow(row, facts.get(row.id));
     used.add(entry.id);
+    // Discovery can miss a harness the computer runs (QA 9d3d279865); an installed one never reads 'Not found'.
+    if (entry.binary.state === "not_found_on_path" && facts.get(row.id)?.installState === "installed") {
+      return { ...snapshotRow(row, facts.get(row.id)), id: entry.id };
+    }
     // The discovery id is what Set path writes to.
     return { id: entry.id, name: row.name, mark: { harness: row.harness }, ...discoveredColumns(entry), status: row.status };
   });

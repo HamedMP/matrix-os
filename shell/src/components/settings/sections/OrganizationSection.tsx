@@ -3,7 +3,7 @@
 import { useAuth, useOrganization, useOrganizationList } from "@clerk/nextjs";
 import type { OrganizationManagementInvitation, OrganizationManagementMember, OrganizationManagementRole, OrganizationManagementSummary } from "@matrix-os/contracts";
 import { Button as StudioButton, OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
-import { OrganizationCard, OrganizationSharingCard } from "@matrix-os/ui/settings";
+import { IncompleteOrganizationDirectory, OrganizationCard, OrganizationEmptyState, OrganizationSharingCard } from "@matrix-os/ui/settings";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal, Plus } from "@/lib/hugeicons";
 import { Button } from "@/components/ui/button";
@@ -37,10 +37,6 @@ function OrganizationLoading({ retry }: { retry: () => void }) {
   }, []);
   return expired ? <ReadFailure message="Organization settings couldn’t be loaded." retry={retry} />
     : <p role="status" className="p-6 text-sm text-muted-foreground">Loading organization…</p>;
-}
-
-function NoOrganizationState({ hasOrganizations, switcher }: { hasOrganizations: boolean; switcher: ReactNode }) {
-  return <div className="mx-auto max-w-2xl p-6"><OrganizationHeader description="Select an organization to see its details and members." switcher={switcher} /><div className="rounded-xl border border-border/70 p-6 text-center text-sm text-muted-foreground">{hasOrganizations ? "Choose an organization with the switcher above to manage it here." : "You’re not in an organization yet."}</div></div>;
 }
 
 function PersonMark({ name }: { name: string }) {
@@ -153,7 +149,7 @@ export default function OrganizationSection() {
   // On the local preview door the platform authenticates the read. Clerk supplies
   // neither an active organization nor a user for account-management actions.
   const doorDirectory = Boolean(origin) && isLocalOrganizationPreview(userId, clerkOrganization?.id);
-  const { listing, previewOrganization, scope } = useDirectoryWithLocalPreview(doorDirectory, "only", userId ?? null, refreshKey);
+  const { listing, previewOrganization, scope } = useDirectoryWithLocalPreview(doorDirectory, userId ?? null, refreshKey);
   const refresh = useCallback(() => {
     if (doorDirectory) refreshPreviewDirectory();
     setRefreshKey((current) => current + 1);
@@ -167,13 +163,14 @@ export default function OrganizationSection() {
 
   if (listing.state === "loading") return <OrganizationLoading key={refreshKey} retry={refresh} />;
   if (listing.state === "failed") return <ReadFailure message="Organization settings couldn’t be loaded." retry={refresh} />;
-  if (doorDirectory && !listing.complete) {
-    return <ReadFailure message="The organization list is incomplete." retry={refresh} />;
+  if (!listing.complete && (doorDirectory || organizations.length === 0)) {
+    return <IncompleteOrganizationDirectory onRetry={refresh} />;
   }
+  if (organizations.length === 0) return <OrganizationEmptyState />;
   const switcher = doorDirectory
     ? organizations.length > 1 && <div aria-label="Organizations">{organizations.map((org) => <Button variant="outline" key={org.organizationId} onClick={() => selectPreviewOrganization(org.organizationId)}>{org.name}</Button>)}</div>
     : <OrganizationSwitcherMenu organizations={organizations} onChanged={refresh} showSettingsAction={false} />;
-  if (!organization) return <NoOrganizationState hasOrganizations={organizations.length > 0} switcher={switcher} />;
+  if (!organization) return <OrganizationHeader description="Choose an organization to see its members and settings." switcher={switcher} />;
 
   const selectedMember = directory.members.rows.find((member) => member.actorId === memberActionActorId) ?? null;
   const leave = async () => {

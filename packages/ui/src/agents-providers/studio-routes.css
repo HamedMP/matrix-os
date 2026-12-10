@@ -109,7 +109,7 @@
 .matrix-ap-catalog__editor td { padding-top: 0; }
 .matrix-ap-catalog__editor form { display: flex; gap: 8px; align-items: center; }
 .matrix-ap-catalog__editor input {
-  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
+  flex: 1; min-width: 0; height: var(--studio-size-control, 28px); padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
   background: var(--matrix-ap-surface); color: inherit; font: inherit; font-size: 12px;
 }
 .matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }

@@ -84,7 +84,8 @@ const PAGES: SettingsPage[] = [
     id: "installed-apps", group: "workspace", order: 3, label: "Installed apps", icon: icon(AppWindow), flag: INSTALLED_APPS_FLAG,
     load: async () => (await import("./sections/InstalledAppsSection")).default,
   },
-  { id: "appearance", group: "interface", order: 0, label: "Appearance", icon: icon(Palette), load: async () => (await import("./sections/AppearanceSection")).default },
+  // t14m 3g.13: the shared Studio Appearance page; the classic section serves the flags-off Settings.
+  { id: "appearance", group: "interface", order: 0, label: "Appearance", icon: icon(Palette), load: async () => (await import("./sections/StudioAppearanceSection")).default },
   { id: "notifications", group: "interface", order: 1, label: "Notifications", icon: icon(Bell), load: async () => (await import("./sections/NotificationsSection")).default },
   { id: "shortcuts", group: "interface", order: 2, label: "Shortcuts", icon: icon(KeyboardIcon), load: async () => (await import("./sections/ShortcutsSection")).default },
   { id: "account", group: "account", order: 0, label: "Account", icon: icon(UserRound), keywords: ["sign out", "delete"], load: async () => (await import("./sections/AccountStudioPage")).default },

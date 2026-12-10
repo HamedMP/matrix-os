@@ -17,7 +17,7 @@ import { createInviteLinkShareSource } from "./invite-link-source.js";
 import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
-import { EmptyState } from "../studio/shell/EmptyState.js";
+import { OrganizationEmptyState } from "../settings/organization/OrganizationEmptyState.js";
 import type { TeamClient } from "./team-client.js";
 import { registerFactoryPreviews } from "./factory/register-previews.js";
 import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
@@ -97,7 +97,9 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const SidebarPane: ComponentType = () => {
     const organization = environment.useActiveOrganization();
     const isFlagOn = useSidebarFlagLookup();
-    if (!organization) return null;
+    if (!organization) {
+      return <Button type="button" className="team-personal-overview" tone="studio" variant="ghost" size="sm" onClick={openTeam}>Overview</Button>;
+    }
     return (
       <TeamSidebar
         key={organization.organizationId}
@@ -117,8 +119,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     const organizationId = active?.organizationId ?? null;
     const enabled = useSidebarFlagLookup()?.("studio_v2_rabbits") === true;
     const source = useEmployeeRecordComputer(enabled ? organizationId : null);
-    if (!organizationId) return <EmptyState icon={Users} title="No organization"
-      description="Open an invite link to join."
+    if (!organizationId) return <OrganizationEmptyState
       actions={<Button tone="studio" size="sm" onClick={openOrganizationSettings}>Choose organization</Button>} />;
     return (
       <TeamSettingsPanel studio key={organizationId}

@@ -121,7 +121,8 @@ const PAGES: SettingsPage[] = [
   },
   {
     id: "appearance", group: "interface", order: 0, label: "Appearance", icon: PaletteIcon, keywords: ["theme", "dark", "wallpaper"],
-    load: async () => (await import("./sections/AppearanceSection")).AppearanceSection,
+    // t14m 3g.13: the shared Studio Appearance page; the classic section serves the flags-off Settings.
+    load: async () => (await import("./sections/StudioAppearanceSection")).StudioAppearanceSection,
   },
   {
     id: "notifications", group: "interface", order: 1, label: "Notifications", icon: Bell,

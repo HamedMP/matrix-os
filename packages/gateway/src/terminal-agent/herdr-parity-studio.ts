@@ -5,6 +5,7 @@ import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/stud
 import { createTerminalLiveOwnership } from "../terminal-live-ownership.js";
 import { createHerdrImportRoutes } from "../terminal/herdr-import-routes.js";
 import { startTerminalLimitsStudio } from "./limit-studio.js";
+import { writeMatrixAgentGuide } from "../agent-guide/matrix-md.js";
 
 export const HERDR_IMPORT_WS_PATH = "/ws/terminal/herdr-import";
 const ADAPTER_SWEEP_MS = 60_000;
@@ -16,6 +17,10 @@ const ADAPTER_SWEEP_MS = 60_000;
  * mount last; the list answers 404 and the socket is absent while the switch is off.
  */
 export async function startHerdrParityStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
+  // ~/matrix.md for agents (composable UI): rewritten on every start; never fatal.
+  await writeMatrixAgentGuide(ctx.homePath).catch((error: unknown) => {
+    console.warn("[agent-guide] matrix.md not written", error instanceof Error ? error.name : "unknown_error");
+  });
   const limits = await startTerminalLimitsStudio(ctx);
   const importEnabled = ctx.env.MATRIX_HERDR_IMPORT === "1";
   const runtime = new TerminalRuntimeSocketClient({

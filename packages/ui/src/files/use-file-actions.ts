@@ -26,6 +26,8 @@ export interface FileActionsHost {
 export interface FileActions {
   menuItems: (selected: FileEntry[]) => DesktopMenuItem[];
   backgroundItems: DesktopMenuItem[];
+  /** The inline New folder in this folder ("untitled folder" in rename); null on a computer without writes. */
+  newFolder: (() => void) | null;
   renaming: { name: string; isNew: boolean } | null;
   startRename: (name: string) => void;
   commitRename: (name: string, next: string) => void;
@@ -241,6 +243,8 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
   return {
     menuItems,
     backgroundItems,
+    // Studio's New… › New folder (L7.1) starts the same inline New folder here; null without writes.
+    newFolder: mutate ? newFolder : null,
     // A rename started elsewhere (another folder or computer) is not shown here.
     renaming: renaming && here(renaming) ? { name: renaming.name, isNew: renaming.isNew } : null,
     startRename: (name) => setRenaming({ name, isNew: false, computerId: computer.id, folder }),

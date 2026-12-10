@@ -147,7 +147,7 @@
 .bu-settings .bu-card { gap: 8px; padding: 16px; }
 .bu-settings h3 { margin: 0; font: var(--studio-text-body-medium); }
 .bu-settings-sub { font: var(--studio-text-caption); color: var(--studio-text-muted); margin: 0 0 4px; }
-.bu-settings-row { display: grid; grid-template-columns: 180px 1fr auto; align-items: center; gap: 12px; min-height: 28px; font: var(--studio-text-small); }
+.bu-settings-row { display: grid; grid-template-columns: 180px 1fr auto; align-items: center; gap: 12px; min-height: var(--studio-size-row, 28px); font: var(--studio-text-small); }
 .bu-settings-row > :first-child { font: var(--studio-text-small-medium); }
 .bu-settings-row > :nth-child(2) { color: var(--studio-text-muted); }
 .bu-details-toggle { display: flex; flex-direction: column; gap: 6px; font: var(--studio-text-caption); color: var(--studio-text-muted); }

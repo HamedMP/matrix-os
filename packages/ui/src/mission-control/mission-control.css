@@ -68,7 +68,7 @@
 .mc-drawer-title { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); margin: 0; flex: 1; min-width: 0; }
 .mc-block-head { display: flex; align-items: baseline; gap: var(--studio-space-2); font: var(--studio-text-body-medium); color: var(--studio-text-muted); }
 .mc-block-head > :last-child { margin-left: auto; font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.mc-row { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 28px; font: var(--studio-text-body); min-width: 0; }
+.mc-row { display: flex; align-items: center; gap: var(--studio-space-2); min-height: var(--studio-size-row, 28px); font: var(--studio-text-body); min-width: 0; }
 .mc-row > svg { width: 15px; height: 15px; color: var(--studio-text-muted); flex: none; }
 .mc-row-end { margin-left: auto; font: var(--studio-text-caption); color: var(--studio-text-faint); white-space: nowrap; }
 .mc-callout { display: flex; flex-direction: column; gap: var(--studio-space-1-5); padding: var(--studio-space-3) var(--studio-space-4); border-radius: var(--studio-radius-md); background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); font: var(--studio-text-small); }
@@ -269,7 +269,7 @@ aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: va
 .mc-envelope-head { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }
 .mc-envelope-body { font: var(--studio-text-mono); }
 p.mc-tool, p.mc-agent-text, p.mc-bubble { margin: 0; }
-.mc-tool { min-height: 28px; }
+.mc-tool { min-height: var(--studio-size-control, 28px); }
 
 /* 85.16/85.18: a pending approval is framed in the needs-you colour; a note sits in a quiet box. */
 .mc-approval-block[data-tone="warn"] { border-color: var(--studio-status-needs-you); border-radius: var(--studio-radius-lg); }

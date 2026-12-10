@@ -62,6 +62,29 @@ export async function interruptStudioTerminal(sessionName: string): Promise<void
     .catch((error: unknown) => console.warn("[studio] stop agent failed:", error instanceof Error ? error.name : "UnknownError"));
 }
 
+/** A GET that is null when the route is absent (404: Herdr import off until MATRIX_HERDR_IMPORT=1), or failed (logged). */
+async function readOptional(api: ApiClient, path: string): Promise<unknown> {
+  try {
+    return await api.get<unknown>(path);
+  } catch (error: unknown) {
+    const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
+    if (status !== 404) console.warn("[studio] Herdr inventory read failed:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+/**
+ * The current computer's Herdr inventory for the sidebar's read-only Herdr group (parse with `parseSidebarHerdr`):
+ * discovered sessions and adopted (`scopes=herdr`) workspaces; both null while signed out or Herdr import is off.
+ */
+export async function readStudioHerdrInventory(): Promise<{ discovered: unknown; adopted: unknown }> {
+  const api = studioApi();
+  if (!api) return { discovered: null, adopted: null };
+  const discovered = await readOptional(api, "/api/terminal/herdr-import");
+  if (discovered === null) return { discovered: null, adopted: null };
+  return { discovered, adopted: await readOptional(api, "/api/terminal/workspaces?scopes=herdr") };
+}
+
 /** The active Studio tab (a terminal tab carries its `sessionName`), if any. */
 export function activeStudioTab() {
   const { tabs, activeTabId } = useTabs.getState();
