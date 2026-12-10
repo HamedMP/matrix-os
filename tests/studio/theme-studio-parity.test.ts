@@ -7,6 +7,7 @@ import { studioPaletteVars } from "../../packages/brand/src/themes/studio-palett
 import { DEFAULT_THEME, saveTheme } from "../../shell/src/hooks/useTheme";
 import { paintActiveTheme } from "../../desktop/src/renderer/src/stores/appearance-server-theme";
 import { applyUnifiedTheme } from "../../desktop/src/renderer/src/design/themes/apply";
+import { readAppViewerTheme } from "../../shell/src/components/desktop/app-viewer-studio-theme";
 
 vi.mock("../../shell/src/hooks/useFileWatcher", () => ({ useFileWatcher: vi.fn() }));
 vi.mock("../../shell/src/lib/gateway", () => ({ getGatewayUrl: () => "http://localhost:4000" }));
@@ -52,6 +53,20 @@ describe.each(painters)("%s", (_, paint) => {
     expect(root().getAttribute("data-theme-id")).toBe("matrix");
     expect(studioProperties()).toEqual([]);
   });
+});
+
+it("hands the chosen palette to apps hosted inside Studio on Web", async () => {
+  await painters[0]![1]("forest", "dark");
+  root().setAttribute("data-studio-active", "");
+  try {
+    const chrome = getThemeVariant("forest", "dark").chrome;
+    const { vars } = readAppViewerTheme(root());
+    expect(vars["--matrix-bg"]).toBe(chrome.background);
+    expect(vars["--matrix-fg"]).toBe(chrome.foreground);
+    expect(vars["--matrix-primary"]).toBe(chrome.primary);
+  } finally {
+    root().removeAttribute("data-studio-active");
+  }
 });
 
 it.each(painters.slice(0, 2))("%s moves the Studio primary action to a custom accent", async (_, paint) => {
