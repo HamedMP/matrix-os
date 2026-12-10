@@ -237,10 +237,10 @@ describe("Sheets app journey", () => {
     expect(Number(cellText(container, 1, 1).replace(/[^\d.]/g, ""))).toBeCloseTo(projected, 0);
 
     // Save writes with the version that was read, then the file reads back as edited.
+    expect(screen.getByText("Edited")).toBeTruthy();
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    await settle();
+    expect(await screen.findByText("Saved")).toBeTruthy();
     expect(os.writes).toEqual([{ path: MODEL_PATH, ifVersion: "v1" }]);
-    expect(screen.getByText("Saved")).toBeTruthy();
 
     const saved = await openXlsx(os.fileStore.get(MODEL_PATH)!.bytes);
     const id = (name: string) => saved.getSheetByName(name)!.id;

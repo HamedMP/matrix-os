@@ -4,10 +4,11 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { SLACK_OAUTH_COMPLETION_PATH, SlackOAuthCallbackQuerySchema } from '@matrix-os/contracts/slack-bridge';
 import { createSlackContextRoutes } from "./context-routes.js";
+import { createSlackThreadContext, type SlackThreadContextOptions } from "./thread-context.js";
 import { createSlackLinkPage } from "./link-page.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
-import { SLACK_BOT_SCOPES } from "./api.js";
+import { SLACK_BOT_SCOPES, SLACK_PRIVATE_PREVIEW_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
@@ -22,13 +23,16 @@ const CallbackQuerySchema = SlackOAuthCallbackQuerySchema;
 const ChallengeSchema = z.object({ type: z.literal("url_verification"), challenge: z.string().min(1).max(1_024), api_app_id: SlackAppIdSchema.optional() }).passthrough();
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
-export type SlackAppRouteOptions = SlackAuthorityDependencies & {
+export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadContextOptions & {
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date;
+  privatePreview?: { ownerId: string; organizationId: string; teamId: string; channelId: string };
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void> } {
   const app = new Hono();
+  const privatePreview = options.privatePreview;
   const now = options.now ?? (() => new Date());
+  const threadContext = createSlackThreadContext(options);
   const publicUrl = new URL(options.config.publicBaseUrl);
   if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash || publicUrl.pathname !== "/") throw new Error("Slack public origin unavailable");
   const callbackUrl = `${publicUrl.origin}/api/slack/oauth/callback`;
@@ -52,16 +56,22 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const parsed = ActorIdSchema.safeParse(await options.resolveActor(c));
     return parsed.success ? parsed.data : null;
   }
+  function isInstaller(actorId: string, organizationId: string) {
+    return (!privatePreview || (actorId === privatePreview.ownerId && organizationId === privatePreview.organizationId))
+      && options.requireOrgAdmin({ actorId, organizationId });
+  }
 
   app.post("/api/slack/install", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const request = await parse(c, z.object({ organizationId: OrganizationIdSchema }).strict());
     if (!request) return fail(c, "Invalid request", 422);
-    if (!await options.requireOrgAdmin({ actorId, organizationId: request.organizationId })) return fail(c, "Forbidden", 403);
+    if (!await isInstaller(actorId, request.organizationId)) return fail(c, "Forbidden", 403);
     const token = randomBytes(32).toString("base64url");
     await options.repository.createOAuthState({ hash: digest(token), appId: options.config.appId, actorId, organizationId: request.organizationId });
     const url = new URL("https://slack.com/oauth/v2/authorize");
-    url.search = new URLSearchParams({ client_id: options.config.clientId, scope: SLACK_BOT_SCOPES.join(","), redirect_uri: callbackUrl, state: token }).toString();
+    const scopes = privatePreview ? SLACK_PRIVATE_PREVIEW_BOT_SCOPES : SLACK_BOT_SCOPES;
+    url.search = new URLSearchParams({ client_id: options.config.clientId, scope: scopes.join(","), redirect_uri: callbackUrl, state: token,
+      ...(privatePreview ? { team: privatePreview.teamId } : {}) }).toString();
     c.header("Cache-Control", "no-store"); return c.json({ url: url.toString() });
   });
 
@@ -80,20 +90,24 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const hash = digest(parsed.data.state);
     const state = await options.repository.getOAuthState(hash);
     if (!state) return fail(c, "Request expired", 409);
-    if (state.appId !== options.config.appId || state.actorId !== actorId || !await options.requireOrgAdmin({ actorId, organizationId: state.organizationId })) return fail(c, "Forbidden", 403);
+    if (state.appId !== options.config.appId || state.actorId !== actorId || !await isInstaller(actorId, state.organizationId)) return fail(c, "Forbidden", 403);
     try { await options.repository.consumeOAuthState(hash, actorId); } catch (error: unknown) { return repositoryFailure(c, error); }
     const installed = await options.api.exchangeCode({ code: parsed.data.code, redirectUri: callbackUrl });
-    if (installed.appId !== options.config.appId) return fail(c, "Forbidden", 403);
+    if (installed.appId !== options.config.appId || (privatePreview && installed.teamId !== privatePreview.teamId)) return fail(c, "Forbidden", 403);
+    const owner = privatePreview ? SlackUserIdSchema.safeParse(installed.slackUserId) : undefined;
+    if (owner && !owner.success) return fail(c, "Forbidden", 403);
     // Provider latency must not let an expired administrator privilege commit installation.
-    if (!await options.requireOrgAdmin({ actorId, organizationId: state.organizationId })) return fail(c, "Forbidden", 403);
+    if (!await isInstaller(actorId, state.organizationId)) return fail(c, "Forbidden", 403);
     try {
       await options.repository.saveInstallation({ ...installed, organizationId: state.organizationId, installedBy: actorId,
-        encryptedBotToken: encryptSlackToken(installed.botToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`) }, { oauthStateHash: hash });
+        encryptedBotToken: encryptSlackToken(installed.botToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`) },
+        owner?.success ? { oauthStateHash: hash, ownerSlackUserId: owner.data } : { oauthStateHash: hash });
     } catch (error: unknown) { return repositoryFailure(c, error); }
     c.header("Cache-Control", "no-store"); return c.json({ connected: true, teamId: installed.teamId });
   });
 
   app.post("/api/slack/link/complete", limit, async (c) => {
+    if (privatePreview) return c.notFound();
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const request = await parse(c, z.object({ token: SlackTokenSchema }).strict()); if (!request) return fail(c, "Invalid request", 422);
     const hash = digest(request.token);
@@ -108,16 +122,19 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.delete("/api/slack/workspaces/:teamId/link", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
+    if (privatePreview && (actorId !== privatePreview.ownerId || teamId.data !== privatePreview.teamId)) return fail(c, "Forbidden", 403);
     await options.repository.removeLink(options.config.appId, teamId.data, actorId); return c.body(null, 204);
   });
   app.delete("/api/slack/workspaces/:teamId", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
+    if (privatePreview && teamId.data !== privatePreview.teamId) return fail(c, "Forbidden", 403);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
-    if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
+    if (!installed || !await isInstaller(actorId, installed.organizationId)) return fail(c, "Forbidden", 403);
     await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator" }); return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
+    if (privatePreview) return c.notFound();
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const params = z.object({ teamId: SlackTeamIdSchema, channelId: SlackChannelIdSchema }).safeParse(c.req.param());
     const request = await parse(c, z.object({ scopeId: z.uuid(), approvedOutput: z.literal(true) }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
@@ -148,9 +165,27 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const { api_app_id: appId, team_id: teamId, event_id: eventId, event } = envelope.data;
     if (appId !== options.config.appId) return fail(c, "Forbidden", 403);
     const revocation = event.type === "app_uninstalled" || event.type === "tokens_revoked";
+    const external = envelope.data.is_ext_shared_channel || event.is_ext_shared || (event.user_team && event.user_team !== teamId);
+    const plainMessage = event.type === "message" && !event.bot_id && !event.subtype && event.app_id === undefined;
+    const grant = options.contextGrant;
+    const privateMessage = privatePreview && grant?.scope === "channel" && grant.appId === appId
+      && grant.teamId === teamId && grant.ownerId === privatePreview.ownerId && grant.organizationId === privatePreview.organizationId
+      && grant.channelId === privatePreview.channelId && event.channel === grant.channelId && event.channel_type === "group"
+      && plainMessage && event.user !== undefined && event.bot_profile === undefined;
+    if (privatePreview) {
+      if (teamId !== privatePreview.teamId) return fail(c, "Forbidden", 403);
+      if (!revocation && (external || !privateMessage)) return c.json({ received: true });
+    }
     const installed = await options.repository.getInstallation(appId, teamId);
+    if (privatePreview && installed && installed.organizationId !== privatePreview.organizationId) return fail(c, "Forbidden", 403);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
-    if (envelope.data.is_ext_shared_channel || event.is_ext_shared || (event.user_team && event.user_team !== teamId)) return c.json({ received: true });
+    if (external) return c.json({ received: true });
+    if (threadContext.receive && installed && (event.channel_type === "channel" || privateMessage)
+      && plainMessage && event.user !== installed.botUserId) {
+      const status = await threadContext.receive({ appId, teamId, eventId, userId: event.user, channelId: event.channel,
+        threadTs: event.thread_ts, ts: event.ts, text: event.text }, body, installed, signal);
+      return status === 200 ? c.json({ received: true }) : fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
+    }
     const relevant = event.type === "app_mention" || (event.type === "message" && event.channel_type === "im");
     if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return c.json({ received: true });
     if (relevant && !event.text?.trim()) return c.json({ received: true });
@@ -232,9 +267,12 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       return fail(c, "Slack unavailable", 503);
     }
   });
-  app.route("/", createSlackReplyRoutes(options));
-  app.route("/", createSlackReactionRoutes(options));
+  if (!privatePreview) {
+    app.route("/", createSlackReplyRoutes(options));
+    app.route("/", createSlackReactionRoutes(options));
+  }
   app.route("/", createSlackContextRoutes(options));
+  app.route("/", threadContext.routes);
   app.route("/", createSlackLinkPage(options));
   return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
 }

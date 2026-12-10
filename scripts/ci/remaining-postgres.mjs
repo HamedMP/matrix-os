@@ -25,6 +25,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
+  'tests/gateway/slack-thread-context.test.ts',
   'tests/guardian/cases.test.ts',
   'tests/guardian/fleet.test.ts',
   'tests/guardian/store.test.ts',
@@ -191,6 +192,13 @@ function passedAssertions(root, report, files) {
     || data.numFailedTests !== 0 || data.numPendingTests !== 0) throw Error('Inconsistent PostgreSQL assertion totals');
   return assertions;
 }
+function splitSlowIntegrationBatch(files) {
+  const tools = 'tests/gateway/bots/integration-tools.test.ts';
+  const uncertainty = 'tests/gateway/bots/integration-uncertainty.test.ts';
+  // Together these suites can exhaust the hosted child deadline before Vitest writes JSON.
+  return files.includes(tools) && files.includes(uncertainty)
+    ? [[tools], files.filter(file => file !== tools)] : [files];
+}
 export function runRemainingPostgres(root = process.cwd(), env = process.env, execute = spawnSync,
   output = path.join(root, 'output/ci/remaining-postgres'), files = REMAINING_POSTGRES_FILES, now = Date.now) {
   const url = disposableUrl(env.MATRIX_TEST_POSTGRES_URL);
@@ -203,9 +211,12 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   // Hosted batch 2 exceeded 60s while all assertions seen before the timeout passed.
   // Keep a bounded per-batch cap, and a total that grows with the batch count:
   // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
-  const deadline = now() + Math.ceil(files.length / 4) * 60000;
-  for (let offset = 0; offset < files.length; offset += 4) {
-    const selected = files.slice(offset, offset + 4), report = path.join(output, `batch-${1 + offset / 4}.json`);
+  const batchCount = Math.ceil(files.length / 4);
+  const deadline = now() + batchCount * 60000;
+  const scheduled = Array.from({ length: batchCount }, (_, index) => files.slice(index * 4, index * 4 + 4))
+    .flatMap(splitSlowIntegrationBatch);
+  for (const [index, selected] of scheduled.entries()) {
+    const report = path.join(output, `batch-${index + 1}.json`);
     if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');
     const args = ['exec', 'vitest', 'run', ...selected, '--maxWorkers=1', '--no-file-parallelism',
       '--reporter=default', '--reporter=json', `--outputFile.json=${report}`];
@@ -228,7 +239,7 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
     if (now() > deadline) error = 'Total PostgreSQL runner budget exceeded';
     if (result.status !== 0 || error) {
       failed = true;
-      console.error(`Remaining PostgreSQL batch ${1 + offset / 4} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
+      console.error(`Remaining PostgreSQL batch ${index + 1} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
     }
     batches.push({ files: selected, exitCode: result.status ?? null, report: path.basename(report), error });
   }

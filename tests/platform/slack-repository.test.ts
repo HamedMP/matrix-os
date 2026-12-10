@@ -23,6 +23,72 @@ beforeEach(async () => {
 });
 afterEach(async () => { await destroyFixture?.(); destroyFixture = undefined; });
 
+describe("OAuth owner binding for a Slack installation", () => {
+  it("commits the verified owner link and installation once without touching another app in the workspace", async () => {
+    const registered = { ...installation, appId: "A456", encryptedBotToken: "new-app-encrypted" };
+    const item = { hash: "isolated-oauth", appId: registered.appId, actorId: registered.installedBy, organizationId: registered.organizationId };
+    const guardedActors: string[] = [];
+    const guarded = new SlackRepository(db, { now: () => clock, linkTransaction: (actorId, work) => {
+      guardedActors.push(actorId);
+      return db.transaction().execute(work);
+    } });
+    await guarded.createOAuthState(item);
+    await guarded.consumeOAuthState(item.hash, item.actorId);
+
+    const options = { oauthStateHash: item.hash, ownerSlackUserId: "U123" };
+    await expect(guarded.saveInstallation(registered, options)).resolves.toEqual({
+      installationGeneration: 1, linkCreatedAt: clock.toISOString(),
+    });
+    expect(guardedActors).toEqual([registered.installedBy]);
+    expect(await guarded.getLink(registered.appId, registered.teamId, options.ownerSlackUserId)).toMatchObject({
+      actorId: registered.installedBy, organizationId: registered.organizationId,
+    });
+    expect(await guarded.getInstallation(installation.appId, installation.teamId)).toMatchObject({
+      generation: 1, encryptedBotToken: installation.encryptedBotToken,
+    });
+    expect(await guarded.getLink(installation.appId, installation.teamId, options.ownerSlackUserId)).toBeNull();
+    await expect(guarded.saveInstallation(registered, options)).rejects.toMatchObject({ code: "conflict" });
+
+    clock = new Date(clock.getTime() + 1000);
+    const reinstall = { ...item, hash: "reinstall-oauth" };
+    await guarded.createOAuthState(reinstall);
+    await guarded.consumeOAuthState(reinstall.hash, reinstall.actorId);
+    await expect(guarded.saveInstallation(registered, { ...options, oauthStateHash: reinstall.hash })).resolves.toEqual({
+      installationGeneration: 2, linkCreatedAt: new Date(clock.getTime() - 1000).toISOString(),
+    });
+  });
+
+  it("rolls back the installation update and OAuth permit deletion when the owner link conflicts", async () => {
+    const hash = "conflicting-owner-oauth";
+    await repository.createChallenge({ hash: "existing-link", appId: installation.appId, teamId: installation.teamId, slackUserId: "U123" });
+    await repository.completeLink({ hash: "existing-link", actorId: "user_employee", organizationId: installation.organizationId });
+    const guarded = new SlackRepository(db, { now: () => clock, linkTransaction: (_actorId, work) => db.transaction().execute(work) });
+    await guarded.createOAuthState({ hash, appId: installation.appId, actorId: installation.installedBy, organizationId: installation.organizationId });
+    await guarded.consumeOAuthState(hash, installation.installedBy);
+
+    await expect(guarded.saveInstallation({ ...installation, encryptedBotToken: "would-replace-token" },
+      { oauthStateHash: hash, ownerSlackUserId: "U123" })).rejects.toMatchObject({ code: "conflict" });
+    expect(await guarded.getInstallation(installation.appId, installation.teamId)).toMatchObject({
+      generation: 1, encryptedBotToken: installation.encryptedBotToken,
+    });
+    expect(await guarded.getLink(installation.appId, installation.teamId, "U123")).toMatchObject({ actorId: "user_employee" });
+    expect(await db.selectFrom("slack_oauth_states").select("consumed_at").where("hash", "=", hash).executeTakeFirst())
+      .toMatchObject({ consumed_at: clock });
+  });
+
+  it("requires the account lifecycle transaction and a consumed OAuth permit to bind the owner", async () => {
+    const hash = "owner-oauth-guard";
+    const options = { oauthStateHash: hash, ownerSlackUserId: "U123" };
+    await repository.createOAuthState({ hash, appId: installation.appId, actorId: installation.installedBy, organizationId: installation.organizationId });
+    const guarded = new SlackRepository(db, { now: () => clock, linkTransaction: (_actorId, work) => db.transaction().execute(work) });
+    await expect(guarded.saveInstallation(installation, options)).rejects.toMatchObject({ code: "conflict" });
+    await repository.consumeOAuthState(hash, installation.installedBy);
+    await expect(repository.saveInstallation(installation, options)).rejects.toMatchObject({ code: "forbidden" });
+    expect(await repository.getInstallation(installation.appId, installation.teamId)).toMatchObject({ generation: 1 });
+    expect(await repository.getLink(installation.appId, installation.teamId, "U123")).toBeNull();
+  });
+});
+
 describe("durable Slack authorization metadata", () => {
   it("uses the live default clock and caps outstanding OAuth and private challenges",async()=>{
     const live=new SlackRepository(db);await live.createOAuthState({appId:"A123",hash:"live",actorId:"user_live",organizationId:"org_company"});expect(await live.getOAuthState("live")).not.toBeNull();

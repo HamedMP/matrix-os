@@ -1,11 +1,26 @@
 import { sql, type Kysely, type QueryExecutorProvider } from "kysely";
 import type { ChatDatabase } from "./database.js";
+
+function privateSlackChatMaterial(chatId: string) {
+  return sql<boolean>`exists (
+    select 1 from chats where id = ${chatId} and slack_private_source
+  ) or exists (
+    -- Automatic Slack turns from older builds retain their reserved request IDs after source/job cleanup.
+    select 1 from chat_turns where chat_id = ${chatId} and client_request_id ~ '^req_slack_summary_[a-f0-9]{40}$'
+  )`;
+}
+
+export async function hasPrivateSlackChatMaterial(db: QueryExecutorProvider, chatId: string): Promise<boolean> {
+  const result = await sql<{ present: boolean }>`select ${privateSlackChatMaterial(chatId)} as present`.execute(db);
+  return result.rows[0]?.present === true;
+}
+
 /** Transitional guard: an audience policy must authorize any copied drive material. */
 export async function hasCompanyDriveMaterial(db: QueryExecutorProvider, chatId: string): Promise<boolean> {
     const result = await sql<{
         present: boolean;
     }> `
-    select exists (
+    select (${privateSlackChatMaterial(chatId)}) or exists (
       select 1 from chat_messages where chat_id = ${chatId}
       and parts @> '[{"type":"resource_reference","resource":{"kind":"organization_drive"}}]'::jsonb
     ) or exists (
@@ -17,6 +32,21 @@ export async function hasCompanyDriveMaterial(db: QueryExecutorProvider, chatId:
     ) as present
   `.execute(db);
     return result.rows[0]?.present === true;
+}
+
+/** Persist before Slack-derived material can enter the Chat. The caller holds the Chat row lock
+ * and has already checked that its current scope is private. */
+export async function markPrivateSlackChat(db: QueryExecutorProvider, ownerId: string, chatId: string): Promise<boolean> {
+  const result = await sql<{ present: boolean }>`
+    with target as (
+      select id from chats where id = ${chatId} and owner_type = 'personal' and owner_id = ${ownerId}
+        and lifecycle = 'active' and collaboration is null and project_id is null
+    ), marked as (
+      update chats set slack_private_source = true where id in (select id from target) and not slack_private_source
+    )
+    select exists (select 1 from target) as present
+  `.execute(db);
+  return result.rows[0]?.present === true;
 }
 
 /** Additive, serialized indexes keep live audience checks bounded as history grows. */
