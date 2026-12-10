@@ -48,4 +48,35 @@ export async function migrateWhatsApp(db: PlatformMigrationExecutor): Promise<vo
   await sql`ALTER TABLE whatsapp_jobs ADD CONSTRAINT whatsapp_jobs_state_check
     CHECK (state IN ('ready','leased','sending','complete','failed','unknown','expired','revoked',
       'approval_ready','approval_leased','approval_sending'))`.execute(db);
+  // Older processes must count, exclude, expire and revoke this same row. Keep its ordinary
+  // lease until the job expires, while compatible workers use the shorter approval lease.
+  await sql`ALTER TABLE whatsapp_jobs
+    ADD COLUMN IF NOT EXISTS approval_phase TEXT,
+    ADD COLUMN IF NOT EXISTS approval_lease_until DOUBLE PRECISION`.execute(db);
+  await sql`ALTER TABLE whatsapp_jobs
+    ADD COLUMN IF NOT EXISTS worker_state TEXT GENERATED ALWAYS AS (COALESCE(approval_phase, state)) STORED,
+    ADD COLUMN IF NOT EXISTS worker_lease_until DOUBLE PRECISION GENERATED ALWAYS AS
+      (COALESCE(approval_lease_until, lease_expires_at)) STORED`.execute(db);
+  await sql`CREATE OR REPLACE FUNCTION whatsapp_fence_approval_job() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.state IN ('approval_ready','approval_leased','approval_sending') THEN
+        NEW.approval_phase := NEW.state;
+        NEW.approval_lease_until := NEW.lease_expires_at;
+        NEW.state := 'leased';
+        NEW.lease_expires_at := NEW.expires_at;
+      ELSIF TG_OP = 'UPDATE' AND NEW.state = 'leased' AND OLD.approval_phase IS NOT NULL
+          AND NEW.fence IS NOT DISTINCT FROM OLD.fence THEN
+        IF NEW.lease_expires_at IS DISTINCT FROM OLD.lease_expires_at THEN
+          NEW.approval_lease_until := NEW.lease_expires_at;
+        END IF;
+        NEW.lease_expires_at := NEW.expires_at;
+      ELSE
+        NEW.approval_phase := NULL;
+        NEW.approval_lease_until := NULL;
+      END IF;
+      RETURN NEW;
+    END $$`.execute(db);
+  await sql`CREATE OR REPLACE TRIGGER whatsapp_fence_approval_job BEFORE INSERT OR UPDATE OF state, lease_expires_at
+    ON whatsapp_jobs FOR EACH ROW EXECUTE FUNCTION whatsapp_fence_approval_job()`.execute(db);
+  await sql`UPDATE whatsapp_jobs SET state = state WHERE state IN ('approval_ready','approval_leased','approval_sending')`.execute(db);
 }

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { SLACK_ACTION_ID, SLACK_PROMPT_COPY } from "@matrix-os/contracts";
+import { matrixChatHandoffUrl, SLACK_ACTION_ID, SLACK_PROMPT_COPY } from "@matrix-os/contracts";
 import { authorizeSlackDestination } from "./destination-authority.js";
 import { decryptSlackToken, verifySlackSignature } from "./security.js";
 import { SlackAppIdSchema, SlackChannelIdSchema, SlackHomeAuthorityRevoked, SlackTeamIdSchema, SlackUserIdSchema, type SlackReplyDestination } from "./types.js";
@@ -18,7 +18,7 @@ export interface SlackDecisionRelay {
   /** Deliver one decision to the owner computer's canonical approval writer; "already_decided" when another surface won (R-X3). */
   (input: { appId: string; teamId: string; eventId: string; ownerId: string; chatId: string; runId: string; approvalId: string;
     decision: SlackDecision; destination: SlackReplyDestination; signal: AbortSignal;
-    verifyAuthority: () => Promise<boolean> }): Promise<"applied" | "already_decided">;
+    verifyAuthority: () => Promise<boolean> }): Promise<"applied" | "already_decided" | "open_chat">;
 }
 
 const PayloadSchema = z.object({
@@ -98,7 +98,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
   async function relayClaim(prompt: Prompt, claimToken: string, decision: SlackDecision): Promise<void> {
     const key = { appId: prompt.app_id, teamId: prompt.team_id, eventId: prompt.event_id };
     let token: string | null = null;
-    let outcome: "applied" | "already_decided" | "failed" | "denied";
+    let outcome: "open_chat" | "applied" | "already_decided" | "failed" | "denied";
     try {
       const live = await authorizeSlackDestination(options, key, prompt.owner_id);
       const installed = live?.installed ?? await options.repository.getInstallation(key.appId, key.teamId);
@@ -140,7 +140,8 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
           return checked.rows[0]?.authorized === true;
         };
         if (!await verifyAuthority()) throw new SlackHomeAuthorityRevoked();
-        outcome = await options.relayDecision({ destination, ...key, ownerId: prompt.owner_id, chatId: prompt.chat_id, runId: prompt.run_id,
+        outcome = (decision==="approve" || decision==="decline") && !prompt.allowed_decisions?.includes(decision)
+          ? "open_chat" : await options.relayDecision({ destination, ...key, ownerId: prompt.owner_id, chatId: prompt.chat_id, runId: prompt.run_id,
           approvalId: prompt.approval_id, decision, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS), verifyAuthority });
       }
     } catch (error: unknown) {
@@ -148,9 +149,12 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       outcome = error instanceof SlackHomeAuthorityRevoked ? "denied" : "failed";
       if (outcome === "failed") console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
     }
-    if (outcome === "applied" || outcome === "already_decided") {
+    if (outcome === "applied" || outcome === "already_decided" || outcome === "open_chat") {
       if (!await settle(prompt, claimToken, decision, "decided") || !token) return;
-      const label = outcome === "already_decided" ? SLACK_PROMPT_COPY.alreadyDecided
+      if (outcome === "open_chat")
+        await ephemeral(token,prompt.channel_id,prompt.requester_slack_user,`Review this approval in Matrix. ${matrixChatHandoffUrl(options.config.publicBaseUrl,prompt.chat_id)}`);
+      const label = outcome === "open_chat" ? "Review this approval in Matrix."
+        : outcome === "already_decided" ? SLACK_PROMPT_COPY.alreadyDecided
         : { approve: SLACK_PROMPT_COPY.approved, decline: SLACK_PROMPT_COPY.declined, opt_in: SLACK_PROMPT_COPY.optedIn, skip: SLACK_PROMPT_COPY.skipped }[decision];
       await editDecidedPrompt({ token, channelId: prompt.channel_id, ts: prompt.message_ts, text: label });
       return;
@@ -222,6 +226,10 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       return c.body(null, 200);
     }
     if ((prompt.kind === "approval") !== (decision === "approve" || decision === "decline")) return c.body(null, 200);
+    if ((decision==="approve" || decision==="decline") && !prompt.allowed_decisions?.includes(decision)) {
+      later(()=>ephemeral(token,prompt.channel_id,prompt.requester_slack_user,"Open Matrix Chat to review this approval."));
+      return c.body(null,200);
+    }
     // The first click fixes the choice. Only a retry of the same choice can take over an expired claim.
     const at = now();
     const claimToken = randomUUID();

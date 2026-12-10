@@ -26,7 +26,7 @@ const inputSchema = z.object({
 });
 const MAX_NOTICE_ATTEMPTS = 5;
 const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional(),
-  noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_NOTICE_ATTEMPTS) }).optional(),
+  noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_NOTICE_ATTEMPTS + 1) }).optional(),
   /** Approvals already sent as links, so a continued poll does not send them again. */
   notified: z.array(z.string().max(160)).max(20).optional() });
 const replySchema = z.object({ kind: z.literal('reply'), text: z.string().min(1).max(4096), owner: z.string().max(160).optional(), connectionId: z.string().max(160).optional(), phone: WhatsAppPhoneSchema.optional(), reaction: z.enum(['✅', '❌']).optional() });
@@ -168,6 +168,7 @@ export function createWhatsAppService(deps: {
     } catch (error) {
       log(error);
       if (notice && error instanceof WhatsAppSendError && !error.ambiguous) {
+        if (notice.attempt > MAX_NOTICE_ATTEMPTS) log(Object.assign(new Error("WhatsApp approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
         await repo.retry(job.id, job.fence, Math.min(30_000, APPROVAL_POLL_DELAY_MS * 2 ** (notice.attempt - 1)), {
           from: 'approval_sending', payload: { ...notice.run, failures: 0, noticeRetry: { approvalId: notice.approvalId, attempts: notice.attempt } },
         });
@@ -198,26 +199,23 @@ export function createWhatsAppService(deps: {
         if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 2000);
         return;
       }
-      if (result.state === 'approval' && result.approval.risk !== 'high' && deps.approvalLink) {
+      const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
+      if (result.state === 'approval') {
         // Already sent: keep waiting for the decision and the answer.
         const approvalId = result.approval.approvalId;
         const attempts = payload.noticeRetry?.approvalId === approvalId ? payload.noticeRetry.attempts : 0;
-        if (payload.notified?.includes(approvalId) || attempts >= MAX_NOTICE_ATTEMPTS) {
+        if (payload.notified?.includes(approvalId) || attempts > MAX_NOTICE_ATTEMPTS) {
           if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { from: 'leased' });
           return;
         }
-        const url = await deps.approvalLink({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval });
-        if (url) {
-          // Checkpoint the run at the send fence in its existing slot, even when the queue is full.
-          await deliver(job, { kind: 'reply', text: approvalText(result.approval.title, url),
-            owner: payload.owner, connectionId: payload.connectionId, ...(payload.phone ? { phone: payload.phone } : {}) },
-            { run: payload, approvalId, attempt: attempts + 1 });
-          return;
-        }
+        const url = result.approval.risk !== 'high' && attempts < MAX_NOTICE_ATTEMPTS
+          ? await deps.approvalLink?.({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval }) : null;
+        await deliver(job, { kind: 'reply', text: url ? approvalText(result.approval.title, url) : approvalHandoffText(chatUrl),
+          owner: payload.owner, connectionId: payload.connectionId, ...(payload.phone ? { phone: payload.phone } : {}) },
+          { run: payload, approvalId, attempt: attempts + 1 });
+        return;
       }
-      const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
-      const text = result.state === 'approval' ? approvalHandoffText(chatUrl)
-        : result.state === 'attention' ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
+      const text = result.state === 'attention' ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
           : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
       const fullReplySuffix = '\n\nOpen Matrix for the full reply.';
       const handoff = fullReplySuffix + '\n' + chatUrl;

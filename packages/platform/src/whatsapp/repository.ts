@@ -98,8 +98,8 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     // A request could have reached Meta even if the process lost its response.
     // Resume only an approval's run checkpoint. An uncertain reply is never sent again.
     const expiredSends = await trx.selectFrom('whatsapp_jobs').select(['id', 'payload'])
-      .where('state', 'in', SENDING).where('lease_expires_at', '<=', time)
-      .orderBy('lease_expires_at').limit(MAX_EXPIRED_SENDS_PER_PASS).execute();
+      .where('worker_state', 'in', SENDING).where('worker_lease_until', '<=', time)
+      .orderBy('worker_lease_until').limit(MAX_EXPIRED_SENDS_PER_PASS).execute();
     const runs: string[] = [];
     const replies: string[] = [];
     for (const row of expiredSends) {
@@ -119,9 +119,9 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       state: 'unknown', payload: null, fence: null, lease_expires_at: null, finished_at: time,
     }).where('id', 'in', replies).execute();
     await trx.updateTable('whatsapp_jobs').set({
-      state: sql<string>`CASE WHEN state = 'approval_leased' THEN 'approval_ready' ELSE 'ready' END`,
+      state: sql<string>`CASE WHEN worker_state = 'approval_leased' THEN 'approval_ready' ELSE 'ready' END`,
       fence: null, lease_expires_at: null,
-    }).where('state', 'in', LEASED).where('lease_expires_at', '<=', time).execute();
+    }).where('worker_state', 'in', LEASED).where('worker_lease_until', '<=', time).execute();
   }
   async function insertJob(trx: DB, input: WhatsAppEnqueueInput, time: number): Promise<boolean> {
     validateId(input.id); validateSender(input.sender);
@@ -388,10 +388,10 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       const time = now();
       await expireJobs(trx, time);
       const row = await trx.selectFrom('whatsapp_jobs as candidate').selectAll('candidate')
-        .where('candidate.state', 'in', READY).where('candidate.available_at', '<=', time)
+        .where('candidate.worker_state', 'in', READY).where('candidate.available_at', '<=', time)
         .where(({ not, exists, selectFrom }) => not(exists(selectFrom('whatsapp_jobs as busy').select('busy.id')
-          .whereRef('busy.sender', '=', 'candidate.sender').where('busy.state', 'in', IN_FLIGHT))))
-        .where(({ or, eb, not, exists, selectFrom }) => or([eb('candidate.state', '=', 'approval_ready'),
+          .whereRef('busy.sender', '=', 'candidate.sender').where('busy.worker_state', 'in', IN_FLIGHT))))
+        .where(({ or, eb, not, exists, selectFrom }) => or([eb('candidate.worker_state', '=', 'approval_ready'),
           not(exists(selectFrom('whatsapp_jobs as older').select('older.id').whereRef('older.sender', '=', 'candidate.sender')
             .where('older.state', '=', 'ready').whereRef('older.sequence', '<', 'candidate.sequence')))]))
         .orderBy('candidate.available_at', 'asc').orderBy('candidate.sequence', 'asc').limit(1).executeTakeFirst();
@@ -401,15 +401,15 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       catch (error) {
         if (!(error instanceof WhatsAppPayloadDecryptionError)) throw error;
         const failed = await trx.updateTable('whatsapp_jobs').set({ state: 'failed', payload: null, fence: null, lease_expires_at: null, finished_at: time })
-          .where('id', '=', row.id).where('state', '=', row.state).returning('id').executeTakeFirst();
+          .where('id', '=', row.id).where('worker_state', '=', row.worker_state).returning('id').executeTakeFirst();
         quarantined = !!failed;
         return null;
       }
       const fence = randomUUID();
-      const approvalPoll = row.state === 'approval_ready';
+      const approvalPoll = row.worker_state === 'approval_ready';
       const leased = await trx.updateTable('whatsapp_jobs').set({ state: approvalPoll ? 'approval_leased' : 'leased',
         fence, attempts: sql<number>`attempts + 1`, lease_expires_at: time + LEASE_MS })
-        .where('id', '=', row.id).where('state', '=', row.state).where('expires_at', '>', time).returning('id').executeTakeFirst();
+        .where('id', '=', row.id).where('worker_state', '=', row.worker_state).where('expires_at', '>', time).returning('id').executeTakeFirst();
       if (!leased) return null;
       return { id: row.id, sender: row.sender, payload, fence, attempts: row.attempts + 1, expiresAt: row.expires_at };
     });
@@ -419,7 +419,7 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
   async function checkpoint(id: string, fence: string, payload: Record<string, unknown>): Promise<boolean> {
     return transaction(async (trx) => {
       const row = await trx.updateTable('whatsapp_jobs').set({ payload: encryptWhatsAppPayload(payload, key), lease_expires_at: now() + LEASE_MS })
-        .where('id', '=', id).where('fence', '=', fence).where('state', 'in', LEASED).where('lease_expires_at', '>', now()).where('expires_at', '>', now())
+        .where('id', '=', id).where('fence', '=', fence).where('worker_state', 'in', LEASED).where('worker_lease_until', '>', now()).where('expires_at', '>', now())
         .returning('id').executeTakeFirst();
       return !!row;
     });
@@ -427,11 +427,11 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
   async function markSending(id: string, fence: string, continuation?: { kind: 'run' } & Record<string, unknown>): Promise<boolean> {
     return transaction(async (trx) => {
       const row = await trx.updateTable('whatsapp_jobs').set({
-        state: continuation ? 'approval_sending' : sql<string>`CASE WHEN state = 'approval_leased' THEN 'approval_sending' ELSE 'sending' END`,
+        state: continuation ? 'approval_sending' : sql<string>`CASE WHEN worker_state = 'approval_leased' THEN 'approval_sending' ELSE 'sending' END`,
         lease_expires_at: now() + LEASE_MS,
         ...(continuation ? { payload: encryptWhatsAppPayload(continuation, key) } : {}),
       })
-        .where('id', '=', id).where('fence', '=', fence).where('state', 'in', LEASED).where('lease_expires_at', '>', now()).where('expires_at', '>', now())
+        .where('id', '=', id).where('fence', '=', fence).where('worker_state', 'in', LEASED).where('worker_lease_until', '>', now()).where('expires_at', '>', now())
         .returning('id').executeTakeFirst();
       return !!row;
     });
@@ -440,8 +440,8 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     if (!['complete', 'failed', 'unknown'].includes(status)) throw new WhatsAppRepositoryError('invalid_input');
     return transaction(async (trx) => {
       const row = await trx.updateTable('whatsapp_jobs').set({ state: status, payload: null, fence: null, lease_expires_at: null, finished_at: now() })
-        .where('id', '=', id).where('fence', '=', fence).where('state', 'in', IN_FLIGHT)
-        .where('lease_expires_at', '>', now()).where('expires_at', '>', now()).returning('id').executeTakeFirst();
+        .where('id', '=', id).where('fence', '=', fence).where('worker_state', 'in', IN_FLIGHT)
+        .where('worker_lease_until', '>', now()).where('expires_at', '>', now()).returning('id').executeTakeFirst();
       return !!row;
     });
   }
@@ -451,13 +451,13 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 60_000) throw new WhatsAppRepositoryError('invalid_input');
     return transaction(async (trx) => {
       const row = await trx.updateTable('whatsapp_jobs').set({
-        state: approvalWait ? 'approval_ready' : sql<string>`CASE WHEN state = 'approval_leased' THEN 'approval_ready' ELSE 'ready' END`,
+        state: approvalWait ? 'approval_ready' : sql<string>`CASE WHEN worker_state = 'approval_leased' THEN 'approval_ready' ELSE 'ready' END`,
         fence: null, lease_expires_at: null, available_at: now() + delayMs,
         ...(approvalWait?.payload ? { payload: encryptWhatsAppPayload(approvalWait.payload, key) } : {}),
       })
-        .where('id', '=', id).where('fence', '=', fence).where('state', 'in',
+        .where('id', '=', id).where('fence', '=', fence).where('worker_state', 'in',
           approvalWait?.from === 'approval_sending' ? ['approval_sending'] : LEASED)
-        .where('lease_expires_at', '>', now()).where('expires_at', '>', now()).returning('id').executeTakeFirst();
+        .where('worker_lease_until', '>', now()).where('expires_at', '>', now()).returning('id').executeTakeFirst();
       return !!row;
     });
   }

@@ -336,6 +336,24 @@ describe("personal Slack canonical Pi seams",()=>{
   await expect(read(accepted)).rejects.toMatchObject({code:"forbidden"});
  });
 
+ it.each([
+  { risk: "low", approvalId: "approval_task", allowed: ["decline"] },
+  { risk: "high", approvalId: "approval_task", allowed: [] },
+  { risk: "low", approvalId: "rcact_" + "1".repeat(32), allowed: [] },
+ ])("reads the canonical choices for a $risk risk $approvalId approval", async ({ risk, approvalId, allowed }) => {
+  await seedRun(fixture, record);
+  const runId = "run_private", chatId = record.chatId;
+  await fixture.db.updateTable("chat_runs").set({ status: "waiting_for_approval" }).where("id", "=", runId).execute();
+  const event = { id: "activity_approval", occurredAt: now.toISOString(), type: "approval.requested",
+    chatId, runId, approvalId, title: "Review this request", risk, allowedDecisions: ["decline"] };
+  await fixture.db.insertInto("chat_run_events").values({ id: event.id, chat_id: chatId, run_id: runId,
+    run_seq: 10, event: JSON.stringify(event), occurred_at: now }).execute();
+  const read = createSlackPersonalResultReader(fixture.db);
+  await expect(read({ ...record, acceptedKind: "run", acceptedId: runId })).resolves.toMatchObject({
+    status: "pending", approval: { approvalId, allowedDecisions: allowed },
+  });
+ });
+
  it("uses the stored mapping on later DMs with the production resolver",async()=>{
   const db=fixture.db as unknown as Kysely<SlackPersonalDatabase>;
   await bootstrapSlackPersonalDatabase(db);

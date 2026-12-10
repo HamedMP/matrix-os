@@ -6,10 +6,10 @@ import { SlackBridgeEnvelopeSchema, SlackBridgeAuthorizationSchema, verifySlackB
 import { CollaborationAuthorizationError, type CollaborationAuthority } from "../collaboration/authority.js";
 import { SlackBridgeApprovalRequestSchema } from "@matrix-os/contracts";
 
-export function createSlackBridgeRoutes(options:{ownerId:string;token:string;authority:Pick<CollaborationAuthority,"authorize">;
+export function createSlackBridgeRoutes(options:{ownerId:string;token:string;scopedEventToken?:string;authority:Pick<CollaborationAuthority,"authorize">;
   receive(envelope:SlackBridgeEnvelope):Promise<unknown>;authorizePublication?(input:SlackPublicationIdentity):Promise<boolean>;now?:()=>Date;
   /** Spec 2795 R-S5/R-X3: a requester's Slack button decision, applied through the canonical Chat approval writer. */
-  decideApproval?(input:z.infer<typeof SlackBridgeApprovalRequestSchema>):Promise<"applied"|"already_decided">}) {
+  decideApproval?(input:z.infer<typeof SlackBridgeApprovalRequestSchema>):Promise<"applied"|"already_decided"|"open_chat">}) {
   const app=new Hono();
   app.onError((error,c)=>{
     if(error instanceof z.ZodError || error instanceof SyntaxError) return c.json({error:"Invalid request"},400);
@@ -20,13 +20,19 @@ export function createSlackBridgeRoutes(options:{ownerId:string;token:string;aut
   app.use("/api/internal/slack/*",bodyLimit({maxSize:256*1024,onError:c=>c.json({error:"Request too large"},413)}));
   app.use("/api/internal/slack/*",async(c,next)=>{
     const body=await c.req.text();
-    if(c.req.method!=="POST" || !await verifySlackBridgeRequest({token:options.token,path:c.req.path,body,
+    const scoped = c.req.path === "/api/internal/slack/scoped-events" || c.req.path === "/api/internal/slack/scoped-ready";
+    const token = scoped ? options.scopedEventToken : options.token;
+    if(c.req.method!=="POST" || !token || !await verifySlackBridgeRequest({token,path:c.req.path,body,
       timestamp:c.req.header("x-matrix-slack-timestamp"),signature:c.req.header("x-matrix-slack-signature"),now:options.now?.()})) {
       return c.json({error:"Unauthorized"},401);
     }
     await next();
   });
-  app.post("/api/internal/slack/events",async c=>{
+  app.post("/api/internal/slack/scoped-ready",async c=>{
+    const request = SlackBridgeEnvelopeSchema.pick({ownerId:true}).parse(await c.req.json());
+    return c.json({allowed:request.ownerId===options.ownerId});
+  });
+  app.on("POST",["/api/internal/slack/events","/api/internal/slack/scoped-events"],async c=>{
     const envelope=SlackBridgeEnvelopeSchema.parse(await c.req.json());
     if(envelope.ownerId!==options.ownerId) return c.json({error:"Forbidden"},403);
     // The service verifies fresh collaboration authority and durably commits before acknowledging.

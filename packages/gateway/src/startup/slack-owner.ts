@@ -13,7 +13,7 @@ interface SlackInboxTransport {
 
 /** The ingress acknowledges only durable storage; background passes never overlap. */
 export function registerOwnerSlack(options:{
-  app:Hono;ownerId:string;token?:string;authority:Pick<CollaborationAuthority,"authorize">;
+  app:Hono;ownerId:string;token?:string;scopedEventToken?:string;authority:Pick<CollaborationAuthority,"authorize">;
   personal?:SlackInboxTransport;company?:SlackInboxTransport;brainRoutes?:Hono;
   closeCompany?:()=>Promise<void>;
   now?:()=>Date;startDrain?:boolean;
@@ -25,7 +25,7 @@ export function registerOwnerSlack(options:{
   const services=[options.personal,options.company].filter((service):service is SlackInboxTransport=>!!service);
   const unavailable=new Hono();unavailable.all("*",c=>c.json({error:"Slack unavailable"},503));
   if(options.token && /^[a-f0-9]{64}$/.test(options.token)) {
-    options.app.route("/",createSlackBridgeRoutes({ownerId:options.ownerId,token:options.token,authority:options.authority,now:options.now,
+    options.app.route("/",createSlackBridgeRoutes({ownerId:options.ownerId,token:options.token,scopedEventToken:options.scopedEventToken,authority:options.authority,now:options.now,
       ...(options.decideApproval?{decideApproval:async input=>{if(stopping)throw new Error("SlackServiceUnavailable");return options.decideApproval!(input);}}:{}),
       authorizePublication:async input=>{
         if(stopping || !authorizePublication)return false;
@@ -66,7 +66,7 @@ import {createSlackOwnerClient} from "./slack-owner-client.js";
 import {CanonicalChatOrchestrationError} from "../chat/orchestration-errors.js";
 import {startSlackCompany} from "./slack-company.js";
 import {bootstrapSlackPersonalDatabase,type SlackPersonalDatabase} from "../slack/personal-database.js";
-import {SlackPersonalService,createSlackPersonalChatResolver,createSlackPersonalSubmitter,createSlackPersonalResultReader} from "../slack/personal-service.js";
+import {slackPersonalApprovalChoices,SlackPersonalService,createSlackPersonalChatResolver,createSlackPersonalSubmitter,createSlackPersonalResultReader} from "../slack/personal-service.js";
 
 /** Owner-side databases are borrowed from canonical Chat and remain owned by it. */
 export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:string;platformUrl?:string;handle?:string;
@@ -74,6 +74,7 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
   collaboration:GatewayCollaborationRuntime|null;bots:BotServices|undefined;
 }) {
   let personal:SlackPersonalService|undefined;
+  let scopedEventToken:string|undefined;
   let company:Awaited<ReturnType<typeof startSlackCompany>>|undefined;
   const ownerId=options.ownerId??"";
   const authority=options.collaboration?.authority??{async authorize(){throw new Error("SlackAuthorityUnavailable");}};
@@ -82,6 +83,7 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
     try {
       const client=createSlackOwnerClient({platformUrl:options.platformUrl,handle:options.handle,token:options.token,
         scopedRuntime:{token:process.env.MATRIX_SYNC_RUNTIME_TOKEN,machineId:process.env.MATRIX_MACHINE_ID,runtimeSlot:process.env.MATRIX_RUNTIME_SLOT}});
+      if (client.scopedCallbacksConfigured) scopedEventToken = process.env.MATRIX_SYNC_RUNTIME_TOKEN;
       if(options.collaboration) {
         try {
           company=await startSlackCompany({ownerId,repository:options.repository,
@@ -106,21 +108,26 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       console.warn("[slack] owner composition unavailable",error instanceof Error?error.name:"UnknownError");
     }
   }
-  const orchestrator=options.orchestrator;
-  // The first decision wins (R-X3): a decision the canonical writer no longer accepts is "already decided".
-  const decideApproval=orchestrator?async(input:{ownerId:string;chatId:string;runId:string;approvalId:string;decision:"approve"|"decline";clientRequestId:string}):Promise<"applied"|"already_decided">=>{
+  const { orchestrator, repository } = options;
+  const decideApproval = orchestrator && repository ? async (input: {
+    ownerId: string; chatId: string; runId: string; approvalId: string; decision: "approve" | "decline"; clientRequestId: string;
+  }): Promise<"applied" | "already_decided" | "open_chat"> => {
+    const owner = { type: "personal" as const, ownerId: input.ownerId };
+    const { chatId, runId, approvalId, clientRequestId, decision } = input;
+    const outcome = () => repository.getApprovalOutcome(owner, chatId, runId, approvalId);
+    if (await outcome()) return "already_decided";
+    const pending = await repository.getPendingApproval(owner, { chatId, runId, approvalId });
+    if (!pending || !slackPersonalApprovalChoices(pending).includes(decision)) return "open_chat";
     try {
-      await orchestrator.submitApproval({type:"personal",ownerId:input.ownerId},input.chatId,input.runId,input.approvalId,
-        {clientRequestId:input.clientRequestId,decision:input.decision});
+      await orchestrator.submitApproval(owner, chatId, runId, approvalId, { clientRequestId, decision });
       return "applied";
-    } catch(error:unknown) {
-      // A 409 can mean "decided elsewhere" or "this writer cannot apply it" (shared company Chats); only
-      // a resolved approval is reported as decided. Otherwise the relay fails and the buttons come back.
-      if(error instanceof CanonicalChatOrchestrationError && error.status===409
-        && !await options.repository?.getPendingApproval({type:"personal",ownerId:input.ownerId},{chatId:input.chatId,runId:input.runId,approvalId:input.approvalId})) return "already_decided";
+    } catch (error: unknown) {
+      // The writer can commit before the relay receives its response.
+      if (await outcome()) return "already_decided";
+      if (error instanceof CanonicalChatOrchestrationError && error.status === 409) return "open_chat";
       throw error;
     }
-  }:undefined;
-  return registerOwnerSlack({app:options.app,ownerId,token:options.token,authority,personal,company:company?.service,
+  } : undefined;
+  return registerOwnerSlack({app:options.app,ownerId,token:options.token,scopedEventToken,authority,personal,company:company?.service,
     closeCompany:company?.close,brainRoutes:company?.routes,decideApproval});
 }

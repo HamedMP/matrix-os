@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import type { SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
-import { SlackProgressResultSchema, SlackSpendSettleResultSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
+import { type SlackProgressRequest, SlackProgressResultSchema, SlackSpendSettleResultSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
   user:z.string().max(80).optional(),ts:z.string().max(32),thread_ts:z.string().max(32).optional(),text:z.string().max(16_384).optional(),
@@ -28,7 +28,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     if (!scopedHeaders) throw new Error("Slack runtime credential unavailable");
     const response=await fetchImpl(`${origin.origin}${path}`,{method:"POST",body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10_000),
       headers:{"content-type":"application/json","x-matrix-handle":options.handle,...scopedHeaders}});
-    if(!response.ok && response.status!==503){
+    if(!response.ok && response.status!==503 && response.status!==401){
       const header=response.headers.get("retry-after");
       const seconds=header!==null && /^\d{1,6}$/.test(header)?Number(header):60;
       const retryAfterMs=response.status===429?Math.min(3600,Math.max(1,seconds))*1000:undefined;
@@ -44,6 +44,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     return{status:response.status,body,retryAfterMs:undefined};
   }
   return{
+    scopedCallbacksConfigured: scopedRuntime.success,
     async react(envelope:SlackBridgeEnvelope){
       try {
         const result=await rpc("/internal/slack/reactions",{teamId:envelope.event.teamId,eventId:envelope.event.eventId});
@@ -53,7 +54,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
       }
     },
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
-    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:{kind:"approval"|"opt_in";chatId:string;runId:string;approvalId:string;summary:string}){
+    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:SlackProgressRequest["prompt"]){
       if (!scopedHeaders) throw new Error("SlackProgressUnavailable");
       const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
       const parsed=SlackProgressResultSchema.safeParse(result.body);
@@ -76,13 +77,16 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
       }catch(error:unknown){console.warn("[slack-owner] thread context unavailable",error instanceof Error?error.name:"UnknownError");return null;}
     },
     async sendReply(input:{envelope:SlackBridgeEnvelope;text:string}):Promise<{status:"sent";messageTs:string}|{status:"retryable";reason?:"receipt_not_ready";retryAfterMs?:number}|{status:"uncertain"}>{
-      if (!scopedHeaders) return { status: "retryable" };
+      if (!scopedHeaders) return { status: "retryable", reason: "receipt_not_ready" };
       try{
         const result=await rpc("/internal/slack/replies",{teamId:input.envelope.event.teamId,eventId:input.envelope.event.eventId,text:input.text});
         const sent=z.object({sent:z.literal(true),messageTs:z.string().regex(/^\d{1,16}\.\d{1,8}$/)}).strict().safeParse(result.body);
         if(result.status>=200&&result.status<300&&sent.success)return{status:"sent",messageTs:sent.data.messageTs};
         const notReady=result.status===503 && z.object({error:z.literal("Delivery not ready"),code:z.literal("receipt_not_ready")}).strict().safeParse(result.body).success;
         if(notReady)return{status:"retryable",reason:"receipt_not_ready"};
+        // The predecessor platform rejects the scoped credential before parsing or posting a reply.
+        if(result.status===401 && z.object({error:z.literal("Unauthorized")}).strict().safeParse(result.body).success)
+          return {status:"retryable",reason:"receipt_not_ready"};
         const notSent=result.status===503 && z.object({error:z.literal("Try again later"),code:z.literal("reply_not_sent")}).strict().safeParse(result.body).success;
         if(notSent)return{status:"retryable"};
         return result.status===429?{status:"retryable",retryAfterMs:result.retryAfterMs}:{status:"uncertain"};

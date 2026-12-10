@@ -48,7 +48,7 @@ const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().
 const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160), connectionId: z.string().max(160),
   checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict(),
   failures: FailuresSchema, notified: z.array(z.string().max(160)).max(20).optional(),
-  noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_APPROVAL_NOTICE_ATTEMPTS) }).strict().optional() }).strict();
+  noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_APPROVAL_NOTICE_ATTEMPTS + 1) }).strict().optional() }).strict();
 type ApprovalNotice = { run: z.infer<typeof RunSchema>; approvalId: string; attempt: number };
 /** A reply carries the link it answers, so an unlink before sending cancels it. */
 const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null),
@@ -151,6 +151,7 @@ export function createTelegramService(deps: {
     if (outcome === "failed") {
       // Only a confirmed rejection can clear the possible-delivery marker, atomically with requeueing.
       const { run, approvalId, attempt } = notice;
+      if (attempt > MAX_APPROVAL_NOTICE_ATTEMPTS) log(Object.assign(new Error("Telegram approval handoff exhausted"), { name: "ApprovalHandoffExhausted" }));
       await repo.retry(job.id, job.fence, Math.min(30_000, APPROVAL_POLL_DELAY_MS * 2 ** (attempt - 1)), {
         state: "sending", payload: { ...run, failures: 0, noticeRetry: { approvalId, attempts: attempt } },
       });
@@ -173,26 +174,24 @@ export function createTelegramService(deps: {
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
       // A healthy poll resets the consecutive-failure count.
       if (result.state === "pending") { if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
-      if (result.state === "approval" && result.approval.risk !== "high" && deps.approvalLink) {
+      const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
+      if (result.state === "approval") {
         job.approvalPoll = true;
         const { approvalId } = result.approval;
         const attempts = payload.noticeRetry?.approvalId === approvalId ? payload.noticeRetry.attempts : 0;
-        if (payload.notified?.includes(approvalId) || attempts >= MAX_APPROVAL_NOTICE_ATTEMPTS) {
+        if (payload.notified?.includes(approvalId) || attempts > MAX_APPROVAL_NOTICE_ATTEMPTS) {
           if (await saveCheckpoint(job, { ...payload, failures: 0 })) {
             await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { approvalPoll: true });
           }
           return;
         }
-        const url = await deps.approvalLink({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval });
-        if (url) {
-          await deliver(job, approvalText(result.approval.title, url), payload.connectionId,
-            { run: payload, approvalId, attempt: attempts + 1 });
-          return;
-        }
+        const url = result.approval.risk !== "high" && attempts < MAX_APPROVAL_NOTICE_ATTEMPTS
+          ? await deps.approvalLink?.({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval }) : null;
+        await deliver(job, url ? approvalText(result.approval.title, url) : approvalHandoffText(chatUrl), payload.connectionId,
+          { run: payload, approvalId, attempt: attempts + 1 });
+        return;
       }
-      const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
-      const text = result.state === "approval" ? approvalHandoffText(chatUrl)
-        : result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl);
+      const text = result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl);
       await reply(job, text, payload.connectionId);
       return;
     }

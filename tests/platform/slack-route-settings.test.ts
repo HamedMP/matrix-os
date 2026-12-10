@@ -495,7 +495,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
   it("purges held messages and settings on uninstall", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin", 1);
     await event(dm("hello"), "Ev1");
-    const removed = await app.request("/api/slack/workspaces/T123", { method: "DELETE", headers: { origin: config.publicBaseUrl } });
+    const removed = await app.request("/api/slack/workspaces/T123", { method: "DELETE", headers: { origin: config.publicBaseUrl, "content-type": "application/json" }, body: JSON.stringify({ generation: 1 }) });
     expect(removed.status).toBe(204);
     const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
     expect(await v2.selectFrom("slack_pending_replays").selectAll().execute()).toEqual([]);

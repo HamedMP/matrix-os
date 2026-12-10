@@ -32,7 +32,7 @@ const api = { exchangeCode: vi.fn(), postMessage: vi.fn(), replies: vi.fn(), his
   updateMessage: vi.fn(), postEphemeral: vi.fn() };
 const relay = vi.fn();
 const key = { appId: "A123", teamId: "T123", eventId: "Ev1" };
-const prompt = { kind: "approval" as const, chatId: "chat_1", runId: "run_1", approvalId: "approval_1", summary: "Book a table for two at 7pm?" };
+const prompt = { kind: "approval" as const, allowedDecisions: ["approve", "decline"], chatId: "chat_1", runId: "run_1", approvalId: "approval_1", summary: "Book a table for two at 7pm?" };
 
 beforeEach(async () => {
   clock = new Date("2026-09-30T10:00:00Z");

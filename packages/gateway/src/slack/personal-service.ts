@@ -1,6 +1,6 @@
 import { truncateSlackText } from "./text-boundary.js";
 import { SlackBridgeEnvelopeSchema, type SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
-import { CanonicalChatMessageSchema, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID, matrixChatHandoffUrl, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
+import { CanonicalChatMessageSchema, CanonicalChatRunActivitySchema, RoutineActionIdSchema, type CanonicalChatRunActivity, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID, matrixChatHandoffUrl, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotInstantiation } from "../bots/instantiation.js";
@@ -11,7 +11,12 @@ export const SLACK_PERSONAL_FAILURE_MESSAGE="I couldn’t finish your request. P
 export interface SlackPersonalRecord {envelope:SlackBridgeEnvelope;eventId:string;clientRequestId:string;chatId:string;botId:string;text:string;acceptedKind?:"run"|"queue";acceptedId?:string}
 export interface SlackPersonalResult {status:"pending"|"completed"|"failed";requestingActorId:string;runId?:string;text?:string;
  /** R-S5: the run is waiting on this approval (only the requester can answer it). */
- approval?:{approvalId:string;summary:string}}
+ approval?:{approvalId:string;summary:string;allowedDecisions?:("approve"|"decline")[]}}
+
+export function slackPersonalApprovalChoices(activity:Extract<CanonicalChatRunActivity,{type:"approval.requested"}>):("approve"|"decline")[] {
+ if(activity.risk==="high" || activity.browserApproval || activity.actionDigest || RoutineActionIdSchema.safeParse(activity.approvalId).success) return [];
+ return activity.allowedDecisions.filter((decision): decision is "approve"|"decline"=>decision==="approve" || decision==="decline");
+}
 export interface SlackPersonalOptions {
  db:Kysely<SlackPersonalDatabase>;ownerId:string;now?:()=>Date;
  /** Create the recipe bot/direct Chat before opening the durable DM mapping transaction. */
@@ -22,7 +27,7 @@ export interface SlackPersonalOptions {
  onAdmitted?(envelope:SlackBridgeEnvelope):Promise<void>;
  readResult(record:SlackPersonalRecord):Promise<SlackPersonalResult>;
  /** R-S5: post Approve/Decline for a waiting run; the platform posts one prompt per approval. */
- prompt?(record:SlackPersonalRecord,input:{chatId:string;runId:string;approvalId:string;summary:string}):Promise<void>;
+ prompt?(record:SlackPersonalRecord,input:NonNullable<SlackPersonalResult["approval"]> & {chatId:string;runId:string}):Promise<void>;
  /** R-S6: the Matrix origin for the "open the live session" line under each reply. */
  teleportOrigin?:string;
  sendReply(input:SlackPersonalRecord&{runId:string;text:string}):Promise<{status:"sent";messageTs:string}|{status:"retryable";reason?:"receipt_not_ready";retryAfterMs?:number}|{status:"uncertain"}>;
@@ -138,13 +143,19 @@ export function createSlackPersonalResultReader(db:Kysely<OwnerBotDatabase>){ret
  if(!run||run.driver_kind!=="matrix_bot"||run.client_request_id!==record.clientRequestId||run.actor_id!==record.envelope.ownerId)throw new SlackCompanyError("forbidden");
  if(run.status==="waiting_for_approval"){
   // The newest approval this run requested that has no outcome yet.
-  const pending=await sql<{approval_id:string;title:string|null}>`SELECT event->>'approvalId' AS approval_id, event->>'title' AS title FROM chat_run_events events
+  const pending=await sql<{approval_id:string;event:unknown}>`SELECT event->>'approvalId' AS approval_id, event FROM chat_run_events events
    WHERE events.run_id=${runId} AND event->>'type'='approval.requested'
     AND NOT EXISTS (SELECT 1 FROM chat_approval_outcomes outcomes WHERE outcomes.run_id=events.run_id AND outcomes.approval_id=events.event->>'approvalId')
+    AND NOT EXISTS (SELECT 1 FROM chat_run_events resolved WHERE resolved.run_id=events.run_id AND resolved.run_seq>events.run_seq
+      AND resolved.event->>'type'='approval.resolved' AND resolved.event->>'approvalId'=events.event->>'approvalId')
    ORDER BY events.run_seq DESC LIMIT 1`.execute(db);
   const row=pending.rows[0];
   const approvalId=row&&/^[A-Za-z0-9_.:-]{1,160}$/.test(row.approval_id)?row.approval_id:null;
-  return {status:"pending",requestingActorId:run.actor_id,runId,...(approvalId?{approval:{approvalId,summary:truncateSlackText(row!.title?.trim()||"Your agent is waiting for your decision.",300)}}:{})};
+  const parsed=CanonicalChatRunActivitySchema.safeParse(row?.event);
+  const activity=parsed.success && parsed.data.type==="approval.requested" ? parsed.data : null;
+  return {status:"pending",requestingActorId:run.actor_id,runId,...(approvalId?{approval:{approvalId,
+    summary:truncateSlackText(activity?.title||"Your agent is waiting for your decision.",300),
+    allowedDecisions:activity?slackPersonalApprovalChoices(activity):[]}}:{})};
  }
  if(run.status!=="completed")return {status:["accepted","running","waiting_for_input"].includes(run.status)?"pending":"failed",requestingActorId:run.actor_id,runId};
  const messages=await db.selectFrom("chat_messages").select(["parts"]).where("chat_id","=",record.chatId).where("run_id","=",runId).where("role","=","assistant").where("state","=","committed").orderBy("seq").limit(20).execute();

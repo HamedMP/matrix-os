@@ -145,7 +145,7 @@ describe("Slack app ingress", () => {
     await repo.revokeInstallation("A123", "T123");
     const callback = await startOAuth();
     api.exchangeCode.mockImplementationOnce(async () => {
-      expect((await mutation("/api/slack/workspaces/T123", "DELETE")).status).toBe(204);
+      expect((await mutation("/api/slack/workspaces/T123", "DELETE", { generation: 2 })).status).toBe(204);
       return { appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "secret" };
     });
     expect((await app.request(callback)).status).toBe(409);
@@ -155,7 +155,7 @@ describe("Slack app ingress", () => {
     await repo.revokeInstallation("A123", "T123");
     const callback = await startOAuth();
     api.exchangeCode.mockImplementationOnce(async () => {
-      expect((await mutation("/api/slack/workspaces/T123", "DELETE")).status).toBe(204);
+      expect((await mutation("/api/slack/workspaces/T123", "DELETE", { generation: 2 })).status).toBe(204);
       return { appId: "A123", teamId: "T999", botUserId: "UBOT", botToken: "secret" };
     });
     expect((await app.request(callback)).status).toBe(200);
@@ -496,7 +496,7 @@ describe("Slack app ingress", () => {
       const url=new URL((await response.json()).url);return `/api/slack/oauth/callback?state=${url.searchParams.get("state")}&code=code`;
     };
     const callback=await begin();
-    if(phase==="pending") expect((await app.request("/api/slack/workspaces/T123",{method:"DELETE",headers:{origin:config.publicBaseUrl}})).status).toBe(204);
+    if(phase==="pending") expect((await mutation("/api/slack/workspaces/T123", "DELETE", { generation: 1 })).status).toBe(204);
     else api.exchangeCode.mockImplementationOnce(async()=>{
       expect((await app.request("/webhooks/slack/events",signed(envelope({type:"app_uninstalled"},"EvUninstall")))).status).toBe(200);
       return {appId:"A123",teamId:"T123",botUserId:"UBOT",botToken:"xoxb-stale"};

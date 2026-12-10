@@ -14,6 +14,7 @@ import { createSlackApp, loadSlackAppConfig } from "./slack/wiring.js";
 import type { SlackDatabase } from "./slack/database.js";
 import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport.js";
 import { createSlackMachineResolver, isSlackMachineAvailable, loadSlackPreviewHandle } from "./slack/home-resolver.js";
+import { SlackHomeRequestUnsent } from "./slack/types.js";
 
 function unavailable() {
   const routes=new Hono();
@@ -64,9 +65,15 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       return {ownerId:home.ownerId,runtimeId:home.runtimeId};
     },
     dispatch:async({installation,link,binding,event,destination,signal,verifyAuthority})=>{
-      const home=await homeFor(link.actorId,binding?.scopeId,installation.organizationId);
-      if(home.ownerId!==destination.ownerId || home.runtimeId!==destination.runtimeId) throw new Error("Slack destination changed");
-      await rpc(home,"events",{ownerId:home.ownerId,organizationId:installation.organizationId,actorId:link.actorId,
+      const machine=await resolveMachine(link.actorId,binding?.scopeId,installation.organizationId);
+      if(machine.clerkUserId!==destination.ownerId || machine.machineId!==destination.runtimeId) throw new Error("Slack destination changed");
+      if(machine.activationState!=="authorized" || machine.runtimeTokenEpoch===undefined) throw new SlackHomeRequestUnsent();
+      const home={ownerId:machine.clerkUserId,origin:`https://${machine.publicIPv4}`,token:buildPlatformSyncVerificationToken(machine,options.platformSecret,machine.runtimeTokenEpoch)};
+      let ready=false;
+      try {ready=(await rpc(home,"scoped-ready",{ownerId:home.ownerId},signal)).allowed===true;}
+      catch(error:unknown){console.warn("[slack] scoped callback probe unavailable",error instanceof Error?error.name:"UnknownError");}
+      if(!ready) throw new SlackHomeRequestUnsent();
+      await rpc(home,"scoped-events",{ownerId:home.ownerId,organizationId:installation.organizationId,actorId:link.actorId,
         ...(binding?.approvedOutput?{channelScopeId:binding.scopeId,companyPublicationApproved:true}:{}),event},signal,verifyAuthority);
       return {ownerId:home.ownerId};
     },
@@ -78,7 +85,14 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       if(destination.ownerId!==ownerId || home.ownerId!==ownerId || home.runtimeId!==destination.runtimeId) throw new Error("Slack destination changed");
       const clientRequestId=`req_slack_${createHash("sha256").update(`${appId}:${teamId}:${eventId}:${approvalId}`).digest("hex").slice(0,48)}`;
       const result=await rpc(home,"approvals",{ownerId,chatId,runId,approvalId,decision,clientRequestId},signal,verifyAuthority);
-      return result.decided==="already_decided"?"already_decided":"applied";
+      if (!result.decided) throw new Error("Slack decision unavailable");
+      return result.decided;
+    },
+    isLegacyReplyWaiter: c => {
+      if(c.req.header("x-matrix-machine-id")!==undefined || c.req.header("x-matrix-runtime-slot")!==undefined) return false;
+      const handle=MatrixComputerHandleSchema.safeParse(c.req.header("x-matrix-handle"));
+      const bearer=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("authorization")??"")?.[1];
+      return handle.success && !!bearer && timingSafeTokenEquals(bearer,buildPlatformVerificationToken(handle.data,options.platformSecret));
     },
     authenticateScopedRuntime: async c => {
       const handle = MatrixComputerHandleSchema.safeParse(c.req.header("x-matrix-handle"));

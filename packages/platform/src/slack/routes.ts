@@ -145,9 +145,13 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
-    await options.repository.revokeInstallation(options.config.appId, teamId.data, {
-      source: "administrator", expectedGeneration: installed.generation, inTransaction: purgeIn(options.config.appId, teamId.data),
-    });
+    const snapshot = await parse(c, z.object({ generation: z.number().int().positive() }).strict());
+    if (!snapshot) return fail(c, "Invalid request", 422);
+    try {
+      await options.repository.revokeInstallation(options.config.appId, teamId.data, {
+        source: "administrator", expectedGeneration: snapshot.generation, inTransaction: purgeIn(options.config.appId, teamId.data),
+      });
+    } catch (error: unknown) { return repositoryFailure(c, error); }
     return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
@@ -265,7 +269,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       // A link may have completed while this message was being held; the periodic replay pass picks it up.
       const sent = await sendNotice(appId, teamId, `connect:${inbound.userId}`, async () => {
         const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");
-        await options.repository.createChallenge({ hash: digest(linkToken), appId, teamId, slackUserId: inbound.userId });
+        await options.repository.createChallenge({ hash: digest(linkToken), appId, teamId, slackUserId: inbound.userId, expectedGeneration: activeInstallation.generation });
         const url = new URL("/slack/link", publicUrl.origin); url.searchParams.set("token", linkToken);
         // Posting to a user id opens the app's private DM with that person.
         await options.api.postMessage({ token: token(), channelId: inbound.kind === "direct_message" ? inbound.channelId : inbound.userId,
@@ -434,7 +438,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         if (inbound.kind === "direct_message" && /^connect$/i.test(inbound.text.trim())) {
           // Stable per delivery so a lost Slack response can retry the same private challenge. Only its hash persists.
           const token = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${eventId}:${inbound.userId}`).digest("base64url");
-          await options.repository.createChallenge({ hash: digest(token), appId, teamId, slackUserId: inbound.userId });
+          await options.repository.createChallenge({ hash: digest(token), appId, teamId, slackUserId: inbound.userId, expectedGeneration: activeInstallation.generation });
           const url = new URL("/slack/link", publicUrl.origin); url.searchParams.set("token", token);
           await options.api.postMessage({ token: decryptSlackToken(activeInstallation.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`),
             channelId: inbound.channelId, text: `Connect your Matrix account privately: ${url.toString()}`, signal });

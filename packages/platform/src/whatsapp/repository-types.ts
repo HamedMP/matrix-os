@@ -1,4 +1,4 @@
-import type { Generated } from 'kysely';
+import type { Generated, GeneratedAlways } from 'kysely';
 
 export const WHATSAPP_AGENT_CONSENT_VERSION = 'whatsapp-general-agent-v1';
 export interface WhatsAppConnection {
@@ -38,6 +38,7 @@ export interface WhatsAppDatabase {
   whatsapp_jobs: {
     id: string; sequence: Generated<number>; sender: string; payload: string | null;
     state: string; attempts: number; fence: string | null; lease_expires_at: number | null;
+    worker_state: GeneratedAlways<string>; worker_lease_until: GeneratedAlways<number | null>;
     available_at: number; expires_at: number; created_at: number; finished_at: number | null;
   };
 }

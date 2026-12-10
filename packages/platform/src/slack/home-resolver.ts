@@ -10,6 +10,7 @@ export function loadSlackPreviewHandle(env: NodeJS.ProcessEnv): string | undefin
 }
 
 export interface SlackMachine {
+  activationState?: string; runtimeTokenEpoch?: number;
   machineId: string; handle: string; runtimeSlot: string; provisioningClass: string;
   clerkUserId: string; status: string; publicIPv4: string | null; deletedAt: string | null;
 }

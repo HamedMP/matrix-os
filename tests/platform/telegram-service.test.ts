@@ -391,6 +391,25 @@ describe("Telegram queue recovery", () => {
     ]);
   });
 
+  it("sends one Matrix handoff after five confirmed approval notice rejections", async () => {
+    const url = "https://app.matrix-os.com/approve/test-approval";
+    const { routes, service, repository } = runtime(async () => url);
+    await link(repository);
+    now += 1_000;
+    agent.poll.mockResolvedValue({ state: "approval", approval: { approvalId: "approval_1", title: "Review", risk: "medium" } });
+    for (let attempt = 0; attempt < 5; attempt++) api.sendMessage.mockRejectedValueOnce(new TelegramSendError(false));
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    await service.tick();
+    for (let tick = 0; tick < 7; tick++) { await service.tick(); now += 30_001; }
+    expect(api.sendMessage).toHaveBeenCalledTimes(6);
+    expect(api.sendMessage.mock.calls.slice(0, 5).every(([, text]) => text.includes(url))).toBe(true);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining("/open?chat=chat_1"));
+    agent.poll.mockResolvedValue({ state: "complete", text: "Final answer" });
+    await service.tick();
+    expect(api.sendMessage).toHaveBeenCalledTimes(7);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Final answer");
+  });
+
   it("resumes polling after an approval notice was sent but its queue update failed", async () => {
     const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
     const approval = { state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } };

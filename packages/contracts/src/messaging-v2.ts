@@ -137,6 +137,7 @@ export const SlackChecklistItemSchema = z.object({ label: z.string().min(1).max(
 /** R-S5: an approval or opt-in prompt only the requester can answer. */
 export const SlackPromptRequestSchema = z.object({
   kind: z.enum(["approval", "opt_in"]),
+  allowedDecisions: z.array(z.enum(["approve","decline"])).max(2).optional(),
   chatId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
   runId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
   approvalId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),

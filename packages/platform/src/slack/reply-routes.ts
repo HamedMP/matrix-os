@@ -18,6 +18,10 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
     const authenticate = options.authenticateScopedRuntime;
     if (!authenticate || !options.authorizeReply) return c.json({ error: "Slack unavailable" }, 503);
     const runtime = await authenticate(c);
+    if (!runtime && options.isLegacyReplyWaiter?.(c)) {
+      c.header("Retry-After", "30");
+      return c.json({ error: "Delivery not ready", code: "receipt_not_ready" }, 503);
+    }
     if (!runtime || !ActorIdSchema.safeParse(runtime.ownerId).success) return c.json({ error: "Unauthorized" }, 401);
     const scope = callbackScope(runtime, () => authenticate(c));
     let payload: unknown;

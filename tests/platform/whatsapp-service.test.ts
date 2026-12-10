@@ -396,6 +396,30 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
     } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
   });
 
+  it('keeps the original run after the last confirmed handoff rejection', async () => {
+    const { db } = await createTestPlatformDb();
+    const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);
+    const url = 'https://app.example.com/approve/test-link';
+    const runtime = createWhatsAppService({ config, repository: durable, agent, send, react, logError,
+      now: () => now, approvalLink: async () => url });
+    try {
+      await sql`INSERT INTO whatsapp_connections(id,owner,sender,machine_id,chat_id,consent_version,created_at)
+        VALUES(${connection.id},${owner},${sender},${checkpoint.machineId},${checkpoint.chatId},${connection.consentVersion},${now})`.execute(db.kysely);
+      await durable.enqueue({ id: 'wamid.exhaustion', sender, payload: run(), expiresAt: now + 300_000 });
+      agent.poll.mockResolvedValue({ state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review', risk: 'low' } });
+      for (let attempt = 0; attempt < 6; attempt++) send.mockRejectedValueOnce(new WhatsAppSendError(false));
+      for (let tick = 0; tick < 7; tick++) { await runtime.tick(); now += 30_001; }
+      expect(send).toHaveBeenCalledTimes(6);
+      expect(send.mock.calls.slice(0, 5).every(([, text]) => text.includes(url))).toBe(true);
+      expect(send).toHaveBeenLastCalledWith(sender, expect.stringContaining('/open?chat=chat_1'));
+      expect(logError).toHaveBeenCalledWith(expect.objectContaining({ name: 'ApprovalHandoffExhausted' }));
+      agent.poll.mockResolvedValue({ state: 'complete', text: 'Final answer' });
+      await runtime.tick();
+      expect(send).toHaveBeenCalledTimes(7);
+      expect(send).toHaveBeenLastCalledWith(sender, 'Final answer');
+    } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
+  });
+
   it('keeps busy inbound work in FIFO while its earlier approval continues polling', async () => {
     const { db } = await createTestPlatformDb();
     const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);

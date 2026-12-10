@@ -62,6 +62,8 @@ export interface SlackAuthorityDependencies {
   dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal; verifyAuthority: () => Promise<boolean> }): Promise<{ ownerId: string }>;
   /** Runtime callbacks require the current machine, slot and credential epoch. */
   authenticateScopedRuntime?(c: Context): Promise<{ ownerId: string; runtimeId: string } | null>;
+  /** A predecessor outbox can wait for an upgrade. This credential never authorizes publication. */
+  isLegacyReplyWaiter?(c: Context): boolean;
   authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; runtimeId?: string; publication?: { textDigest: string } }): Promise<boolean>;
 }
 

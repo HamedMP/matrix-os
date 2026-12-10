@@ -15,6 +15,7 @@ export interface SlackProgressDatabase {
     edits: number; last_edit_at: Date | string; created_at: Date | string };
   slack_interaction_prompts: { token_hash: string; app_id: string; team_id: string; event_id: string; channel_id: string; message_ts: string | null;
     requester_slack_user: string; owner_id: string; kind: "approval" | "opt_in"; chat_id: string; run_id: string; approval_id: string;
+    allowed_decisions: ("approve"|"decline")[] | null;
     state: "pending" | "deciding" | "decided"; decision: "approve" | "decline" | "opt_in" | "skip" | null; lease_until: Date | string | null;
     /** Names the one relay attempt that may settle a `deciding` prompt. */
     claim_token: string | null;
@@ -35,14 +36,23 @@ export function renderChecklist(items: SlackProgressRequest["items"]): string {
   return items.map((item) => `${item.done ? "✓" : "○"} ${item.label}`).join("\n");
 }
 
-export function promptBlocks(summary: string, kind: "approval" | "opt_in", token: string, note?: string): SlackBlock[] {
-  const [yes, no] = kind === "approval" ? [["approve", "Approve"], ["decline", "Decline"]] : [["opt_in", "Use my access once"], ["skip", "Skip"]];
+export function promptBlocks(summary: string, kind: "approval" | "opt_in", token: string,
+  allowed: readonly ("approve" | "decline")[], chatUrl: string): SlackBlock[] {
+  const elements: Extract<SlackBlock, { type: "actions" }>["elements"] = [];
+  if (kind === "opt_in" || allowed.includes("approve")) {
+    elements.push({ type: "button", action_id: `mx:${kind === "opt_in" ? "opt_in" : "approve"}:${token}`,
+      text: { type: "plain_text", text: kind === "opt_in" ? "Use my access once" : "Approve" }, style: "primary" });
+  }
+  if (kind === "opt_in" || allowed.includes("decline")) {
+    elements.push({ type: "button", action_id: `mx:${kind === "opt_in" ? "skip" : "decline"}:${token}`,
+      text: { type: "plain_text", text: kind === "opt_in" ? "Skip" : "Decline" } });
+  }
+  if (!elements.length) {
+    elements.push({ type: "button", action_id: "matrix_open_approval", text: { type: "plain_text", text: "Open Matrix Chat" }, url: chatUrl });
+  }
   return [
-    { type: "section", text: { type: "plain_text", text: note ? `${summary}\n${note}` : summary } },
-    { type: "actions", elements: [
-      { type: "button", action_id: `mx:${yes![0]}:${token}`, text: { type: "plain_text", text: yes![1]! }, style: "primary" },
-      { type: "button", action_id: `mx:${no![0]}:${token}`, text: { type: "plain_text", text: no![1]! } },
-    ] },
+    { type: "section", text: { type: "plain_text", text: summary } },
+    { type: "actions", elements },
     { type: "context", elements: [{ type: "plain_text", text: SLACK_PROMPT_COPY.requesterOnly }] },
   ];
 }
@@ -65,7 +75,7 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     // attempt is written only as a hash, in the same statement that takes the posting lease.
     const inserted = await options.db.insertInto(table).values({ token_hash: actionHash, app_id: appId, team_id: teamId,
       event_id: eventId, channel_id: channelId, message_ts: null, requester_slack_user: destination.slackUserId, owner_id: destination.ownerId, kind: prompt.kind,
-      chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, state: "pending", decision: null, lease_until: null, claim_token: null,
+      chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, allowed_decisions: prompt.allowedDecisions ?? null, state: "pending", decision: null, lease_until: null, claim_token: null,
       post_state: "unsent", post_lease_until: null, expires_at: new Date(at.getTime() + SLACK_PROMPT_TTL_MS), created_at: at })
       .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returningAll().executeTakeFirst();
     const row = inserted ?? await options.db.selectFrom(table).selectAll()
@@ -95,9 +105,13 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     }
     let messageTs: string | null;
     try {
-      if (unsent) {
+      if (destination.scopeId && row.kind === "approval" && !row.allowed_decisions?.length) {
+        const handoff = await sendPromptHandoff(destination, row.chat_id, postingHash, leaseUntil, token, verifyAuthority);
+        if (handoff !== "allowed") return handoff;
+        messageTs = null;
+      } else if (unsent) {
         const posted = await options.api.postMessage({ token, channelId, threadTs, text: prompt.summary,
-          blocks: promptBlocks(prompt.summary, prompt.kind, actionToken), signal: AbortSignal.timeout(Math.min(remaining, 10_000)) });
+          blocks: promptBlocks(prompt.summary, prompt.kind, actionToken, row.allowed_decisions ?? [], matrixChatHandoffUrl(options.config.publicBaseUrl, prompt.chatId)), signal: AbortSignal.timeout(Math.min(remaining, 10_000)) });
         messageTs = posted.ts;
       } else {
         messageTs = await findPostedPrompt({ token, channelId, threadTs, botUserId, tokenHash: postingHash }).catch((error: unknown) => {

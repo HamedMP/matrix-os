@@ -65,7 +65,10 @@ export class SlackRepository {
     await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-install:${appId}`}))`.execute(trx);
       const installed = await trx.selectFrom("slack_installations").select(["generation", "state"]).where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst();
-      if (options.expectedGeneration !== undefined && options.expectedGeneration !== (installed?.generation ?? null)) return;
+      if (options.expectedGeneration !== undefined && options.expectedGeneration !== (installed?.generation ?? null)) {
+        if (options.source === "administrator") throw new SlackRepositoryError("conflict");
+        return;
+      }
       if (!installed) {
         // Without a recorded team/org, cancellation conservatively closes every pending app permit.
         await trx.deleteFrom("slack_oauth_states").where("app_id", "=", appId).execute();
@@ -111,22 +114,24 @@ export class SlackRepository {
       .where("actor_id", "=", actorId).where("expires_at", ">", this.now()).where("consumed_at", "is", null).returning("hash").executeTakeFirst();
     if (!row) throw new SlackRepositoryError("conflict");
   }
-  async createChallenge(input: { hash: string; appId: string; teamId: string; slackUserId: string }): Promise<void> {
+  async createChallenge(input: { hash: string; appId: string; teamId: string; slackUserId: string; expectedGeneration?: number }): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const installed = await trx.selectFrom("slack_installations").selectAll().where("app_id", "=", input.appId).where("team_id", "=", input.teamId).forUpdate().executeTakeFirst();
       if (!installed || installed.state !== "active") throw new SlackRepositoryError("forbidden");
+      if (input.expectedGeneration !== undefined && installed.generation !== input.expectedGeneration) throw new SlackRepositoryError("conflict");
       const existing = await trx.selectFrom("slack_link_challenges").selectAll().where("hash", "=", input.hash).executeTakeFirst();
       if (existing) {
-        if (existing.app_id !== input.appId || existing.team_id !== input.teamId || existing.slack_user_id !== input.slackUserId) throw new SlackRepositoryError("conflict");
+        if (existing.installation_generation !== installed.generation || existing.app_id !== input.appId || existing.team_id !== input.teamId || existing.slack_user_id !== input.slackUserId) throw new SlackRepositoryError("conflict");
         if (existing.consumed_at || new Date(existing.expires_at).getTime() <= this.now().getTime()) throw new SlackRepositoryError("expired");
         return;
       }
       const count = await trx.selectFrom("slack_link_challenges").select((eb) => eb.fn.countAll<number>().as("count"))
         .where("app_id", "=", input.appId).where("team_id", "=", input.teamId).where("slack_user_id", "=", input.slackUserId)
+        .where("installation_generation", "=", installed.generation)
         .where("expires_at", ">", this.now()).where("consumed_at", "is", null).executeTakeFirstOrThrow();
       if (Number(count.count) >= 10) throw new SlackRepositoryError("capacity");
       await trx.insertInto("slack_link_challenges").values({ hash: input.hash, app_id: input.appId, team_id: input.teamId,
-        slack_user_id: input.slackUserId, expires_at: new Date(this.now().getTime() + STATE_LIFETIME_MS), consumed_at: null }).execute();
+        slack_user_id: input.slackUserId, installation_generation: installed.generation, expires_at: new Date(this.now().getTime() + STATE_LIFETIME_MS), consumed_at: null }).execute();
     });
   }
   async getChallenge(hash: string): Promise<{ appId: string; teamId: string; slackUserId: string } | null> {
@@ -142,7 +147,7 @@ export class SlackRepository {
       const installed = await trx.selectFrom("slack_installations").selectAll().where("app_id", "=", preview.app_id).where("team_id", "=", preview.team_id).forUpdate().executeTakeFirst();
       if (!installed || installed.state !== "active" || installed.organization_id !== input.organizationId) throw new SlackRepositoryError("forbidden");
       const challenge = await trx.selectFrom("slack_link_challenges").selectAll().where("hash", "=", input.hash).forUpdate().executeTakeFirst();
-      if (!challenge || challenge.consumed_at || new Date(challenge.expires_at).getTime() <= this.now().getTime()) throw new SlackRepositoryError("conflict");
+      if (!challenge || challenge.installation_generation !== installed.generation || challenge.consumed_at || new Date(challenge.expires_at).getTime() <= this.now().getTime()) throw new SlackRepositoryError("conflict");
       const current = await trx.selectFrom("slack_employee_links").selectAll().where("app_id", "=", challenge.app_id).where("team_id", "=", challenge.team_id)
         .where((eb) => eb.or([eb("slack_user_id", "=", challenge.slack_user_id), eb("actor_id", "=", input.actorId)])).execute();
       if (current.some((row) => row.actor_id !== input.actorId || row.slack_user_id !== challenge.slack_user_id)) throw new SlackRepositoryError("conflict");

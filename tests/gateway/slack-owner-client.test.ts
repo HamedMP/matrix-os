@@ -46,7 +46,7 @@ describe("Slack owner client",()=>{
     await expect(client.progress(envelope, [])).rejects.toThrow("SlackProgressUnavailable");
     await expect(client.settleSpend(envelope, null)).rejects.toThrow("SlackSpendUnavailable");
     expect(await client.readThread(envelope)).toBeNull();
-    expect(await client.sendReply({ envelope, text: "answer" })).toEqual({ status: "retryable" });
+    expect(await client.sendReply({ envelope, text: "answer" })).toEqual({ status: "retryable", reason: "receipt_not_ready" });
     await client.react(envelope);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
