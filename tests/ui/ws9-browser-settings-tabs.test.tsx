@@ -105,6 +105,8 @@ describe("Settings › Browser page title (84.16)", () => {
       await screen.findByTestId("browser-agent-access");
       const titles = screen.getAllByRole("heading", { name: "Browser" });
       expect(titles).toHaveLength(1);
+      // The Studio page title style, not an ad-hoc size (UI review nit).
+      expect(titles[0]!.classList.contains("sx-title")).toBe(true);
       const tabs = screen.getByRole("tablist", { name: "Browser settings" });
       expect(titles[0]!.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByTestId("browser-agent-access").querySelector("header")).toBeNull();

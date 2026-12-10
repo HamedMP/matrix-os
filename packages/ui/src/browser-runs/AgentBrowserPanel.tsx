@@ -66,7 +66,7 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl }: {
  */
 export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: AgentBrowserPanelProps) {
   const [pinned, setPinned] = useState<string | null>(null);
-  // Chat's Review names a run (84.3); a newer request replaces a pin chosen here.
+  // Chat's Review names a run (84.3); every Review, even of the same run, replaces a pin chosen here.
   const requested = useAgentPanelRun();
   const [seenRequest, setSeenRequest] = useState(requested);
   if (requested !== seenRequest) {
@@ -81,7 +81,7 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   }, { openRunWindow: onOpenRunWindow });
   const list = runs.data?.runs ?? [];
   useLiveRefresh(hasActiveRun(list) || health.failing, runs.reload, health.intervalMs);
-  const run = followedRun(list, pinned ?? requested);
+  const run = followedRun(list, pinned ?? requested?.runId ?? null);
 
   if (!runs.data) {
     // The error stays up through each automatic retry (no flash back to a loading screen).

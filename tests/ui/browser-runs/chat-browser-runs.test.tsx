@@ -8,6 +8,8 @@ import {
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBrowserPanel.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
+import { renderHook } from "@testing-library/react";
+import { showRunInAgentPanel, useAgentPanelRun } from "../../../packages/ui/src/browser-runs/run-focus.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
@@ -105,6 +107,18 @@ describe("Chat · risky step asks first (84.2)", () => {
     } finally {
       release?.();
     }
+  });
+});
+
+// UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
+describe("Agent browser review requests", () => {
+  it("publishes a new request each time, even for the same run", () => {
+    const seen = renderHook(() => useAgentPanelRun());
+    act(() => showRunInAgentPanel("run-booking"));
+    const first = seen.result.current;
+    act(() => showRunInAgentPanel("run-booking"));
+    expect(seen.result.current?.runId).toBe("run-booking");
+    expect(seen.result.current).not.toBe(first);
   });
 });
 
