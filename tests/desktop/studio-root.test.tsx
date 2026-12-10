@@ -34,6 +34,14 @@ vi.mock("@desktop/renderer/src/features/settings/SettingsView", async (importOri
   ),
 }));
 
+// WS-16 growth surfaces, recorded at the producer boundary: each registration's client options, and unregisters.
+const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string; fetchImpl?: typeof fetch }>, unregistered: 0 }));
+vi.mock("@matrix-os/ui/growth", async (load) => ({
+  ...(await load<object>()),
+  createGatewayGrowthClient: (options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}) => ({ options }),
+  registerGrowthStudioSurfaces: (client: { options: { baseUrl?: string; fetchImpl?: typeof fetch } }) => { growth.registered.push(client.options); return () => { growth.unregistered += 1; }; },
+}));
+
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
@@ -54,6 +62,33 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
+  // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
+  // same-origin client (no platform host), a previous computer's client reused after a switch.
+  it("registers growth surfaces with the platform host and selected computer, again on a switch", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    growth.registered.length = 0; growth.unregistered = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    try {
+      useConnection.setState({ userId: "user_a", platformHost: "https://app.example", runtimeSlot: "primary" });
+      const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(growth.registered.map((options) => options.baseUrl)).toEqual(["https://app.example"]);
+      act(() => { useConnection.setState({ runtimeSlot: "owned-7" }); });
+      expect(growth.registered).toHaveLength(2);
+      expect(growth.unregistered).toBe(1);
+      await growth.registered[1]!.fetchImpl!("https://app.example/api/growth/first-run", { method: "GET" });
+      expect(fetchSpy).toHaveBeenCalledWith("https://app.example/api/growth/first-run?runtime=owned-7", { method: "GET" });
+      act(() => { useConnection.setState({ userId: "user_b" }); });
+      expect(growth.registered).toHaveLength(3);
+      view.unmount();
+      expect(growth.unregistered).toBe(3);
+    } finally {
+      fetchSpy.mockRestore();
+      useConnection.setState({ userId: previous.userId, platformHost: previous.platformHost, runtimeSlot: previous.runtimeSlot });
+    }
+  });
+
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
     const { registerRailItem, registerStudioBuiltins, registerTabSurface, railItems, STUDIO_RAIL_ICONS, tabSurfaces } = await import("@matrix-os/ui/studio");

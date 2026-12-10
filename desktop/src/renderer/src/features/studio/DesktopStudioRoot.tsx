@@ -44,6 +44,8 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
+import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
+import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
 import { renameStudioSession } from "../../lib/studio-terminal-host";
@@ -173,6 +175,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
+  // WS-16 growth surfaces bind to the signed-in platform host and the selected computer; a new owner or computer
+  // registers them again and remounts the banner outlet, so a previous owner's state or open dialog never carries over.
+  const growthUser = useConnection((s) => s.userId);
+  const growthHost = useConnection((s) => s.platformHost);
+  const growthSlot = useConnection((s) => s.runtimeSlot);
+  const growthScope = `${growthUser ?? ""}\u0000${growthHost}\u0000${growthSlot}`;
+  useEffect(() => (growthHost ? registerGrowthStudioSurfaces(desktopGrowthClient(growthHost, growthSlot)) : undefined), [growthScope]); // eslint-disable-line react-hooks/exhaustive-deps -- the scope key names every input
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.
@@ -391,7 +400,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
-        banner={<ShellBannerOutlet isFlagOn={isFlagOn} />}
+        banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}

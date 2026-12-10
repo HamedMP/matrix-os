@@ -76,7 +76,7 @@ const missionHuman = createMissionHumanTransport(); // same-origin session, like
 setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman, missionComputer) : null));
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
-import "@matrix-os/ui/growth/studio"; // ws16 growth
+// ws16 growth: WebStudio registers it with this page's gateway client, per signed-in owner (no side-effect import).
 registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
   mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),

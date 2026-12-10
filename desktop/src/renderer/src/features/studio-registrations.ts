@@ -89,7 +89,7 @@ setMissionClientResolver((computerId) => {
 // WS-9 browser-run routes for every view; Take control opens the native Browser on the run (use-browser-runs-binding).
 bindBrowserRunNavigation(desktopBrowserRunNavigation);
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
-import "@matrix-os/ui/growth/studio"; // ws16 growth
+// ws16 growth: DesktopStudioRoot registers it with the platform client for the signed-in owner and selected computer.
 registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => {
     const api = useConnection.getState().api;

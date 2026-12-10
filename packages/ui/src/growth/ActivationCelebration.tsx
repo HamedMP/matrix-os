@@ -76,7 +76,11 @@ function useConfirmedActivation(client: GatewayGrowthClient, pollMs: number) {
   return event;
 }
 
-export function ActivationCelebration({ client, onBiggerTask, onHatch, onShare, onSeeWhatItDid, pollMs = POLL_MS }: ActivationCelebrationProps) {
+export function ActivationCelebration(props: ActivationCelebrationProps) {
+  return useActivationCelebration(props);
+}
+
+export function useActivationCelebration({ client, onBiggerTask, onHatch, onShare, onSeeWhatItDid, pollMs = POLL_MS }: ActivationCelebrationProps) {
   const event = useConfirmedActivation(client, pollMs);
   const [dismissed, setDismissed] = useState(false);
   const [settled, setSettled] = useState(false);
