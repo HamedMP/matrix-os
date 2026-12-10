@@ -5,6 +5,7 @@ import { MachineChip } from "../studio/primitives/MachineChip.js";
 import { PageTabs } from "../studio/primitives/PageTab.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status, type StatusProps } from "../studio/primitives/Status.js";
+import { TeamEmployeeDesktopGallery } from "./TeamEmployeeDesktopGallery.js";
 import { ServiceMark } from "./TeamRoster.js";
 import "./team-employee-profile-gallery.css";
 
@@ -34,10 +35,14 @@ function ProfileCard({ title, children }: { title: string; children: ReactNode }
 }
 
 /** Local development gallery for Figma 15.2 (3081:30765). */
-export function TeamEmployeeProfileGallery({ onBack }: { onBack: () => void }) {
+export function TeamEmployeeProfileGallery({ onBack, bundledIconForPath }: {
+  onBack: () => void;
+  bundledIconForPath?: (path: string) => string | undefined;
+}) {
   const [section, setSection] = useState("overview");
-  const [destination, setDestination] = useState<string | null>(null);
-  const teleport = () => setDestination("Nova’s computer");
+  const [destination, setDestination] = useState<"teleport" | "Message Nova" | "Assign task to Nova" | "Connect GitHub" | null>(null);
+  const teleport = () => setDestination("teleport");
+  if (destination === "teleport") return <TeamEmployeeDesktopGallery bundledIconForPath={bundledIconForPath} onLeave={() => setDestination(null)} />;
   if (destination) return <section className="team-gallery-destination">
     <h2>{destination}</h2><Button tone="studio" variant="outline" onClick={() => setDestination(null)}>Back to profile</Button>
   </section>;

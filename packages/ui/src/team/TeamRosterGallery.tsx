@@ -30,7 +30,7 @@ const employees: NonNullable<TeamRosterDetails["employees"]> = [
 ];
 
 /** Isolated fixture for the flagged Studio comparison gallery (15.1, 3081:30306). */
-export function TeamRosterGallery() {
+export function TeamRosterGallery({ bundledIconForPath }: { bundledIconForPath?: (path: string) => string | undefined }) {
   const [destination, setDestination] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   if (destination) {
@@ -38,7 +38,7 @@ export function TeamRosterGallery() {
       <h2>{destination}</h2><Button tone="studio" variant="outline" onClick={() => setDestination("")}>Back to Team</Button>
     </section>;
   }
-  if (profileOpen) return <TeamEmployeeProfileGallery onBack={() => setProfileOpen(false)} />;
+  if (profileOpen) return <TeamEmployeeProfileGallery onBack={() => setProfileOpen(false)} bundledIconForPath={bundledIconForPath} />;
   const previewEmployees = employees.map(employee =>
     employee.id === "nova" ? { ...employee, onOpenProfile: () => setProfileOpen(true) } : employee,
   );
