@@ -544,15 +544,11 @@ export function createProjectManager(options: {
             return genericError(409, "slug_conflict", "Project slug already exists");
           }
           const repoPath = join(targetProjectPath, "repo");
-          if (input.worktreePerTask) {
-            try {
-              await initializeScratchRepository(targetProjectPath, homePath);
-            } catch (error: unknown) {
-              console.warn("[project-manager] scratch Git initialization failed", error instanceof Error ? error.name : "UnknownError");
-              return genericError(503, "project_init_failed", "Project could not be initialized");
-            }
-          } else {
-            await mkdir(repoPath, { recursive: true });
+          try {
+            await initializeScratchRepository(targetProjectPath, homePath);
+          } catch (error: unknown) {
+            console.warn("[project-manager] scratch Git initialization failed", error instanceof Error ? error.name : "UnknownError");
+            return genericError(503, "project_init_failed", "Project could not be initialized");
           }
           const timestamp = nowIso(options.now);
           const project: ProjectConfig = {
@@ -562,6 +558,7 @@ export function createProjectManager(options: {
             slug,
             kind: "scratch",
             localPath: repoPath,
+            defaultBranch: "main",
             addedAt: timestamp,
             updatedAt: timestamp,
             ownerScope,

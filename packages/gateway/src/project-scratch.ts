@@ -7,10 +7,20 @@ import { githubOwnerEnvironment } from "./github-owner-environment.js";
 const exec = promisify(execFile);
 
 async function firstCommit(repo: string, homePath: string) {
-  const options = { cwd: repo, timeout: 10_000, env: githubOwnerEnvironment(homePath) };
+  const owner = { cwd: repo, timeout: 10_000, env: githubOwnerEnvironment(homePath) };
+  const identity = async (key: string) => {
+    const { stdout } = await exec("git", ["config", "--global", "--includes", "--default", "", "--get", key], owner);
+    return stdout.trim();
+  };
+  const [name, email] = await Promise.all([identity("user.name"), identity("user.email")]);
+  // Use the configured identity as a pair. Fresh homes keep the bootstrap identity for this commit only.
+  const author = name && email ? { name, email } : { name: "Matrix", email: "matrix@localhost" };
+  const options = { ...owner, env: { ...owner.env, GIT_CONFIG_GLOBAL: "/dev/null" } };
   await exec("git", ["init", "--template=", "-b", "main"], options);
-  await exec("git", ["-c", "user.name=Matrix", "-c", "user.email=matrix@localhost",
-    "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "--allow-empty", "-m", "Initialize project"], options);
+  await exec("git", [
+    "-c", `user.name=${author.name}`, "-c", `user.email=${author.email}`, "-c", "core.hooksPath=/dev/null",
+    "commit", "--no-gpg-sign", "--allow-empty", "-m", "Initialize project",
+  ], options);
 }
 
 /** Publish a new scratch project with a HEAD to branch from. Failure leaves its name free for retry. */
