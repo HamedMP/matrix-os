@@ -23,6 +23,45 @@ export function safeCloneMessage(message: string, fallback = FALLBACK): string {
   return text.length > 0 && text.length <= 160 ? text : fallback;
 }
 
+/** WS-4's stable `POST /api/projects/clone-folder` error codes, as app copy (never the server's message). */
+const CLONE_FOLDER_ERRORS: Readonly<Record<string, string>> = {
+  folder_conflict: "A folder with that name already exists there.",
+  invalid_parent: "That folder isn't available. Pick a folder in your home.",
+  invalid_repository_url: "That doesn't look like a GitHub repository link.",
+  invalid_folder_name: "That repository name can't be a folder name here.",
+  request_conflict: "Something changed since you started. Try again.",
+  clone_failed: "Couldn't clone the repository. Check the link and your GitHub login, then try again.",
+};
+
+export function cloneFolderErrorMessage(code: string | null): string {
+  return (code && Object.hasOwn(CLONE_FOLDER_ERRORS, code) ? CLONE_FOLDER_ERRORS[code] : undefined) ?? FALLBACK;
+}
+
+/** The gateway's folder reply, accepted only as a canonical home-relative path (no root, no "..", ".", or empty part). */
+export function safeHomeRelativeFolder(folder: string): string | null {
+  if (folder.length === 0 || folder.length > 4096 || folder.startsWith("/")) return null;
+  return folder.split("/").every((part) => part !== "" && part !== "." && part !== "..") ? folder : null;
+}
+
+const MAX_REQUEST_IDS = 32;
+
+/**
+ * Idempotency ids for clone-folder: the same id for unchanged input (a retry replays the gateway's result) and a new id
+ * when the link, name, computer or parent changes (no request_conflict). Bounded, oldest out.
+ */
+export function createCloneRequestIds(prefix: string): (input: GitUrlCloneInput) => string {
+  const ids = new Map<string, string>();
+  return (input) => {
+    const key = [input.computerId, input.parentFolder, input.name, input.url].join("\n");
+    const known = ids.get(key);
+    if (known) return known;
+    const id = `${prefix}${crypto.randomUUID().replaceAll("-", "")}`;
+    if (ids.size >= MAX_REQUEST_IDS) ids.delete(ids.keys().next().value!);
+    ids.set(key, id);
+    return id;
+  };
+}
+
 export interface GitUrlCloneInput {
   /** Always `https://github.com/<owner>/<repo>`. */
   url: string;

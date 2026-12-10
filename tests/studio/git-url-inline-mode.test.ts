@@ -3,7 +3,7 @@
 // Faults detected: a malformed link reaching the host, the clone sent without the computer or parent the row was opened
 // at, raw or long host text shown in the row, a thrown host error escaping the row, a cancelled row still cloning.
 import { describe, expect, it, vi } from "vitest";
-import { createGitUrlInlineMode, normalizeGitHubRepo, projectFolderName } from "../../packages/ui/src/studio/shell/git-url";
+import { cloneFolderErrorMessage, createCloneRequestIds, createGitUrlInlineMode, normalizeGitHubRepo, projectFolderName, safeHomeRelativeFolder } from "../../packages/ui/src/studio/shell/git-url";
 
 const place = { computerId: "computer:primary", parentFolder: "code" };
 const signal = () => new AbortController().signal;
@@ -57,5 +57,35 @@ describe("git-url inline mode", () => {
     clone.mockClear();
     expect(await mode.submit("northwind/private", place, cancelled.signal)).toEqual({ ok: false, error: "Cancelled." });
     expect(clone).not.toHaveBeenCalled();
+  });
+});
+
+// WS-4 contract: POST /api/projects/clone-folder {url, parentFolder, name, clientRequestId} → {folder}; stable codes.
+describe("clone-folder contract helpers", () => {
+  it("maps every stable error code to app copy, and anything else to the fallback", () => {
+    expect(cloneFolderErrorMessage("folder_conflict")).toBe("A folder with that name already exists there.");
+    expect(cloneFolderErrorMessage("invalid_parent")).toBe("That folder isn't available. Pick a folder in your home.");
+    expect(cloneFolderErrorMessage("invalid_repository_url")).toBe("That doesn't look like a GitHub repository link.");
+    expect(cloneFolderErrorMessage("invalid_folder_name")).toBe("That repository name can't be a folder name here.");
+    expect(cloneFolderErrorMessage("request_conflict")).toBe("Something changed since you started. Try again.");
+    expect(cloneFolderErrorMessage("clone_failed")).toBe("Couldn't clone the repository. Check the link and your GitHub login, then try again.");
+    expect(cloneFolderErrorMessage("invalid_request")).toBe("Couldn't clone the repository. Try again.");
+    expect(cloneFolderErrorMessage("postgres_down")).toBe("Couldn't clone the repository. Try again.");
+    expect(cloneFolderErrorMessage(null)).toBe("Couldn't clone the repository. Try again.");
+  });
+
+  it("reuses the request id for unchanged input (retry) and makes a new one when anything changes", () => {
+    const ids = createCloneRequestIds("req_web_clone_folder_");
+    const input = { url: "https://github.com/a/b", name: "b", computerId: "computer:primary", parentFolder: "code" };
+    const first = ids(input);
+    expect(first).toMatch(/^req_web_clone_folder_[A-Za-z0-9_-]+$/);
+    expect(ids({ ...input })).toBe(first);
+    expect(ids({ ...input, parentFolder: "" })).not.toBe(first);
+    expect(ids({ ...input, computerId: "computer:owned-1a2b3c4d" })).not.toBe(first);
+  });
+
+  it("accepts only a canonical home-relative folder from the gateway", () => {
+    expect(safeHomeRelativeFolder("code/b")).toBe("code/b");
+    for (const bad of ["", "/home/matrix/code/b", "../b", "code/../../b", "code//b", "code/./b"]) expect(safeHomeRelativeFolder(bad)).toBeNull();
   });
 });
