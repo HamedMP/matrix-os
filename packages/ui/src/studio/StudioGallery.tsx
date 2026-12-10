@@ -109,7 +109,7 @@ export function StudioGallery({ children, showAgentFixtures = false, showTermina
         <MachineChip name="Main computer" kind="matrix" connection="connected" />
         <MachineChip name="build-server" kind="ssh" connection="reconnecting" />
         <MachineChip name="kiki-staging" kind="matrix" connection="offline" />
-        <MachineChip name="This Mac" kind="local" connection="connected" compact />
+        <MachineChip name="This computer" kind="local" connection="connected" compact />
       </Board>
       <Board title="Status bar item" note="3031:635 · default, ok, warn, error, accent.">
         <StatusItem>Main computer</StatusItem>

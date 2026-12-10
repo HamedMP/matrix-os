@@ -16,6 +16,7 @@ import {
   useSidebarCollapsed,
   scopeNewMenu,
   useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -170,8 +171,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, sidebarComputers, chats, sidebarAgents, collapsed, search]);
+  // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
+  const sidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
   const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -402,6 +406,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
+  // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
+  const inboxHost: StudioInboxHost = { sources: sidebarSources, onOpen: (item) => openRow(item.row) };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
@@ -518,6 +524,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
+            inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: openStudioInbox }}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
           />}
@@ -532,6 +539,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <MasterChatsChromeProvider value={masterChrome}>
+            <StudioInboxContext.Provider value={inboxHost}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -544,6 +552,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>
             </StudioPaneChromeContext.Provider>
             </WebAppsActionsContext.Provider>

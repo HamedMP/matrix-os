@@ -2,6 +2,7 @@ import { Palette } from "lucide-react";
 import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import { computerIdentityStore } from "../computers/computer-identity-store.js";
 import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
+import { registerStudioInboxSurface } from "../shell/StudioInbox.js";
 
 /**
  * WS-3's own rail items (Studio, Apps, Files, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
@@ -25,4 +26,6 @@ export function registerStudioBuiltins(): void {
       run: (ctx) => computerIdentityStore.open(ctx.id),
     });
   }
+  // Sidebar slice 1c (Figma 97.9): the Inbox tab (`__inbox__`) on both hosts; its data comes from StudioInboxContext.
+  registerStudioInboxSurface();
 }

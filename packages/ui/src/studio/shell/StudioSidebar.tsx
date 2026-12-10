@@ -110,7 +110,7 @@ function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<Stu
         actions={(
           <>
             <Button tone="studio" variant="primary" size="sm" onClick={onAddComputer}>Connect a computer</Button>
-            {onUseThisMac ? <Button tone="studio" variant="outline" size="sm" onClick={onUseThisMac}>Use this computer</Button> : null}
+            {onUseThisMac ? <Button tone="studio" variant="outline" size="sm" onClick={onUseThisMac}>Use This computer</Button> : null}
           </>
         )}
       />

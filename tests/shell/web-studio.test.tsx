@@ -20,7 +20,7 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface } = await import("@matrix-os/ui/studio");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -30,6 +30,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
+        {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
+        {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
       </div>
     );
   }
@@ -480,6 +482,27 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     expect(screen.getByRole("tree", { name: "Sessions" }).closest(".ph-no-capture")).not.toBeNull();
+  });
+
+  // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox tab, the tab
+  // not getting the host's sources (it would say "Open Studio…"), or an Inbox row not opening its terminal.
+  it("the sidebar Inbox row counts what needs you and opens the Inbox tab, whose rows open like the sidebar's", () => {
+    const api = terminalSessions[0] as { visualStatus: string };
+    api.visualStatus = "waiting";
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      fireEvent.click(screen.getByRole("button", { name: "Inbox, 1 need you" }));
+      expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__inbox__"]);
+      expect(screen.getByRole("tab", { name: /Inbox/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("button", { name: "Inbox, 1 need you" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toBeInTheDocument();
+      openWebTerminalRef.mockClear();
+      fireEvent.click(within(screen.getByRole("listitem", { name: /^api/ })).getByRole("button", { name: "Open" }));
+      expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
+    } finally {
+      api.visualStatus = "idle";
+    }
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.

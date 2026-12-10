@@ -94,7 +94,7 @@ export function ComputersPage({ computers, addChoices, onAdd, onOpen, onReconnec
       </header>
       {adding ? <AddComputerChooser available={addChoices} onChoose={(choice) => { setAdding(false); onAdd(choice); }} /> : null}
       {computers.length === 0 ? (
-        <EmptyState icon={Server} title="No computers yet" description="Add This Mac, an SSH server or a Matrix computer." />
+        <EmptyState icon={Server} title="No computers yet" description="Add This computer, an SSH server or a Matrix computer." />
       ) : (
         <div className="st-overview-grid">
           {computers.map((computer) => (
