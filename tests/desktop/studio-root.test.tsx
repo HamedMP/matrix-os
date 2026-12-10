@@ -21,7 +21,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
+  function TabPane({ tab, active, settingsSection, onSettingsClose }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string; onSettingsClose?: () => void }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
@@ -36,7 +36,9 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
       return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
     }
-    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} />
+      {/* The real Settings header draws its × from this handler (SettingsPageArea onClose, shared with Web). */}
+      {onSettingsClose && active ? <button type="button" onClick={onSettingsClose}>Close Settings</button> : null}</div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
@@ -196,6 +198,24 @@ describe("Electron Studio root", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
     expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+  });
+
+  // t1jb parity (Figma 93.x, Web): Settings is a full view with its breadcrumb, not a tab beside Chat / Board /
+  // Terminal. While it is active the tab strip is hidden (as for full-page surfaces); Back to app brings it back.
+  // Fault: Electron showing Settings as one more tab in the strip.
+  it("Settings is a full view: no tab strip while it is active, and Back to app or its header × restores it", async () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    // t1jb (Figma 3512:248904): the 'Settings / …' header has a close × too, doing what Back to app does.
+    act(() => { useTabs.getState().openTab({ kind: "settings", title: "Settings" }); });
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Close Settings" }));
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("fix-ci");
   });
 
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
