@@ -397,7 +397,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
-  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow);
+  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };

@@ -35,10 +35,13 @@ describe("useNextNeedingYouCommand", () => {
     expect(studioCommands.get("studio.next-needing-you")).toBeUndefined();
   });
 
-  it("does nothing when no row is waiting", () => {
+  // ui-review (t22n): the key must answer even when nothing is waiting. Fault: a silent no-op that reads as broken.
+  it("says 'Nothing needs you right now.' when no row is waiting, and opens nothing", () => {
     const openRow = vi.fn();
-    renderHook(() => useNextNeedingYouCommand([row("a", "idle")], "a", openRow));
+    const onNothing = vi.fn();
+    renderHook(() => useNextNeedingYouCommand([row("a", "idle")], "a", openRow, onNothing));
     studioCommands.get("studio.next-needing-you")!.run();
     expect(openRow).not.toHaveBeenCalled();
+    expect(onNothing).toHaveBeenCalledWith("Nothing needs you right now.");
   });
 });
