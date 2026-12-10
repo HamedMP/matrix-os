@@ -81,7 +81,8 @@ export function settingsSource(initial: ProviderSettingsSnapshot) {
 
 const MODELS: Record<string, string[]> = {
   claude_code: ["claude-opus-5", "claude-sonnet-5"], codex: ["gpt-5.6-sol", "gpt-5.6-mini"],
-  pi: ["anthropic:claude-sonnet-5"], opencode: ["anthropic:claude-sonnet-5"], matrix_pi: ["@cf/deepseek-ai/deepseek-v4.1-flash-1017"],
+  pi: ["anthropic:claude-sonnet-5"], opencode: ["anthropic:claude-sonnet-5"],
+  matrix_pi: ["@cf/deepseek-ai/deepseek-v4.1-flash-1017", "anthropic:claude-sonnet-5"],
 };
 
 export function switchCatalog(instances: Array<{ id: string; driverKind: CanonicalProviderDriverKind }>): CanonicalProviderCatalog {

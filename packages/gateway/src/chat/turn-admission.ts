@@ -29,6 +29,7 @@ import { performance } from "node:perf_hooks";
 import { chatSendTimingsEnabled, createChatSendTimer, type ChatSendTimer } from "./send-timing.js";
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 import { proveRunAccount, type ChatRunAccountProof } from "./run-account-proof.js";
+import { ACCOUNT_SWITCH_CONTINUATION, assertAccountSwitchContinuation, type AccountSwitchContinuationGrant } from "./account-switch-continuation.js";
 
 export interface TurnAdmissionOptions {
   repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
@@ -67,6 +68,7 @@ export interface CanonicalTurnProvenance {
     withheldMarkdown: ProjectSetupMarkdownKind[];
   };
   [ROUTINE_DIRECT_DISPATCH]?: RoutineDirectDispatch;
+  [ACCOUNT_SWITCH_CONTINUATION]?: AccountSwitchContinuationGrant;
   routineCreationProof?: string;
   previewTurnProof?: string;
   routineFullAccessProof?: string;
@@ -241,6 +243,8 @@ async function admitTimedTurn(
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
     const accountRef = await proveRunAccount(deps.runAccounts, validated.instance);
+    const continuation = provenance?.[ACCOUNT_SWITCH_CONTINUATION];
+    if (continuation) assertAccountSwitchContinuation(continuation, { principal, owner, chatId, input, accountRef });
     const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
