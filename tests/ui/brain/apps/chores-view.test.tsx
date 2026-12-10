@@ -84,3 +84,30 @@ it("sends raw ordered assignees and reloads the rota after an already accepted s
   expect(acceptChoreSwap).toHaveBeenCalledTimes(2);
   expect(update).not.toHaveBeenCalled();
 });
+
+it("keeps a stale capability from submitting a request the gateway can no longer accept", async () => {
+  const rows = [
+    { id: "bins", name: "Bins", assignee: "You", day: 0, weight: 1 },
+    { id: "laundry", name: "Laundry", assignee: "Sam", day: 2, weight: 1 },
+  ];
+  const personalWritesAvailable = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  const insert = vi.fn();
+  Object.defineProperty(window, "MatrixOS", {
+    configurable: true,
+    value: { db: {
+      find: async (table: string) => table === "chores" ? rows : [],
+      personalWritesAvailable, acceptChoreSwap: vi.fn(), insert,
+    } },
+  });
+  render(<App />);
+
+  const start = await screen.findByRole("button", { name: "Swap a chore" });
+  await act(async () => { fireEvent.click(start); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Ask for the swap" })); });
+
+  expect(insert).not.toHaveBeenCalled();
+  expect(personalWritesAvailable).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Swapping chores is temporarily unavailable.")).toBeVisible();
+  expect(screen.queryByRole("form", { name: "Request a swap" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bins: You, mark done" })).toBeVisible();
+});
