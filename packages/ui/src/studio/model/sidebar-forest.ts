@@ -1,6 +1,6 @@
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, TreeSession } from "./session-tree.js";
-import type { SidebarPrFact } from "./sidebar-shelves.js";
+import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar option A slice 2 (requests/sidebar-option-a.md "Row seam"; Figma 95.1 `3566:282258`, 95.14 `3592:731`):
@@ -52,6 +52,8 @@ export interface SidebarAgentSource {
   updatedAt?: string | null;
   /** Its pull request, when known (an open one puts it on Review). */
   pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); WS-4 does not send them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
 }
 
 /** A Studio terminal tab the user split (Web TerminalApp pane trees, Electron studio-pane-trees). */
@@ -96,6 +98,7 @@ export interface ForestTerminal {
   /** The folder it is in now (home-relative, "" = home), already matched by the host; null or absent = unknown. */
   currentFolder?: string | null;
   pr?: SidebarPrFact | null;
+  lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
   agent?: string | null;
   process?: string | null;

@@ -19,6 +19,17 @@ export type SidebarStatusShelf = (typeof SIDEBAR_STATUS_SHELVES)[number]["id"];
 export interface SidebarPrFact { state: "open" | "merged" | "closed" }
 
 /**
+ * Snooze and settle facts (UX research CONFIRMED 14:3x; Inbox 97.9). Typed until the data owners send them (WS-5
+ * chats, WS-4 agents): a snoozed item waits on Snoozed until `snoozedUntil` or, with `snooze: "until-reply"`, until it
+ * replies; `settledAt` is when a done item settled (visit, PR merge or 7 idle days).
+ */
+export interface SidebarLifecycleFacts {
+  snoozedUntil?: string | null;
+  snooze?: "until-reply" | null;
+  settledAt?: string | null;
+}
+
+/**
  * The shelf a status sits on. Failed folds into Needs you, flagged so the row gets a red mark. An open PR puts the item
  * on Review unless it needs you.
  */

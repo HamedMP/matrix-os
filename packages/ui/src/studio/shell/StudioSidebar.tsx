@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Laptop, ListFilter, Plus, Server } from "lucide-react";
+import { Inbox, Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { SidebarSearch } from "../primitives/SidebarSearch.js";
@@ -49,6 +49,22 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onThenByChange?: (thenBy: SidebarThenBy) => void;
   /** Slice 1d (Figma 99.2): the inline create row (null = closed); its hint names the place's computer. */
   inlineCreate?: Omit<SidebarInlineCreateSpec, "computerLabel"> | null;
+  /** Slice 1c (Figma 97.9): the Inbox row under search; `count` is what needs you across every computer. */
+  inbox?: SidebarInboxSpec;
+}
+
+export interface SidebarInboxSpec { count: number; selected: boolean; onOpen: () => void }
+
+/** Figma 97.9 / 97.2: "Inbox" with an orange needs-you count (none at 0); it opens the Inbox page. */
+function InboxRow({ count, selected, onOpen }: SidebarInboxSpec) {
+  return (
+    <button type="button" className="st-row st-sidebar-inbox" aria-current={selected ? "page" : undefined}
+      aria-label={count > 0 ? `Inbox, ${count} need you` : "Inbox"} onClick={onOpen}>
+      <Inbox aria-hidden strokeWidth={1.75} />
+      <span className="st-row-label">Inbox</span>
+      {count > 0 ? <span className="st-sidebar-inbox-count" aria-hidden>{count > 99 ? "99+" : count}</span> : null}
+    </button>
+  );
 }
 
 /** The inline row with the computer label its hint names. */
@@ -61,13 +77,14 @@ type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGrou
 
 /** Sidebar slice 1b: search, Group by, then one list of zones. */
 function GroupedSidebar(props: OptionAProps) {
-  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate,
+  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
     split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
     computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
   return (
     <div className="st-sidebar ph-no-capture" data-group-by={groupBy}>
       <SidebarSearch value={search} onChange={onSearch} />
+      {inbox ? <InboxRow {...inbox} /> : null}
       <GroupBySwitcher value={groupBy} onChange={onGroupByChange} thenBy={thenBy} onThenByChange={onThenByChange} />
       <div className="st-sidebar-bottom">
         {notice}
@@ -193,7 +210,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
@@ -222,6 +239,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
   return (
     <div className="st-sidebar ph-no-capture" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
+      {inbox ? <InboxRow {...inbox} /> : null}
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={<>
           <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />

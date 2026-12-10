@@ -11,7 +11,7 @@ import {
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
-import type { SidebarPrFact } from "./sidebar-shelves.js";
+import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, many chats 97.7):
@@ -57,6 +57,8 @@ export interface SidebarTerminalSource {
   currentFolder?: string | null;
   /** Its pull request, when known (an open one puts it on Review). No source sends it yet. */
   pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); no source sends them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
@@ -111,6 +113,8 @@ export interface SidebarChatSource extends TreeChat {
   /** A delegated or sub chat's parent (agent node or chat). No chat source sends it yet, so nothing nests. */
   parentId?: string | null;
   pr?: SidebarPrFact | null;
+  /** Snooze and settle facts (Inbox); WS-5 does not send them yet. */
+  lifecycle?: SidebarLifecycleFacts | null;
 }
 
 export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource } from "./sidebar-forest.js";
