@@ -16,6 +16,10 @@ import type { HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
 import type { RabbitProfileService } from "./profile-service.js";
 
+import { registerRabbitTemplateFileRoutes } from "./template-file-routes.js";
+import { registerRabbitTemplateLinkRoutes } from "./template-link-routes.js";
+import type { RabbitTemplateStore } from "./template-store.js";
+
 export const RABBIT_BODY_LIMIT = 64 * 1024;
 
 /** A WS-2 scoped-token principal carries scopes; session principals do not. */
@@ -41,6 +45,8 @@ export function createRabbitRoutes(options: {
   relationships?: import("./relationships.js").RabbitRelationshipService;
   /** Owner database for activity and skills reads. */
   db?: import("kysely").Kysely<unknown>;
+  homePath?: string;
+  templateStore?: RabbitTemplateStore | null;
   gate: RabbitFeatureGate;
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
@@ -90,6 +96,12 @@ export function createRabbitRoutes(options: {
   if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal });
   if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal, limit });
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal, limit });
+  if (options.db && options.profiles && options.hatching && options.homePath) {
+    const transfer = { db: options.db, profiles: options.profiles, drafts: options.hatching.drafts, homePath: options.homePath,
+      getPrincipal, limit, store: options.templateStore ?? null };
+    registerRabbitTemplateFileRoutes(routes, transfer);
+    registerRabbitTemplateLinkRoutes(routes, transfer);
+  }
   routes.get("/api/rabbits/resolve-handle", async (context) => {
     const principal = getPrincipal(context);
     requireScope(principal, "rabbits.read");
