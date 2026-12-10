@@ -256,12 +256,20 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     const release = starterRelease(listing);
     return approval.require(listing.id, release.versionId, "approval_required", release.scopesDigest);
   };
-  const authorizeStarter = async (listing: StarterListing): Promise<void> => {
+  const withInstallSwitch = async (org: Promise<void>): Promise<void> => {
     // Both are asked at once: the lock may be held, and each is bounded by the platform client.
-    const [install, org] = await Promise.allSettled([requireInstallNow(), requireOrgForStarter(listing)]);
+    const [install, approved] = await Promise.allSettled([requireInstallNow(), org]);
     if (install.status === "rejected") throw install.reason;
-    if (org.status === "rejected") throw org.reason;
+    if (approved.status === "rejected") throw approved.reason;
   };
+  const authorizeStarter = (listing: StarterListing): Promise<void> => withInstallSwitch(requireOrgForStarter(listing));
+  // A community release's last word before it is published, for an install and for an update
+  // (asked by the installer with the owner-file lock held, inside the transaction that creates the
+  // release's tables). The platform refused nothing after it served the artifact, and staging and
+  // a migration take time: the switch is asked for as it is now, with the org's answer for this
+  // exact release. `paused` or no answer publishes nothing, and the transaction rolls back.
+  const authorizeRelease = (listingId: string, versionId: string, refusal?: "org_approval_required"): Promise<void> =>
+    withInstallSwitch(approval.require(listingId, versionId, refusal));
   const jobs = createStoreInstallJobs({
     gallery, authorizeStarter,
     homePath: options.homePath,
@@ -273,7 +281,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     canResumeQueued: async () => { const state = await switches.state("install"); return state === "unknown" ? "unknown" : state === "on"; },
     // An install whose commit result was unknown is settled while the gateway runs, too.
     decideCommit: async slug => { await reconcileInterruptedInstalls(options.homePath, { committed: commitLookup, onlyAwaitingCommit: slug }); },
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return notingPause(switches, "install", () => platform.artifact!(listingId, signal)); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return notingPause(switches, "install", () => platform.artifact!(listingId, signal)); }, authorize: signed => authorizeRelease(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
     onInstalled: (job, source) => report(job.listingId, true, source),
   });
   const ready = jobs.ready;
@@ -351,7 +359,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // "your organization must approve this" from the owner's own permission prompt.
   const updates = createStoreUpdates({
     homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null, computer,
-    authorize: (listingId, versionId) => approval.require(listingId, versionId, "org_approval_required"),
+    authorize: (listingId, versionId) => authorizeRelease(listingId, versionId, "org_approval_required"),
   });
   // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
   // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
