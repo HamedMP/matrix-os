@@ -119,8 +119,8 @@ export async function openNewStudioTerminal(computerId?: string): Promise<void> 
   const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId);
   if (target.kind === "local") {
     if (!(await openLocalTerminalTab(target.machine, { background }))) return;
-  } else {
-    await openSingleTerminalTab({ background });
+  } else if (!(await openSingleTerminalTab({ background }))) {
+    return;
   }
   if (movedOn) return;
   const active = useTabs.getState().activeTabId;
