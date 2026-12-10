@@ -216,13 +216,13 @@ describe("Terminal window", () => {
     expect(reads).toEqual([["state:get", { key: "appearance" }]]);
   });
 
-  it("shows a sign-in empty state that hands off to the main window while This Computer stays listed", async () => {
+  it("shows a sign-in empty state that hands off to the main window while This computer stays listed", async () => {
     const operator = installOperator({ ...base, "auth:status": () => ({ signedIn: false, platformHost: "https://app.matrix-os.com", authGeneration: 0 }),
       "terminal-window:focus-main": () => ({ ok: true }) });
     render(<TerminalWindowApp />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
     expect(operator.invoke).toHaveBeenCalledWith("terminal-window:focus-main", {});
-    expect(within(screen.getByRole("list", { name: "Machines" })).getByText("This Computer")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Machines" })).getByText("This computer")).toBeTruthy();
     // Fault detected (Greptile, #3567): Settings only raised the main window, wherever it was.
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(operator.invoke).toHaveBeenCalledWith("terminal-window:focus-main", { to: "settings" });
