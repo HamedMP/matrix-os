@@ -92,7 +92,7 @@ export interface SidebarTreeProps {
   onInlineCreateClose?: (result?: Extract<InlineCreateResult, { ok: true }>) => void;
   /**
    * Figma 97.2: an "Archive N" row ends the list (Live) when the host knows N > 0 (herdr-parity's attention counts,
-   * not wired yet). Clicking it calls `onOpenArchive`; without it the row is plain text.
+   * not wired yet). Clicking it calls `onOpenArchive`; without it the row is not shown.
    */
   archivedCount?: number;
   onOpenArchive?: () => void;
@@ -228,7 +228,8 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   const renameChips = editingComputer?.type === "computer" ? computerNameChips?.(editingComputer.computer.id) ?? [] : [];
   const withInline: readonly TreeRow[] = inlineCreate ? withInlineRow(sourceRows, anchor) : sourceRows;
   const withChips = renameChips.length > 0 && editingKey ? withRenameChipsRow(withInline, editingKey) : withInline;
-  const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
+  // Only when the host can open the archive: a row with nothing behind it would be a dead tree item (ui-review).
+  const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 && onOpenArchive ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
   const levels = treeLevels(rows);
   const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
