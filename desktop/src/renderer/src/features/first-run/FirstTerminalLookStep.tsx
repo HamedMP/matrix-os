@@ -20,14 +20,20 @@ export function FirstTerminalLookStep({ look, onSkip }: { look: ReturnType<typeo
     element?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
   }, []);
   return (
-    <div ref={focusLook} className="absolute inset-x-4 bottom-4 z-10 max-h-full overflow-auto">
+    <div ref={focusLook} className="absolute inset-x-4 bottom-4 z-10 max-h-full overflow-auto"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSkip();
+      }}>
       <FirstRunTerminalLook initialThemeId="matrix-night" initialFollowAppTheme
         detected={detected.length ? [{ app: "ghostty", label: "Ghostty", count: detected.length }] : []}
         importedThemes={look.importedThemes} importedCount={look.importedThemes.length}
         onImport={() => { void look.importGhostty(detected).then((saved) => { if (saved) setDetected([]); }); }}
         onContinue={(selection) => { void look.save(selection); }}
         onSkip={onSkip} />
-      {look.savingError && <p role="alert">Couldn't save the terminal look. Try again.</p>}
+      {look.savingError && <p className="st-notice" role="alert">Couldn't save the terminal look. Try again.</p>}
     </div>
   );
 }

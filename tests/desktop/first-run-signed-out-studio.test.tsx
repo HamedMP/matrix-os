@@ -103,6 +103,19 @@ describe("signed-out Studio", () => {
       key: "terminalFirstRunThemes", value: [expect.objectContaining({ source: "imported", name: "Ghostty custom" })],
     });
   });
+
+  it("uses Escape to skip the look step and return focus to the same terminal", async () => {
+    feature.terminalLook = true;
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!);
+    const pane = await screen.findByText("terminal local:t9");
+    const picker = await screen.findByRole("region", { name: "Pick a terminal look" });
+    fireEvent.keyDown(within(picker).getByRole("option", { name: /Matrix Night/ }), { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Pick a terminal look" })).toBeNull();
+    expect(screen.getByText("terminal local:t9")).toBe(pane);
+    expect(pane).toHaveAttribute("data-focused", "true");
+    expect(invoke).not.toHaveBeenCalledWith("state:set", expect.objectContaining({ key: "terminalFirstRunLook" }));
+  });
   // P0 (Hamed, bugs/electron-signed-out-studio-visual.md): on a Mac the "vibrancy" material made the rail,
   // titlebar and status bar transparent over a window that has no vibrancy (light, while content was dark),
   // and the traffic-light inset was tied to that material.
