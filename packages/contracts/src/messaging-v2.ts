@@ -101,6 +101,7 @@ export type RabbitChannel = z.infer<typeof RabbitChannelSchema>;
 /** "Connected" requires a verified link; "linking" means a live code is waiting for the user's first message. */
 export const RabbitConnectionStatusSchema = z.object({
   channel: RabbitChannelSchema,
+  approvalNoticeUndelivered: z.boolean().optional(),
   /** `confirm`: Telegram only. Someone pressed Start with this owner's link; the owner must confirm (R-T2). */
   state: z.enum(["unavailable", "not_linked", "linking", "confirm", "linked"]),
   maskedHandle: z.string().max(80).nullable(),

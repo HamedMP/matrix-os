@@ -402,12 +402,16 @@ describe("Telegram queue recovery", () => {
     await service.tick();
     for (let tick = 0; tick < 7; tick++) { await service.tick(); now += 30_001; }
     expect(api.sendMessage).toHaveBeenCalledTimes(6);
+    const statusPath = "/api/messaging/rabbit/telegram?include=approval-delivery";
+    expect((await (await routes.request(statusPath)).json()).approvalNoticeUndelivered).toBe(rejected);
+    expect((await (await routes.request("/api/messaging/rabbit/telegram")).json()).approvalNoticeUndelivered).toBeUndefined();
     expect(api.sendMessage.mock.calls.slice(0, 5).every(([, text]) => text.includes(url))).toBe(true);
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining("/open?chat=chat_1"));
     agent.poll.mockResolvedValue({ state: "complete", text: "Final answer" });
     await service.tick();
     expect(api.sendMessage).toHaveBeenCalledTimes(7);
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Final answer");
+    expect((await (await routes.request(statusPath)).json()).approvalNoticeUndelivered).toBe(false);
   });
 
   it("resumes polling after an approval notice was sent but its queue update failed", async () => {

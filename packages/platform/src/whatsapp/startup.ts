@@ -141,7 +141,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
       return verified.authenticated && verified.userId ? verified.userId : null;
     },
   });
-  return withTelegram({ routes: readRoutes(repository.getConnection, { codes, getConnection: repository.getConnection, disconnect: repository.disconnect, businessNumber })
+  return withTelegram({ routes: readRoutes(repository.getConnection, { codes, getConnection: repository.getConnection, hasUndeliveredApproval: repository.hasUndeliveredApproval, disconnect: repository.disconnect, businessNumber })
     .route('/', routes), start: service.start, shutdown: service.shutdown });
 }
 

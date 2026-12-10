@@ -36,8 +36,8 @@ export const panelDivider: CSSProperties = { ...panelRow, borderTop: "1px solid 
 const alertStyle: CSSProperties = { ...panelMuted, padding: "0 14px 12px", color: "var(--matrix-danger-fg, #b42318)" };
 
 /** Unlink waits 5 s for Undo before the request; the row changes only after the server confirms. */
-export function LinkedRow({ channel, label, maskedHandle, connectionId, client, onConnectionChanged }: {
-  channel: RabbitChannel; label: string; maskedHandle: string | null; connectionId: string | null;
+export function LinkedRow({ channel, label, maskedHandle, approvalNoticeUndelivered, connectionId, client, onConnectionChanged }: {
+  channel: RabbitChannel; label: string; approvalNoticeUndelivered?: boolean; maskedHandle: string | null; connectionId: string | null;
   client: MessagingClient; onConnectionChanged: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "undo" | "sending">("idle");
@@ -87,6 +87,7 @@ export function LinkedRow({ channel, label, maskedHandle, connectionId, client, 
         <div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{label}</p>
           <p style={panelMuted}>{maskedHandle ?? "Linked"}</p>
+          {approvalNoticeUndelivered && <p role="status" style={panelMuted}>The approval notice could not be delivered. Open your Matrix Chat to review the request.</p>}
         </div>
         {phase === "undo" ? (
           <span style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
@@ -152,7 +153,7 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
 
   const refresh = useCallback(async () => {
     try {
-      const next = await client.rabbit.status("whatsapp");
+      const next = await client.rabbit.status("whatsapp", "approval-delivery");
       setStatus(next); setFailed(false);
       if (next.state === "linked") setLink(null);
     } catch (refreshError: unknown) {
@@ -180,7 +181,7 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
   }
   if (!status) return <div style={{ ...panelBox, height: 96 }} aria-busy="true" aria-label="WhatsApp" />;
   if (status.state === "linked") {
-    return <div style={panelBox} aria-label="WhatsApp"><LinkedRow channel="whatsapp" label="Phone number" maskedHandle={status.maskedHandle}
+    return <div style={panelBox} aria-label="WhatsApp"><LinkedRow channel="whatsapp" label="Phone number" approvalNoticeUndelivered={status.approvalNoticeUndelivered} maskedHandle={status.maskedHandle}
       connectionId={status.connectionId ?? null} client={client} onConnectionChanged={() => void refresh()} /></div>;
   }
   const pendingRemaining = status.expiresAt ? remainingLabel(status.expiresAt, clock) : null;

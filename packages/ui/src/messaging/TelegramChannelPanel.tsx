@@ -18,7 +18,7 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
 
   const refresh = useCallback(async () => {
     try {
-      const next = await client.rabbit.status("telegram");
+      const next = await client.rabbit.status("telegram", "approval-delivery");
       setStatus(next); setFailed(false);
       // Linked or unavailable: the pending link is done, so polling stops.
       if (next.state === "linked" || next.state === "unavailable") setLink(null);
@@ -56,7 +56,7 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
   }
   if (!status) return <div style={{ ...panelBox, height: 72 }} aria-busy="true" aria-label="Telegram" />;
   if (status.state === "linked") {
-    return <div style={panelBox} aria-label="Telegram"><LinkedRow channel="telegram" label="Telegram account" maskedHandle={status.maskedHandle}
+    return <div style={panelBox} aria-label="Telegram"><LinkedRow channel="telegram" label="Telegram account" approvalNoticeUndelivered={status.approvalNoticeUndelivered} maskedHandle={status.maskedHandle}
       connectionId={status.connectionId ?? null} client={client} onConnectionChanged={() => { setLink(null); void refresh(); }} /></div>;
   }
   if (status.state === "confirm" && status.pendingLinkId) {

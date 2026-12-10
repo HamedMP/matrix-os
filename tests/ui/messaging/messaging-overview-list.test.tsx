@@ -22,8 +22,9 @@ const status = (overrides: Partial<RabbitConnectionStatus> = {}): RabbitConnecti
 function transport(handlers: Partial<Record<"whatsapp" | "workspaces" | "telegram", () => unknown>>, post?: (body: unknown, path: string) => unknown, del?: () => void): MessagingTransport {
   return {
     get: vi.fn(async (path: string) => {
-      const handler = path === "/api/messaging/rabbit/whatsapp" ? handlers.whatsapp : path === "/api/slack/workspaces" ? handlers.workspaces
-        : path === "/api/messaging/rabbit/telegram" ? handlers.telegram ?? (() => ({ ...status(), channel: "telegram", region: "everywhere" }))
+      const resource = path.replace(/\?include=approval-delivery$/, "");
+      const handler = resource === "/api/messaging/rabbit/whatsapp" ? handlers.whatsapp : path === "/api/slack/workspaces" ? handlers.workspaces
+        : resource === "/api/messaging/rabbit/telegram" ? handlers.telegram ?? (() => ({ ...status(), channel: "telegram", region: "everywhere" }))
         : path === "/api/messaging/rabbit/preferences" ? () => ({ voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "Europe/Berlin", revision: 1 }) : undefined;
       if (!handler) throw new MessagingRequestError(404);
       return handler();
@@ -72,6 +73,15 @@ describe("MessagingOverviewList (3g.3)", () => {
 });
 
 describe("RabbitChannelPanel (41.1)", () => {
+  it.each(["whatsapp","telegram"] as const)("shows confirmed approval notice failure in the linked %s panel", async channel => {
+    const linked = () => status({ channel, state:"linked", connectionId, maskedHandle:"Linked", approvalNoticeUndelivered:true });
+    const t = transport({ [channel]: linked });
+    const Panel = channel === "whatsapp" ? RabbitChannelPanel : TelegramChannelPanel;
+    render(<Panel client={createMessagingClient(t)} />);
+    expect(await screen.findByText(/approval notice could not be delivered/i)).toBeTruthy();
+    expect(t.get).toHaveBeenCalledWith(`/api/messaging/rabbit/${channel}?include=approval-delivery`);
+  });
+
   beforeEach(() => { Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } }); });
 
   it("shows the code to send first with a prefilled wa.me link, and never sends anything itself", async () => {

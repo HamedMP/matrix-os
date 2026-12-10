@@ -55,7 +55,7 @@ export interface MessagingClient {
     };
   };
   rabbit: {
-    status(channel: RabbitChannel): Promise<RabbitConnectionStatus>;
+    status(channel: RabbitChannel, include?: "approval-delivery"): Promise<RabbitConnectionStatus>;
     /** WhatsApp needs the declared phone number; Telegram links through a deep link. */
     link(channel: RabbitChannel, input?: { phone: string }): Promise<RabbitLinkStart>;
     /** Telegram (R-T2): the owner confirms the account that pressed Start. */
@@ -80,7 +80,7 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
   const routesGet = async (teamId: string) => SlackRouteSettingsSchema.parse(await transport.get(teamPath(teamId, "/routes")));
   return {
     rabbit: {
-      async status(channel) { return RabbitConnectionStatusSchema.parse(await transport.get(`/api/messaging/rabbit/${channel}`)); },
+      async status(channel, include) { return RabbitConnectionStatusSchema.parse(await transport.get(`/api/messaging/rabbit/${channel}${include ? "?include=approval-delivery" : ""}`)); },
       async link(channel, input) { return RabbitLinkStartSchema.parse(await transport.post(`/api/messaging/rabbit/${channel}/link`, input ?? {})); },
       async confirm(channel, linkId) {
         if (!/^[0-9a-f-]{36}$/i.test(linkId)) throw new MessagingRequestError(422);

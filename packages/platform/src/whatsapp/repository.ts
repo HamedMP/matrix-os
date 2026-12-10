@@ -1,3 +1,4 @@
+import { hasRejectedApprovalNotice } from "../messaging-rabbit/approval-delivery.js";
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { PlatformDB } from '../db.js';
@@ -143,6 +144,17 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     }).onConflict((oc) => oc.column('id').doNothing()).returning('id').executeTakeFirst();
     return !!row;
   }
+  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean> {
+    await platform.ready;
+    // The active queue admits at most 100 jobs per sender. Join to the live owner before reading any ciphertext.
+    const jobs = await db.selectFrom("whatsapp_jobs as j")
+      .innerJoin("whatsapp_connections as c", "c.sender", "j.sender")
+      .select("j.payload").where("c.owner", "=", owner).where("c.id", "=", connectionId)
+      .where("j.worker_state", "in", ACTIVE).where("j.expires_at", ">", now()).where("j.payload", "is not", null)
+      .limit(100).execute();
+    return jobs.some(job => job.payload && hasRejectedApprovalNotice(decodeJobPayload(job.payload, key), owner, connectionId));
+  }
+
   async function getConnection(owner: string): Promise<WhatsAppConnection | null> {
     validateOwner(owner); await platform.ready;
     const row = await db.selectFrom('whatsapp_connections').selectAll().where('owner', '=', owner).executeTakeFirst();
@@ -469,6 +481,6 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       await trx.deleteFrom('whatsapp_jobs').where('state', 'not in', ACTIVE).where('created_at', '<', time - 7 * DAY_MS).execute();
     });
   }
-  return { enqueue, lease, checkpoint, markSending, finish, retry, cleanup, getConnection, getConnectionBySender, disconnect, disconnectBySender, stop, startLink, claim, confirm, isChallengeActive, bindChat };
+  return { hasUndeliveredApproval, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, getConnection, getConnectionBySender, disconnect, disconnectBySender, stop, startLink, claim, confirm, isChallengeActive, bindChat };
 }
 export type WhatsAppRepository = ReturnType<typeof createWhatsAppRepository>;

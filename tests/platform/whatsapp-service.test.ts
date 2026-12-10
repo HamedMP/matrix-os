@@ -417,10 +417,13 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
       expect(send.mock.calls.slice(0, 5).every(([, text]) => text.includes(url))).toBe(true);
       expect(send).toHaveBeenLastCalledWith(sender, expect.stringContaining('/open?chat=chat_1'));
       expect(logError).toHaveBeenCalledWith(expect.objectContaining({ name: 'ApprovalHandoffExhausted' }));
+      expect(await durable.hasUndeliveredApproval(owner, connection.id)).toBe(true);
+      expect(await durable.hasUndeliveredApproval('user_other', connection.id)).toBe(false);
       agent.poll.mockResolvedValue({ state: 'complete', text: 'Final answer' });
       await runtime.tick();
       expect(send).toHaveBeenCalledTimes(7);
       expect(send).toHaveBeenLastCalledWith(sender, 'Final answer');
+      expect(await durable.hasUndeliveredApproval(owner, connection.id)).toBe(false);
     } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
   });
 

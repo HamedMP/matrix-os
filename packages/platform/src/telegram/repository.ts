@@ -1,3 +1,4 @@
+import { hasRejectedApprovalNotice } from "../messaging-rabbit/approval-delivery.js";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 import type { PlatformDB } from "../db.js";
@@ -110,6 +111,17 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       await trx.updateTable("telegram_link_challenges").set({ state: "consumed" }).where("link_id", "=", linkId).execute();
       return connection(row);
     });
+  }
+
+  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean> {
+    await platform.ready;
+    // The active queue admits at most 100 jobs per sender. Join to the live owner before reading any ciphertext.
+    const jobs = await db.selectFrom("telegram_jobs as j")
+      .innerJoin("telegram_connections as c", "c.telegram_user_id", "j.sender")
+      .select(["j.payload", "j.key_id"]).where("c.owner", "=", owner).where("c.id", "=", connectionId)
+      .where("j.state", "in", ACTIVE).where("j.expires_at", ">", now()).where("j.payload", "is not", null)
+      .limit(100).execute();
+    return jobs.some(job => job.payload && hasRejectedApprovalNotice(open(job.payload, job.key_id), owner, connectionId));
   }
 
   async function getConnection(owner: string): Promise<TelegramConnection | null> {
@@ -291,6 +303,6 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       await trx.deleteFrom("telegram_link_challenges").where("owner", "=", owner).execute();
     });
   }
-  return { startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, stop, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
+  return { hasUndeliveredApproval, startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, stop, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
 }
 export type TelegramRepository = ReturnType<typeof createTelegramRepository>;

@@ -12,6 +12,7 @@ export interface RabbitLinkRouteOptions {
   publicOrigin: string;
   whatsapp?: {
     codes: WhatsAppMatrixCodeLinks;
+    hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean>;
     getConnection(owner: string): Promise<{ id: string; sender: string } | null>;
     disconnect(owner: string, connectionId: string): Promise<boolean>;
     /** The Matrix WhatsApp business number, digits only; null hides the wa.me link. */
@@ -52,11 +53,14 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
   app.get("/api/messaging/rabbit/whatsapp", async (c) => {
     const owner = c.get("rabbitOwner");
     const whatsapp = options.whatsapp!;
+    const include = c.req.query("include");
+    if (include !== undefined && include !== "approval-delivery") return fail(c, "invalid", 422);
     const connection = await whatsapp.getConnection(owner);
     if (!connection && !await enabled()) return fail(c, "unavailable", 503);
     const pending = connection ? null : await whatsapp.codes.pending(owner);
     const status: RabbitConnectionStatus = {
       channel: "whatsapp",
+      ...(include && connection ? { approvalNoticeUndelivered: await whatsapp.hasUndeliveredApproval(owner, connection.id) } : {}),
       state: connection ? "linked" : pending ? "linking" : "not_linked",
       maskedHandle: connection ? maskNumber(connection.sender) : pending?.maskedNumber ?? null,
       connectionId: connection?.id ?? null,

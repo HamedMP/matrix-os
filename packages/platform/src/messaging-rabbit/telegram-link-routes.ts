@@ -41,12 +41,15 @@ export function createTelegramLinkRoutes(options: {
   app.get("/api/messaging/rabbit/telegram", async (c) => {
     const owner = c.get("rabbitOwner");
     const { repository } = options.telegram!;
+    const include = c.req.query("include");
+    if (include !== undefined && include !== "approval-delivery") return fail(c, "invalid", 422);
     const connection = await repository.getConnection(owner);
     if (!connection && !await enabled()) return fail(c, "unavailable", 503);
     const pending = connection ? null : await repository.pending(owner);
     c.header("Cache-Control", "no-store");
     return c.json(RabbitConnectionStatusSchema.parse({
       channel: "telegram",
+      ...(include && connection ? { approvalNoticeUndelivered: await repository.hasUndeliveredApproval(owner, connection.id) } : {}),
       state: connection ? "linked" : pending?.state === "bound" ? "confirm" : pending ? "linking" : "not_linked",
       maskedHandle: connection ? (connection.username ? `@${connection.username}` : "your Telegram") : pending?.username ? `@${pending.username}` : null,
       connectionId: connection?.id ?? null,
