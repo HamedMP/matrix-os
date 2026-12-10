@@ -22,7 +22,8 @@ export { chatReplyMetaFor, chatReplyRuns, type ChatReplyRun } from "./chat-reply
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
-export { RewindConfirm, RewindMarker, rewoundMessagesLabel } from "./RewindMarker.js";
+export { RewindConfirm, RewindMarker } from "./RewindMarker.js";
+export { rewoundMessagesLabel } from "./rewind-copy.js";
 export { forkWholeChatOnce, wholeChatForkRequestId, wholeChatForkSettled } from "./fork-request-ids.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";

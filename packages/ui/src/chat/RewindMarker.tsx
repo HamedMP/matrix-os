@@ -1,3 +1,5 @@
+import { rewoundMessagesLabel } from "./rewind-copy.js";
+
 /**
  * Asked when Rewind finds a reply still running (R2). Shown under the chosen message, always visible, so it does not
  * disappear with the hover-only action bar. "Stop and rewind" cancels the run, then rewinds.
@@ -13,11 +15,6 @@ export function RewindConfirm({ onConfirm, onCancel, busy = false }: { onConfirm
         style={{ color: "var(--text-secondary)" }}>Keep running</button>
     </div>
   );
-}
-
-/** "Rewound N messages", shared by the marker and the hosts' keyboard-revert toast. */
-export function rewoundMessagesLabel(hiddenMessages: number): string {
-  return `Rewound ${hiddenMessages} ${hiddenMessages === 1 ? "message" : "messages"}`;
 }
 
 /** "Rewound N messages · Undo" (34.12, R2). Always visible at the cut, in reserved space, until a new turn. */
