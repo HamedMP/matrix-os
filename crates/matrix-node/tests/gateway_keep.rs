@@ -111,8 +111,9 @@ fn a_gateway_that_crashes_is_started_again_with_growing_pauses_until_it_is_ready
         ]
     );
     assert!(matches!(events[7], Event::Ready { .. }));
-    assert_eq!(events[8], Event::Drained(Some(Quiesce::Quiesced { interrupted: 0 })));
-    assert_eq!(events.len(), 9);
+    assert_eq!(events[8], Event::Draining);
+    assert_eq!(events[9], Event::Drained(Some(Quiesce::Quiesced { interrupted: 0 })));
+    assert_eq!(events.len(), 10);
     assert!(nothing_listens(&home), "asked to stop, the loop leaves no gateway behind");
 }
 
@@ -310,5 +311,40 @@ fn a_shutdown_cuts_an_owners_long_drain_short() {
     let bodies = quiesce_bodies(&home);
     assert_eq!(bodies.last(), Some(&json!({"reason": "restart", "waitMs": 300, "onTimeout": "interrupt"})));
     assert!(bodies.len() >= 2, "{bodies:?}");
+    assert!(nothing_listens(&home));
+}
+
+#[test]
+fn a_shutdown_cancels_startup_while_the_gateway_is_waiting_to_become_ready() {
+    let (_root, home) = closed_root();
+    let mut policy = quick();
+    policy.waits.starting = Duration::from_secs(8);
+    let stop = Stop::new();
+    let started = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            stop.ask(StopWhy::Shutdown);
+        });
+        keep_running(&mut || Ok(plan(&home, "never-ready")), &policy, &stop, &mut |_| {})
+    });
+    assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(nothing_listens(&home));
+}
+
+#[test]
+fn a_gateway_that_never_replies_to_quiesce_is_still_stopped() {
+    let (_root, home) = closed_root();
+    let started = Instant::now();
+    let (outcome, events, _) = run(&home, &["quiesce-stalls"], &quick(), |event, stop| {
+        if matches!(event, Event::Ready { .. }) {
+            stop.ask(StopWhy::Shutdown);
+        }
+    });
+    assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
+    assert_eq!(events.last(), Some(&Event::Drained(None)));
+    assert_eq!(quiesce_bodies(&home).len(), 1);
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
     assert!(nothing_listens(&home));
 }

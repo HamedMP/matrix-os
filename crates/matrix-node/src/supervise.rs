@@ -19,7 +19,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(25);
 /// Longer than one platform call (10 s), so a node that is mid-heartbeat
 /// still gets to finish and record that it stopped.
-const CHILD_STOP_GRACE: Duration = Duration::from_secs(15);
+// A Linux computer runtime can finish an in-flight owner-drain slice, then
+// spend up to 11 seconds draining for shutdown and 5 seconds reaping the gateway.
+const CHILD_STOP_GRACE: Duration = Duration::from_secs(20);
 const MAX_RESTART_DELAY: Duration = Duration::from_secs(60);
 /// A child that stayed up this long counts as healthy: the delay resets.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);

@@ -382,15 +382,23 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     }
     let Some(record) = InstallRecord::load(&ctx.paths)? else {
         // No record means install never ran here (or was already undone).
-        // The one thing matrix-node may still have put on the machine is
-        // the Tailscale that `tailscale on` fetched, which has its own record.
+        // The optional computer runtime and Tailscale each have their own records.
         let mut text = String::new();
+        let computer = crate::computer::profile::uninstall(&ctx.paths)?;
+        if let Some(notes) = &computer {
+            text.push_str("Cleared the computer runtime setup. Saved Chats remain on disk.\n");
+            for note in notes {
+                text.push_str(&format!("{note}\n"));
+            }
+        }
         let had_tailscale = crate::tailscale::bundle::Bundle::load(&ctx.paths).is_some();
         for note in crate::tailscale::bundle::uninstall(&ctx.paths)? {
             text.push_str(&format!("{note}\n"));
         }
         text.push_str(if had_tailscale {
             "Removed the Tailscale that matrix-node had downloaded. matrix-node itself is not installed here.\n"
+        } else if computer.is_some() {
+            "The matrix-node service and binary were already absent.\n"
         } else {
             "matrix-node is not installed on this machine, so nothing was removed.\n"
         });
@@ -422,6 +430,11 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
 
     let mut text =
         "Uninstalled matrix-node. Your files, projects and transcripts were not touched.\n".to_string();
+    if let Some(notes) = crate::computer::profile::uninstall(&ctx.paths)? {
+        for note in notes {
+            text.push_str(&format!("{note}\n"));
+        }
+    }
     for file in [ctx.paths.binary(), ctx.paths.previous_binary()] {
         match sha_if_present(&file)? {
             Some(sha256) if record.owns_binary(&sha256) => fsutil::remove_file_if_exists(&file)?,

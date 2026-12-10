@@ -15,8 +15,8 @@
 //! an old gateway back; going back is the explicit `rollback` to the one
 //! bundle kept from before.
 //!
-//! No command calls this yet. The size limits are provisional until a
-//! real bundle has been measured.
+//! `matrix-node computer on` installs the available signed bundle on
+//! first setup. The limits are provisional pending a measured bundle.
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};

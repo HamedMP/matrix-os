@@ -4,7 +4,7 @@
 //! the node's private directory, and every accepted connection is checked
 //! against the kernel's record of who is on the other end.
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::{answer, status, Binding, Epoch, MAX_REQUEST_BYTES};
+use super::{answer, Binding, MAX_REQUEST_BYTES};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::paths::NodePaths;
@@ -44,7 +44,7 @@ impl Drop for Server {
         self.stop.store(true, Ordering::SeqCst);
         // The loop waits in `accept`; one connection of our own wakes it.
         // If that fails the thread is left to end with the process.
-        let woken = UnixStream::connect(&self.path).is_ok();
+        let woken = connect_once(&self.path).is_ok();
         if let Some(thread) = self.thread.take().filter(|_| woken) {
             // A panicked accept loop has nothing left to clean up.
             let _ = thread.join();
@@ -75,11 +75,24 @@ pub fn start(paths: &NodePaths, live: impl Fn() -> Binding + Send + Sync + 'stat
     Ok(Server { path, stop, thread: Some(thread) })
 }
 
-/// Starts the socket for the real node: the binding is read from disk and
-/// numbered on demand.
-pub fn start_for_node(paths: &NodePaths) -> Result<Server> {
+pub(crate) fn start_for_node(paths: &NodePaths, live: super::profile::Live) -> Result<Server> {
     let owned = paths.clone();
-    start(paths, move || status(&owned, &crate::env::process_env, Epoch::Settle))
+    start(paths, move || live.status(&owned, &crate::env::process_env))
+}
+
+/// Reads the local node's current status without starting a supervisor.
+pub(super) fn read_status(paths: &NodePaths) -> Option<Binding> {
+    let mut stream = connect_once(&socket_path(paths)).ok()?;
+    if crate::panes::socket::peer_uid(&stream) != Some(crate::privilege::current_uid()) {
+        return None;
+    }
+    let wait = Duration::from_secs(1);
+    stream.set_read_timeout(Some(wait)).ok()?;
+    stream.set_write_timeout(Some(wait)).ok()?;
+    stream.write_all(b"{\"v\":1,\"op\":\"status\"}\n").ok()?;
+    let mut line = Vec::new();
+    BufReader::new(stream.take(MAX_REQUEST_BYTES as u64)).read_until(b'\n', &mut line).ok()?;
+    serde_json::from_slice(&line).ok()
 }
 
 /// Removes a socket nobody answers on. Anything else in the way is left alone.
@@ -95,11 +108,51 @@ pub(super) fn clear_stale(path: &Path) -> Result<()> {
             path.display()
         )));
     }
-    match UnixStream::connect(path) {
+    match connect_once(path) {
         Ok(_) => Err(Error::local(format!("Another process already answers on {}.", path.display()))),
         Err(err) if err.kind() == ErrorKind::ConnectionRefused => fsutil::remove_file_if_exists(path),
         Err(err) => Err(Error::io("probe", path, err)),
     }
+}
+
+/// A full Unix accept queue must fail promptly instead of blocking shutdown.
+#[cfg(target_os = "linux")]
+pub(super) fn connect_once(path: &Path) -> std::io::Result<UnixStream> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: sockaddr_un is a plain C struct whose empty form is all zeroes.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.is_empty() || bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(std::io::Error::new(ErrorKind::InvalidInput, "Invalid Unix socket path"));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (out, byte) in addr.sun_path.iter_mut().zip(bytes) {
+        *out = *byte as libc::c_char;
+    }
+    // SAFETY: socket returns an owned descriptor on success.
+    let fd = unsafe {
+        libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0)
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fd was created above and has no other owner.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let size = std::mem::size_of_val(&addr) as libc::socklen_t;
+    // SAFETY: addr is initialized and valid for size bytes for the duration of connect.
+    if unsafe { libc::connect(fd.as_raw_fd(), std::ptr::addr_of!(addr).cast(), size) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn connect_once(path: &Path) -> std::io::Result<UnixStream> {
+    UnixStream::connect(path)
 }
 
 /// Counts one connection for as long as it is being served.

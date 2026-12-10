@@ -299,7 +299,10 @@ fn a_gateway_is_asked_to_finish_its_work_and_says_what_is_left() {
         Some(Quiesce::Quiesced { interrupted: 2 })
     );
     // A wait longer than the gateway accepts is sent as the most it accepts.
-    assert!(gateway.quiesce(QuiesceReason::Link, Duration::from_secs(3600), OnTimeout::Report).is_some());
+    assert_eq!(
+        gateway.quiesce(QuiesceReason::Link, Duration::from_secs(3600), OnTimeout::Interrupt),
+        Some(Quiesce::Quiesced { interrupted: 2 })
+    );
     let bodies: Vec<Value> = requests(&home)
         .iter()
         .filter(|request| request["target"] == "/supervisor/quiesce")
@@ -310,7 +313,7 @@ fn a_gateway_is_asked_to_finish_its_work_and_says_what_is_left() {
         [
             json!({"reason": "handover", "waitMs": 200, "onTimeout": "report"}),
             json!({"reason": "handover", "waitMs": 200, "onTimeout": "interrupt"}),
-            json!({"reason": "link", "waitMs": 300000, "onTimeout": "report"}),
+            json!({"reason": "link", "waitMs": 300000, "onTimeout": "interrupt"}),
         ]
     );
     gateway.stop(Duration::from_secs(5));

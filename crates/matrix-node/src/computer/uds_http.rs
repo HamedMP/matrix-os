@@ -103,11 +103,10 @@ pub fn request_within(
     wait: Duration,
 ) -> Result<Reply, Failure> {
     let by = Instant::now() + wait;
-    let mut stream = UnixStream::connect(socket).map_err(|_| Failure::Unreachable)?;
+    let mut stream = super::server::connect_once(socket).map_err(|_| Failure::Unreachable)?;
     if peer_pid(&stream) != Some(listener) {
         return Err(Failure::WrongPeer);
     }
-    stream.set_write_timeout(Some(WAIT)).map_err(|_| Failure::Unreachable)?;
     // The head can carry the bearer and the reply can carry a new one:
     // both are wiped when this returns.
     let mut head = zeroize::Zeroizing::new(format!(
@@ -120,10 +119,13 @@ pub fn request_within(
         head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
     }
     head.push_str("\r\n");
-    stream
-        .write_all(head.as_bytes())
-        .and_then(|()| stream.write_all(body.unwrap_or_default()))
-        .map_err(|_| Failure::Unreachable)?;
+    for bytes in [head.as_bytes(), body.unwrap_or_default()] {
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_write_timeout(Some(left)).is_err() {
+            return Err(Failure::Unreachable);
+        }
+        stream.write_all(bytes).map_err(|_| Failure::Unreachable)?;
+    }
 
     let mut raw = zeroize::Zeroizing::new(Vec::new());
     let mut chunk = zeroize::Zeroizing::new([0u8; 4096]);

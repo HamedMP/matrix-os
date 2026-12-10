@@ -4,7 +4,7 @@
 //! bootstrap descriptor, the bearer claim, health, and stopping.
 //!
 //! Nothing here chooses what program the gateway is or what identity it
-//! gets; both are handed in. No command starts a gateway yet.
+//! gets. The computer profile hands both in before launch.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -348,6 +348,7 @@ pub fn restart_pause(failures: u32) -> Option<Duration> {
 
 #[derive(Debug)]
 pub enum StartError {
+    Cancelled,
     /// Another supervisor holds this home.
     AlreadySupervised,
     /// The gateway ended before it was ready.
@@ -395,6 +396,17 @@ fn new_secret() -> Result<Zeroizing<String>> {
 
 /// Starts the gateway and returns once it reports `ready`.
 pub fn start(launch: &Launch, waits: &Waits) -> std::result::Result<Supervised, StartError> {
+    start_until(launch, waits, &|| false)
+}
+
+pub(super) fn start_until(
+    launch: &Launch,
+    waits: &Waits,
+    cancelled: &dyn Fn() -> bool,
+) -> std::result::Result<Supervised, StartError> {
+    if cancelled() {
+        return Err(StartError::Cancelled);
+    }
     prepare_home(&launch.home, crate::privilege::current_uid())?;
     // A few short retries: a child this process forks for something else
     // holds a copy of a lock just released until it reaches its exec, and
@@ -465,6 +477,10 @@ pub fn start(launch: &Launch, waits: &Waits) -> std::result::Result<Supervised, 
     let gateway = started.child.id();
     let body = Zeroizing::new(json!({"secret": secret.as_str()}).to_string());
     let claimed = loop {
+        if cancelled() {
+            started.stop(waits.stop);
+            return Err(StartError::Cancelled);
+        }
         if let Some(status) = started.try_exit() {
             return Err(started.ended(status));
         }
@@ -496,6 +512,10 @@ pub fn start(launch: &Launch, waits: &Waits) -> std::result::Result<Supervised, 
     let mut by = Instant::now() + waits.starting;
     let mut migrating_by: Option<Instant> = None;
     loop {
+        if cancelled() {
+            started.stop(waits.stop);
+            return Err(StartError::Cancelled);
+        }
         if let Some(status) = started.try_exit() {
             return Err(started.ended(status));
         }
@@ -529,7 +549,16 @@ impl Supervised {
 
     /// `None` when the gateway does not answer with a health object.
     pub fn health(&self) -> Option<Health> {
-        let reply = uds_http::request(&self.socket(), self.child.id(), "GET", "/health", None, None).ok()?;
+        let reply = uds_http::request_within(
+            &self.socket(),
+            self.child.id(),
+            "GET",
+            "/health",
+            None,
+            None,
+            Duration::from_secs(1),
+        )
+        .ok()?;
         (reply.status == 200).then(|| serde_json::from_slice(&reply.body).ok()).flatten()
     }
 
@@ -560,7 +589,7 @@ impl Supervised {
             Some(self.bearer()),
             Some(body.as_bytes()),
             // The gateway answers when its wait is over; allow for the trip.
-            wait + Duration::from_secs(10),
+            wait + Duration::from_secs(1),
         )
         .ok()
         .filter(|reply| reply.status == 200)?;

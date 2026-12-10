@@ -488,7 +488,7 @@ pub struct UpdateOptions {
     pub wait: Duration,
 }
 
-fn release_base(env: EnvLookup<'_>) -> Result<String> {
+pub(crate) fn release_base(env: EnvLookup<'_>) -> Result<String> {
     normalize_release_url(&env("MATRIX_NODE_RELEASE_URL").unwrap_or_else(|| DEFAULT_RELEASE_URL.to_string()))
 }
 

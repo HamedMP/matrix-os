@@ -1,7 +1,5 @@
 //! Keeping a gateway running: the restart rules of the local launch
 //! contract (`handoff/matrix-node-2800-launch-contract.md` §5 and §6).
-//!
-//! No command calls this yet.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -44,6 +42,22 @@ impl Stop {
             1 => Some(StopWhy::Owner),
             _ => Some(StopWhy::Shutdown),
         }
+    }
+}
+
+pub trait StopRequest {
+    fn asked(&self) -> Option<StopWhy>;
+}
+
+impl StopRequest for Stop {
+    fn asked(&self) -> Option<StopWhy> {
+        self.asked()
+    }
+}
+
+impl<F: Fn() -> Option<StopWhy>> StopRequest for F {
+    fn asked(&self) -> Option<StopWhy> {
+        self()
     }
 }
 
@@ -93,6 +107,7 @@ pub enum Event {
     Ready {
         pid: u32,
     },
+    Draining,
     /// The gateway ended by itself.
     Ended(Ended),
     /// It did not get ready; the step it was stuck in.
@@ -127,7 +142,7 @@ pub enum Outcome {
 const SLICE: Duration = Duration::from_millis(50);
 
 /// Sleeps up to `wait`; true when asked to stop meanwhile.
-fn pause(wait: Duration, stop: &Stop) -> bool {
+fn pause(wait: Duration, stop: &dyn StopRequest) -> bool {
     let until = Instant::now() + wait;
     loop {
         if stop.asked().is_some() {
@@ -148,7 +163,7 @@ enum Watched {
     Unhealthy,
 }
 
-fn watch(gateway: &mut Supervised, policy: &Policy, stop: &Stop) -> Watched {
+fn watch(gateway: &mut Supervised, policy: &Policy, stop: &dyn StopRequest) -> Watched {
     let mut missed = 0;
     loop {
         // Its end is noticed within a slice; its health is asked less often.
@@ -179,7 +194,12 @@ fn watch(gateway: &mut Supervised, policy: &Policy, stop: &Stop) -> Watched {
 /// meanwhile is noticed between them and cuts the rest down to the short
 /// shutdown drain. Whatever is still running at the end is marked
 /// interrupted, to be recovered.
-fn drain(gateway: &Supervised, policy: &Policy, stop: &Stop, why: StopWhy) -> Option<launch::Quiesce> {
+fn drain(
+    gateway: &Supervised,
+    policy: &Policy,
+    stop: &dyn StopRequest,
+    why: StopWhy,
+) -> Option<launch::Quiesce> {
     use launch::{OnTimeout, Quiesce, QuiesceReason};
     if why == StopWhy::Owner {
         let until = Instant::now() + policy.drain;
@@ -209,7 +229,7 @@ fn drain(gateway: &Supervised, policy: &Policy, stop: &Stop, why: StopWhy) -> Op
 pub fn keep_running(
     plan: &mut dyn FnMut() -> crate::error::Result<Launch>,
     policy: &Policy,
-    stop: &Stop,
+    stop: &dyn StopRequest,
     report: &mut dyn FnMut(Event),
 ) -> Outcome {
     let mut failures: u32 = 0;
@@ -222,7 +242,7 @@ pub fn keep_running(
             Err(err) => return Outcome::CannotStart(err),
         };
         report(Event::Starting);
-        match launch::start(&launch, &policy.waits) {
+        match launch::start_until(&launch, &policy.waits, &|| stop.asked().is_some()) {
             Ok(mut gateway) => {
                 report(Event::Ready { pid: gateway.pid() });
                 let ready_since = Instant::now();
@@ -232,6 +252,7 @@ pub fn keep_running(
                     Watched::StopAsked(why) => {
                         // A stop is always a drain first. A gateway that
                         // does not answer is stopped all the same.
+                        report(Event::Draining);
                         let drained = drain(&gateway, policy, stop, why);
                         report(Event::Drained(drained));
                         gateway.stop(policy.waits.stop);
@@ -252,6 +273,7 @@ pub fn keep_running(
                     failures = 0;
                 }
             }
+            Err(StartError::Cancelled) => return Outcome::Stopped,
             Err(StartError::AlreadySupervised) => return Outcome::AlreadySupervised,
             Err(StartError::Local(err)) => return Outcome::CannotStart(err),
             Err(StartError::Ended(Ended::DoNotRestart)) => {
