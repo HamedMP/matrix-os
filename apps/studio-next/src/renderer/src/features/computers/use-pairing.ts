@@ -19,7 +19,13 @@ export interface PairingController {
   lookUp(userCode: string): void;
   decide(decision: "approve" | "deny"): void;
   reissue(): void;
+  /** False until the person asks for the command: opening the page never mints a pairing code. */
+  requested: boolean;
+  request(): void;
 }
+
+/** Once asked for in this window, reopening Add a computer shows the command again at once. */
+let askedThisSession = false;
 
 /**
  * Issues the install command for the chosen options (87.1), polls for the computer that runs it,
@@ -34,13 +40,14 @@ export function usePairing(options: InstallOptions, initialCode: string | null):
   const [issuing, setIssuing] = useState(false);
   const [now, setNow] = useState(() => (figma ? Date.parse(FIXTURE_INSTALL.expiresAt) - 13 * 60_000 - 42_000 : Date.now()));
   const [nonce, setNonce] = useState(0);
+  const [requested, setRequested] = useState(() => figma || askedThisSession || initialCode !== null);
   const optionsKey = `${options.os}|${options.footprint}|${options.transport}|${options.browserSidecar}|${options.keepAwake}`;
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
 
   // 87.1: one owner-bound code per option set (the platform hands the same code back for 10 minutes).
   useEffect(() => {
-    if (figma) return;
+    if (figma || !requested) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       setIssuing(true);
@@ -59,7 +66,7 @@ export function usePairing(options: InstallOptions, initialCode: string | null):
     return () => { cancelled = true; clearTimeout(timer); };
     // optionsKey captures every field of `options`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [figma, optionsKey, nonce, initialCode]);
+  }, [figma, optionsKey, nonce, initialCode, requested]);
 
   useEffect(() => {
     if (initialCode && !figma) dispatch({ type: "code", userCode: initialCode, expiresAt: null });
@@ -129,6 +136,8 @@ export function usePairing(options: InstallOptions, initialCode: string | null):
     previewReadiness: figma ? FIXTURE_READINESS : state.phase === "approved" ? state.readiness : null,
     lookUp,
     decide,
-    reissue: () => setNonce((value) => value + 1),
+    reissue: () => { askedThisSession = true; setRequested(true); setNonce((value) => value + 1); },
+    requested,
+    request: () => { askedThisSession = true; setRequested(true); },
   };
 }

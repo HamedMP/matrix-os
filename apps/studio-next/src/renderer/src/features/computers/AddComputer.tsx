@@ -81,8 +81,9 @@ function AddComputer({ options, onOptions, pairing, onPair }: { options: Install
         })}
       </div>
 
-      <div className="mt-5 flex items-start gap-5">
-        <div className="flex w-[633px] shrink-0 flex-col gap-[15px]">
+      {/* Figma 87.1: 633 px + the rest at 1440; narrower (right panel open) the columns share, then stack. */}
+      <div className="mt-5 flex flex-wrap items-start gap-5">
+        <div className="flex min-w-[440px] flex-[633_1_0%] flex-col gap-[15px]">
           <Card>
             <CardTitle title="1. Install mode" pill={<Pill tone="done">Recommended</Pill>} />
             <div role="radiogroup" aria-label="Install mode" className="mt-3 flex flex-col gap-2.5">
@@ -101,7 +102,12 @@ function AddComputer({ options, onOptions, pairing, onPair }: { options: Install
           <Card>
             <CardTitle title="2. Run command" pill={<Chip>SHA-256 verified</Chip>} tip={pairing.install ? `Installer SHA-256 ${pairing.install.sha256.slice(0, 12)}…` : "The command checks the installer's published SHA-256."} />
             <div className="mt-4 flex flex-col gap-2 px-3.5">
-              {pairing.installError ? <ErrorBanner message={pairing.installError} action={<Button size="sm" variant="outline" onClick={pairing.reissue}>Retry</Button>} /> : (
+              {pairing.installError ? <ErrorBanner message={pairing.installError} action={<Button size="sm" variant="outline" onClick={pairing.reissue}>Retry</Button>} /> : !pairing.requested ? (
+                <span className="flex items-center gap-1.5">
+                  <Button size="sm" variant="outline" onClick={pairing.request}>Show install command</Button>
+                  <InfoTip>The command carries a one-time pairing code that lasts 10 minutes, so it's made when you ask for it.</InfoTip>
+                </span>
+              ) : (
                 <code className="type-mono block break-all text-tint-text-done" aria-busy={pairing.issuing}>{command ? `$ ${command}` : "$ …"}</code>
               )}
               <span className="type-mono text-text-faint"># Options: --dry-run · --user · --tarball-file</span>
@@ -114,7 +120,7 @@ function AddComputer({ options, onOptions, pairing, onPair }: { options: Install
           </Card>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-[15px]">
+        <div className="flex min-w-[280px] flex-[340_1_0%] flex-col gap-[15px]">
           <Card>
             <CardTitle title="3. Connection" />
             <p className="type-small m-0 mt-2.5 text-text-muted">No open ports needed.</p>
