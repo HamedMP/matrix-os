@@ -17,7 +17,9 @@ describe("ui-config schemas", () => {
       expect(parseUiConfigFile(surface, defaultUiConfig(surface))).toEqual({ ok: true, config: defaultUiConfig(surface) });
       expect(defaultUiConfig(surface)).toMatchObject({ version: 1, revision: 0 });
     }
-    expect(defaultUiConfig("sidebar")).toMatchObject({ groupBy: "space" });
+    expect(defaultUiConfig("sidebar")).toMatchObject({ groupBy: "space", idleShelfDays: 3 });
+    expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 7 } })).toMatchObject({ ok: true, config: { idleShelfDays: 7 } });
+    expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 31 } })).toMatchObject({ ok: false, reason: "invalid" });
   });
 
   it("applies a declarative patch: top-level keys replace, decorations merge, the revision moves on", () => {

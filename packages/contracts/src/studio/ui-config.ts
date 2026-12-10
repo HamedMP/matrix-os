@@ -26,6 +26,8 @@ const SidebarFields = {
   }),
   pins: z.array(z.strictObject({ kind: z.enum(["terminal", "space", "project", "folder", "computer"]), id: RowKey })).max(MAX_PINS),
   favourites: z.array(z.strictObject({ kind: z.enum(["terminal", "space", "project", "folder", "computer"]), id: RowKey })).max(MAX_PINS),
+  /** Days without activity before a row moves to the 'Idle Nd+' shelf (Figma 95). */
+  idleShelfDays: z.number().int().min(1).max(30),
 };
 const RailIds = z.array(StudioRailItemIdSchema.refine((id) => !(STUDIO_LOCKED_RAIL_ITEMS as readonly string[]).includes(id))).max(STUDIO_MAX_RAIL_ITEMS);
 const RailFields = { order: RailIds, hidden: RailIds };
@@ -48,7 +50,7 @@ const DEFAULTS: { [S in UiConfigSurface]: UiConfig<S> } = {
     version: 1, revision: 0, groupBy: "space",
     sections: [{ kind: "spaces" }, { kind: "scoped-list" }, { kind: "chats" }],
     decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true },
-    pins: [], favourites: [],
+    pins: [], favourites: [], idleShelfDays: 3,
   },
   rail: { version: 1, revision: 0, order: [], hidden: [] },
   tabs: { version: 1, revision: 0, pinned: [] },
