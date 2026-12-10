@@ -42,7 +42,7 @@ export function ComputerSettingsRow({ computer, onOpen, onWake, waking = false, 
   return (
     <View testID={`settings-computer-${computer.id}`} style={[styles.row, computer.state === "offline" && styles.dimmed]}>
       {onOpen ? (
-        <PressableScale accessibilityRole="button" accessibilityLabel={`Open ${computer.label} in Studio`} onPress={onOpen} style={styles.details}>
+        <PressableScale accessibilityRole="button" accessibilityLabel={`Open ${computer.label} in Studio, ${status.word}`} onPress={onOpen} style={styles.details}>
           {details}
         </PressableScale>
       ) : <View style={styles.details}>{details}</View>}

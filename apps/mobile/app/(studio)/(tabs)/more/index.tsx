@@ -8,7 +8,7 @@ import type { MoreLinkId } from "@matrix-os/contracts/mobile";
 
 import { MNavBar } from "@/components/m/NavBar";
 import { SettingsCard, SettingsLinkRow, SettingsSectionTitle } from "@/components/studio-settings/SettingsChrome";
-import { AppsTabIcon, FolderIcon, SettingsTabIcon, SharedIcon, SkillIcon, type IconData } from "@/components/ui";
+import { AppsTabIcon, ChatsTabIcon, FolderIcon, SettingsTabIcon, SharedIcon, SkillIcon, type IconData } from "@/components/ui";
 import { mTokens } from "@/lib/m-tokens";
 import { MORE_GROUPS } from "@/lib/studio/more-links";
 
@@ -20,6 +20,7 @@ const ROW_ICONS: Record<MoreLinkId, IconData> = {
   store: SkillIcon,
   files: FolderIcon,
   apps: AppsTabIcon,
+  chats: ChatsTabIcon,
   settings: SettingsTabIcon,
 };
 

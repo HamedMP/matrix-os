@@ -5,7 +5,7 @@ import { FREE_PLAN_COPY } from "./free-plan-copy.js";
  * both Native and Web Mobile show, in order. Each surface maps a row id to its
  * own screen or route; labels and order live here so they cannot drift.
  */
-export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "apps" | "files" | "settings";
+export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "apps" | "files" | "chats" | "settings";
 
 export interface MoreLinkCopy {
   id: MoreLinkId;
@@ -21,8 +21,8 @@ export interface MoreGroupCopy {
 /**
  * Figma M12.1 order. Phase 1 adaptations: Team opens what is shared with you on a
  * phone (ENG-767 §19); Browser runs stays (a Phase 1 journey); Mail and Calendar
- * (Phase 2) and Help and feedback (no destination yet) are left out. Chat and
- * Terminal open from Studio, so they are not repeated here.
+ * (Phase 2) and Help and feedback (no destination yet) are left out. Keep Chats
+ * here until Studio can reopen an existing conversation from its own screen.
  */
 export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
   {
@@ -40,6 +40,7 @@ export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
       { id: "store", label: "Matrix Store", detail: "Free apps for your computer" },
       { id: "files", label: "Files", detail: "Files on your computer" },
       { id: "apps", label: "My apps", detail: "Apps on your computer" },
+      { id: "chats", label: "Chats", detail: "Your existing conversations" },
     ],
   },
   {

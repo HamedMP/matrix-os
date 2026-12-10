@@ -24,6 +24,7 @@ describe("More (M12.1, Figma 3233:10181)", () => {
       ["Matrix Store", "/store"],
       ["Files", "/files"],
       ["My apps", "/apps"],
+      ["Chats", "/(drawer)"],
       ["Settings", "/(studio)/(tabs)/more/settings"],
     ];
     const rows = screen.getAllByRole("button");

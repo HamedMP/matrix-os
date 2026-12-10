@@ -332,20 +332,24 @@ describe("chat screen: new chat", () => {
 
   it("holds a new chat's model and Send until the choice saved on this phone has been read", async () => {
     await composerChoices.forget();
+    const storageRead = jest.spyOn(AsyncStorage, "getItem");
+    const read = storageRead.getMockImplementation()!;
     let finishRead!: (value: string | null) => void;
-    jest.spyOn(AsyncStorage, "getItem").mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
-    render(<ChatScreen />);
-    fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Ship it");
+    const savedChoice = new Promise<string | null>((resolve) => { finishRead = resolve; });
+    await storageRead.withImplementation((key, callback) => key === "matrix_os_composer_choice_v1" ? savedChoice : read(key, callback), async () => {
+      render(<ChatScreen />);
+      fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Ship it");
 
-    expect(screen.getByRole("button", { name: "Send message" }).props.accessibilityState).toMatchObject({ disabled: true });
-    fireEvent.press(screen.getByRole("button", { name: "Send message" }));
-    expect(mockSendMessage).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Send message" }).props.accessibilityState).toMatchObject({ disabled: true });
+      fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+      expect(mockSendMessage).not.toHaveBeenCalled();
 
-    const low = { instanceId: "matrix_pi_default", model: "sonnet", options: [{ id: "effort", value: "low" }] };
-    await act(async () => finishRead(JSON.stringify({ entries: [{ scope: "user_a:amin:primary", choice: { selection: low } }] })));
-    fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+      const low = { instanceId: "matrix_pi_default", model: "sonnet", options: [{ id: "effort", value: "low" }] };
+      await act(async () => finishRead(JSON.stringify({ entries: [{ scope: "user_a:amin:primary", choice: { selection: low } }] })));
+      fireEvent.press(screen.getByRole("button", { name: "Send message" }));
 
-    expect(mockSendMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: null, selection: low }), expect.anything());
+      expect(mockSendMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: null, selection: low }), expect.anything());
+    });
   });
 
   it("remembers on this phone the model and effort chosen in the composer", () => {

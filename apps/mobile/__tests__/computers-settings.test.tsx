@@ -35,7 +35,7 @@ it("opens Studio filtered to the tapped computer", async () => {
   const Computers = settingsRoute("computers");
   renderSettings(<Computers />);
 
-  fireEvent.press(await screen.findByRole("button", { name: "Open Build server in Studio" }));
+  fireEvent.press(await screen.findByRole("button", { name: "Open Build server in Studio, Retry 3" }));
   expect(mockNavigate).toHaveBeenCalledWith({ pathname: "/(studio)/(tabs)/studio", params: { selectComputer: "alice:ssh" } });
 });
 

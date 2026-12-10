@@ -13,7 +13,7 @@ import { WebMobileStoreMount } from "./web-mobile-store-mount";
 import { WebBrowserRuns } from "./WebBrowserRuns";
 import { WebSharedWithMeScreen } from "./web-team-sharing-mounts";
 import {
-  AgentsGlyph, AppsGlyph, ChevronGlyph, FolderGlyph, GlobeGlyph, PackageGlyph, ScheduleGlyph, SettingsGlyph, TeamGlyph,
+  AgentsGlyph, AppsGlyph, ChatGlyph, ChevronGlyph, FolderGlyph, GlobeGlyph, PackageGlyph, ScheduleGlyph, SettingsGlyph, TeamGlyph,
   type MobileIcon,
 } from "../m/icons";
 
@@ -24,7 +24,7 @@ const CLASSIC_PATH: Partial<Record<MoreLinkId, string>> = {
 
 const ROW_ICON: Record<MoreLinkId, MobileIcon> = {
   agents: AgentsGlyph, schedules: ScheduleGlyph, shared: TeamGlyph, browser: GlobeGlyph,
-  store: PackageGlyph, files: FolderGlyph, apps: AppsGlyph, settings: SettingsGlyph,
+  store: PackageGlyph, files: FolderGlyph, apps: AppsGlyph, chats: ChatGlyph, settings: SettingsGlyph,
 };
 
 function MoreRow({ id, label, detail, onPress }: { id: MoreLinkId; label: string; detail: string; onPress: () => void }) {
@@ -77,12 +77,13 @@ export function WebMobileMoreTab({ computers, gateway, onClassic, onOpenChat }: 
   }
 
   // swarm-stub: Agents and Schedules join when WS-4's Agents built-in is integrated (D23).
-  const available = new Set<MoreLinkId>(["shared", "apps", "files", "settings", ...(storeEnabled && storeHome ? ["store" as const] : []), ...(storeHome ? ["browser" as const] : [])]);
+  const available = new Set<MoreLinkId>(["shared", "apps", "files", "chats", "settings", ...(storeEnabled && storeHome ? ["store" as const] : []), ...(storeHome ? ["browser" as const] : [])]);
   const open = (id: MoreLinkId) => {
     const path = CLASSIC_PATH[id];
     if (path) openInClassic(path);
     // My apps is the classic launcher's app grid on Web Mobile.
     else if (id === "apps") onClassic();
+    else if (id === "chats") onOpenChat();
     else if (id === "store") setScreen("store");
     else if (id === "settings") setScreen("settings");
     else if (id === "shared") openSharedWithMe(null);

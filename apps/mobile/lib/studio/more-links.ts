@@ -24,6 +24,7 @@ const HREFS: Record<MoreLinkId, string> = {
   store: "/store",
   apps: "/apps",
   files: "/files",
+  chats: "/(drawer)",
   settings: "/(studio)/(tabs)/more/settings",
 };
 

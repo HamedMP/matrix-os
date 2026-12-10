@@ -11,11 +11,11 @@ describe("M12.1 More groups", () => {
     ]);
   });
 
-  it("follows Figma M12.1: an untitled Agents group with Team, then Apps, then You (Phase 1 rows only)", () => {
-    const all = moreGroupsFor(new Set(["agents", "schedules", "shared", "browser", "store", "files", "apps", "settings"]));
+  it("groups More and retains access to existing conversations alongside the Figma M12.1 rows", () => {
+    const all = moreGroupsFor(new Set(["agents", "schedules", "shared", "browser", "store", "files", "apps", "chats", "settings"]));
     expect(all.map((group) => [group.title, group.links.map((link) => link.label)])).toEqual([
       ["", ["Agents", "Schedules", "Team", "Browser runs"]],
-      ["Apps", ["Matrix Store", "Files", "My apps"]],
+      ["Apps", ["Matrix Store", "Files", "My apps", "Chats"]],
       ["You", ["Settings"]],
     ]);
     // Team opens what is shared with you on a phone (ENG-767 §19).
