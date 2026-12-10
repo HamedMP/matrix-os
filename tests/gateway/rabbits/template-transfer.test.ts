@@ -51,4 +51,12 @@ describe("portable RabbitTemplateV1 (34.8)", () => {
   it("refuses to export recognized credential text that cannot be safely projected", () => {
     expect(() => exportRabbitTemplate({ ...profile, purpose: "Use the supplied sk-fixturetokennotreal" }, [], homePath)).toThrow("invalid_request");
   });
+
+  it.each(["xoxb-fixture-token-not-real", "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----"])(
+    "refuses credential material inside otherwise portable text (%s)", (credential) => {
+      expect(() => exportRabbitTemplate({ ...profile, purpose: `Use ${credential} to check CI` }, [], homePath)).toThrow("invalid_request");
+      const { template } = exportRabbitTemplate(profile, [], homePath);
+      expect(() => rabbitTemplateDraftPayload({ ...template, character: { ...template.character, purpose: credential } }, homePath)).toThrow("invalid_request");
+    },
+  );
 });
