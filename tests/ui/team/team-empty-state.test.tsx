@@ -29,7 +29,9 @@ describe("L6.2 Team · just you", () => {
     expect(container.querySelector(".st-empty-glyph svg")).not.toBeNull();
     expect(screen.getByRole("heading", { name: "Invite your team" })).toBeTruthy();
     expect(screen.getByText(COPY)).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Team · Northwind");
+    // Figma L6.2 header: "Team" in the title weight, the organization name greyed beside it (t1jb nit on 717782a38d).
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Team");
+    expect(screen.getByText("Northwind").closest("[data-tone=muted]")).not.toBeNull();
     const invite = screen.getByRole("button", { name: "Invite people" });
     expect(invite.querySelector("svg")).not.toBeNull();
     fireEvent.click(invite);

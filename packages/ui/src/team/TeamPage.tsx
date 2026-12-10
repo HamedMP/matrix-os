@@ -40,7 +40,7 @@ function TeamHeader({ title, subtitle, actions }: { title: string; subtitle?: st
 
 const EMPTY_TITLE = "Invite your team";
 const EMPTY_COPY = "Share boards, rabbits, and computers with your team.";
-/** L6.2's small page header: "Team · <org>" on one line. */
+/** L6.2's small page header: "Team" with the organization name greyed beside it. */
 const compactHeader: CSSProperties = { ...header, padding: "12px 24px" };
 
 export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyInviteLink, studio = false }: {
@@ -50,7 +50,14 @@ export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyIn
   onCopyInviteLink?: () => void;
   studio?: boolean;
 }) {
-  const heading = <header style={compactHeader}><h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>{`Team · ${organizationName}`}</h1></header>;
+  const heading = (
+    <header style={compactHeader}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+        <h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Team</h1>
+        <span data-tone="muted" style={muted}>{organizationName}</span>
+      </div>
+    </header>
+  );
   if (studio) {
     // Figma L6.2 (3185:127144) on the Studio empty state (3032:443): people icon in its circle, + Invite people, outlined Copy invite link.
     return (
