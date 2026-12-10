@@ -41,11 +41,14 @@ describe("ThemeGallery (3g.13)", () => {
   });
 
   // Fault: an unreadable custom accent is applied, or offline clicks silently do nothing.
+  // Figma 3g.13: the swatch row ends in 'Custom…'; the hex field appears only after it.
   it("refuses a low-contrast custom accent and disables apply offline", () => {
     const onApply = vi.fn();
     const { rerender } = render(<ThemeGallery themes={themes} active={active} onApply={onApply} />);
+    expect(screen.queryByLabelText("Custom accent")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Custom…" }));
     fireEvent.change(screen.getByLabelText("Custom accent"), { target: { value: "#eeeeee" } });
-    fireEvent.click(screen.getByText("Custom…"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply accent" }));
     expect(screen.getByRole("alert").textContent).toMatch(/too faint/);
     expect(onApply).not.toHaveBeenCalled();
     rerender(<ThemeGallery themes={themes} active={active} offline onApply={onApply} />);
@@ -53,10 +56,18 @@ describe("ThemeGallery (3g.13)", () => {
     expect((screen.getByLabelText("Theme: Paper") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("says when there are no custom themes and when an applied file is gone", () => {
+  it("says where custom themes go and when an applied file is gone", () => {
     render(<ThemeGallery themes={{ items: themes.items.filter((t) => t.source === "builtin"), skipped: 0 }} active={{ ...active, fellBack: true }} onApply={vi.fn()} />);
-    expect(screen.getByText("No custom themes · Drop a JSON into ~/system/themes")).toBeTruthy();
+    expect(screen.getByText("Drop theme JSON in ~/system/themes/.")).toBeTruthy();
     expect(screen.getByText("Your theme file is gone, so Matrix is showing.")).toBeTruthy();
+  });
+
+  // Figma 3g.13 (3050:12976) copy: Themes 'Palette generated from base, canvas, accent.'; Accent 'Overrides theme
+  // accent for buttons and focus.'. Fault: copy drifting from the frame.
+  it("uses Figma's section copy", () => {
+    render(<ThemeGallery themes={themes} active={active} onApply={vi.fn()} />);
+    expect(screen.getByText("Palette generated from base, canvas, accent.")).toBeTruthy();
+    expect(screen.getByText("Overrides theme accent for buttons and focus.")).toBeTruthy();
   });
 
   it("checks custom accents", () => {
