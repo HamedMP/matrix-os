@@ -75,6 +75,9 @@ const NO_MACHINES: readonly LocalMachine[] = [];
 const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getState().tabs) if (tab.chatId === chatId) closeStudioTab(tab.id); };
 
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
+/** Shows the tab an open just made active (scope and folder pages open through the bound host). */
+const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
 const desktopRailClient = (): RailSdkClient | null => {
   const api = useConnection.getState().api;
@@ -430,12 +433,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
-  const openRow = (row: SidebarRow) => {
+  const openRow = useCallback((row: SidebarRow) => {
     if (row.type === "computer") { setSelection(row.computer.id); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
     openStudioRow(row, computerId);
-  };
+  }, [setSelection, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
   useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
@@ -443,7 +446,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
   const runtimeComputers = useRuntimeComputers((s) => s.computers);
   const accountComputers = useMemo(() => desktopAccountComputers(runtimeComputers, localComputers), [runtimeComputers, localComputers]);
-  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers };
+  // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
+  const inboxHost = useMemo<StudioInboxHost>(() => ({
+    sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
@@ -471,14 +477,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }), []);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
-  const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
-  const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
-  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderTab });
+  const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderTab }), [placedSources]);
   // A folder page tab selects its project or folder group, as a terminal tab selects its row.
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const selectedSidebarKey = sidebarKeyForTab(activeTab, computerId) ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const openScope = (scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); };
-  const scopeHost: StudioScopePageHost = {
+  const openScope = useCallback((scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); }, [scopeOpener]);
+  // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
+  const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
     ready: sessionsLoaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
@@ -490,7 +495,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
       else void openNewStudioTerminal(id);
     },
-  };
+  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, openScope, computerId, folderHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected

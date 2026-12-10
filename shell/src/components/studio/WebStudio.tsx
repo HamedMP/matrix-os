@@ -440,14 +440,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const openRow = (row: SidebarRow) => {
+  const openRow = useCallback((row: SidebarRow) => {
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
     // WS-4/D63: another computer's agent row opens on that computer; this computer's rows open by ref.
     if (openWebStudioAgentRow(row, COMPUTER_ID)) return;
     if (row.type === "session") { setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") openChatRow(row.chat.id);
-  };
+  }, [attention, openChatRow]);
   // 6.5: the last 3 active Terminal tabs stay attached so switching back is instant; the rest suspend.
   const terminalTabIds = useMemo(() => windows.filter((win) => win.path.startsWith("__terminal__")).map((win) => win.id), [windows]);
   const warmTerminals = useWarmTerminalTabs(activeId ?? null, terminalTabIds);
@@ -460,10 +460,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
   const accountComputers = useWebAccountComputers(COMPUTER_ID);
-  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers };
+  // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
+  const inboxHost = useMemo<StudioInboxHost>(() => ({
+    sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
-  const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
+  const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
   // A project row's "+" › New terminal opens in that project's own workspace (L5.1).
   const newTerminalInProject = (project: { id: string; name: string }) => {
     const match = terminals.projects.find((p) => p.id === project.id || p.slug === project.id || p.name === project.name);
@@ -481,8 +484,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }), [open]);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
-  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderPage });
-  const scopeHost: StudioScopePageHost = {
+  const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
+  const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
@@ -495,7 +498,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else newTerminal();
     },
     openScope: scopeOpener.open,
-  };
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, folderHost, newTerminal, scopeOpener]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });

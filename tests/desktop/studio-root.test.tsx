@@ -9,11 +9,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
+// The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
+const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  function HostProbe() {
+    hostProbe.inbox.push(useContext(StudioInboxContext));
+    hostProbe.scope.push(useContext(StudioScopePageContext));
+    return null;
+  }
   function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
@@ -22,7 +29,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     const back = useStudioPageBack();
     if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
     // The real Inbox surface, so the host's StudioInboxContext is exercised.
-    if (isStudioInboxRef(tab.studioRef)) return <StudioInboxSurface />;
+    if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
@@ -866,6 +873,28 @@ describe("Electron Studio root", () => {
       unbind();
       useTerminalAgentEvents.setState({ tabs: {} } as never);
       useShellSessions.setState({ sessions: [] } as never);
+    }
+  });
+
+  // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
+  // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
+  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+      const before = { inbox: hostProbe.inbox.at(-1), scope: hostProbe.scope.at(-1) };
+      hostProbe.inbox.length = 0;
+      hostProbe.scope.length = 0;
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "a" } });
+      expect(hostProbe.inbox.length).toBeGreaterThan(0);
+      expect(before.inbox).toBeTruthy();
+      expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
+      expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+    } finally {
+      unbind();
     }
   });
 

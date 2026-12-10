@@ -17,11 +17,18 @@ function render(ui: React.ReactElement) {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
+// The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
+const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
+  function HostProbe() {
+    hostProbe.inbox.push(useContext(StudioInboxContext));
+    hostProbe.scope.push(useContext(StudioScopePageContext));
+    return null;
+  }
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -32,7 +39,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
         {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
-        {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
+        {win.path === "__inbox__" ? <><StudioInboxSurface /><HostProbe /></> : null}
         {/* The real scope pages (slice 5), with the ref the window was opened with, so StudioScopePageContext is exercised. */}
         {win.path === "__space__" ? <StudioSpacePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
@@ -509,6 +516,22 @@ describe("Web Studio", () => {
     } finally {
       api.visualStatus = "idle";
     }
+  });
+
+  // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
+  // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
+  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    const before = { inbox: hostProbe.inbox.at(-1), scope: hostProbe.scope.at(-1) };
+    hostProbe.inbox.length = 0;
+    hostProbe.scope.length = 0;
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "a" } });
+    expect(hostProbe.inbox.length).toBeGreaterThan(0);
+    expect(before.inbox).toBeTruthy();
+    expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
+    expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
   });
 
   // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Web, the space/computer tab not getting the
