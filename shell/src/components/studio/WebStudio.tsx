@@ -25,7 +25,7 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
 } from "@matrix-os/ui/studio";
-import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
@@ -216,6 +216,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  const documentComputerId = StudioComputerIdSchema.safeParse(`computer:${webDocumentSlot()}`).data ?? COMPUTER_ID;
+  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id === COMPUTER_ID ? documentComputerId : id), [sidebarTreeComputers, documentComputerId]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert with no owner).
   const attention = useStudioAttention(startup.cacheScope?.userId ?? null, webAttentionClient, sidebarSources, { defaultComputerId: COMPUTER_ID, notify: attentionNotify });
   const placedSources = attention.sources;
@@ -630,6 +632,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
+        computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
