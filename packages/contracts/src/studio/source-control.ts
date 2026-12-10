@@ -69,6 +69,11 @@ export const StudioSourceControlCommitMessageRequestSchema = z.strictObject({
   ...ProjectRef,
   paths: z.array(RepoPath).min(1).max(STUDIO_SOURCE_CONTROL_MAX_FILES).optional(),
 }).refine(oneProject, ONE_PROJECT);
+/** Who would draft the message: the owner's default route's label, or not ready (the button says why). */
+export const StudioSourceControlDraftAgentResponseSchema = z.strictObject({
+  ready: z.boolean(),
+  label: z.string().min(1).max(32).nullable(),
+});
 export const StudioSourceControlCommitMessageResponseSchema = z.strictObject({
   /** Conventional Commits, at most 72 characters. */
   subject: z.string().min(1).max(72),

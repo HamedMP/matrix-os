@@ -98,6 +98,25 @@ it("stops a running draft on a second click or when the view closes", async () =
   expect(signals[1]!.aborted).toBe(true);
 });
 
+// t1jb: the button names the owner's actual default, is disabled with the reason when nothing can draft, and is
+// gone when this computer cannot draft at all.
+it("names the drafting agent, or disables the button with a reason, or hides it", async () => {
+  const base = createFixtureSourceControlPort();
+  const { unmount } = render(<SourceControlView port={{ ...base, getDraftAgent: async () => ({ ready: true, label: "codex" }) }} />);
+  expect(await screen.findByRole("button", { name: "Ask codex to write the message" })).toBeTruthy();
+  unmount();
+  const second = render(<SourceControlView port={{ ...base, getDraftAgent: async () => ({ ready: false, label: null }) }} />);
+  const disabled = await screen.findByRole("button", { name: "Ask Matrix to write the message" });
+  expect((disabled as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("Set a Matrix AI default in Settings to draft messages.")).toBeTruthy();
+  second.unmount();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  render(<SourceControlView port={{ ...base, getDraftAgent: async () => { throw new Error("unavailable"); } }} />);
+  await screen.findByRole("button", { name: /Commit 3 files/ });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByRole("button", { name: /to write the message$/ })).toBeNull();
+});
+
 // Fault (vacuous truth): a clean branch shows an empty diff area with Commit still offered.
 it("shows the empty state when there are no changes", async () => {
   render(<SourceControlView port={createFixtureSourceControlPort({ status: { ...SOURCE_CONTROL_FIXTURE_STATUS, files: [] } })} />);

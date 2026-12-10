@@ -102,4 +102,10 @@ describe("gateway port: pull requests", () => {
     const { port: big } = port(() => json({ error: "too_large" }, 413));
     await expect(big.suggestCommitMessage?.()).rejects.toMatchObject({ code: "too_large", copy: "These changes are too large to draft a message from." });
   });
+
+  it("asks who would draft the message", async () => {
+    const { request, port: p } = port(() => json({ ready: true, label: "claude" }));
+    expect(await p.getDraftAgent?.()).toEqual({ ready: true, label: "claude" });
+    expect(request.mock.calls[0]![0]).toBe(`/api/studio/source-control/commit-message/agent?project=${encodeURIComponent(PROJECT)}`);
+  });
 });

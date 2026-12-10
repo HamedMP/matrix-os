@@ -15,6 +15,7 @@ import {
   StudioPrFactsRequestSchema,
   StudioSourceControlCommitMessageRequestSchema,
   StudioSourceControlCommitMessageResponseSchema,
+  StudioSourceControlDraftAgentResponseSchema,
   StudioPrFactsResponseSchema,
   type StudioSourceControlErrorCode,
   type StudioSourceControlProjectRef,
@@ -51,7 +52,10 @@ const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 413
  */
 export interface CommitMessageDrafter {
   draft(input: { owner: { type: "personal"; ownerId: string }; diff: string; projectId?: string; signal: AbortSignal }): Promise<{ subject: string; body: string }>;
+  /** The route draft() would use, or null whenever it would answer not_ready. */
+  describeDefaultRoute?(input: { owner: { type: "personal"; ownerId: string }; projectId?: string; signal: AbortSignal }): Promise<{ harness: string; label: string } | null>;
 }
+const DRAFT_AGENT_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
 const DRAFT_CODES = new Set<StudioSourceControlErrorCode>(["unavailable", "not_ready", "too_large", "invalid_request"]);
 
 /** The drafter's code when it is one it may send; anything else is logged by name and reads as unavailable. */
@@ -246,6 +250,26 @@ export function createStudioSourceControlRoutes(options: {
         console.warn("[studio-source-control] pull requests unavailable", error instanceof Error ? error.name : typeof error);
       }
       return c.json(StudioSourceControlPullRequestResponseSchema.parse({ pullRequest, canOpen: hasRemote && branch !== "detached" }));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  // The button's "Ask <label> to write the message", or disabled with a reason when nothing can draft (t1jb).
+  routes.get("/api/studio/source-control/commit-message/agent", async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const drafter = options.commitMessageDrafter;
+    if (!drafter) return c.json({ error: "unavailable" }, 503);
+    const query = StudioSourceControlProjectQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { project } = await options.resolveProject(query.data, principal);
+      // A drafter without the lookup (WS-5 phase A) drafts on Matrix AI only.
+      if (!drafter.describeDefaultRoute) return c.json(StudioSourceControlDraftAgentResponseSchema.parse({ ready: true, label: "Matrix" }));
+      const route = await drafter.describeDefaultRoute({ owner: { type: "personal", ownerId: principal.userId }, ...(project.id ? { projectId: project.id } : {}), signal: c.req.raw.signal });
+      const label = route && DRAFT_AGENT_LABEL.test(route.label.trim()) ? route.label.trim() : "Matrix";
+      return c.json(StudioSourceControlDraftAgentResponseSchema.parse(route ? { ready: true, label } : { ready: false, label: null }));
     } catch (error: unknown) {
       return failure(c, error);
     }

@@ -6,6 +6,7 @@ import {
   StudioSourceControlDiffSchema,
   StudioSourceControlErrorCodeSchema,
   StudioSourceControlCommitMessageResponseSchema,
+  StudioSourceControlDraftAgentResponseSchema,
   StudioSourceControlStatusSchema,
   type StudioSourceControlErrorCode,
 } from "@matrix-os/contracts/studio";
@@ -85,6 +86,7 @@ export function createGatewaySourceControlPort(options: { gateway: StudioSourceC
     commit: (message, commitOptions) => guarded(async () => StudioSourceControlCommitResponseSchema.parse(await gateway.commit(project, message, commitOptions?.paths))),
     push: () => guarded(async () => { await gateway.push(project); }),
     pull: () => guarded(async () => { await gateway.pull(project); }),
+    getDraftAgent: () => guarded(async () => StudioSourceControlDraftAgentResponseSchema.parse(await gateway.draftAgent(project))),
     suggestCommitMessage: (draftOptions) => guarded(async () => {
       const draft = StudioSourceControlCommitMessageResponseSchema.parse(await gateway.commitMessage(project, draftOptions?.paths, draftOptions?.signal));
       return draft.body ? `${draft.subject}\n\n${draft.body}` : draft.subject;

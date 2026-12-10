@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StudioSourceControlCommitMessageResponseSchema } from "@matrix-os/contracts/studio";
+import { StudioSourceControlCommitMessageResponseSchema, StudioSourceControlDraftAgentResponseSchema } from "@matrix-os/contracts/studio";
 import { createStudioSourceControl } from "../../packages/gateway/src/studio-source-control/git-repo.js";
 import { createProjectResolver, createStudioSourceControlRoutes, type CommitMessageDrafter } from "../../packages/gateway/src/studio-source-control/routes.js";
 
@@ -112,3 +112,30 @@ describe("commit message draft route", () => {
     expect(bad.status).toBe(503);
   });
 });
+
+// t1jb: the button names the owner's actual default ("Ask claude…") and is disabled with a reason when nothing can
+// draft. Faults: a label for a route that can't run, a long or odd label shown as-is, a lookup failure leaking.
+describe("commit message draft agent route", () => {
+  const get = (hono: Hono) => hono.request("/api/studio/source-control/commit-message/agent?slug=demo");
+  const draft = async () => ({ subject: "x", body: "" });
+
+  it("names the default route that would draft, or says nothing can", async () => {
+    const s = setup();
+    const describe = vi.fn(async () => ({ harness: "claude", label: "claude" }));
+    const ready = await get(app(s, { draft, describeDefaultRoute: describe }));
+    expect(ready.headers.get("cache-control")).toContain("no-store");
+    expect(StudioSourceControlDraftAgentResponseSchema.parse(await ready.json())).toEqual({ ready: true, label: "claude" });
+    expect(describe).toHaveBeenCalledWith({ owner: { type: "personal", ownerId: "owner-1" }, projectId: "proj_demo", signal: expect.any(AbortSignal) });
+    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => null }))).json()).toEqual({ ready: false, label: null });
+  });
+
+  it("falls back to Matrix for a drafter without the lookup or an odd label, and answers 503 without a drafter or on failure", async () => {
+    const s = setup();
+    expect(await (await get(app(s, { draft }))).json()).toEqual({ ready: true, label: "Matrix" });
+    expect(await (await get(app(s, { draft, describeDefaultRoute: async () => ({ harness: "x", label: "a".repeat(80) }) }))).json()).toEqual({ ready: true, label: "Matrix" });
+    expect((await get(app(s))).status).toBe(503);
+    const failing = await get(app(s, { draft, describeDefaultRoute: async () => { throw new Error("provider secret"); } }));
+    expect([failing.status, await failing.json()]).toEqual([503, { error: "unavailable" }]);
+  });
+});
+

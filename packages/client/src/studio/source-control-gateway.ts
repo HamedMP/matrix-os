@@ -53,6 +53,8 @@ export function createStudioSourceControlGateway(request: StudioRequest) {
     pull: (project: StudioSourceControlProject) => post("pull", { ...project }),
     pullRequest: (project: StudioSourceControlProject) => call(`/api/studio/source-control/pull-request?${query(project)}`, {}, READ_TIMEOUT_MS),
     createPullRequest: (project: StudioSourceControlProject) => post("pull-request", { ...project }),
+    /** Who would draft a commit message here: { ready, label }. */
+    draftAgent: (project: StudioSourceControlProject) => call(`/api/studio/source-control/commit-message/agent?${query(project)}`, {}, READ_TIMEOUT_MS),
     /** 3h.1 "Ask claude to write the message" for these paths (all when unnamed); `signal` stops the draft. */
     commitMessage: (project: StudioSourceControlProject, paths?: readonly string[], signal?: AbortSignal) => call("/api/studio/source-control/commit-message", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...project, ...(paths ? { paths: [...paths] } : {}) }),

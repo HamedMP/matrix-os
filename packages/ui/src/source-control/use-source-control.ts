@@ -6,8 +6,12 @@ import { SourceControlPortError } from "./gateway-source-control-port.js";
 export type SourceControlDiffEntry = { state: "loading" } | { state: "ready"; diff: SourceControlDiff } | { state: "error" };
 export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "suggest" | null;
 
+/** The "Ask … to write the message" button: hidden, disabled with a reason, or naming who drafts. */
+export type SourceControlDraftAgent = { state: "hidden" } | { state: "not-ready" } | { state: "ready"; label: string | null };
+
 export interface SourceControlView {
   status: SourceControlStatus | null;
+  draftAgent: SourceControlDraftAgent;
   loadState: "loading" | "ready" | "error";
   /** Why the last load failed, when the port said: the project folder has no git repository of its own. */
   loadErrorKind: "not_a_repository" | null;
@@ -48,6 +52,20 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   const [actionError, setActionError] = useState<string | null>(null);
   const alive = useRef(true);
   const suggestAbort = useRef<AbortController | null>(null);
+  // Without a lookup the port drafts with the session agent (the gallery fixture); otherwise wait for the answer.
+  const [draftAgent, setDraftAgent] = useState<SourceControlDraftAgent>(() => (port.getDraftAgent ? { state: "hidden" } : { state: "ready", label: null }));
+  useEffect(() => {
+    if (!port.getDraftAgent) return;
+    let current = true;
+    port.getDraftAgent().then(
+      (answer) => { if (current) setDraftAgent(answer.ready ? { state: "ready", label: answer.label } : { state: "not-ready" }); },
+      (error: unknown) => {
+        console.warn("[source-control] draft agent unavailable", error instanceof Error ? error.name : typeof error);
+        if (current) setDraftAgent({ state: "hidden" });
+      },
+    );
+    return () => { current = false; };
+  }, [port]);
   const loadSeq = useRef(0);
   const diffsRef = useRef(diffs);
   useEffect(() => { diffsRef.current = diffs; }, [diffs]);
@@ -160,7 +178,7 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   };
 
   return {
-    status, loadState, loadErrorKind, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
+    status, draftAgent, loadState, loadErrorKind, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
     refresh, select, loadDiff,
     setMessage: (next) => setMessageState(next.slice(0, SOURCE_CONTROL_MESSAGE_MAX)),
     setIncluded: (path, included) => setExcluded((current) => (included ? current.filter((entry) => entry !== path) : current.includes(path) ? current : [...current, path])),

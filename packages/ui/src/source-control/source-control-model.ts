@@ -19,6 +19,7 @@ export const SOURCE_CONTROL_STATUS_COLOR: Record<SourceControlFileStatus, string
 };
 
 export const SOURCE_CONTROL_COPY = {
+  draftNotReady: "Set a Matrix AI default in Settings to draft messages.",
   emptyTitle: "No changes",
   emptyDescription: "Edits on this branch show up here, ready to commit.",
   loadError: "Couldn't load changes. Try again.",

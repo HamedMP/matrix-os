@@ -45,7 +45,9 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
   const status = view.status;
   if (!status) return <aside className="st-sc-sidebar" aria-label="Source control" aria-busy={view.loadState === "loading" ? true : undefined} />;
   const files = status.files;
-  const agent = status.sessionAgent?.trim() || "Matrix";
+  const drafting = view.draftAgent;
+  // The owner's default route names the agent when the port can ask (Matrix when it can't say); else the session's agent.
+  const agent = port.getDraftAgent ? (drafting.state === "ready" && drafting.label) || "Matrix" : status.sessionAgent?.trim() || "Matrix";
   return (
     <aside className="st-sc-sidebar" aria-label="Source control">
       <div className="st-sc-branch">
@@ -65,12 +67,16 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             </Button>
             {canPush(port, status) ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           </div>
-          {port.suggestCommitMessage ? (
-            <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest"
-              disabled={view.busy === "suggest" ? false : view.busy !== null || view.includedPaths.length === 0} onClick={() => void view.suggestMessage()}>
-              <Sparkles aria-hidden strokeWidth={1.75} />
-              {view.busy === "suggest" ? "Stop writing the message" : `Ask ${agent} to write the message`}
-            </Button>
+          {port.suggestCommitMessage && drafting.state !== "hidden" ? (
+            <>
+              <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest"
+                disabled={drafting.state === "not-ready" || (view.busy === "suggest" ? false : view.busy !== null || view.includedPaths.length === 0)}
+                onClick={() => void view.suggestMessage()}>
+                <Sparkles aria-hidden strokeWidth={1.75} />
+                {view.busy === "suggest" ? "Stop writing the message" : `Ask ${agent} to write the message`}
+              </Button>
+              {drafting.state === "not-ready" ? <p className="st-sc-hint st-sc-suggest-reason">{SOURCE_CONTROL_COPY.draftNotReady}</p> : null}
+            </>
           ) : null}
         </div>
       ) : canPush(port, status) && status.ahead > 0 ? (

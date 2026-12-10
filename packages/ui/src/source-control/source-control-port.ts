@@ -69,6 +69,8 @@ export interface SourceControlPort {
   createDraftPullRequest?(): Promise<SourceControlPullRequest>;
   /** 3h.1 "Ask claude to write the message" for these paths (all when unnamed); `signal` stops it. */
   suggestCommitMessage?(options?: { paths?: readonly string[]; signal?: AbortSignal }): Promise<string>;
+  /** Who would draft the message (the owner's default route), or not ready. Without it the view uses `sessionAgent`. */
+  getDraftAgent?(): Promise<{ ready: boolean; label: string | null }>;
 }
 
 export const SOURCE_CONTROL_MESSAGE_MAX = 5000;
