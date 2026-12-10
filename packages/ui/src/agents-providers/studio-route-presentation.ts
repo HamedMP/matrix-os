@@ -1,4 +1,4 @@
-import { isKeylessNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute, KEYLESS_OPENCODE_PROVIDER_ID, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { capabilityRowStatus } from "./workflow-row-status.js";
 import { gatewayChatAvailableMicrousd, gatewayPolicyAllowsModel } from "./utils.js";
 
@@ -15,8 +15,14 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
     || !gatewayPolicyAllowsModel(snapshot.gatewayPolicy, harness.route.modelId));
   const unavailable = disallowed || harness.routeAvailability === "catalog_unavailable" || invalidEffective || (!effective && Boolean(harness.configuredAccessSourceId || harness.accessSourceId));
   const activeOperation = ["Installing", "Uninstalling", "Connecting"].includes(connection);
+  // Owner-disabled: its catalog and sources aren't discovered by design (ENG-787), so the saved route is presented
+  // from what it says (lead #14d): OpenCode's own free provider is free, the model gets a readable label, and the row
+  // reads Disabled alone. Readiness is never claimed from this; Turn on runs discovery.
+  // Only where discovery is skipped while off (OpenCode, ENG-787): another harness's unavailable route is a real failure.
+  const off = harness.installState === "installed" && harness.configuredEnabled === false && harness.harness === "opencode";
   // OpenCode's free models need no sign-in and carry no funding claim (fid-harness fb89990cf3).
-  const keyless = isKeylessNativeHarnessRoute(harness, effective);
+  const keyless = isKeylessNativeHarnessRoute(harness, effective)
+    || (off && !effective && harness.harness === "opencode" && harness.route.providerId === KEYLESS_OPENCODE_PROVIDER_ID);
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
     if (keyless && !unavailable && harness.configuredEnabled !== false) status = "Ready";
@@ -57,10 +63,17 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
       : keyless ? "Free · no sign-in needed"
       : loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough),
     signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
-    model: model?.displayName ?? harness.route.modelId,
-    modelProvider: provider?.displayName ?? harness.route.providerId,
-    unavailable: unavailable && status !== "Route unavailable",
+    model: model?.displayName ?? (off ? savedModelLabel(harness.route.modelId) : harness.route.modelId),
+    modelProvider: provider?.displayName ?? (off && harness.route.providerId === KEYLESS_OPENCODE_PROVIDER_ID ? "OpenCode" : harness.route.providerId),
+    unavailable: unavailable && !off && status !== "Route unavailable",
   };
+}
+
+/** A saved model id's readable label when its catalog isn't loaded (owner-disabled): 'opencode:big-pickle' -> 'Big Pickle'. */
+function savedModelLabel(modelId: string): string {
+  const bare = modelId.slice(Math.max(modelId.lastIndexOf(":"), modelId.lastIndexOf("/")) + 1);
+  const words = bare.split(/[-_]+/).filter(Boolean);
+  return words.length ? words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") : modelId;
 }
 
 export function studioCatalogStatus(entry: ProviderHarnessCatalogEntry, operation?: string) {
