@@ -654,6 +654,17 @@ describe("Web Studio", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
     expect(useWindowManager.getState().focusedWindowId).toBe("t1");
     expect(shell()).toHaveAttribute("data-sidebar", "open");
+    let release!: ReturnType<typeof registerRailItem>;
+    act(() => { release = registerRailItem({ id: "rabbit-test", label: "Rabbit test", icon: STUDIO_RAIL_ICONS.rabbits,
+      onSelect: () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__rabbit-test__" }, { title: "Rabbit test" }) }); });
+    try {
+      openPage();
+      fireEvent.click(railButton("Rabbit test"));
+      const state = useWindowManager.getState();
+      expect(state.windows.find((win) => win.id === state.focusedWindowId)?.path).toBe("__rabbit-test__");
+    } finally {
+      act(release);
+    }
   });
 
   it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {

@@ -647,8 +647,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
-          // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
-          if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
+          // Rail actions run before this callback. Only fall back if the full page is still active.
+          const stillOnPage = (useWindowManager.getState().focusedWindowId ?? activeId) === activeId;
+          if (pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
           // Figma 3b.8: Apps opens the Apps tab, or focuses it when it is already open (as on Electron).
           if (id === "apps") open(WEB_APPS_TITLE, WEB_APPS_PATH);
