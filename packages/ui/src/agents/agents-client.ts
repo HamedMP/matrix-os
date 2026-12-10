@@ -104,6 +104,7 @@ export interface AgentsClient {
     rename(nodeId: string, name: string, baseRevision: number): Promise<AgentNode>;
     pin(nodeId: string, pinned: boolean, baseRevision: number): Promise<AgentNode>;
     archive(nodeId: string, confirmStop: boolean): Promise<AgentNode>;
+    archiveTerminal(ref: { workspaceId: string; tabId: string; incarnation: string }): Promise<AgentNode>;
     restore(nodeId: string): Promise<AgentNode>;
     remove(nodeId: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
@@ -305,6 +306,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       rename: (nodeId, name, baseRevision) => sessionWrite(nodeId, "rename", { name, baseRevision }),
       pin: (nodeId, pinned, baseRevision) => sessionWrite(nodeId, "pin", { pinned, baseRevision }),
       archive: (nodeId, confirmStop) => sessionWrite(nodeId, "archive", { confirmStop }),
+      archiveTerminal: ref => request("/api/agents/sessions/archive-terminal",
+        { method: "POST", body: JSON.stringify({ ...ref, confirmStop: true }) },
+        value => AgentNodeSchema.parse((value as { node?: unknown }).node)),
       restore: (nodeId) => sessionWrite(nodeId, "restore", {}),
       async remove(nodeId) {
         await request(`/api/agents/sessions/${encodeURIComponent(nodeId)}`, { method: "DELETE" }, () => undefined);

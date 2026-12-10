@@ -2,12 +2,13 @@ import { toast } from "sonner";
 import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
 import {
   registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow, copyTerminalId, requestSidebarRename,
-  openAccountPool, presenceLimitAction, type StudioTerminalPresence,
+  gatewayTerminalPresence, openAccountPool, presenceLimitAction, type StudioTerminalPresence,
 } from "@matrix-os/ui/studio";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import {
   activeStudioTab, activeStudioTabId, findStudioSession, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
+import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { closeStudioTab, openStudioRow } from "./studio-actions";
 import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
 
@@ -24,6 +25,13 @@ const sessionOf = (ctx: RowMenuContext): ShellSessionSummary | undefined =>
 /** This computer's terminals and This Mac / SSH ones (session names are unique there) at a usage limit. */
 const limitOf = (ctx: RowMenuContext) =>
   (ctx.computerId === currentComputerId || ctx.id.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? presenceLimitAction(livePresenceOf(ctx.id)) : null);
+
+export function readDesktopReportedAgentTitle(context: RowMenuContext): string | undefined {
+  const session = sessionOf(context);
+  if (!session || session.status !== "active" || session.incarnation !== context.incarnation) return;
+  const presence = gatewayTerminalPresence(context.id, useTerminalAgentEvents.getState().tabs, Date.now());
+  if (presence?.agent) return session.subtitle || "Agent session";
+}
 
 /** Opens the row's terminal as the active Studio tab and returns that tab's id. */
 function openRow(ctx: RowMenuContext): string | null {

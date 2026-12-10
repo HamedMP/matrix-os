@@ -33,6 +33,11 @@ let livePresenceOf: (name: string) => StudioTerminalPresence | null = () => null
 const limitOf = (ctx: RowMenuContext) => (sessionOf(ctx) ? presenceLimitAction(livePresenceOf(ctx.id)) : null);
 
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
+export function readWebReportedAgentTitle(context: RowMenuContext): string | undefined {
+  const session = sessionOf(context);
+  if (!session || session.status !== "active" || session.incarnation !== context.incarnation || !liveAgentOf(context.id)) return;
+  return session.title || "Agent session";
+}
 const running = (session: SessionSummaryLike | undefined) => Boolean(session && ["working", "needs-you"].includes(sessionStatus(session)));
 
 /**
