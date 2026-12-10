@@ -1,14 +1,14 @@
 import { ServerCog } from "lucide-react";
 import { registerSettingsPage, settingsPages } from "../settings/registry.js";
-import { createActions, registerCreateAction, registerStudioCommand, registerTabSurface, studioCommands, tabSurfaces } from "../studio/registry/registries.js";
+import { registerStudioCommand, registerTabSurface, studioCommands, tabSurfaces } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { ADD_COMPUTER_BUILTIN_PATH, ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, addComputerTabRef } from "./default-client.js";
 import { AddComputerSettingsPage, AddComputerSurface } from "./surfaces.js";
 
 /**
- * Registers "Add a computer" (spec 2798 §7.2): the `__add-computer__` tab surface, a New… menu entry,
- * ⌘K, and a Settings page next to Computers. Idempotent; returns an undo.
- * swarm-stub: WS-3 adds the Computers sidebar `+` and the first-run step that open the same surface.
+ * Registers "Add a computer" (spec 2798 §7.2): the `__add-computer__` tab surface, ⌘K and a Settings page next to
+ * Computers. Not a New… entry: Figma L7.1's New… menu has none (t1jb); the Computers sidebar `+` opens Computers.
+ * Idempotent; returns an undo.
  */
 export function registerComputeOnboardingStudio(host: StudioHost): () => void {
   const undo: Array<() => void> = [];
@@ -16,7 +16,6 @@ export function registerComputeOnboardingStudio(host: StudioHost): () => void {
   if (!tabSurfaces.get(`builtin:${ADD_COMPUTER_BUILTIN_PATH}`)) {
     undo.push(registerTabSurface({ id: `builtin:${ADD_COMPUTER_BUILTIN_PATH}`, kind: "builtin", path: ADD_COMPUTER_BUILTIN_PATH, title: ADD_COMPUTER_TITLE, icon: ServerCog, flag: COMPUTE_NODES_FLAG, component: AddComputerSurface }));
   }
-  if (!createActions.get("add-computer")) undo.push(registerCreateAction({ id: "add-computer", label: ADD_COMPUTER_TITLE, icon: ServerCog, flag: COMPUTE_NODES_FLAG, order: 60, run: open }));
   if (!studioCommands.get("compute.add")) {
     undo.push(registerStudioCommand({ id: "compute.add", title: ADD_COMPUTER_TITLE, group: "Computers", icon: ServerCog, flag: COMPUTE_NODES_FLAG, keywords: ["pair", "join", "node", "ssh", "tailscale"], run: open }));
   }

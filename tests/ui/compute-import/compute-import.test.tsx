@@ -417,10 +417,13 @@ describe("Light and Dark (87.10-87.12)", () => {
 });
 
 describe("registrations", () => {
-  it("registers both surfaces, commands, the New… entry and Settings pages behind their own flags", () => {
+  // Figma L7.1 (t1jb on 9d3d279865): New… has no "Add a computer"; it is reached from the Computers header +, ⌘K
+  // and Settings. Fault: an extra New… row that Figma's menu doesn't have.
+  it("registers both surfaces, commands and Settings pages behind their own flags, with no New… entry", () => {
     const host = { openTab: vi.fn(), openSettings: vi.fn() };
     const undo = [registerComputeOnboardingStudio(host), registerSetupImportStudio(host)];
-    createActions.get("add-computer")!.run();
+    expect(createActions.get("add-computer")).toBeUndefined();
+    studioCommands.get("compute.add")!.run();
     studioCommands.get("setup-import.open")!.run();
     expect(host.openTab.mock.calls.map(([ref]) => ref.path)).toEqual(["__add-computer__", "__setup-import__"]);
     expect(settingsPages.get("add-computer")?.flag).toBe("studio_v2_compute_nodes");

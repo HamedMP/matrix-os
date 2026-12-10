@@ -26,6 +26,19 @@ export interface SessionSummaryLike {
 
 export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string; /** The project's folder on its computer (right panel context). */ localPath?: string }
 
+/**
+ * The status bar's branch for the active tab (Figma section 89 / 3b.14): its terminal's own branch, else the default
+ * branch of the tab's project on its computer; nothing for a tab with neither.
+ */
+export function activeTabBranch({ session, project, projects }: {
+  session?: { branch?: string } | null;
+  project?: { slug: string } | null;
+  projects: readonly ProjectLike[];
+}): string | undefined {
+  if (session?.branch) return session.branch;
+  return project ? projects.find((candidate) => candidate.slug === project.slug)?.defaultBranch : undefined;
+}
+
 const VISUAL: Record<NonNullable<SessionSummaryLike["visualStatus"]>, StudioStatusKind> = {
   running: "working",
   waiting: "needs-you",

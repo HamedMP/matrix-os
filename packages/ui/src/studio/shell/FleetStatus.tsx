@@ -4,6 +4,7 @@ import type { FleetHealth } from "../model/fleet-health.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { StatusItem } from "../primitives/StatusItem.js";
+import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 
 const MAX_STACKED_MARKS = 4;
 
@@ -27,7 +28,9 @@ export function FleetStatus({ health, branch, onOpenComputers, popoverOpen, wrap
       {health.text}
     </span>
   ) : health.text;
-  const segment = <StatusItem icon={stacked ? undefined : Server} tone={health.tone} onClick={onOpenComputers ?? (wrapHealth ? () => undefined : undefined)} label={`Computers: ${health.text}`} aria-expanded={popoverOpen}>{text}</StatusItem>;
+  // One computer shows its own kind's icon (Figma section 89: a cloud for a Matrix computer); several, the stack.
+  const icon = stacked ? undefined : health.total === 1 && health.kind ? STUDIO_COMPUTER_ICONS[health.kind] : Server;
+  const segment = <StatusItem icon={icon} tone={health.tone} onClick={onOpenComputers ?? (wrapHealth ? () => undefined : undefined)} label={`Computers: ${health.text}`} aria-expanded={popoverOpen}>{text}</StatusItem>;
   return (
     <>
       {wrapHealth ? wrapHealth(segment) : segment}
