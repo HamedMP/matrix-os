@@ -9,7 +9,7 @@ import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
@@ -299,9 +299,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const fileAuthorityRef = useRef<string | null>(null);
   useEffect(() => { panelComputerRef.current = panelComputerId; }, [panelComputerId]);
   const activePath = activeWindow?.path;
+  // The title is a dependency too: Web reuses one window per built-in path, and a new ref there (the next file's
+  // diff) retitles it, so its surface's project is read again.
+  const activeTitle = activeWindow?.title;
   const panelScope = useMemo(
-    () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions }) : null),
-    [panelComputerId, activePath, openedTerminal, terminals.sessions],
+    () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions,
+      builtinProject: (path) => surfaceProjectFor(webWindowRef(path, panelComputerId)) }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- activeTitle re-reads the retitled window's remembered ref
+    [panelComputerId, activePath, activeTitle, openedTerminal, terminals.sessions],
   );
   const projectPathOf = useMemo(() => projectPathsByComputer(panelComputerId ? [{ computerId: panelComputerId, projects: terminals.projects }] : []), [panelComputerId, terminals.projects]);
   const panelContext = useMemo<RightPanelContext | null>(
