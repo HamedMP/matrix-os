@@ -37,9 +37,9 @@ export const NAV: readonly NavGroup[] = [
   ] },
   { id: "connect", label: "Connect", pages: [
     { id: "messaging", label: "Messaging", icon: MessageSquare, figma: "3048:11353" },
-    { id: "connect-apps", label: "Connect apps", icon: PlugZap, figma: "3048:12110" },
-    { id: "import-chats", label: "Import chats", icon: Download, figma: "3049:11861", built: true },
+    { id: "connect-apps", label: "Connect apps", icon: PlugZap, figma: "3048:12110", built: true },
     { id: "task-sources", label: "Task sources", icon: ListChecks, figma: "3080:30313", built: true },
+    { id: "import-chats", label: "Import chats", icon: Download, figma: "3049:11861", built: true },
   ] },
   { id: "workspace", label: "Workspace", pages: [
     { id: "computers", label: "Computers", icon: Server, figma: "3049:12637", built: true },

@@ -31,6 +31,7 @@ import { SkillsPage } from "./pages/Skills";
 import { QuickCommandsPage } from "./pages/QuickCommands";
 import { ComputerUsePage } from "./pages/ComputerUse";
 import { WorkspaceCleanupPage } from "./pages/WorkspaceCleanup";
+import { ConnectAppsPage } from "./pages/ConnectApps";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -158,6 +159,8 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <ComputerUsePage />;
     case "workspace-cleanup":
       return <WorkspaceCleanupPage />;
+    case "connect-apps":
+      return <ConnectAppsPage />;
     case "rabbits-approvals":
       return <Elsewhere page={page} body="Each rabbit's approvals, autonomy and budget are on its own page in Rabbits." open="Open Rabbits" rail="rabbits" />;
     case "schedules":
