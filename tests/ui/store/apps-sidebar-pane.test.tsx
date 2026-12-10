@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { AppWindow } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recentAppsPaneList } from "../../../packages/ui/src/store/apps-pane-recent.js";
+import { appsPaneOrigin } from "../../../packages/ui/src/store/apps-pane-origin.js";
 import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
 import { registerStoreAppsPane } from "../../../packages/ui/src/store/apps-pane-registration.js";
 import { createActions, sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
@@ -115,16 +116,26 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
   });
 
   // Integration lead on 717782a38d (3b.8 pair): MINE listed the default apps Matrix ships, which the
-  // grid itself calls Built in. Figma's MINE holds only apps the owner made.
-  it("keeps the apps Matrix ships out of Mine, still lists them in Recently used, and says when Mine is empty", () => {
-    const chess = { id: "chess", name: "Chess", iconUrl: "", path: "apps/games/chess", builtIn: true };
-    const withChess = { status: "ready" as const, items: [...apps, chess] };
+  // grid itself calls Built in. Figma's MINE holds only apps the owner made. Codex r10 P2-5: Store
+  // installs (a starter, a community app) are not the owner's either.
+  it("keeps apps Matrix ships and Store installs out of Mine, still lists them in Recently used, and says when Mine is empty", () => {
+    const chess = { id: "chess", name: "Chess", iconUrl: "", path: "apps/games/chess", origin: "system" as const };
+    const folio = { id: "folio", name: "Folio", iconUrl: "", path: "apps/folio", origin: "store" as const };
+    const withChess = { status: "ready" as const, items: [...apps, chess, folio] };
     const { unmount } = render(<AppsSidebarPane source={source({ useApps: () => withChess, useRecent: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
     expect(within(screen.getByRole("group", { name: "Mine" })).queryByRole("treeitem", { name: "Chess" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Mine" })).queryByRole("treeitem", { name: "Folio" })).toBeNull();
     expect(within(screen.getByRole("group", { name: "Recently used" })).getByRole("treeitem", { name: "Chess" })).toBeTruthy();
     unmount();
     render(<AppsSidebarPane source={source({ useApps: () => ({ status: "ready", items: [chess] }) })} onOpenStore={() => undefined} />);
     expect(within(screen.getByRole("group", { name: "Mine" })).getByText("Apps you make show up here.")).toBeTruthy();
+  });
+
+  it("takes a row's origin from the computer, and from the manifest author only when the computer sends none", () => {
+    expect(appsPaneOrigin("store", true)).toEqual({ origin: "store" });
+    expect(appsPaneOrigin("owner", false)).toEqual({ origin: "owner" });
+    expect(appsPaneOrigin(undefined, true)).toEqual({ origin: "system" });
+    expect(appsPaneOrigin(undefined, false)).toEqual({});
   });
 
   it("shows no extra section the host does not supply, and the Store row carries the Store glyph", () => {

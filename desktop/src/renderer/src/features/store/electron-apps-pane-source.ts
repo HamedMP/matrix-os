@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { MATRIX_STORE_BUILTIN_PATH, recentAppsPaneList, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
+import { appsPaneOrigin, MATRIX_STORE_BUILTIN_PATH, recentAppsPaneList, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
@@ -22,7 +22,7 @@ function useElectronApps(): AppsPaneList {
       name: app.name,
       path: app.path ?? `apps/${app.slug}`,
       iconUrl: appIconUrl(platformHost, app, runtimeSlot) ?? "",
-      ...(app.builtIn ? { builtIn: true } : {}),
+      ...appsPaneOrigin(app.origin, app.builtIn === true),
     })),
   };
 }
