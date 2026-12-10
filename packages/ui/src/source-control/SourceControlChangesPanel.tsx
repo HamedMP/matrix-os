@@ -64,7 +64,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
                 <GitCommitHorizontal aria-hidden strokeWidth={1.75} />
                 {commitLabel(view.includedPaths.length)}
               </Button>
-              {canOpenPullRequest(port, status) ? (
+              {status && canOpenPullRequest(port, status) ? (
                 <Button tone="studio" variant="outline" size="sm" disabled={!view.canCommit} onClick={() => void view.commit({ openPullRequest: true })}>
                   <GitPullRequest aria-hidden strokeWidth={1.75} />
                   Commit and open PR
