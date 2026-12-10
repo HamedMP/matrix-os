@@ -162,7 +162,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
-  const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "this computer";
+  const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "This computer";
   const newSession = useWebNewSession({
     gatewayUrl: gateway,
     computerLabel: thisComputerLabel,
