@@ -146,6 +146,21 @@ describe("Agent browser panel shows only the open Chat's run", () => {
     expect(panel.queryByTestId("browser-control-bar")).toBeNull();
     expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
   });
+
+  // Fault (#28e 84.8 on QA): the Chat's active run is on another computer (the QA Laptop), the panel lists this
+  // computer's runs only, misses it and falls back to another Chat's live run (claude's sign-in).
+  it("is empty when the Chat's active run is on another computer, instead of another Chat's run here", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    // The panel starts on this computer's own live run (another Chat's), whatever an earlier test left requested.
+    act(() => showRunInAgentPanel("run-2fa"));
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:build-server" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    const chat = within(render(<ChatBrowserRuns client={client} chatId="chat-booking" refreshMs={0} onWatch={vi.fn()} />).container);
+    // Once the Chat shows its run it has named it to the panel; judge the settled panel, not a loading moment.
+    await chat.findByTestId("browser-run-card");
+    await waitFor(() => expect(panel.queryByTestId("browser-control-bar")).toBeNull());
+    expect(panel.getByText("No agent is browsing for this chat")).toBeTruthy();
+  });
 });
 
 // UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
