@@ -252,7 +252,7 @@ export {
   type GettingStartedProgress,
 } from "./getting-started-visibility.js";
 export { GettingStartedMenuSummary, GettingStartedPill } from "./getting-started-pill.js";
-export { gettingStartedNextStep, shouldShowGettingStartedPill } from "./getting-started-progress.js";
+export { gettingStartedNextStep, gettingStartedSummary, shouldShowGettingStartedPill } from "./getting-started-progress.js";
 export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from "./terminal/terminal-pane-request.js";
 
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";

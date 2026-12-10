@@ -40,7 +40,6 @@ export function useChecklistObservation({ status, connected, tabs, sessions, hyd
   sessions: ReadonlyArray<{ agent?: string; agentVisualStatus?: string }>;
   hydrated: boolean;
 }): void {
-  useEffect(() => { if (!useFirstRun.getState().hydrated) void useFirstRun.getState().load(); }, []);
   useEffect(() => {
     if (!hydrated) return;
     const observe = useFirstRun.getState().observe;
