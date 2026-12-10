@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { createTaskWorktreeResolver } from "./task-worktree.js";
 import { createLaunchProjects, type LaunchProjectLookup, type LaunchProjects } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
@@ -61,7 +62,7 @@ export interface AdmittedTerminalCalls {
    * The project is the one named or, when none is, the one that owns `cwd`: a launch that gives
    * only a folder passes the same fence and lands in that project's workspace.
    */
-  run(input: TerminalRunInput & { requestId?: string }): Promise<TerminalRunResult>;
+  run(input: TerminalRunInput & { requestId?: string; worktreePrepared?: true }): Promise<TerminalRunResult>;
   /** The fence of a project (slug or id) for work that starts no terminal, such as a worktree operation. */
   forProject<T>(project: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
   /** The fence of whichever project owns `path`, such as for a test command run in it; none when no project does. */
@@ -101,6 +102,7 @@ export function createTerminalAgentServices(options: {
   };
   const admitWorkspace = async <T>(workspaceId: string, operation: () => Promise<T>): Promise<T> =>
     options.projectAdmission.withWorkspace(ownerId(), workspaceId, "run", operation);
+  const taskWorktree = createTaskWorktreeResolver(homePath);
   const launchProjects = createLaunchProjects({ homePath, ...(options.projects ? { lookup: options.projects } : {}) });
   // Projects this call chain is already admitted to. The fence is one queue per project and not
   // re-entrant: a launch made from inside a project's admission (the kernel's spawn) is part of it.
@@ -209,7 +211,7 @@ export function createTerminalAgentServices(options: {
     return { ids, tabs };
   };
   const admitted: AdmittedTerminalCalls = {
-    run: async ({ requestId, ...input }) => {
+    run: async ({ requestId, worktreePrepared, ...input }) => {
       // The label is a convenience only: a launch that uses every label slot simply has none.
       const tagged = requestId && Object.keys(input.labels ?? {}).length < MAX_TERMINAL_LABELS;
       const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
@@ -227,9 +229,12 @@ export function createTerminalAgentServices(options: {
           tabId = ids.find((id) => !tabs.some((used) => used.tab.id === id));
           if (!tabId) throw new TerminalAgentVerbError("finished");
         }
+        const cwd = projectId && requestId && !worktreePrepared
+          ? await taskWorktree(ownerId(), projectId, requestId, input.cwd)
+          : input.cwd;
         await new Promise<void>((started, failed) => {
           launched = agents.run({
-            ...input, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}), ...(tabId ? { tabId } : {}),
+            ...input, cwd, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}), ...(tabId ? { tabId } : {}),
             onStarted: (start) => {
               try {
                 input.onStarted?.(start);

@@ -4,6 +4,7 @@ import { ProjectAgentConfigFileSchema, ProjectIdSchema } from "@matrix-os/contra
 import { z } from "zod/v4";
 import { GalleryError, GalleryFileError, isFsError, pinDirectory } from "./app-gallery/pinned-directory.js";
 import { projectAgentConfigFileExists } from "./project-agent-context.js";
+import { prepareFolderWorktreeBase } from "./project-scratch.js";
 import { createProjectRegistry, PROJECT_SLUG_REGEX } from "./project-registry.js";
 import type { createProjectManager } from "./project-manager.js";
 import { withProjectLock, type OwnerScope } from "./state-ops.js";
@@ -12,6 +13,7 @@ export const ProjectMetadataPatchSchema = z.object({
   name: z.string().trim().min(1).max(128).optional(),
   description: z.string().trim().max(1_000).optional(),
   pinned: z.boolean().optional(),
+  worktreePerTask: z.boolean().optional(),
 }).strict().refine(value => Object.values(value).some(field => field !== undefined));
 export const ProjectMetadataSlugSchema = z.string().regex(PROJECT_SLUG_REGEX);
 export const ProjectFilesLocationQuerySchema = z.object({
@@ -27,7 +29,7 @@ const unavailableLocation = (status: 404 | 500 | 503) => ({
 
 export function createProjectMetadataService(options: {
   homePath: string;
-  projectManager: Pick<ReturnType<typeof createProjectManager>, "getProject">;
+  projectManager: Pick<ReturnType<typeof createProjectManager>, "getProject" | "resolveProjectWorkingDirectory">;
 }) {
   const registry = createProjectRegistry({ homePath: options.homePath });
   return async (slug: string, ownerScope: OwnerScope, rawPatch: unknown, expectedProjectId?: string) => {
@@ -45,6 +47,12 @@ export function createProjectMetadataService(options: {
             status: 409,
             error: { code: "project_changed", message: "Project changed before update" },
           };
+        }
+        if (parsed.data.worktreePerTask && !current.project.worktreePerTask) {
+          const root = await options.projectManager.resolveProjectWorkingDirectory(current.project);
+          if (!root || !await prepareFolderWorktreeBase(root, options.homePath)) {
+            return { ok: false as const, status: 409, error: { code: "project_requires_git", message: "Choose an empty folder or a Git repository with a commit" } };
+          }
         }
         const project = { ...current.project, ...parsed.data, updatedAt: new Date().toISOString() };
         await registry.writeConfig(slug, project);

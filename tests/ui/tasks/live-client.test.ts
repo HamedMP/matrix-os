@@ -78,7 +78,8 @@ describe("live task client", () => {
     const started = await client.startAgent("task_m733");
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.path).toBe("/api/projects/matrix-os/tasks/task_m733/start");
-    expect(post.body).toMatchObject({ kind: "chat", worktree: "new", clientRequestId: expect.stringMatching(/^req_[A-Za-z0-9_-]+$/) });
+    expect(post.body).not.toHaveProperty("worktree");
+    expect(post.body).toMatchObject({ kind: "chat", clientRequestId: expect.stringMatching(/^req_[A-Za-z0-9_-]+$/) });
     expect(started).toMatchObject({ id: "task_m733", agent: { agent: "Matrix", status: "working" }, chatId: "chat_t733" });
   });
 
