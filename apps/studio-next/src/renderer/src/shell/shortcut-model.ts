@@ -36,12 +36,18 @@ const ORDER = [
 
 const TAB_GO = /^tab\.go-[1-9]$/;
 const PANE_CYCLE = new Set(["terminal.next-pane", "terminal.previous-pane"]);
+/** Where Figma 3552:1201 names or places a row differently from the command's own title and group. */
+const SHEET_AS: Record<string, { title?: string; group?: string }> = {
+  "settings.open": { title: "Settings" },
+  "chat.new": { group: "Tabs" },
+};
 
 export function buildSheet(commands: readonly CommandDefinition[], isMac: boolean, query = ""): SheetGroup[] {
   const rows = new Map<string, SheetRow & { group: string; order: number }>();
   commands.forEach((command, index) => {
     if (!command.keys) return;
-    const group = command.sheetGroup ?? GROUP_OF[command.group ?? ""] ?? command.group ?? "General";
+    const as = SHEET_AS[command.id];
+    const group = command.sheetGroup ?? as?.group ?? GROUP_OF[command.group ?? ""] ?? command.group ?? "General";
     // Families collapse into one row, as Figma draws them.
     if (TAB_GO.test(command.id)) {
       if (!rows.has("tab.go")) rows.set("tab.go", { id: "tab.go", title: "Go to tab 1–9", keys: [...keyTokens(command.keys, isMac).slice(0, -1), "1…9"], group: "Tabs", order: index });
@@ -55,7 +61,7 @@ export function buildSheet(commands: readonly CommandDefinition[], isMac: boolea
     if (rows.has(command.id)) return;
     rows.set(command.id, {
       id: command.id,
-      title: command.sheetTitle ?? command.title,
+      title: command.sheetTitle ?? as?.title ?? command.title,
       keys: command.sheetKeys ? command.sheetKeys.split(" ") : keyTokens(command.keys, isMac),
       group,
       order: index,

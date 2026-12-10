@@ -100,6 +100,18 @@ describe("shortcut sheet (3b.12)", () => {
     expect(JSON.stringify(groups)).not.toContain("light / dark");
   });
 
+  it("names and places rows as Figma 3552:1201 does: Settings, and New chat under Tabs", () => {
+    const groups = buildSheet([
+      command("settings.open", "Open Settings", { keys: "mod+,", group: "Settings" }),
+      command("terminal.new", "New terminal", { keys: "mod+t", group: "Terminals" }),
+      command("chat.new", "New chat", { keys: "mod+n", group: "Chat" }),
+    ], true);
+    const byTitle = Object.fromEntries(groups.map((group) => [group.title, group.rows.map((entry) => entry.title)]));
+    expect(byTitle.General).toEqual(["Settings"]);
+    expect(byTitle.Tabs).toEqual(["New terminal", "New chat"]);
+    expect(byTitle.Chat).toBeUndefined();
+  });
+
   it("filters by the search box and keeps the Figma columns", () => {
     const columns = sheetColumns(buildSheet(commands, true, "switch"));
     expect(columns.map((column) => column.map((group) => group.title))).toEqual([[], [], ["Computers"]]);

@@ -124,7 +124,7 @@ function Palette({ mode, onClose }: { mode: "all" | "computers"; onClose(): void
 
   let at = -1;
   return (
-    <div className="fixed inset-0 z-[65]" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[65] bg-overlay-scrim animate-fade-in" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div
         role="dialog"
         aria-modal="true"

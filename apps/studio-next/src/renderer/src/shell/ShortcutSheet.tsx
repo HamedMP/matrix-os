@@ -2,8 +2,8 @@ import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IS_MAC } from "@/platform/keys";
 import { useWorkspace } from "@/platform/workspace";
-import { IconButton, Input, Kbd } from "@matrix-os/studio-ui";
-import { allCommands } from "./commands";
+import { Button, IconButton, Input, Kbd } from "@matrix-os/studio-ui";
+import { allCommands, hasCommand, useRunCommand } from "./commands";
 import { buildSheet, sheetColumns } from "./shortcut-model";
 
 /** Keyboard shortcuts, Figma 3b.12 `3038:3642`: "?" anywhere (⌘/ too). Lists only keys that are bound. */
@@ -16,6 +16,7 @@ export function ShortcutSheet() {
 
 function Sheet({ onClose }: { onClose(): void }) {
   const [query, setQuery] = useState("");
+  const run = useRunCommand();
   const search = useRef<HTMLInputElement>(null);
   const previous = useRef<Element | null>(document.activeElement);
   useEffect(() => {
@@ -65,8 +66,11 @@ function Sheet({ onClose }: { onClose(): void }) {
             </div>
           )}
         </div>
-        <div className="type-caption flex h-9 shrink-0 items-center border-t border-border-default bg-surface-sunken px-5 text-text-faint">
-          Every command, with or without a shortcut, is in {IS_MAC ? "⌘K" : "Ctrl+K"}.
+        <div className="type-caption flex h-9 shrink-0 items-center gap-3 border-t border-border-default bg-surface-sunken pr-3 pl-5 text-text-faint">
+          <span className="min-w-0 flex-1 truncate">Change any shortcut in Settings › Shortcuts</span>
+          {hasCommand("settings.shortcuts") ? (
+            <Button size="sm" variant="ghost" onClick={() => { onClose(); run("settings.shortcuts"); }}>Customize</Button>
+          ) : null}
         </div>
       </div>
     </div>
