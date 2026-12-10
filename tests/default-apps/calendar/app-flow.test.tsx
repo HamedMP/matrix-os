@@ -304,7 +304,7 @@ describe("Calendar office home recovery", () => {
     bridge.capabilities = () => check.promise;
     render(<App />);
     const card = await screen.findByRole("region", { name: "Connect a calendar" });
-    const rabbit = () => screen.getByRole<HTMLButtonElement>("button", { name: /ask a rabbit|What's my week like\?/ });
+    const rabbit = () => within(card).getByRole<HTMLButtonElement>("button", { name: "or ask a rabbit to start one" });
     expect.soft(rabbit().disabled).toBe(true);
     expect(within(card).getByRole<HTMLButtonElement>("button", { name: "Connect a calendar" }).disabled).toBe(false);
     await act(async () => { check.resolve({ version: 1, integrations: true, ai: true }); });
@@ -317,8 +317,8 @@ describe("Calendar office home recovery", () => {
     bridge.capabilities = async () => ({ version: 1, integrations: true, ai: false });
     render(<App />);
     await screen.findByRole("heading", { name: "Connect a calendar" });
-    expect(screen.queryByRole("button", { name: /ask a rabbit/ })).toBeNull();
-    expect(screen.getByText(/^AI access is not turned on for Calendar/)).toBeTruthy();
+    expect(await screen.findByText(/^AI access is not turned on for Calendar/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "or ask a rabbit to start one" })).toBeNull();
   });
 
   it("caps the Home rabbit input at the length the Assistant reads", async () => {

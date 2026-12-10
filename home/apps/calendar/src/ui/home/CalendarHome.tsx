@@ -227,7 +227,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             hint={connectAppsHint("Google Calendar")}
             {...(onRecheckAccounts ? { secondary: { label: state.accountsStatus === "error" ? "Retry" : "Check again", onClick: onRecheckAccounts } } : {})}
             {...(rabbit && !aiUnavailable ? { rabbit } : {})}
+            rabbitDisabled={aiChecking}
           />
+          {aiUnavailable && <p className="oui-home__muted">{aiUnavailable}</p>}
           {state.accountsStatus === "error" && <p className="oui-home__muted" role="status">Couldn&apos;t check your calendar accounts.</p>}
         </div>
       ) : (
