@@ -1,7 +1,7 @@
 import type { MatrixClient } from "@matrix-os/client";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
-import { isGatewayPath, joinGatewayPath } from "@/platform/gateway-path";
+import { gatewayBase, joinGatewayPath } from "@/platform/gateway-path";
 
 /**
  * A computer's schedules: the gateway's cron jobs (`/api/cron`). A job sends its message to the Matrix
@@ -30,23 +30,8 @@ export class CronApiError extends Error {
   constructor(readonly status: number) { super(`cron ${status}`); }
 }
 
-const bases = new Map<string, Promise<string>>();
 /** Where a computer's gateway answers from this origin ("" for the primary). */
-export function computerBase(client: MatrixClient, slot: string): Promise<string> {
-  if (slot === "primary") return Promise.resolve("");
-  let base = bases.get(slot);
-  if (!base) {
-    base = client.computers.get(slot).then((item) => {
-      const path = (item as { gatewayPath?: string | null }).gatewayPath ?? "";
-      if (!path || !isGatewayPath(path)) throw new Error("computer has no gateway path");
-      return path;
-    });
-    base.catch(() => bases.delete(slot));
-    if (bases.size >= 32) bases.clear();
-    bases.set(slot, base);
-  }
-  return base;
-}
+export const computerBase: (client: MatrixClient, slot: string) => Promise<string> = gatewayBase;
 
 /** `/vm/alice?runtime=laptop` + `/1` -> `/vm/alice/api/cron/1?runtime=laptop`: the path goes before the base's query. */
 export function cronUrl(base: string, path: string): string {

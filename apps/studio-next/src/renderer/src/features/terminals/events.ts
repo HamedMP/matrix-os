@@ -1,6 +1,6 @@
 import type { MatrixClient } from "@matrix-os/client";
 import { currentBearer } from "@/platform/client";
-import { isGatewayPath, joinGatewayPath } from "@/platform/gateway-path";
+import { gatewayBase, joinGatewayPath } from "@/platform/gateway-path";
 import { listWorkspaces } from "./api";
 import { applyFrame, EventsFrameSchema, factsKey, type TerminalFacts } from "./model";
 import { useTerminals } from "./store";
@@ -30,24 +30,9 @@ interface Link {
 }
 
 const links = new Map<string, Link>();
-const bases = new Map<string, Promise<string>>();
 
 /** Gateway base path for a computer, relative to this origin. The primary is served here. */
-export function computerBase(client: MatrixClient, computer: string): Promise<string> {
-  if (computer === "primary") return Promise.resolve("");
-  let base = bases.get(computer);
-  if (!base) {
-    base = client.computers.get(computer).then((item) => {
-      const path = (item as { gatewayPath?: string | null }).gatewayPath ?? "";
-      // "/vm/<handle>" or "/vm/<handle>?runtime=<slot>"; every URL is built with joinGatewayPath.
-      if (!path || !isGatewayPath(path)) throw new Error("computer has no gateway path");
-      return path;
-    });
-    base.catch(() => bases.delete(computer));
-    bases.set(computer, base);
-  }
-  return base;
-}
+export const computerBase: (client: MatrixClient, computer: string) => Promise<string> = gatewayBase;
 
 function wsUrl(base: string, path: string, token: string): string {
   const url = new URL(base ? joinGatewayPath(base, path) : path, globalThis.location?.href);

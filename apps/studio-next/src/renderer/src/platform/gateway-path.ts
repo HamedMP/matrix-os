@@ -4,7 +4,43 @@
  * Appending "/api/..." to the string puts the API path inside the query
  * ("/vm/h?runtime=owned-1/api/chats"), which the door can't route. Join with this instead.
  */
+import type { MatrixClient } from "@matrix-os/client";
+
 const GATEWAY_PATH = /^\/vm\/[a-z0-9-]{1,64}$/;
+const MAX_BASES = 32;
+const bases = new Map<string, Promise<string>>();
+
+/** The platform gave this computer no usable gateway path (it isn't reachable through the door yet). */
+export class NoGatewayPathError extends Error {
+  constructor() {
+    super("computer has no gateway path");
+    this.name = "NoGatewayPathError";
+  }
+}
+
+/**
+ * Where a computer's gateway answers, relative to this origin: "" for the primary, else its `gatewayPath`
+ * ("/vm/<handle>" or "/vm/<handle>?runtime=<slot>"; build every URL with joinGatewayPath). One lookup per
+ * computer for the whole app, at most 32 kept (oldest dropped); a failed lookup is forgotten so the next
+ * call asks again.
+ */
+export function gatewayBase(client: Pick<MatrixClient, "computers">, slot: string): Promise<string> {
+  if (slot === "primary") return Promise.resolve("");
+  const cached = bases.get(slot);
+  if (cached) return cached;
+  const base = client.computers.get(slot).then((item) => {
+    const path = (item as { gatewayPath?: string | null }).gatewayPath ?? "";
+    if (!path || !isGatewayPath(path)) throw new NoGatewayPathError();
+    return path;
+  });
+  base.catch((error: unknown) => {
+    if (bases.get(slot) === base) bases.delete(slot);
+    console.warn("[studio] computer address unavailable", slot, error instanceof Error ? error.name : typeof error);
+  });
+  if (bases.size >= MAX_BASES) bases.delete(bases.keys().next().value!);
+  bases.set(slot, base);
+  return base;
+}
 const RUNTIME = /^[a-z0-9-]{1,64}$/;
 
 /** True for the shapes the platform hands out; anything else is refused, not fetched. */
