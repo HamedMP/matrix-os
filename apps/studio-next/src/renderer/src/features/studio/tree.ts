@@ -71,6 +71,18 @@ export function buildSessionTree(
   return { computers: [...groups.values()], chats };
 }
 
+/**
+ * Figma 3f.4: rows on a computer that is offline read "Offline" with the hollow glyph (their last
+ * state is not live any more). Rows elsewhere are returned as they are.
+ */
+export function markOffline<T extends { row: SessionRow }>(entries: readonly T[], computers: readonly StudioComputer[]): T[] {
+  const offline = new Set(computers.filter((computer) => computer.health === "offline").map((computer) => computer.slot));
+  if (offline.size === 0) return [...entries];
+  return entries.map((entry) => (entry.row.computer !== null && offline.has(entry.row.computer)
+    ? { ...entry, row: { ...entry.row, status: "offline", meta: "Offline", metaTone: "faint" } }
+    : entry));
+}
+
 /** Row count of a project or computer (the collapsed group's meta). */
 export const rowCount = (kinds: readonly KindGroup[]): number => kinds.reduce((sum, group) => sum + group.rows.length, 0);
 

@@ -3,7 +3,7 @@ import { toStudioComputers } from "@/platform/computers";
 import type { SessionRow } from "@/platform/feature";
 import { withGroup, MAX_ENTRIES } from "./collapse";
 import { projectCwd } from "./projects";
-import { buildSessionTree, countStatuses, rowCount, type SessionKind, type TreeRow } from "./tree";
+import { buildSessionTree, countStatuses, markOffline, rowCount, type SessionKind, type TreeRow } from "./tree";
 
 const Glyph = () => null;
 const row = (id: string, computer: string | null, project?: string, status: SessionRow["status"] = "idle"): SessionRow => ({
@@ -84,5 +84,16 @@ describe("projectCwd", () => {
   it("starts project terminals in the project folder under home", () => {
     expect(projectCwd("/home/matrix/home/projects/kiki/repo", "kiki")).toBe("projects/kiki/repo");
     expect(projectCwd(undefined, "kiki")).toBe("projects/kiki");
+  });
+});
+
+describe("markOffline (3f.4)", () => {
+  it("shows rows of an offline computer as Offline and leaves the others and chats alone", () => {
+    const entries = [kinded(row("a", "primary", undefined, "working")), kinded(row("b", "build", undefined, "needs-you")), kinded(row("c", null))];
+    const [a, b, c] = markOffline(entries, computers);
+    expect(a?.row.status).toBe("working");
+    expect(b?.row).toMatchObject({ status: "offline", meta: "Offline", metaTone: "faint" });
+    expect(c?.row.status).toBe("idle");
+    expect(entries[1]?.row.status).toBe("needs-you");
   });
 });

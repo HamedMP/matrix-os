@@ -23,7 +23,7 @@ import { FIXTURE_STATUS } from "./fixtures";
 import { computerIcon, launch, type LaunchKind } from "./LaunchPicker";
 import { NewTabPicker } from "@/shell/NewTabPicker";
 import { useFollowProjects, useProjectsStore } from "./projects";
-import { buildSessionTree, countStatuses, KIND_LABEL, rowCount, type ComputerGroup, type KindGroup, type ProjectGroup, type SessionKind } from "./tree";
+import { buildSessionTree, countStatuses, KIND_LABEL, markOffline, rowCount, type ComputerGroup, type KindGroup, type ProjectGroup, type SessionKind } from "./tree";
 import { useKindedRows } from "./use-sessions";
 import { ComputerMenu, ProjectMenu } from "./menus";
 
@@ -34,7 +34,7 @@ import { ComputerMenu, ProjectMenu } from "./menus";
  */
 export function StudioSidebar() {
   const { computers, status } = useStudioComputers();
-  const kinded = useKindedRows();
+  const kinded = markOffline(useKindedRows(), computers);
   const rows = kinded.map((entry) => entry.row);
   const only = useComputerFilter((state) => state.slot);
   const setOnly = useComputerFilter((state) => state.set);
@@ -46,6 +46,8 @@ export function StudioSidebar() {
   const running = FIXTURE_STATUS.running;
   const run = useRunCommand();
   const onlyComputer = computers.find((computer) => computer.slot === only);
+  const newOn = onlyComputer?.health !== "offline" && onlyComputer ? onlyComputer
+    : computers.find((computer) => computer.health === "online" && computer.kind !== "this-mac") ?? computers.find((computer) => computer.health !== "offline");
 
   return (
     <div className="flex h-full flex-col gap-px overflow-hidden px-2 pt-0.5 pb-2">
@@ -103,6 +105,8 @@ export function StudioSidebar() {
               <MenuItem key={option.id} checked={filter === option.id} onSelect={() => { close(); setFilter(option.id); }}>{option.label}</MenuItem>
             ))}
           </FilterButton>
+          {/* Figma 3088:39760: the sessions header's "+" is the same New… menu, on the shown (or first online) computer. */}
+          {newOn ? <NewButton label={`New on ${newOn.label}`} computer={newOn.slot} /> : null}
         </div>
         {tree.computers.map((group) => <ComputerSection key={group.computer.slot} group={group} rows={rows} />)}
         {filter !== "all" && tree.computers.every((group) => group.loose.length === 0 && group.projects.every((project) => rowCount(project.kinds) === 0)) ? (
