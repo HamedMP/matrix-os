@@ -44,6 +44,8 @@ export interface TreeComputer {
   /** "local", "ssh", "retry 3", "3d ago" when not counting running sessions. */
   meta?: string;
   stale?: boolean;
+  /** The machine's own name (hostname, platform label), published to the identity store, which names the computer. */
+  deviceName?: string;
   projects: readonly TreeProject[];
 }
 

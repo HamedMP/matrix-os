@@ -5,9 +5,10 @@
 // Faults detected: a saved name not reaching the sidebar/Inbox (rows still show the default label); a computer without
 // an owner's name losing its default; a failed or refused rename passing silently, or showing a raw server reason.
 import { describe, expect, it, vi } from "vitest";
-import { COMPUTER_NAME_THEMES, defaultComputerName } from "@matrix-os/contracts/studio";
+import { COMPUTER_NAME_THEMES } from "@matrix-os/contracts/studio";
 import {
-  applyComputerNames, OWNER_COMPUTER_NAME_THEME, renameComputerFromSidebar, sidebarComputerNameChips, type SidebarComputerSource, type SidebarSources,
+  applyComputerNames, computerIdentityStore, identityStoreNames, renameComputerFromSidebar, sidebarComputerNameChips, withSidebarComputerNames,
+  type SidebarComputerSource, type SidebarSources,
 } from "@matrix-os/ui/studio";
 
 const SOURCES: SidebarSources = {
@@ -21,80 +22,51 @@ const SOURCES: SidebarSources = {
 const source = (id: string, label: string, extra: Partial<SidebarComputerSource> = {}): SidebarComputerSource =>
   ({ id, label, kind: "ssh", connection: "connected", projects: [], terminals: [], ...extra });
 const sources = (...computers: SidebarComputerSource[]): SidebarSources => ({ computers, now: 0 });
-const NO_NAMES = () => null;
 const PLANTS = COMPUTER_NAME_THEMES.plants.words;
 
+// Hamed 15:3x / 16:2x: one resolver. The identity store (fid-harness) resolves every computer's display name and smart
+// default (nameOf / defaultNameOf over the device names the sidebar publishes); the sidebar only asks it, so the sidebar,
+// the Inbox, the picker and Settings can never name a computer differently. The default-name rules themselves are the
+// store's (and its tests').
+// Faults detected: the sidebar computing its own defaults (diverging from the store on duplicates); the label or default
+// read with the host label instead of the device name; the rename's "type the default back" using a stale default.
+const RESOLVER = {
+  nameOf: (id: string, fallback: string) => (id === "local" ? "Desk" : `${fallback}*`),
+  defaultNameOf: (id: string, fallback: string) => `${fallback}*`,
+};
+
 describe("computer names in the sidebar sources", () => {
-  it("replaces a computer's label with the owner's name and keeps the default otherwise", () => {
-    const named = applyComputerNames(SOURCES, (id) => (id === "local" ? "Hamed's laptop" : null));
-    expect(named.computers.map((computer) => computer.label)).toEqual(["Main computer", "Hamed's laptop"]);
-  });
-});
-
-// Hamed 16:2x: a computer's label everywhere is computerDisplayName: the owner's name, else its device name when it
-// means something, else a friendly word from the owner's theme; names are unique per owner.
-// Faults detected: a raw cloud hostname shown as the name; two computers showing the same default; a custom name not
-// counting as taken (a default duplicates it); defaults that depend on render order instead of source order; the
-// rename saving the device default as a custom name.
-describe("smart default computer names", () => {
-  it("the owner's theme is plants until the identity store keeps one", () => {
-    expect(OWNER_COMPUTER_NAME_THEME).toBe("plants");
+  it("labels each computer with the store's name and default, asked with its device name (else the host label)", () => {
+    const named = applyComputerNames(sources(
+      source("local", "This computer", { kind: "local", deviceName: "Hamed-MacBook-Pro" }),
+      source("ssh:devbox", "devbox"),
+    ), RESOLVER);
+    expect(named.computers.map((computer) => [computer.label, computer.defaultLabel])).toEqual([["Desk", "Hamed-MacBook-Pro*"], ["devbox*", "devbox*"]]);
   });
 
-  it("a meaningful device name is the default; .local is dropped", () => {
-    const named = applyComputerNames(sources(source("local", "This computer", { kind: "local", deviceName: "Hamed-MacBook-Pro.local", machineId: "local" })), NO_NAMES);
-    expect(named.computers[0]).toMatchObject({ label: "Hamed-MacBook-Pro", defaultLabel: "Hamed-MacBook-Pro" });
+  it("agrees with the real store on duplicates, because it is the store", () => {
+    const known = [
+      { id: "node:a", name: "ubuntu" }, { id: "node:b", name: "ubuntu" }, { id: "computer:primary", name: "Main computer" },
+    ];
+    computerIdentityStore.setKnown(known);
+    const snapshot = computerIdentityStore.getSnapshot();
+    const named = applyComputerNames(sources(...known.map((entry) => source(entry.id, entry.name, { deviceName: entry.name }))), identityStoreNames(snapshot));
+    expect(named.computers.map((computer) => computer.label)).toEqual(known.map((entry) => computerIdentityStore.nameOf(entry.id, entry.name, snapshot)));
+    expect(new Set(named.computers.map((computer) => computer.label)).size).toBe(3);
+    expect(named.computers.find((computer) => computer.id === "computer:primary")!.label).toBe("Main computer");
   });
 
-  it("a generic device name gets the themed word for its machine id", () => {
-    const named = applyComputerNames(sources(source("ssh:ubuntu-4gb-hel1-1", "ubuntu-4gb-hel1-1", { deviceName: "ubuntu-4gb-hel1-1" })), NO_NAMES);
-    const expected = defaultComputerName({ deviceName: "ubuntu-4gb-hel1-1", machineId: "ssh:ubuntu-4gb-hel1-1", theme: "plants", taken: [] });
-    expect(PLANTS).toContain(expected);
-    expect(named.computers[0]).toMatchObject({ label: expected, defaultLabel: expected });
-  });
-
-  it("the Main computer keeps its name", () => {
-    const named = applyComputerNames(sources(source("computer:primary", "Main computer", { kind: "matrix", deviceName: "Main computer" })), NO_NAMES);
-    expect(named.computers[0]!.label).toBe("Main computer");
-  });
-
-  it("a duplicate device name: the first in source order keeps it, the next gets a theme word", () => {
-    const named = applyComputerNames(sources(source("node:a", "Workstation", { deviceName: "Workstation" }), source("node:b", "Workstation", { deviceName: "Workstation" })), NO_NAMES);
-    expect(named.computers[0]!.label).toBe("Workstation");
-    expect(named.computers[1]!.label).toBe(defaultComputerName({ deviceName: "Workstation", machineId: "node:b", theme: "plants", taken: ["Workstation"] }));
-    expect(PLANTS).toContain(named.computers[1]!.label);
-  });
-
-  it("defaults are unique in source order: each one counts as taken for the next", () => {
-    const named = applyComputerNames(sources(source("node:a", "ubuntu", { deviceName: "ubuntu" }), source("node:b", "ubuntu", { deviceName: "ubuntu" })), NO_NAMES);
-    const first = defaultComputerName({ deviceName: "ubuntu", machineId: "node:a", theme: "plants", taken: [] });
-    expect(named.computers[0]!.label).toBe(first);
-    expect(named.computers[1]!.label).toBe(defaultComputerName({ deviceName: "ubuntu", machineId: "node:b", theme: "plants", taken: [first] }));
-    expect(named.computers[1]!.label).not.toBe(first);
-  });
-
-  it("the owner's names win and count as taken before any default, even a later computer's", () => {
-    const word = defaultComputerName({ deviceName: "ubuntu", machineId: "node:a", theme: "plants", taken: [] });
-    const named = applyComputerNames(sources(source("node:a", "ubuntu", { deviceName: "ubuntu" }), source("node:b", "box", { deviceName: "box" })), (id) => (id === "node:b" ? word : null));
-    expect(named.computers[1]!.label).toBe(word);
-    expect(named.computers[0]!.label).not.toBe(word);
-    expect(named.computers[0]!.label).toBe(defaultComputerName({ deviceName: "ubuntu", machineId: "node:a", theme: "plants", taken: [word] }));
-  });
-
-  it("without a device name the host label is the device name, and the id is the machine id", () => {
-    const named = applyComputerNames(sources(source("ssh:devbox", "devbox")), NO_NAMES);
-    expect(named.computers[0]!.label).toBe("devbox");
-  });
-
-  it("typing the smart default back saves null; the host label is not the default any more", async () => {
-    const named = applyComputerNames(sources(source("local", "This computer", { kind: "local", deviceName: "Hamed-MacBook-Pro" })), (id) => (id === "local" ? "Desk" : null));
-    const defaultLabel = named.computers[0]!.defaultLabel;
-    expect(defaultLabel).toBe("Hamed-MacBook-Pro");
+  it("typing the smart default back saves null", async () => {
+    const named = applyComputerNames(sources(source("local", "This computer", { kind: "local", deviceName: "Hamed-MacBook-Pro" })), RESOLVER);
     const save = vi.fn(async () => ({ ok: true as const }));
-    await renameComputerFromSidebar("local", "Hamed-MacBook-Pro", { save, notify: vi.fn(), defaultLabel });
+    await renameComputerFromSidebar("local", "Hamed-MacBook-Pro*", { save, notify: vi.fn(), defaultLabel: named.computers[0]!.defaultLabel });
     expect(save).toHaveBeenLastCalledWith("local", null);
-    await renameComputerFromSidebar("local", "This computer", { save, notify: vi.fn(), defaultLabel });
-    expect(save).toHaveBeenLastCalledWith("local", "This computer");
+  });
+
+  it("the host's tree computers keep their device name for the store and show the display name", () => {
+    const named = applyComputerNames(sources(source("local", "This computer", { kind: "local", deviceName: "Hamed-MacBook-Pro" })), RESOLVER);
+    const [tree] = withSidebarComputerNames([{ id: "local", label: "This computer", kind: "local" as const, connection: "connected" as const, projects: [] }], named.computers);
+    expect(tree).toMatchObject({ label: "Desk", deviceName: "Hamed-MacBook-Pro" });
   });
 });
 

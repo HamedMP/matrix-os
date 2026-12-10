@@ -17,7 +17,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
-  renameComputerFromSidebar, sidebarComputerNameChips, useNamedSidebarSources, withSidebarComputerNames,
+  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -177,6 +177,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
+  const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
@@ -521,7 +523,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
             onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
-            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId)}
+            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
               "new-folder": () => openInline(computerId, "folder", project),
               "open-folder-git-url": () => openInline(computerId, "git-url", project),

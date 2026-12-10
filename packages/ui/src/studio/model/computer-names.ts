@@ -1,51 +1,62 @@
 import { useMemo } from "react";
-import { computerNameSuggestions, defaultComputerName, type ComputerNameTheme } from "@matrix-os/contracts/studio";
+import { computerNameSuggestions, DEFAULT_COMPUTER_NAME_THEME, type ComputerNameTheme } from "@matrix-os/contracts/studio";
 import { computerIdentityStore, setComputerName, useComputerIdentityState } from "../computers/computer-identity-store.js";
 import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
-
-/** The owner's name theme. The identity store keeps none yet; swap this for the owner's choice when it does. */
-export const OWNER_COMPUTER_NAME_THEME: ComputerNameTheme = "plants";
 
 /** Inline rename chips: this many Places, then this many theme words (orchestrator answer 2, Hamed 16:2x). */
 const CHIP_PLACES = 3;
 const CHIP_THEME_WORDS = 3;
 
+/** How the sidebar asks for names: the identity store's resolver (`identityStoreNames`), or a fake in tests. */
+export interface ComputerNameResolver {
+  /** The display name: the owner's name, else the smart default. */
+  nameOf(computerId: string, deviceName: string): string;
+  /** The smart default, ignoring the owner's own name (so typing it back clears the name). */
+  defaultNameOf(computerId: string, deviceName: string): string;
+}
+
+/** The identity store as the ONE name resolver (fid-harness: nameOf / defaultNameOf over the published device names). */
+export function identityStoreNames(snapshot: ReturnType<typeof computerIdentityStore.getSnapshot>): ComputerNameResolver {
+  return {
+    nameOf: (id, deviceName) => computerIdentityStore.nameOf(id, deviceName, snapshot),
+    defaultNameOf: (id, deviceName) => computerIdentityStore.defaultNameOf(id, deviceName, snapshot),
+  };
+}
+
 /**
  * Hamed 15:3x / 16:2x: each host builds one SidebarSources object for the sidebar and the Inbox; every computer is
- * labelled here, once, with its display name (computerDisplayName): the owner's name, else its device name when it
- * means something, else a word from the owner's theme. Names are unique per owner and deterministic: the owner's names
- * are taken first, then defaults are assigned in source order, each one taken for the next. `defaultLabel` is the
- * smart default, so a rename that types it back clears the owner's name instead of saving the default.
+ * labelled here, once, by the identity store (asked with its device name, else its host label). The default-name rules
+ * (device name when meaningful, else a theme word, unique per owner) live in the store, so the sidebar, the Inbox, the
+ * picker and Settings can never disagree. `defaultLabel` feeds the rename's "type the default back clears it" rule.
  */
-export function applyComputerNames<S extends Pick<SidebarSources, "computers">>(
-  sources: S,
-  customName: (computerId: string) => string | null,
-  theme: ComputerNameTheme = OWNER_COMPUTER_NAME_THEME,
-): S {
-  const custom = sources.computers.map((computer) => customName(computer.id)?.trim() || null);
-  const assigned: string[] = [];
-  const computers = sources.computers.map((computer, index): SidebarComputerSource => {
-    const taken = [...custom.filter((name, other): name is string => name !== null && other !== index), ...assigned];
-    const defaultLabel = defaultComputerName({ deviceName: computer.deviceName ?? computer.label, machineId: computer.machineId ?? computer.id, theme, taken });
-    const own = custom[index];
-    if (!own) assigned.push(defaultLabel);
-    return { ...computer, label: own ?? defaultLabel, defaultLabel };
+export function applyComputerNames<S extends Pick<SidebarSources, "computers">>(sources: S, names: ComputerNameResolver): S {
+  const computers = sources.computers.map((computer): SidebarComputerSource => {
+    const deviceName = computer.deviceName ?? computer.label;
+    return { ...computer, label: names.nameOf(computer.id, deviceName), defaultLabel: names.defaultNameOf(computer.id, deviceName) };
   });
   return { ...sources, computers };
 }
 
-/** `applyComputerNames` against the live identity store; re-derives when a name changes. */
+/** `applyComputerNames` against the live identity store; re-derives when a name, the theme or the known list changes. */
 export function useNamedSidebarSources<S extends Pick<SidebarSources, "computers">>(sources: S): S {
   const snapshot = useComputerIdentityState();
-  return useMemo(() => applyComputerNames(sources, (id) => computerIdentityStore.customName(id, snapshot)), [sources, snapshot]);
+  return useMemo(() => applyComputerNames(sources, identityStoreNames(snapshot)), [sources, snapshot]);
 }
 
-/** A host's computer list labelled with the sidebar's display names, so the sidebar's other parts name them alike. */
-export function withSidebarComputerNames<C extends { id: string; label: string }>(computers: readonly C[], named: readonly Pick<SidebarComputerSource, "id" | "label">[]): C[] {
-  const labels = new Map(named.map((computer) => [computer.id, computer.label]));
+/**
+ * A host's tree computers labelled with the sidebar's display names, keeping each one's device name: StudioSidebar
+ * publishes the device names to the identity store (its `known` list), which resolves every display name from them.
+ */
+export function withSidebarComputerNames<C extends { id: string; label: string; deviceName?: string }>(
+  computers: readonly C[],
+  named: readonly Pick<SidebarComputerSource, "id" | "label" | "deviceName">[],
+): C[] {
+  const byId = new Map(named.map((computer) => [computer.id, computer]));
   return computers.map((computer) => {
-    const label = labels.get(computer.id);
-    return label && label !== computer.label ? { ...computer, label } : computer;
+    const entry = byId.get(computer.id);
+    if (!entry) return computer;
+    const deviceName = computer.deviceName ?? entry.deviceName ?? computer.label;
+    return entry.label === computer.label && deviceName === computer.deviceName ? computer : { ...computer, label: entry.label, deviceName };
   });
 }
 
@@ -56,7 +67,7 @@ export function withSidebarComputerNames<C extends { id: string; label: string }
 export function sidebarComputerNameChips(
   computers: readonly Pick<SidebarComputerSource, "id" | "label">[],
   computerId: string,
-  theme: ComputerNameTheme = OWNER_COMPUTER_NAME_THEME,
+  theme: ComputerNameTheme = DEFAULT_COMPUTER_NAME_THEME,
 ): string[] {
   const taken = computers.filter((computer) => computer.id !== computerId).map((computer) => computer.label);
   const { places, theme: words } = computerNameSuggestions({ theme, taken, seed: computerId, count: CHIP_THEME_WORDS });
