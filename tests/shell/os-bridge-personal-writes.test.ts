@@ -69,6 +69,32 @@ it("binds native actions to the registered app and accepts only typed replies", 
   expect(JSON.parse(String(init?.body))).toEqual({ app: "chores", action: "acceptChoreSwap", ...swap });
 });
 
+it("keeps Birthdays raw snapshots and recoverable replies intact through Web and Electron", async () => {
+  const input = { dateId: randomUUID(), expected: null, next: ["Book"] };
+  const body = { app: "birthdays", action: "updateBirthdayGiftIdeas", ...input };
+  const dispatch = vi.fn()
+    .mockReturnValueOnce({ ok: false, status: 400 })
+    .mockReturnValueOnce({ ok: true, body: { ok: false, reason: "missing" } });
+  const web = webBridge("birthdays", dispatch);
+  await expect(web.personalWritesAvailable?.()).resolves.toBe(false);
+  await expect(web.updateBirthdayGiftIdeas?.(input)).resolves.toEqual({ ok: false, reason: "missing" });
+  expect(dispatch).toHaveBeenLastCalledWith(body);
+
+  const fetchFn = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ ok: false, reason: "stale" }))
+    .mockResolvedValueOnce(Response.json({ ok: true, giftIdeas: ["Book"] }));
+  const request = createNativeAppQueryRequester({ getGatewayOrigin: () => "https://gateway.test", getToken: () => "synthetic", fetchFn });
+  const db = createNativeAppDatabase((query) => request("birthdays", query));
+  const notify = vi.fn();
+  db.onChange("dates", notify);
+  await expect(db.updateBirthdayGiftIdeas(input)).resolves.toEqual({ ok: false, reason: "stale" });
+  expect(notify).not.toHaveBeenCalled();
+  await expect(db.updateBirthdayGiftIdeas(input)).resolves.toEqual({ ok: true, giftIdeas: ["Book"] });
+  expect(notify).toHaveBeenCalledExactlyOnceWith({ table: "dates" });
+  expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual(body);
+  await expect(request("chores", { action: "updateBirthdayGiftIdeas", ...input })).rejects.toThrow("Personal writes unavailable");
+});
+
 it("keeps the personal actions outside all collaboration transports, including legacy fallback", async () => {
   const action: NativeAppQuery = { action: "acceptChoreSwap", ...swap };
   expect(BridgeQueryBodySchema.safeParse({ ...action, app: "chores" }).success).toBe(false);

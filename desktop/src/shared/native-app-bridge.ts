@@ -4,6 +4,8 @@ import {
   AcceptChoreSwapActionSchema, AcceptChoreSwapResultSchema, MergePeopleActionSchema, MergePeopleResultSchema,
   PersonalWritesAvailabilitySchema, PersonalWritesAvailableSchema, type AcceptChoreSwapInput,
   type AcceptChoreSwapResult, type MergePeopleInput, type MergePeopleResult,
+  UpdateBirthdayGiftIdeasActionSchema, UpdateBirthdayGiftIdeasResultSchema,
+  type UpdateBirthdayGiftIdeasInput, type UpdateBirthdayGiftIdeasResult,
 } from "@matrix-os/contracts/app-data";
 
 export const NATIVE_APP_QUERY_CHANNEL = "native-app:query";
@@ -33,6 +35,7 @@ const DataSchema = z.record(SafeNameSchema, z.json()).refine(
 const queryUnion = z.discriminatedUnion("action", [
   AcceptChoreSwapActionSchema,
   MergePeopleActionSchema,
+  UpdateBirthdayGiftIdeasActionSchema,
   PersonalWritesAvailableSchema,
   z.strictObject({
     action: z.literal("find"),
@@ -85,6 +88,7 @@ export interface NativeAppDatabase {
   personalWritesAvailable(): Promise<boolean>;
   mergePeople(input: MergePeopleInput): Promise<MergePeopleResult>;
   acceptChoreSwap(input: AcceptChoreSwapInput): Promise<AcceptChoreSwapResult>;
+  updateBirthdayGiftIdeas(input: UpdateBirthdayGiftIdeasInput): Promise<UpdateBirthdayGiftIdeasResult>;
   delete(table: string, id: string): Promise<unknown>;
   count(table: string, filter?: Record<string, unknown>): Promise<number>;
   schema(): Promise<unknown>;
@@ -161,6 +165,11 @@ export function createNativeAppDatabase(invoke: NativeAppQueryInvoke): NativeApp
         notify("chores");
         notify("swaps");
       }
+      return result;
+    },
+    async updateBirthdayGiftIdeas(input) {
+      const result = UpdateBirthdayGiftIdeasResultSchema.parse(await validatedInvoke(invoke, { ...input, action: "updateBirthdayGiftIdeas" }));
+      if (result.ok) notify("dates");
       return result;
     },
     delete: (table, id) => mutate(table, { action: "delete", table, id }),

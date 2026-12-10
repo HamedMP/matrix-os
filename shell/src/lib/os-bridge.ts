@@ -746,7 +746,7 @@ export function buildBridgeScript(
       }
     }
   };
-  if (app === "brain-people" || app === "chores") {
+  if (app === "brain-people" || app === "chores" || app === "birthdays") {
     function personalWrite(action, input) {
       if (window.MatrixOS.collaboration.participant) return Promise.reject(new Error("Personal writes unavailable"));
       var body = Object.assign({}, input, { app: app, action: action });
@@ -763,8 +763,10 @@ export function buildBridgeScript(
     };
     if (app === "brain-people") {
       window.MatrixOS.db.mergePeople = function(input) { return personalWrite("mergePeople", input); };
-    } else {
+    } else if (app === "chores") {
       window.MatrixOS.db.acceptChoreSwap = function(input) { return personalWrite("acceptChoreSwap", input); };
+    } else {
+      window.MatrixOS.db.updateBirthdayGiftIdeas = function(input) { return personalWrite("updateBirthdayGiftIdeas", input); };
     }
   }
 })();

@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { sql } from "kysely";
 import {
-  AcceptChoreSwapResultSchema, MergePeopleResultSchema,
+  AcceptChoreSwapResultSchema, MergePeopleResultSchema, UpdateBirthdayGiftIdeasResultSchema,
   type AcceptChoreSwapInput, type AcceptChoreSwapResult, type ChoreAssignmentSnapshot,
   type MergePeopleInput, type MergePeopleResult, type PeopleMergeSnapshot,
+  type UpdateBirthdayGiftIdeasInput, type UpdateBirthdayGiftIdeasResult,
 } from "@matrix-os/contracts/app-data";
 import type { AppDb } from "./app-db.js";
 import { parseSafeName, type FilterOp, type FilterValue } from "./app-db-types.js";
@@ -63,6 +64,7 @@ export interface QueryEngine {
   mergePeople(input: MergePeopleInput): Promise<MergePeopleResult>;
   acceptChoreSwap(input: AcceptChoreSwapInput): Promise<AcceptChoreSwapResult>;
   declineChoreSwap(id: string): Promise<boolean>;
+  updateBirthdayGiftIdeas(input: UpdateBirthdayGiftIdeasInput): Promise<UpdateBirthdayGiftIdeasResult>;
   delete(schema: string, table: string, id: string): Promise<void>;
   count(schema: string, table: string, filter?: Record<string, FilterValue>): Promise<number>;
 }
@@ -188,6 +190,25 @@ export function createQueryEngine(db: AppDb): QueryEngine {
   return {
     mergePeople: (input) => mergePeople(db, input),
     acceptChoreSwap: (input) => acceptChoreSwap(db, input),
+    async updateBirthdayGiftIdeas({ dateId, expected, next }) {
+      // Lock the snapshot and classify a missing row in the same statement as the guarded write.
+      const { rows: [result] } = await db.raw(`
+        WITH target AS MATERIALIZED (
+          SELECT id, gift_ideas FROM "birthdays".dates WHERE id = $1 FOR UPDATE
+        ), saved AS (
+          UPDATE "birthdays".dates AS dates
+          SET gift_ideas = $3::jsonb, updated_at = now()
+          FROM target WHERE dates.id = target.id AND COALESCE(target.gift_ideas, 'null'::jsonb) = $2::jsonb
+          RETURNING dates.gift_ideas
+        )
+        SELECT gift_ideas, 'saved' AS outcome FROM saved
+        UNION ALL
+        SELECT NULL::jsonb, CASE WHEN EXISTS (SELECT 1 FROM target) THEN 'stale' ELSE 'missing' END
+        WHERE NOT EXISTS (SELECT 1 FROM saved)`, [dateId, JSON.stringify(expected), JSON.stringify(next)]);
+      return UpdateBirthdayGiftIdeasResultSchema.parse(result?.outcome === "saved"
+        ? { ok: true, giftIdeas: result.gift_ideas }
+        : { ok: false, reason: result?.outcome });
+    },
     async declineChoreSwap(id) {
       const { rows } = await db.raw(
         `UPDATE "chores".swaps SET status = 'declined', updated_at = now() WHERE id = $1 AND status = 'requested' RETURNING id`,
