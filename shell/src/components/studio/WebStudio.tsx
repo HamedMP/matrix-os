@@ -4,6 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { OnboardingChatSlot, useMasterChats } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { openWebMasterChatFirst } from "./web-master-chat";
+import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
@@ -100,7 +101,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const railPane = useRailPane(shellFlagLookup);
   // Customize the rail (D66): the signed-in account's rail, kept across computers.
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
-  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, { sessionFallback: process.env.NODE_ENV === "development" });
+  // Dev builds and the local-auth-bypass doors (QA, stable evidence) have no Clerk owner: a session-only rail there.
+  // Each NEXT_PUBLIC_ variable is read literally so Next inlines it into the client bundle.
+  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, {
+    sessionFallback: webRailSessionFallback({ NODE_ENV: process.env.NODE_ENV, NEXT_PUBLIC_E2E_TEST_BYPASS: process.env.NEXT_PUBLIC_E2E_TEST_BYPASS }),
+  });
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
