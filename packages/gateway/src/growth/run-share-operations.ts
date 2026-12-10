@@ -43,9 +43,9 @@ export function registerRunShareOperations(input: {
         const reply = await input.reviews.preview(request.runRef);
         return reply.ok ? reply : appOsFailure(publicErrors[reply.code]);
       })),
-    registerOperationHandler("growth.runShares.publish", (principal, { runRef, reviewId, ...request }, context) =>
+    registerOperationHandler("growth.runShares.publish", (principal, { runRef, reviewId, removeSteps = [], showName }, context) =>
       run(principal, context, async () => {
-        const reply = await input.reviews.publish(runRef, request, reviewId);
+        const reply = await input.reviews.publish(runRef, { removeSteps, showName }, reviewId);
         return reply.ok ? reply : appOsFailure(publicErrors[reply.code]);
       })),
   ];
