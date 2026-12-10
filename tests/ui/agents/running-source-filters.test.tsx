@@ -28,21 +28,23 @@ it("switches between terminal cards, running chats and the real browser tiles wi
     const filters = within(screen.getByRole("group", { name: "Running filters" }));
     expect(await screen.findByText("Budget review")).toBeVisible();
     expect((await screen.findAllByTestId("browser-live-tile")).length).toBeGreaterThan(0);
-    fireEvent.click(filters.getByRole("button", { name: /^Browsers/ }));
+    fireEvent.click(await filters.findByRole("button", { name: "Browsers 6" }));
+    expect(screen.queryByText("Browsed concur.com")).toBeNull();
+    expect(screen.queryByText("Browsed united.com")).toBeNull();
     expect(screen.getByRole("heading", { name: "Running" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Browser runs" })).toBeNull();
     expect(screen.queryByText("Budget review")).toBeNull();
     fireEvent.click(screen.getAllByTestId("browser-live-tile")[0]!);
     expect(await screen.findByRole("heading", { name: "Steps" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "All computers" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "All computers" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Build server" }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /^Browsers/ })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Browsers 2" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.queryByRole("heading", { name: "Main computer" })).toBeNull();
       expect(screen.getByRole("heading", { name: "build-server" })).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Steps" })).toBeNull();
     });
-    fireEvent.click(screen.getByRole("button", { name: "Build server" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Build server" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "All computers" }));
     fireEvent.click(screen.getByRole("button", { name: /^Chats/ }));
     expect(await screen.findByText("Budget review")).toBeVisible();

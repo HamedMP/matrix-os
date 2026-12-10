@@ -39,7 +39,7 @@ export function RunningSources({ scope, store, onOpen, children }: {
   const current = chats.data?.filter(row => names.has(row.slot)) ?? [];
   const chatCount = chats.data && computers.length > 0 && current.length === computers.length && current.every(row => row.result && !row.result.truncated)
     ? current.reduce((sum, row) => sum + row.result!.chats.length, 0) : null;
-  const browserCount = browser.ready ? browser.total : null;
+  const browserCount = browser.ready ? browser.active : null;
   const counts = { Terminals: terminals.count, Chats: chatCount, Browsers: browserCount,
     All: terminals.count !== null && chatCount !== null && browserCount !== null ? terminals.count + chatCount + browserCount : null };
   return <>
@@ -63,6 +63,6 @@ export function RunningSources({ scope, store, onOpen, children }: {
       {kind === "Chats" && (!chats.data ? <p role="status">Loading running chats…</p> : chatCount === 0 ? <p role="status">No chats running</p> : !computers.length ? <p role="status">No computer connected</p> : null)}
     </div>}
     {(kind === "Browsers" || (kind === "All" && browserCount !== 0)) &&
-      <div className="agents-running-browsers"><BrowserRunsSurface key={computerId} embedded computerId={computerId} /></div>}
+      <div className="agents-running-browsers"><BrowserRunsSurface key={computerId} embedded computerId={computerId} activeOnly /></div>}
   </>;
 }
