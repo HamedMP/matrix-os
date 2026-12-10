@@ -24,6 +24,10 @@ export interface WebChatSessionHeaderState {
   sharedView: boolean;
   sharedTitle?: string;
   sharedRole?: string;
+  /** For Share…: a project Chat's access is its project's (spec 2789 §19 100.9). */
+  projectId?: string;
+  projectName?: string;
+  computerLabel?: string;
 }
 
 export interface WebChatSessionHeaderActions {
@@ -85,7 +89,8 @@ function WebChatSessionActions({ state, actions, collaborationSlot }: {
 }) {
   return (
     <>
-      {!state.sharedView && state.chatId ? <ChatSharing key={state.chatId} chatId={state.chatId} /> : null}
+      {!state.sharedView && state.chatId ? <ChatSharing key={state.chatId} chatId={state.chatId}
+        chat={{ title: state.title, projectId: state.projectId, projectName: state.projectName }} computerName={state.computerLabel} /> : null}
       {state.inspector ? (
         <Button type="button" variant="ghost" size="sm" aria-label="Toggle chat inspector" aria-expanded={state.inspectorOpen} onClick={actions.toggleInspector}>
           <PanelLeftCloseIcon className="size-4 rotate-180" />
@@ -143,17 +148,20 @@ export function useWebChatTabChrome({ enabled, state, actions, collaborationSlot
     commitRename: (title: string) => latest.current.commitRename(title),
     toggleInspector: () => latest.current.toggleInspector(),
   }));
-  const { mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole } = state;
+  const { mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole,
+    projectId, projectName: chatProjectName, computerLabel: chatComputerLabel } = state;
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- the spec's identity is the publish trigger for a parent host that re-renders on every publish; tests and any non-compiled build need it stable to avoid a render loop.
   const spec = useMemo<WebChatTabChromeSpec | null>(() => {
     if (!hosted) return null;
-    const view: WebChatSessionHeaderState = { mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole };
+    const view: WebChatSessionHeaderState = { mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole,
+      projectId, projectName: chatProjectName, computerLabel: chatComputerLabel };
     return {
       title: <WebChatSessionTitle state={view} actions={stableActions} fallback="New chat" />,
       ...(context ? { context } : {}),
       rightActions: <WebChatSessionActions state={view} actions={stableActions} collaborationSlot={collaborationSlot} />,
     };
-  }, [hosted, mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole, context, stableActions, collaborationSlot]);
+  }, [hosted, mobile, chatId, title, setup, editing, renamePending, canRename, connected, inspector, inspectorOpen, sharedView, sharedTitle, sharedRole,
+    projectId, chatProjectName, chatComputerLabel, context, stableActions, collaborationSlot]);
   // Clears the host only when publishing ends, so a changed spec is one setChrome call, not a null and a spec.
   useLayoutEffect(() => {
     if (!host || !hosted) return;

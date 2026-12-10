@@ -16,6 +16,7 @@ import {
   toMessage,
   toRun,
   toTurn,
+  notTeamDiscussionPredicate,
   visibleChatMessagePredicate,
   visibleRunActivityPredicate,
   visibleRunEventColumns,
@@ -61,6 +62,8 @@ export class ChatDetailRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    /** Building model input: leave team discussion out (spec 121; spec 2789 §19 after Stop sharing). */
+    modelHistory?: boolean;
   }): Promise<ChatDetailPage | null> {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     const parsedChatId = CanonicalChatIdSchema.parse(chatId);
@@ -76,6 +79,7 @@ export class ChatDetailRepository {
       // Apply the private-run boundary before pagination, even if the matching
       // Run would fall outside this page's bounded run projection.
       .where(visibleChatMessagePredicate())
+      .$if(input.modelHistory === true, (query) => query.where(notTeamDiscussionPredicate()))
       .orderBy("seq", "desc")
       .limit(limit + 1)
       .execute();

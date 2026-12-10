@@ -84,6 +84,8 @@ export interface CollaborationChatRouteOptions {
   providerSettingsStore: ProviderSettingsStoreWriter;
   ownerDb?: Kysely<any> | null;
   harnessDiscoveryEnabled?: () => Promise<boolean>;
+  /** `team_chat_shares` (spec 2789 §19): new standalone org-bound Chat scopes; absent reads as off. */
+  teamChatSharesEnabled?: () => Promise<boolean>;
   syncR2?: R2Client | null;
   runtimeOwnerId?: string;
   resolveFolderProject?: ResolveFolderProject;
@@ -128,7 +130,8 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
       options.credentialKey, options.runtimeOwnerIds) : null,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
-  registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason });
+  registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason,
+    ...(options.teamChatSharesEnabled ? { teamChatSharesEnabled: options.teamChatSharesEnabled } : {}) });
   const localImports = registerLocalChatImports({ app, repository: chatRepository, storage: options.syncR2,
     runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c),
     // swarm-stub: env growth gate until the composer port reaches chat routes (#4193).

@@ -320,7 +320,8 @@ it('bounds the actual new native prompt to the newest 40 canonical messages and 
   const rows = Array.from({ length: 42 }, (_, i) => {
     const text = i === 41 ? 'NEWEST_CONTEXT' : `MESSAGE_${i}_` + '兔'.repeat(1_000);
     return { id: `msg_old_${i}`, chat_id: chatId, seq: i + 3, role: 'user', state: 'committed',
-      turn_id: null, run_id: null, actor_id: owner.ownerId, purpose: 'discussion',
+      // Owner messages of a private Chat; team discussion rows never reach model context (spec 121).
+      turn_id: null, run_id: null, actor_id: owner.ownerId, purpose: 'ai_request',
       parts: JSON.stringify([{ type: 'text', text }]), byte_count: Buffer.byteLength(text), search_text: text, created_at: new Date() };
   });
   await repository.kysely.insertInto('chat_messages').values(rows).execute();

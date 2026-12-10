@@ -759,7 +759,7 @@ export class CanonicalChatOrchestrator {
         ...(nativeScheduled ? { nativeScheduled } : {}),
         ...(run.driverKind === "claude_code" && owner.type === "personal" && !sharedScopeId ? {
           prepareSteeringContext: async () => {
-            const detail = await this.options.repository.getDetailPage(owner, run.chatId, { limit: SESSION_HISTORY_MESSAGE_LIMIT });
+            const detail = await this.options.repository.getDetailPage(owner, run.chatId, { limit: SESSION_HISTORY_MESSAGE_LIMIT, modelHistory: true });
             if (!detail || detail.record.chat.lifecycle !== "active" || detail.record.chat.collaboration
               || detail.record.activeRun?.runId !== run.id || detail.record.activeRun.turnId !== run.turnId) throw new Error("Steering context unavailable");
             // Include the original admitted input and only committed steering from this Turn.
@@ -794,10 +794,10 @@ export class CanonicalChatOrchestrator {
         : adapter.start(input);
       for await (const rawEvent of followUp?.filter(providerEvents) ?? providerEvents) {
         failureStage = "projection";
-        if (controller.signal.aborted) {
+        const event = CanonicalProviderRunEventSchema.parse(rawEvent);
+        if (controller.signal.aborted && !(sharedScopeId && event.type === "state.updated")) {
           throw new Error("Provider emitted an event after cancellation");
         }
-        const event = CanonicalProviderRunEventSchema.parse(rawEvent);
         sendTiming?.providerEvent();
         if (terminal) throw new Error("Provider emitted an event after completion");
         if (event.type === "state.updated") {
@@ -845,6 +845,7 @@ export class CanonicalChatOrchestrator {
         }
         failureStage = "provider";
       }
+      if (sharedScopeId && cleanupUnconfirmed) throw new Error("Shared execution cleanup unconfirmed");
       if (!terminal) throw new Error("Provider completed without a terminal event");
       const completedAt = (this.options.now ?? (() => new Date()))().toISOString();
       const terminalActivities: Array<Record<string, unknown>> = [

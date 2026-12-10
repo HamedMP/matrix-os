@@ -7,6 +7,8 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { toOutbox, type ChatOwner, type ChatOutboxEvent } from "../chat/records.js";
+import { CanonicalChatOrchestrationError, canonicalChatSafeError } from "../chat/orchestration-errors.js";
+import { hasPendingStopDrain } from "./chat-scope-stop.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import type { CollaborationScopeRecord } from "./repository.js";
 import { parseCollaborationAiEligibility } from "./chat-execution-adapter.js";
@@ -29,7 +31,9 @@ export type CollaborationChatScopeErrorCode =
   | "active_work"
   | "conflict"
   | "invalid_confirmation"
-  | "shared_execution_disabled";
+  | "shared_execution_disabled"
+  /** The Chat belongs to a project or its scope is inherited: use the project's access (spec 2789 §19 TS-03). */
+  | "project_access";
 
 export interface SharedChatExecutionCapability {
   executionGeneration: number;
@@ -71,7 +75,7 @@ export class CollaborationChatScopeService {
 
   async preflight(input: { ownerId: string; organizationId: string; chatId: string }): Promise<{
     eligible: boolean;
-    reason?: "active_work" | "unsupported";
+    reason?: "active_work" | "unsupported" | "project_access";
     chatRevision: number;
     confirmationToken?: string;
     existingScopeId?: string;
@@ -79,7 +83,7 @@ export class CollaborationChatScopeService {
   }> {
     if (isRoutineDirectChatId(input.chatId)) throw new CollaborationChatScopeError("not_found", "Chat not found");
     const chat = await this.db.selectFrom("chats")
-      .select(["revision", "collaboration"])
+      .select(["revision", "collaboration", "project_id"])
       .where("id", "=", input.chatId)
       .where("owner_type", "=", "personal")
       .where("owner_id", "=", input.ownerId)
@@ -88,22 +92,28 @@ export class CollaborationChatScopeService {
     if (!chat) throw new CollaborationChatScopeError("not_found", "Chat not found");
     const chatRevision = Number(chat.revision);
     const existing = await this.db.selectFrom("collaboration_scopes")
-      .select(["id", "organization_id", "lifecycle"])
+      .select(["id", "organization_id", "lifecycle", "membership_mode", "parent_scope_id"])
       .where("owner_type", "=", "personal")
       .where("owner_id", "=", input.ownerId)
       .where("kind", "=", "chat")
       .where("resource_id", "=", input.chatId)
-      .where("membership_mode", "=", "direct")
       .where("deleted_at", "is", null)
       .where("lifecycle", "!=", "deleted")
       .executeTakeFirst();
-    const existingScope = existing?.organization_id === input.organizationId
+    // Only a direct scope is reported: a legacy one keeps its compatibility management path (TS-03).
+    const existingScope = existing && isDirectScope(existing) && existing.organization_id === input.organizationId
       ? { existingScopeId: existing.id, existingLifecycle: existing.lifecycle }
       : {};
+    // A project Chat, or one already bound to a project's inherited scope, is managed through project access.
+    if (chat.project_id !== null || (existing && !isDirectScope(existing))) {
+      return { eligible: false, reason: "project_access", chatRevision, ...existingScope };
+    }
     if (await hasGoogleContextMarker(this.db, input.ownerId, input.chatId) || await hasCompanyDriveMaterial(this.db, input.chatId)) {
       return { eligible: false, reason: "unsupported", chatRevision, ...existingScope };
     }
-    if (await hasActiveWork(this.db, input.chatId)) {
+    // A stopped share whose old shared work is still draining is not shared again until it is fenced.
+    if (await hasActiveWork(this.db, input.chatId)
+      || await hasPendingStopDrain(this.db, { type: "personal", ownerId: input.ownerId }, input.chatId)) {
       return { eligible: false, reason: "active_work", chatRevision, ...existingScope };
     }
     const payload = PreflightPayloadSchema.parse({
@@ -136,6 +146,17 @@ export class CollaborationChatScopeService {
     let committedChatEvent: ChatOutboxEvent | undefined;
     const result = await this.withCapabilityTransition(() => boundedProvenanceTransaction(this.db, async (trx) => {
       await lockGoogleContexts(trx);
+      // Home lock order: an existing scope row before the Chat row, as Stop sharing, archive and the
+      // collaboration commands take them, so a re-share cannot deadlock against a concurrent stop.
+      await trx.selectFrom("collaboration_scopes").select("id")
+        .where("owner_type", "=", "personal")
+        .where("owner_id", "=", input.ownerId)
+        .where("kind", "=", "chat")
+        .where("resource_id", "=", input.chatId)
+        .where("deleted_at", "is", null)
+        .where("lifecycle", "!=", "deleted")
+        .forUpdate()
+        .execute();
       const chat = await trx.selectFrom("chats")
         .selectAll()
         .where("id", "=", input.chatId)
@@ -145,12 +166,16 @@ export class CollaborationChatScopeService {
         .forUpdate()
         .executeTakeFirst();
       if (!chat) throw new CollaborationChatScopeError("not_found", "Chat not found");
+      // Under the Chat row lock: a project Chat is never shared standalone, not even as a replay (TS-03).
+      if (chat.project_id !== null) throw projectAccess();
       if (await hasGoogleContextMarker(trx, input.ownerId, input.chatId) || await hasCompanyDriveMaterial(trx, input.chatId)) {
         throw new CollaborationChatScopeError("conflict", "Chat audience policy is unavailable");
       }
       const existingBinding = parseBinding(chat.collaboration);
       if (existingBinding) {
         const existing = await selectScope(trx, existingBinding.scopeId);
+        // A bound scope reparented into a project is inherited now: never replay it as a standalone share.
+        if (existing && !isDirectScope(existing)) throw projectAccess();
         if (existing && existing.kind === "chat" && existing.resource_id === input.chatId
           && existing.lifecycle === "shared") {
           if (existing.organization_id !== input.organizationId) {
@@ -178,7 +203,8 @@ export class CollaborationChatScopeService {
       if (Number(chat.revision) !== input.expectedChatRevision) {
         throw new CollaborationChatScopeError("conflict", "Chat revision changed");
       }
-      if (await hasActiveWork(trx, input.chatId)) {
+      if (await hasActiveWork(trx, input.chatId)
+        || await hasPendingStopDrain(trx, { type: "personal", ownerId: input.ownerId }, input.chatId)) {
         throw new CollaborationChatScopeError("active_work", "Private Chat activity must settle first");
       }
       // No run of the shared Chat may resume a native session that holds the owner's private memory.
@@ -216,15 +242,25 @@ export class CollaborationChatScopeService {
         .where("kind", "=", "chat")
         .where("resource_id", "=", input.chatId)
         .where("deleted_at", "is", null)
+        .where("lifecycle", "!=", "deleted")
         .forUpdate()
         .executeTakeFirstOrThrow();
+      // The conflict winner may be a project's inherited scope; only a direct scope is this standalone share.
+      if (!isDirectScope(scope)) throw projectAccess();
       if (scope.organization_id !== input.organizationId) {
         throw new CollaborationChatScopeError("conflict", "Chat is shared in another organization");
       }
       if (scope.lifecycle === "shared") return scopeRecord(scope);
-      if (scope.lifecycle !== "private" || Number(scope.revision) !== 0) {
+      if (scope.lifecycle !== "private") {
         throw new CollaborationChatScopeError("conflict", "Chat scope state changed");
       }
+      // A first share activates the new scope at generation 1. A stopped share (private, revision > 0)
+      // comes back with a fresh authority generation: sessions, streams and tickets of every earlier
+      // generation stay dead, and its old grants stay revoked; access comes only from new grants.
+      const reactivating = Number(scope.revision) > 0;
+      const nextRevision = Number(scope.revision) + 1;
+      const nextAuthEpoch = Number(scope.auth_epoch) + 1;
+      const nextGeneration = Number(scope.authority_generation) + (reactivating ? 1 : 0);
 
       await trx.insertInto("collaboration_members").values({
         scope_id: scope.id,
@@ -253,7 +289,7 @@ export class CollaborationChatScopeService {
           scopeId: scope.id,
           mode: "discussion_only",
           executionFenced: true,
-          authorityGeneration: 1,
+          authorityGeneration: nextGeneration,
         }),
         revision: input.expectedChatRevision + 1,
         updated_at: now,
@@ -275,8 +311,9 @@ export class CollaborationChatScopeService {
       committedChatEvent = toOutbox(chatOutboxRow);
       const activated = await trx.updateTable("collaboration_scopes").set({
         lifecycle: "shared",
-        revision: 1,
-        auth_epoch: 1,
+        revision: nextRevision,
+        auth_epoch: nextAuthEpoch,
+        authority_generation: nextGeneration,
         execution_generation: this.executionCapability?.executionGeneration ?? null,
         execution_eligibility: this.executionCapability
           ? jsonb(this.executionCapability.eligibility)
@@ -284,19 +321,23 @@ export class CollaborationChatScopeService {
         updated_at: now,
       }).where("id", "=", scope.id)
         .where("lifecycle", "=", "private")
-        .where("revision", "=", 0)
+        .where("revision", "=", Number(scope.revision))
         .returningAll()
         .executeTakeFirst();
       if (!activated) throw new CollaborationChatScopeError("conflict", "Chat scope state changed");
+      const latestEvent = await trx.selectFrom("collaboration_events")
+        .select(({ fn }) => fn.max("scope_seq").as("sequence"))
+        .where("scope_id", "=", scope.id)
+        .executeTakeFirst();
       const eventId = randomUUID();
       await trx.insertInto("collaboration_events").values({
         scope_id: scope.id,
-        scope_seq: 1,
+        scope_seq: Number(latestEvent?.sequence ?? 0) + 1,
         event_id: eventId,
         resource_kind: "chat",
         resource_id: input.chatId,
-        revision: 1,
-        authority_generation: 1,
+        revision: nextRevision,
+        authority_generation: nextGeneration,
         event_type: "scope.shared",
         payload: jsonb({}),
         created_at: now,
@@ -306,8 +347,8 @@ export class CollaborationChatScopeService {
         actor_id: input.ownerId,
         action: "scope.shared",
         outcome: "completed",
-        revision: 1,
-        reason_code: null,
+        revision: nextRevision,
+        reason_code: reactivating ? "reshared" : null,
         created_at: now,
       }).execute();
       await trx.insertInto("collaboration_directory_outbox").values({
@@ -315,7 +356,7 @@ export class CollaborationChatScopeService {
         scope_id: scope.id,
         recipient_actor_ids: jsonb([{ actorId: input.ownerId }]),
         authority_runtime_id: this.options.runtimeId,
-        authority_generation: 1,
+        authority_generation: nextGeneration,
         resource_kind: "chat",
         discovery_state: "accepted",
         retry_after: now,
@@ -554,6 +595,15 @@ async function assertDiscussionOnlyChatExecutionAllowed(
       "AI is unavailable while this shared Chat is in discussion-only mode",
     );
   }
+  if (await hasPendingStopDrain(db, owner, chatId)) {
+    // Spec 2789 §19: sharing stopped and old shared work is still draining. Nothing private starts
+    // until it is fenced, so a collaborator's turn never continues under private owner execution;
+    // the owner sees a generic, retryable busy state.
+    throw new CanonicalChatOrchestrationError(
+      canonicalChatSafeError("run_unavailable", "Chat execution is temporarily busy.", true, ["retry"]),
+      503,
+    );
+  }
 }
 
 async function hasActiveWork(
@@ -563,8 +613,13 @@ async function hasActiveWork(
   const [run, queued, steer] = await Promise.all([
     db.selectFrom("chat_runs").select("id").where("chat_id", "=", chatId)
       .where("status", "in", [...ACTIVE_RUN_STATES]).limit(1).executeTakeFirst(),
-    db.selectFrom("chat_queued_turns").select("id").where("chat_id", "=", chatId)
-      .where("status", "in", ["queued", "claimed"]).limit(1).executeTakeFirst(),
+    db.selectFrom("chat_queued_turns as queued")
+      .leftJoin("chat_runs as claimed", join => join.onRef("claimed.id", "=", "queued.claimed_run_id")
+        .onRef("claimed.chat_id", "=", "queued.chat_id"))
+      .select("queued.id").where("queued.chat_id", "=", chatId)
+      .where(eb => eb.or([eb("queued.status", "=", "queued"), eb.and([eb("queued.status", "=", "claimed"),
+        eb.or([eb("claimed.id", "is", null), eb("claimed.status", "in", [...ACTIVE_RUN_STATES])])])]))
+      .limit(1).executeTakeFirst(),
     db.selectFrom("chat_run_steers").select("id").where("chat_id", "=", chatId)
       .where("status", "=", "pending").limit(1).executeTakeFirst(),
   ]);
@@ -578,6 +633,14 @@ function signPreflight(payload: z.infer<typeof PreflightPayloadSchema>, secret: 
 
 function invalidConfirmation(): CollaborationChatScopeError {
   return new CollaborationChatScopeError("invalid_confirmation", "Share confirmation is invalid");
+}
+
+function projectAccess(): CollaborationChatScopeError {
+  return new CollaborationChatScopeError("project_access", "Chat access is managed by its project");
+}
+
+function isDirectScope(scope: { membership_mode: string; parent_scope_id: string | null }): boolean {
+  return scope.membership_mode === "direct" && scope.parent_scope_id === null;
 }
 
 function parseBinding(value: unknown): { scopeId: string } | null {

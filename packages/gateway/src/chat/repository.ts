@@ -83,7 +83,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
+  nextRunActivityWriteSeq, notRewoundChatMessage, notTeamDiscussionPredicate, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -227,6 +227,8 @@ export interface ChatTurnRunContext {
   userMessages: CanonicalChatMessage[];
   turn: CanonicalChatTurn;
   latestRun: CanonicalChatRun;
+  /** Earlier releases could retain Team discussion in a private Retry snapshot. */
+  rebuildPrivateHistory?: true;
 }
 
 export interface SharedPendingApproval {
@@ -1174,7 +1176,7 @@ export class ChatRepository {
       const throughSeq = record.chat.chat.messageCount;
       const rows = await trx.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", chatId).where("seq", "<=", throughSeq).where("state", "=", "committed")
-        .where("role", "in", ["user", "assistant"]).where(visibleChatMessagePredicate())
+        .where("role", "in", ["user", "assistant"]).where(visibleChatMessagePredicate()).where(notTeamDiscussionPredicate())
         .orderBy("seq", "desc").limit(SESSION_HISTORY_MESSAGE_LIMIT).execute();
       return { ...record, history: { chatId, throughSeq, messages: rows.reverse().map(toMessage) } };
     });
@@ -1422,6 +1424,12 @@ export class ChatRepository {
       const turnRow = await trx.selectFrom("chat_turns").selectAll()
         .where("id", "=", turnId).where("chat_id", "=", chatId).forUpdate().executeTakeFirst();
       if (!turnRow) throw new ChatNotFoundError(chatId);
+      const collaboratorTurn = await trx.selectFrom("chat_queued_turns").select("id")
+        .where("chat_id", "=", chatId)
+        .where("claimed_turn_id", "=", turnId)
+        .where("collaboration_scope_id", "is not", null)
+        .executeTakeFirst();
+      if (collaboratorTurn) throw new ChatConflictError(chatId, Number(current.revision));
       // A rewound Turn cannot run again: its input stays hidden until Undo. Rewind takes this same Chat lock.
       if (!await trx.selectFrom("chat_messages").select("id").where("id", "=", turnRow.input_message_id)
         .where(notRewoundChatMessage()).executeTakeFirst()) throw new ChatConflictError(chatId, Number(current.revision));
@@ -1529,6 +1537,7 @@ export class ChatRepository {
     ownerInput: ChatOwner,
     chatId: string,
     turnId: string,
+    { retry = false } = {},
   ): Promise<ChatTurnRunContext | null> {
     const owner = validateOwner(ownerInput);
     const parsedChatId = CanonicalChatIdSchema.parse(chatId);
@@ -1554,12 +1563,20 @@ export class ChatRepository {
         .orderBy("attempt", "desc").executeTakeFirst(),
     ]);
     if (!messageRow || !runRow) return null;
+    const latestRun = toRun(runRow);
+    const teamDiscussion = retry && latestRun.context?.history
+      && await this.kysely.selectFrom("chat_messages").select("id")
+        .where("chat_id", "=", parsedChatId).where("seq", "<=", turnRow.base_message_seq)
+        .where("purpose", "=", "discussion")
+        .where(sql<boolean>`NOT ${notTeamDiscussionPredicate()}`)
+        .limit(1).executeTakeFirst();
     return {
       chat,
       message: toMessage(messageRow),
       userMessages: userMessageRows.map(toMessage),
       turn: toTurn(turnRow),
-      latestRun: toRun(runRow),
+      latestRun,
+      ...(teamDiscussion ? { rebuildPrivateHistory: true as const } : {}),
     };
   }
 
@@ -1589,6 +1606,7 @@ export class ChatRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    modelHistory?: boolean;
   }): Promise<ChatDetailPage | null> {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }

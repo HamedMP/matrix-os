@@ -117,6 +117,21 @@ export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder
   ))`;
 }
 
+/**
+ * Model-history reads only: drops team discussion (spec 121 prompt separation), including discussion
+ * left in a Chat whose sharing stopped (spec 2789 §19). A team discussion row is `purpose = 'discussion'`
+ * that is no Turn's input; owner Turn inputs written with that purpose (project setup) stay readable.
+ */
+export function notTeamDiscussionPredicate(alias = "chat_messages"): RawBuilder<boolean> {
+  const chatId = sql.ref<string>(`${alias}.chat_id`);
+  const id = sql.ref<string>(`${alias}.id`);
+  const purpose = sql.ref<string>(`${alias}.purpose`);
+  return sql<boolean>`(${purpose} <> 'discussion' OR EXISTS (
+    SELECT 1 FROM chat_turns AS input_turn
+    WHERE input_turn.chat_id = ${chatId} AND input_turn.input_message_id = ${id}
+  ))`;
+}
+
 /** Rewound rows only. Execution reads use it where a private interview turn must stay readable to its own run. */
 export function notRewoundChatMessage(alias = "chat_messages"): RawBuilder<boolean> {
   return sql<boolean>`${sql.ref(`${alias}.rewound_by`)} IS NULL`;

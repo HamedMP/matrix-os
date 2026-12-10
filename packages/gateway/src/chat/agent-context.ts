@@ -116,7 +116,7 @@ export class ChatAgentContext {
   private async readSnapshot(repository: Pick<ChatRepository, "getDetailPage">, owner: ChatOwner, chatId: string, limit: number): Promise<ChatContextSnapshot> {
     const parsedId = CanonicalChatIdSchema.safeParse(chatId);
     if (!parsedId.success || isRoutineDirectChatId(parsedId.data)) throw new ChatAgentContextError("context_unavailable");
-    const detail = await repository.getDetailPage(owner, parsedId.data, { limit: 40 });
+    const detail = await repository.getDetailPage(owner, parsedId.data, { limit: 40, modelHistory: true });
     if (!detail || detail.record.chat.lifecycle !== "active" || detail.record.chat.collaboration) {
       throw new ChatAgentContextError("context_unavailable");
     }
@@ -207,7 +207,7 @@ export class ChatAgentContext {
       await this.options.admitJevWorkflow(owner, agent);
     }
     const recipe = agent ? await this.resolveRecipe(agent) : undefined;
-    const readCurrent = (repository: Pick<ChatRepository, "getDetailPage">) => repository.getDetailPage(owner, chatId, { limit: 40 });
+    const readCurrent = (repository: Pick<ChatRepository, "getDetailPage">) => repository.getDetailPage(owner, chatId, { limit: 40, modelHistory: true });
     const current = await (agent ? this.readOrdinaryHistory(owner, chatId, readCurrent) : readCurrent(this.options.repository));
     if (!current || current.record.chat.lifecycle !== "active" || current.record.chat.collaboration) {
       throw new ChatAgentContextError("context_unavailable");

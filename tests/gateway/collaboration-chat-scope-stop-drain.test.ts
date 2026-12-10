@@ -1,0 +1,248 @@
+/**
+ * Spec 2789 §19 (ENG-767), WS-15 requirement 4: shared work already RUNNING when the owner stops
+ * sharing is cancelled and drained by its scope and run through a durable, resumable marker, never by
+ * an external call under database locks, and no private owner run starts on that Chat until it is fenced.
+ * Faults detected: a running collaborator turn that keeps going (or continues under private owner
+ * execution) after Stop, a drain lost on restart, and a private owner run admitted mid-drain.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChatOwner } from "../../packages/gateway/src/chat/records.js";
+import { ChatScopeStopDrain } from "../../packages/gateway/src/collaboration/chat-scope-stop-drain.js";
+import { ScopeRuntimeClientError } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
+import { createSharedChatStopRecovery } from "../../packages/gateway/src/collaboration/shared-chat-stop-recovery.js";
+import {
+  actors,
+  chatId,
+  createStopHarness,
+  now,
+  organizationId,
+  projectScopeId,
+  queuedTurn,
+  request,
+  runtimeId,
+  scopeId,
+  seedSharedChat,
+  stopPath,
+  type StopHarness,
+} from "./collaboration-chat-scope-stop-support.js";
+import type { CollaborationTestDatabase } from "./collaboration-test-support.js";
+
+const runId = "run_shared_running";
+
+async function seedRunningSharedRun(fixture: CollaborationTestDatabase): Promise<void> {
+  await seedSharedChat(fixture);
+  await fixture.db.insertInto("chat_turns").values({
+    id: "cturn_shared_running", chat_id: chatId, client_request_id: "req_shared_running", base_message_seq: 2,
+    input_message_id: "msg_shared_2", status: "running", created_at: now.toISOString(), updated_at: now.toISOString(),
+  }).execute();
+  await fixture.db.insertInto("chat_runs").values({
+    id: runId, chat_id: chatId, turn_id: "cturn_shared_running", client_request_id: "req_shared_running", attempt: 1,
+    driver_kind: "claude_code", instance_id: "claude_shared", selection: JSON.stringify({ instanceId: "claude_shared", model: "opus" }),
+    interaction_mode: "default", permission_mode: "supervised", execution_root: null, execution_root_fingerprint: null,
+    status: "running", outcome: null, started_at: now.toISOString(), completed_at: null, history_boundary_seq: 2,
+    capability_snapshot: JSON.stringify({
+      revision: "catalog_shared", rootChat: true, attachments: [], resources: [], tools: [], approvals: true,
+      userInput: true, resume: true, cancellation: true, steering: "same_run", worktrees: "optional",
+      interactionModes: ["default"], permissionModes: ["supervised"],
+    }), created_at: now.toISOString(), updated_at: now.toISOString(),
+  }).execute();
+  await fixture.db.insertInto("chat_queued_turns").values(queuedTurn("qturn_shared_running", scopeId, actors.editor, "claimed", runId, 3))
+    .execute();
+}
+
+async function finishRun(fixture: CollaborationTestDatabase, status: "aborted" | "failed"): Promise<void> {
+  await fixture.db.updateTable("chat_runs").set({ status, outcome: status, completed_at: now.toISOString() })
+    .where("id", "=", runId).execute();
+}
+
+describe("Stop sharing drains shared work that was already running", () => {
+  let harness: StopHarness;
+  let drain: ChatScopeStopDrain;
+  let restarted: ChatScopeStopDrain | undefined;
+
+  afterEach(async () => {
+    await drain?.shutdown();
+    await restarted?.shutdown();
+    restarted = undefined;
+    await harness.close();
+  });
+
+  async function setUp(deps: Pick<ConstructorParameters<typeof ChatScopeStopDrain>[0], "cancelSharedRun" | "reconcileOwnerRuns">) {
+    harness = await createStopHarness({
+      seed: seedRunningSharedRun,
+      routeOptions: ({ fixture }) => {
+        drain = new ChatScopeStopDrain({ db: fixture.db, now: () => now, startTimer: false, ...deps });
+        return { chatScopeStopDrain: drain, teamChatSharesEnabled: async () => true };
+      },
+    });
+  }
+
+  const stop = (index = 1) => harness.signedJson({
+    actorId: actors.owner, scopeId, method: "POST", path: stopPath,
+    body: { clientRequestId: request(index), expectedRevision: "1" },
+  });
+  const owner: ChatOwner = { type: "personal", ownerId: actors.owner };
+
+  it("re-shares the kept Chat after a claimed shared turn has completed", async () => {
+    const cancelSharedRun = vi.fn(async () => undefined);
+    await setUp({ cancelSharedRun });
+    // This case has no pending private work. Stop intentionally leaves private queue rows alone.
+    await harness.fixture.db.updateTable("chat_queued_turns").set({ status: "cancelled", cancelled_at: now })
+      .where("id", "=", "qturn_owner_private").execute();
+    await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "completed", completedAt: now.toISOString() });
+    const claimed = await harness.fixture.db.selectFrom("chat_queued_turns").select("status")
+      .where("claimed_run_id", "=", runId).executeTakeFirstOrThrow();
+    expect(claimed.status).toBe("claimed");
+    expect((await stop()).status).toBe(200);
+    expect(cancelSharedRun).not.toHaveBeenCalled();
+
+    const scopePath = `/api/collaboration/runtimes/${runtimeId}/scopes`;
+    const preflight = await harness.signedJson({ actorId: actors.owner, method: "POST", path: `${scopePath}/preflight`,
+      body: { kind: "chat", resourceId: chatId, organizationId } });
+    expect(preflight.status).toBe(200);
+    const reply = await preflight.json() as { eligible: boolean; resourceRevision: string; confirmationToken?: string };
+    expect(reply).toMatchObject({ eligible: true });
+    const reshared = await harness.signedJson({ actorId: actors.owner, method: "POST", path: scopePath,
+      body: { kind: "chat", resourceId: chatId, organizationId, clientRequestId: request(101),
+        expectedRevision: reply.resourceRevision, confirmationToken: reply.confirmationToken } });
+    expect(reshared.status).toBe(201);
+    expect(await reshared.json()).toMatchObject({ id: scopeId, authorityGeneration: "3" });
+  });
+
+  it("keeps a past collaborator turn out of private Retry after Stop", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => undefined) });
+    const turnId = "cturn_shared_running";
+    await harness.fixture.db.updateTable("chat_queued_turns").set({ claimed_turn_id: turnId })
+      .where("claimed_run_id", "=", runId).execute();
+    await harness.fixture.db.updateTable("chats").set({ bound_driver_kind: "claude_code", bound_instance_id: "claude_shared" })
+      .where("id", "=", chatId).execute();
+    await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "failed", completedAt: now.toISOString() });
+    expect((await stop()).status).toBe(200);
+    const record = (await harness.chatRepository.get(owner, chatId))!;
+    const original = (await harness.chatRepository.getTurnRunContext(owner, chatId, turnId))!;
+    expect(original.message.actorId).toBe(actors.editor);
+    await expect(harness.chatRepository.admitRetry(owner, {
+      chatId, turnId, clientRequestId: "req_retry_shared_privately", baseRevision: record.chat.revision,
+      run: {
+        ...original.latestRun, id: "run_retry_shared_privately", attempt: 2, status: "accepted",
+        outcome: undefined, startedAt: undefined, completedAt: undefined,
+      },
+    })).rejects.toMatchObject({ name: "ChatConflictError" });
+    expect(await harness.fixture.db.selectFrom("chat_runs").select("id").where("turn_id", "=", turnId).execute())
+      .toEqual([{ id: runId }]);
+  });
+
+  it("cancels the running shared run by scope and run after the commit, then lifts the fence", async () => {
+    const observed: Array<{ lifecycle: string; marker: string; ownerFenced: boolean }> = [];
+    await setUp({
+      cancelSharedRun: vi.fn(async (actor, cancelScopeId, cancelChatId, cancelRunId, options) => {
+        // The stop is already committed when the external cancel runs: no stop transaction is open,
+        // and the owner's private runs are fenced until the drain completes.
+        const scope = await harness.fixture.db.selectFrom("collaboration_scopes").select("lifecycle")
+          .where("id", "=", scopeId).executeTakeFirstOrThrow();
+        const marker = await harness.fixture.db.selectFrom("collaboration_operations").select("status")
+          .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow();
+        const ownerFenced = await harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)
+          .then(() => false, () => true);
+        observed.push({ lifecycle: scope.lifecycle, marker: marker.status, ownerFenced });
+        expect([actor, cancelScopeId, cancelChatId, cancelRunId, options])
+          .toEqual([owner, scopeId, chatId, runId, { sharedRequestState: "interrupted" }]);
+        await finishRun(harness.fixture, "aborted");
+      }),
+    });
+
+    const response = await stop();
+    expect(response.status).toBe(200);
+    expect(observed).toEqual([{ lifecycle: "private", marker: "accepted", ownerFenced: true }]);
+    expect((await harness.fixture.db.selectFrom("chats").select("collaboration")
+      .where("id", "=", chatId).executeTakeFirstOrThrow()).collaboration).toBeNull();
+    expect((await harness.fixture.db.selectFrom("collaboration_operations").select("status")
+      .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow()).status).toBe("completed");
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+  });
+
+  it("keeps the Chat fenced while work is still running and resumes the drain after a restart", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Shared Run unavailable"); }) });
+    const response = await stop();
+    expect(response.status).toBe(200);
+    const receipt = await response.json();
+
+    // Collaborators are already out; the owner's Chat is fenced with a generic busy answer.
+    await expect(harness.authority.authorize({ scopeId, actorId: actors.editor, action: "read" }))
+      .rejects.toMatchObject({ code: "not_found" });
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
+      .rejects.toMatchObject({ status: 503, safeError: { code: "run_unavailable", retryable: true } });
+    expect((await harness.fixture.db.selectFrom("collaboration_operations").select("status")
+      .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow()).status).toBe("accepted");
+
+    // The same request replays the committed receipt while the drain is pending.
+    const replay = await stop();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+
+    // After a restart nothing executes the run any more: the orchestrator settles it as interrupted.
+    const reconcileOwnerRuns = vi.fn(async (actor: ChatOwner) => {
+      expect(actor).toEqual(owner);
+      await finishRun(harness.fixture, "failed");
+    });
+    restarted = new ChatScopeStopDrain({
+      db: harness.fixture.db, now: () => now, startTimer: false,
+      cancelSharedRun: vi.fn(async () => { throw new Error("Shared Run unavailable"); }), reconcileOwnerRuns,
+      confirmOrphanedRunStopped: vi.fn(async () => true),
+    });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(reconcileOwnerRuns).toHaveBeenCalledOnce();
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 0 });
+  });
+
+  it("keeps the fence after orphan reconciliation until the supervisor confirms runtime shutdown", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
+    const stopRuntime = vi.fn()
+      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"))
+      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_not_found"))
+      .mockResolvedValueOnce({ runtimeHandle: `runtime_${"a".repeat(32)}`, executionGeneration: "1", state: "stopped" });
+    const confirmOrphanedRunStopped = createSharedChatStopRecovery({
+      db: harness.fixture.db, repository: harness.chatRepository, client: { stopRuntime },
+    });
+    restarted = new ChatScopeStopDrain({
+      db: harness.fixture.db, now: () => now, startTimer: false,
+      cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }),
+      confirmOrphanedRunStopped,
+    });
+
+    await expect(confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).resolves.toBe(false);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    const runtimeHandle = `runtime_${"a".repeat(32)}`;
+    await harness.chatRepository.updateAdapterState(owner, {
+      chatId, runId, driverKind: "claude_code", instanceId: "claude_shared", schemaVersion: 1,
+      state: { runtimeHandle, executionGeneration: "1" },
+    });
+    expect((await stop()).status).toBe(200);
+    // A restart may settle the orphaned run before the durable Stop sweep sees its marker.
+    await finishRun(harness.fixture, "failed");
+    await expect(confirmOrphanedRunStopped(owner, projectScopeId, chatId, runId)).resolves.toBe(false);
+    await expect(confirmOrphanedRunStopped({ type: "personal", ownerId: actors.editor }, scopeId, chatId, runId))
+      .resolves.toBe(false);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
+    expect(stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
+      .rejects.toMatchObject({ status: 503 });
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
+      .rejects.toMatchObject({ status: 503 });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(stopRuntime).toHaveBeenCalledTimes(3);
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+  });
+
+  it("does not finalize while a run is still active even if the cancel call returned", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => undefined) });
+    expect((await stop()).status).toBe(200);
+    expect((await harness.fixture.db.selectFrom("collaboration_operations").select("status")
+      .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow()).status).toBe("accepted");
+    await finishRun(harness.fixture, "aborted");
+    expect(await drain.recoverPending()).toEqual({ completed: 1, pending: 0 });
+  });
+});

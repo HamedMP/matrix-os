@@ -45,6 +45,7 @@
     "packages/ui/src/collaboration/AudienceGrantPicker.tsx": 3,
     "packages/ui/src/collaboration/ChatCollaboration.tsx": 15,
     "packages/ui/src/collaboration/ChatCollaboratorsDialog.tsx": 1,
+    "packages/ui/src/collaboration/chat-share-eligibility.ts": 2,
     "packages/ui/src/collaboration/client.ts": 7,
     "packages/ui/src/collaboration/ContributorAiSettings.tsx": 2,
     "packages/ui/src/collaboration/direct-api.ts": 3,

@@ -37,7 +37,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     if (deps.hasStoppingExecution(owner, chatId, admissionKey)) {
       return mapRepositoryError(new ChatBusyError(chatId));
     }
-    const context = await deps.repository.getTurnRunContext(owner, chatId, turnId);
+    const context = await deps.repository.getTurnRunContext(owner, chatId, turnId, { retry: true });
     if (!context) {
       throw new CanonicalChatOrchestrationError(safeError("run_not_found", "Run not found."), 404);
     }
@@ -93,7 +93,9 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const resume = context.latestRun.context?.agent ? undefined : await loadChatResumeCheckpoint({
+    const priorSnapshot = context.latestRun.context;
+    const resume = priorSnapshot?.agent || context.rebuildPrivateHistory
+      ? undefined : await loadChatResumeCheckpoint({
       ...context.latestRun, selection: validated.selection,
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
@@ -112,7 +114,8 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
           executionRoot: context.latestRun.executionRoot,
         }),
-        instanceId: context.latestRun.instanceId, resumeState, context: context.latestRun.context,
+        instanceId: context.latestRun.instanceId, resumeState,
+        context: context.rebuildPrivateHistory ? { ...priorSnapshot!, history: undefined } : priorSnapshot,
       });
     } catch (error: unknown) { return mapRepositoryError(error); }
     const availability = await retryAvailability(adapter, owner, resumeState, () => deps.repository.getAdapterState(owner, {
