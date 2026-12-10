@@ -139,6 +139,17 @@ describe("per-account Claude launch", () => {
     expect(events.at(-1)).toMatchObject({ outcome: "failed", error: { code: "provider_unavailable" } });
   });
 
+  it("refuses a project setup interview on a pool instance instead of running it on the shared login", async () => {
+    const spawnFn = fakeClaudeDriver();
+    const resolveCredentialLaunch = vi.fn(ownerCredential);
+    const adapter = createClaudeChatProviderAdapter({ homePath: home, spawnFn, resolveCredentialLaunch, claudeProfiles: consumer() });
+    const events = await collect(adapter.start({ ...input(), interactionMode: "review", permissionMode: "supervised",
+      context: { version: 1, requestHash: "a".repeat(64), chats: [], projectSetupDraft: { revision: 1, mode: "interview" } } }));
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(resolveCredentialLaunch).not.toHaveBeenCalled();
+    expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: expect.objectContaining({ code: "provider_unavailable" }) }]);
+  });
+
   it("keeps the shared Claude instance on today's launch", async () => {
     const withConsumer = fakeClaudeDriver();
     const without = fakeClaudeDriver();

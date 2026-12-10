@@ -992,6 +992,8 @@ export function createClaudeChatProviderAdapter(options: {
     try {
       if (input.context?.projectSetupDraft?.mode === "interview") {
         if (resume) throw new Error("Project setup interview cannot resume a native session");
+        // The interview launches with the shared login only: a pool instance never falls back to it.
+        if (options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.selection.instanceId)) { yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE); return; }
         yield* runClaudeProjectSetupInterview(input, { homePath: options.homePath, spawnFn: options.spawnFn,
           resolveCredentials: () => resolveCredentialLaunch(input) });
         return;
