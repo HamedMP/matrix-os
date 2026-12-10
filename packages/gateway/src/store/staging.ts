@@ -86,7 +86,16 @@ export function createStoreStateFile<T>(
  * (reconcileInterruptedInstalls). One file per app: data/store-staging/checkpoints/<slug>.json,
  * written tmp + rename, removed after the publish (after the commit of its tables, when it has
  * any) or after a complete rollback.
+ *
+ * The file's format is frozen: gateways already deployed read it with a strict schema and their
+ * start-up recovery removes a file they cannot read, so a field added here would make a rollback
+ * to one of them erase an undecided checkpoint. What newer builds add (`written`) is kept in a
+ * file of its own that those builds never look at (data/store-staging/checkpoint-writes).
  */
+const WrittenSchema = z.strictObject({
+  grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+  recordSha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
 const CheckpointSchema = z.strictObject({
   slug: StoreSlugSchema,
   listingId: z.string().min(1).max(96),
@@ -108,29 +117,39 @@ const CheckpointSchema = z.strictObject({
    * What this install or update writes over `previousGrant` and `previousRecord`: the grant entry
    * (null: none) and the SHA-256 of the install record's text. A rollback puts the previous ones
    * back only over these: an entry or a record that is neither was changed since (a policy edit
-   * by the owner, an uninstall) and is newer. Absent in older checkpoints.
+   * by the owner, an uninstall) and is newer. Absent in older checkpoints. Never written into the
+   * checkpoint file itself (see above); a build that did is still read.
    */
-  written: z.strictObject({
-    grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
-    recordSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  }).optional(),
+  written: WrittenSchema.optional(),
 });
 export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
+/** `written`, bound to the checkpoint it belongs to by its app and start time. */
+const CheckpointWritesSchema = z.strictObject({ slug: StoreSlugSchema, startedAt: z.iso.datetime(), written: WrittenSchema });
+
+/**
+ * A checkpoint file as a reader finds it.
+ * - `checkpoint`: this build reads it.
+ * - `checkpoint: null, unknownFormat: true`: a journal (a regular file holding a JSON object, or
+ *   one too large to read) in a shape this build has no reader for, such as a later build's after
+ *   a rollback. It is kept, and its app is undecided until a build that reads it decides.
+ * - `checkpoint: null` alone: not a journal (a symlink, not JSON): nothing can be put back from it.
+ */
+export type SavedInstallCheckpoint = { checkpoint: InstallCheckpoint; unknownFormat?: undefined } | { checkpoint: null; unknownFormat?: true };
 
 const MAX_CHECKPOINT_BYTES = 5 * 1024 * 1024;
 const MAX_CHECKPOINTS = 50;
 const CHECKPOINT_FILE = /^([a-z][a-z0-9-]{0,47})\.json$/;
 const CHECKPOINT_TMP = /^[a-z][a-z0-9-]{0,47}\.json\.[0-9a-f-]{36}\.tmp$/;
 const checkpointDir = (homePath: string) => join(homePath, "data/store-staging/checkpoints");
+const checkpointWritesDir = (homePath: string) => join(homePath, "data/store-staging/checkpoint-writes");
 
-export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
-  const dir = checkpointDir(homePath);
+async function writeJsonAtomic(dir: string, slug: string, value: unknown): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `${checkpoint.slug}.json`);
+  const path = join(dir, `${slug}.json`);
   const tmp = `${path}.${randomUUID()}.tmp`;
   let renamed = false;
   try {
-    await writeFile(tmp, JSON.stringify(checkpoint), { mode: 0o600, flag: "wx" });
+    await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
     await rename(tmp, path);
     renamed = true;
   } finally {
@@ -138,21 +157,51 @@ export async function writeInstallCheckpoint(homePath: string, checkpoint: Insta
   }
 }
 
-export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
-  await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
+export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
+  const { written, ...frozen } = checkpoint;
+  // What was written goes first, so a checkpoint of this build is never on disk without it. One
+  // left by an earlier checkpoint of this app is not this one's (and would not match its start time).
+  if (written) await writeJsonAtomic(checkpointWritesDir(homePath), checkpoint.slug, { slug: checkpoint.slug, startedAt: checkpoint.startedAt, written });
+  else await rm(join(checkpointWritesDir(homePath), `${checkpoint.slug}.json`), { force: true });
+  await writeJsonAtomic(checkpointDir(homePath), checkpoint.slug, frozen);
 }
 
-/** One checkpoint file, read and nothing else. undefined: no such file; null: not a readable checkpoint. */
-async function readCheckpointFile(dir: string, slug: string): Promise<InstallCheckpoint | null | undefined> {
-  const path = join(dir, `${slug}.json`);
+export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
+  await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
+  await rm(join(checkpointWritesDir(homePath), `${slug}.json`), { force: true });
+}
+
+/** What this build wrote for the checkpoint that started at `startedAt`; undefined when there is none for it. */
+async function readCheckpointWrites(homePath: string, slug: string, startedAt: string): Promise<InstallCheckpoint["written"]> {
+  const path = join(checkpointWritesDir(homePath), `${slug}.json`);
   try {
     const info = await lstat(path);
-    if (!info.isFile() || info.size > MAX_CHECKPOINT_BYTES) return null;
-    const parsed = CheckpointSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
-    return parsed.success && parsed.data.slug === slug ? parsed.data : null;
+    if (!info.isFile() || info.size > MAX_CHECKPOINT_BYTES) return undefined;
+    const parsed = CheckpointWritesSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
+    return parsed.success && parsed.data.slug === slug && parsed.data.startedAt === startedAt ? parsed.data.written : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** One checkpoint file, read and nothing else. undefined: no such file. */
+async function readCheckpointFile(homePath: string, slug: string): Promise<SavedInstallCheckpoint | undefined> {
+  const path = join(checkpointDir(homePath), `${slug}.json`);
+  try {
+    const info = await lstat(path);
+    if (!info.isFile()) return { checkpoint: null };
+    if (info.size > MAX_CHECKPOINT_BYTES) return { checkpoint: null, unknownFormat: true };
+    const value: unknown = JSON.parse(await readFile(path, "utf8"));
+    const parsed = CheckpointSchema.safeParse(value);
+    if (!parsed.success || parsed.data.slug !== slug) {
+      return typeof value === "object" && value !== null && !Array.isArray(value) ? { checkpoint: null, unknownFormat: true } : { checkpoint: null };
+    }
+    const written = parsed.data.written ?? await readCheckpointWrites(homePath, slug, parsed.data.startedAt);
+    return { checkpoint: written ? { ...parsed.data, written } : parsed.data };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    if (error instanceof SyntaxError) return null;
+    if (error instanceof SyntaxError) return { checkpoint: null };
     throw error;
   }
 }
@@ -160,31 +209,39 @@ async function readCheckpointFile(dir: string, slug: string): Promise<InstallChe
 /**
  * One app's checkpoint, for a running gateway: it reads that one file and changes nothing, so it
  * can be asked while other apps' installs are writing theirs. null: the app has no checkpoint.
- * `checkpoint: null`: a file is there that is not a readable checkpoint.
+ * `checkpoint: null`: a file is there that is not a readable checkpoint (SavedInstallCheckpoint).
  */
-export async function readInstallCheckpoint(homePath: string, slug: string): Promise<{ checkpoint: InstallCheckpoint | null } | null> {
+export async function readInstallCheckpoint(homePath: string, slug: string): Promise<SavedInstallCheckpoint | null> {
   if (!StoreSlugSchema.safeParse(slug).success) return null;
-  const checkpoint = await readCheckpointFile(checkpointDir(homePath), slug);
-  return checkpoint === undefined ? null : { checkpoint };
+  return await readCheckpointFile(homePath, slug) ?? null;
 }
 
 /**
- * The checkpoints on disk (at most 50). A file that is not a readable checkpoint (a symlink,
- * oversized, not JSON, another shape) is reported with `checkpoint: null`. Read-only: a temporary
- * file may be another install's checkpoint between its write and its rename, and is left alone
+ * Whether the app's last publication is still undecided: its checkpoint waits for the commit
+ * result of its tables, or is in a format this build cannot read. Nothing may be published over
+ * such a checkpoint, and the app is neither installed nor failed until it is decided.
+ */
+export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boolean {
+  return saved !== null && (saved.checkpoint ? Boolean(saved.checkpoint.commit) : saved.unknownFormat === true);
+}
+
+/**
+ * The checkpoints on disk (at most 50). A file that is not a readable checkpoint is reported with
+ * `checkpoint: null` (SavedInstallCheckpoint). Read-only: a temporary file may be another
+ * install's checkpoint between its write and its rename, and is left alone
  * (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
  */
-export async function readInstallCheckpoints(homePath: string): Promise<{ slug: string; checkpoint: InstallCheckpoint | null }[]> {
+export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
   const dir = checkpointDir(homePath);
   let names: string[];
   try { names = await readdir(dir); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-  const found: { slug: string; checkpoint: InstallCheckpoint | null }[] = [];
+  const found: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
     const slug = CHECKPOINT_FILE.exec(name)?.[1];
     if (!slug || found.length >= MAX_CHECKPOINTS) continue;
-    const checkpoint = await readCheckpointFile(dir, slug);
-    if (checkpoint !== undefined) found.push({ slug, checkpoint });
+    const saved = await readCheckpointFile(homePath, slug);
+    if (saved !== undefined) found.push({ slug, ...saved });
   }
   return found;
 }
@@ -200,6 +257,16 @@ export async function sweepInstallCheckpointTemporaries(homePath: string): Promi
   try { names = await readdir(dir); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
   for (const name of names.slice(0, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(dir, name), { force: true });
+  // The same for what is kept beside the checkpoints, and for an entry whose checkpoint is gone
+  // (removed by an earlier build, which does not know this folder, or by a stop between the two removals).
+  const writesDir = checkpointWritesDir(homePath);
+  let writes: string[];
+  try { writes = await readdir(writesDir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+  const checkpoints = new Set(names);
+  for (const name of writes.slice(0, SWEEP_MAX_ENTRIES)) {
+    if (CHECKPOINT_TMP.test(name) || (CHECKPOINT_FILE.test(name) && !checkpoints.has(name))) await rm(join(writesDir, name), { force: true });
+  }
 }
 
 /**

@@ -10,7 +10,7 @@ import { listCommunityInstalls } from "./community-installs.js";
 import { quarantinedListings } from "./kill-list.js";
 import { appCapabilityActionAllowed, readAppCapabilityAccess } from "../app-capabilities/policy.js";
 import { isGalleryInstall } from "./gallery-provenance.js";
-import { readInstallCheckpoint } from "./staging.js";
+import { isUndecidedCheckpoint, readInstallCheckpoint } from "./staging.js";
 
 export { isGalleryInstall } from "./gallery-provenance.js";
 
@@ -80,7 +80,7 @@ export function createStoreInstalled(options: {
    * away). Asked with the owner-file lock held: the decision removes the checkpoint under it.
    */
   async function refuseWhilePublicationPending(slug: string): Promise<void> {
-    if ((await readInstallCheckpoint(options.homePath, slug))?.checkpoint?.commit) throw new StoreError("busy");
+    if (isUndecidedCheckpoint(await readInstallCheckpoint(options.homePath, slug))) throw new StoreError("busy");
   }
   /** Finishes uninstalls that stopped half way. It never rejects: what is still pending is retried. */
   const replay = () => replayInterruptedUninstalls(options.homePath).then(result => {

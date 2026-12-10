@@ -11,7 +11,7 @@ import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
-import { enterStage, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
+import { enterStage, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -587,8 +587,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       // answer publishes nothing, and the transaction that created the tables rolls back.
       await authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
       // An earlier publication of this app that is still waiting for that answer is decided
-      // first, at the next start: publishing over it would overwrite what the decision needs.
-      if ((await readInstallCheckpoint(homePath, slug))?.checkpoint?.commit) throw new StoreError("unavailable");
+      // first, at the next start: publishing over it would overwrite what the decision needs. The
+      // same for a checkpoint this build cannot read.
+      if (isUndecidedCheckpoint(await readInstallCheckpoint(homePath, slug))) throw new StoreError("unavailable");
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
@@ -789,7 +790,7 @@ export async function reconcileInterruptedInstalls(
   const result = { restored: [] as string[], cleared: [] as string[], pending: [] as string[] };
   const lookup = options.committed !== undefined ? options.committed
     : process.env.DATABASE_URL ? createStoreCommitLookup(process.env.DATABASE_URL) : null;
-  let saved: { slug: string; checkpoint: InstallCheckpoint | null }[];
+  let saved: Awaited<ReturnType<typeof readInstallCheckpoints>>;
   if (options.onlyAwaitingCommit !== undefined) {
     // A running gateway reads that one app's checkpoint and touches no other file: another app's
     // install may be between writing its checkpoint's temporary file and renaming it.
@@ -800,8 +801,16 @@ export async function reconcileInterruptedInstalls(
     await withOwnerFileMutation(homePath, () => sweepInstallCheckpointTemporaries(homePath));
     saved = await readInstallCheckpoints(homePath);
   }
-  for (const { slug, checkpoint } of saved) {
+  for (const { slug, checkpoint, unknownFormat } of saved) {
     try {
+      // A journal in a format this build cannot read (a later build's, after a rollback) may be
+      // the only record that ties published files to a commit nobody has confirmed. It is never
+      // removed here: the app stays undecided until a build that reads the journal decides it.
+      if (unknownFormat) {
+        console.warn("[store] install checkpoint in an unknown format is kept");
+        result.pending.push(slug);
+        continue;
+      }
       // Asked before the owner-file lock is taken (a database round trip). null: no answer.
       let committed: boolean | null = null;
       if (checkpoint?.commit && lookup) {
