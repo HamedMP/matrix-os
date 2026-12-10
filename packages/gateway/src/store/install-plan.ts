@@ -38,7 +38,10 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
         console.warn("[store] org install policy answered for another release");
         return { decision: "unavailable", versionId: null };
       }
-      return { decision: { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons }, versionId: gate.versionId };
+      // A refusal names the release that was judged, so a plan made from it can ask for exactly
+      // that release (StoreInstallPlan `org.versionId`). An allowed install has nothing to ask for.
+      const judged = gate.decision === "approval_required" && gate.versionId !== null ? { versionId: gate.versionId } : {};
+      return { decision: { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons, ...judged }, versionId: gate.versionId };
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
       // The platform's own "the Store is paused" is an answer for the owner, not an unreadable policy.

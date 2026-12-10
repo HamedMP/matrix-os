@@ -145,12 +145,31 @@ describe("Org store (79.24, 79.25)", () => {
   it("a member asks the org to approve a broad app with a reason; the dialog says who decides", async () => {
     const { client, actions } = fixture("member");
     const plan = { planId: "6a1b2c3d-1111-4222-8333-444455556666", planRevision: 1, listingId: "abc:mail-zero", slug: "mail-zero", name: "Mail Zero", version: "1.0.0", computer: { name: "Maya's Matrix", version: "1" }, integrations: [], permissions: [{ service: "gmail", serviceName: "Gmail", actions: ["send_email"] }], firstParty: false, alreadyInstalled: false, incompatible: null, expiresAt: "2026-12-08T04:00:00.000Z", org: { id: "org_acme", name: "Acme Studio", decision: "approval_required" as const, reasons: ["gmail"] } } satisfies StoreInstallPlan;
-    render(<OrgApprovalRequest client={client} plan={plan} />);
+    render(<OrgApprovalRequest client={client} plan={plan} onStale={() => undefined} />);
     expect(screen.getByRole("heading", { name: "Acme Studio approves public apps first" })).toBeTruthy();
     expect(screen.getByText(/The admin will see it can: Gmail \(send email\)/)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "For client invoices" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask Acme Studio to approve Mail Zero" }));
     expect(await screen.findByText(/Request sent/)).toBeTruthy();
     expect(actions).toEqual([{ type: "request", listingId: "abc:mail-zero", reason: "For client invoices" }]);
+  });
+
+  // Codex r9 P2-2. Outcome: the admin is asked about the release whose access the member read.
+  // Fault: the request named no release, so one sent after the publisher shipped a new version was
+  // filed for that version, with access the member was never shown.
+  it("the request names the release the plan's access is for; if a newer one is live it is not sent and the member is shown the new plan", async () => {
+    const plan = { planId: "6a1b2c3d-1111-4222-8333-444455556666", planRevision: 1, listingId: "abc:mail-zero", slug: "mail-zero", name: "Mail Zero", version: "1.0.0", computer: { name: "Maya's Matrix", version: "1" }, integrations: [], permissions: [{ service: "gmail", serviceName: "Gmail", actions: ["send_email"] }], firstParty: false, alreadyInstalled: false, incompatible: null, expiresAt: "2026-12-08T04:00:00.000Z", org: { id: "org_acme", name: "Acme Studio", decision: "approval_required" as const, reasons: ["gmail"], versionId: "abc:mail-zero@1" } } satisfies StoreInstallPlan;
+    const sent: StoreOrgAction[] = [];
+    // The platform as it answers once version 2 is live: a request for version 1 is a conflict.
+    const client = createStoreClient({ orgAction: async (_org: string, action: StoreOrgAction) => { sent.push(action); throw new StoreRequestError("conflict"); } } as unknown as StorePort);
+    let refreshed = 0;
+    render(<OrgApprovalRequest client={client} plan={plan} onStale={() => { refreshed += 1; }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ask Acme Studio to approve Mail Zero" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("A newer version of Mail Zero came out. See what it asks for before you ask Acme Studio.");
+    expect(sent).toEqual([{ type: "request", listingId: "abc:mail-zero", versionId: "abc:mail-zero@1", reason: "" }]);
+    // The stale plan cannot be asked for again; the member moves to the current one.
+    expect((screen.getByRole("button", { name: "Ask Acme Studio to approve Mail Zero" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show the new version" }));
+    expect(refreshed).toBe(1);
   });
 });

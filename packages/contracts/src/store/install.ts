@@ -37,8 +37,16 @@ export const StoreInstallPlanSchema = z.strictObject({
   permissions: z.array(z.strictObject({ service: StoreServiceIdSchema, serviceName: z.string().max(60), actions: z.array(z.string().max(64)).max(16) })).max(8),
   firstParty: z.boolean(),
   alreadyInstalled: z.boolean(),
-  /** R-OR-5: the org gate for this member, or null outside an org. */
-  org: z.strictObject({ id: z.string().max(128), name: z.string().max(200), decision: z.enum(["instant", "approval_required"]), reasons: z.array(z.string().max(80)).max(16) }).nullable(),
+  /**
+   * R-OR-5: the org gate for this member, or null outside an org.
+   *
+   * `versionId` is the release the gate judged, present only when the decision is
+   * `approval_required` (and the platform named a release). A request made from this plan names it
+   * (`{ type: "request", listingId, versionId, reason }`), so the admin is asked about the release
+   * this plan describes. If a newer release is live by then the platform answers `conflict`: make a
+   * new plan and show it before asking again.
+   */
+  org: z.strictObject({ id: z.string().max(128), name: z.string().max(200), decision: z.enum(["instant", "approval_required"]), reasons: z.array(z.string().max(80)).max(16), versionId: z.string().min(1).max(120).optional() }).nullable(),
   /**
    * Set when the org's membership or approval rules could not be read. `org` is then null, which
    * does not mean "outside an org": this plan cannot be started, and the dialog offers a retry.

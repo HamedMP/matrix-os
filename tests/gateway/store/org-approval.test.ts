@@ -160,6 +160,23 @@ describe("org approval toggle through the computer", () => {
   });
 });
 
+// Codex r9 P2-2. Outcome: a member's request is for the release whose access the dialog showed them.
+// Fault: the plan did not say which release the org's gate had judged, so the request named none
+// and the platform filed it under whatever release was live by then.
+describe("an install plan an org must approve names the release the gate judged", () => {
+  it("carries that release, for the request to name", async () => {
+    const { app } = build({ gate: { decision: "approval_required", risk: "broad", reasons: ["gmail"] } });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"], versionId: LIVE });
+  });
+
+  it("a plan that may install at once names none: there is nothing to ask for", async () => {
+    const { app } = build({ gate: { decision: "instant", risk: "low", reasons: [] } });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "instant", reasons: [] });
+  });
+});
+
 describe("createStoreInstallApproval", () => {
   const instant: Gate = { decision: "instant", risk: "low", reasons: [], versionId: LIVE, scopes: [] };
   const member = async () => [{ id: "org_acme", name: "Acme Studio", role: "member" as const }];
@@ -197,7 +214,7 @@ describe("createStoreInstallApproval", () => {
     expect(await createStoreInstallApproval(null).decide("matrix:folio")).toBeNull();
     expect(await createStoreInstallApproval({ orgs: async () => [], orgGate: async () => instant }).decide("matrix:folio")).toBeNull();
     const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"], versionId: LIVE, scopes: ["gmail.send_email"] }) });
-    expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
+    expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"], versionId: LIVE });
     await expect(governed.require("matrix:folio")).rejects.toMatchObject({ code: "approval_required" });
   });
 
