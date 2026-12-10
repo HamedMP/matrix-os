@@ -547,6 +547,10 @@ export class TerminalRuntime {
           : this.zellij.findTabByInternalName
             ? await sessionScoped(() => this.zellij.findTabByInternalName!(session, tab.zellijTabName, options))
             : undefined;
+        // The engine still owns this exact binding. An ensure does not launch a new program.
+        if (ids && workspace.status === "running" && tab.status === "running"
+          && tab.startupCommand === undefined && !nativeHost?.dispatchPending
+          && tab.zellijTabId === ids.tabId && tab.zellijPaneId === ids.paneId) continue;
         if (tab.status === "starting" && tab.startupCommand === undefined) {
           // Records without startup intent predate stable client-supplied tab
           // IDs. Recover an already-created Zellij tab when possible; an

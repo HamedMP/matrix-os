@@ -75,6 +75,40 @@ async function setup() {
 }
 
 describe("workspace observer recovery", () => {
+  it("ensures an existing workspace without rewriting healthy tabs and still observes their exits", async () => {
+    const { store, zellij, runtime, workspace } = await setup();
+    const create = (name: string) => runtime.createTab(workspace.id, { name, cwd: "" });
+    const healthy = await create("healthy");
+    const remappedTab = await create("new tab ID");
+    const remappedPane = await create("new pane ID");
+    const gone = await create("gone");
+    const before = (await store.getRuntimeWorkspace(workspace.id))!.tabs;
+    const healthyPane = before[healthy.id]!;
+    const oldTab = before[remappedTab.id]!;
+    const oldPane = before[remappedPane.id]!;
+    zellij.panes.set(oldTab.zellijTabName, { tabId: 42, paneId: oldTab.zellijPaneId! });
+    zellij.panes.set(oldPane.zellijTabName, { tabId: oldPane.zellijTabId!, paneId: "terminal_43" });
+    zellij.panes.delete(before[gone.id]!.zellijTabName);
+
+    await runtime.ensureWorkspace();
+
+    const after = (await store.getRuntimeWorkspace(workspace.id))!.tabs;
+    expect(after[remappedTab.id]).toMatchObject({ status: "running", zellijTabId: 42, zellijPaneId: oldTab.zellijPaneId });
+    expect(after[remappedPane.id]).toMatchObject({ status: "running", zellijTabId: oldPane.zellijTabId, zellijPaneId: "terminal_43" });
+    expect(after[gone.id]?.status).toBe("exited");
+    expect(after[healthy.id]).toEqual(healthyPane);
+
+    const active = zellij.subscriptions.at(-1)!;
+    expect(active.closed).toBe(false);
+    expect(active.paneIds).toContain(healthyPane.zellijPaneId);
+    zellij.panes.delete(healthyPane.zellijTabName);
+    active.emit({ type: "pane-closed", paneId: healthyPane.zellijPaneId!, exitCode: 23 });
+    await runtime.flushCheckpoints();
+    expect((await store.getRuntimeWorkspace(workspace.id))!.tabs[healthy.id]).toMatchObject({
+      status: "exited", exitCode: 23,
+    });
+  });
+
   it("restores only live panes while preserving the exited tab's historical pane ID", async () => {
     const { homePath, store, zellij, runtime, workspace } = await setup();
     const gone = await runtime.createTab(workspace.id, { name: "gone", cwd: "" });
