@@ -33,7 +33,7 @@ function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => 
 type HomeView =
   | { kind: "gallery" }
   | { kind: "templates"; computerId: string }
-  | { kind: "hatch"; computerId: string; templateId?: string }
+  | { kind: "hatch"; computerId: string; template?: RabbitTemplateSummary }
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
   | { kind: "relationships" }
@@ -92,11 +92,14 @@ function HomeMain({ view, setView, recordComputer, templates, visible, slices, r
 }) {
   const back = () => { setView({ kind: "gallery" }); refresh(); };
   const client = recordComputer?.client;
+  const pickTemplate = (template: RabbitTemplateSummary) => {
+    if (recordComputer) setView({ kind: "hatch", computerId: recordComputer.id, template });
+  };
   // Warrens, relationships and the routine talk to the record computer, so they offer only its rabbits.
   const local = visible.filter((rabbit) => actions.computerOf(rabbit) === recordComputer?.id);
   switch (view.kind) {
     case "templates":
-    case "hatch":
+    case "hatch": {
       if (recordComputer?.id !== view.computerId) {
         return <div className="matrix-rabbits-stale" role="status">
           {view.kind === "hatch" ? "Switch back to the computer where you started this draft." : "Switch back to the computer where you opened templates."}
@@ -106,13 +109,18 @@ function HomeMain({ view, setView, recordComputer, templates, visible, slices, r
       if (view.kind === "templates") {
         return <TemplateGallery client={recordComputer.client} onClose={back}
           onScratch={() => setView({ kind: "hatch", computerId: view.computerId })}
-          onPick={(template) => setView({ kind: "hatch", computerId: view.computerId, templateId: template.templateId })} />;
+          onPick={pickTemplate} />;
       }
-      return <HatchFlow key={view.templateId ?? "scratch"} client={recordComputer.client}
-        {...(view.templateId ? { templateId: view.templateId } : {})} onCancel={back}
-        templates={templates} onPickTemplate={(templateId) => setView((current) => current === view
-          ? { kind: "hatch", computerId: view.computerId, templateId } : current)}
+      const selected = view.template;
+      const hatchTemplates = selected && !templates.some((entry) => entry.templateId === selected.templateId) ? [selected, ...templates] : templates;
+      return <HatchFlow key={selected?.templateId ?? "scratch"} client={recordComputer.client}
+        {...(selected ? { templateId: selected.templateId } : {})} onCancel={back}
+        templates={hatchTemplates} onPickTemplate={(templateId) => {
+          const template = templates.find((entry) => entry.templateId === templateId);
+          if (template) setView((current) => current === view ? { ...view, template } : current);
+        }}
         onHatched={({ rabbitId }) => { setView({ kind: "profile", computerId: view.computerId, rabbitId }); refresh(); }} />;
+    }
     case "relationships":
       if (!client) break;
       return <RelationshipsGraph client={client} rabbits={local} onBack={back} />;
@@ -141,8 +149,7 @@ function HomeMain({ view, setView, recordComputer, templates, visible, slices, r
       return unreachable;
     }
   }
-  const templateStrip = embedded && recordComputer ? <TemplateStrip client={recordComputer.client}
-    onPick={(template) => setView({ kind: "hatch", computerId: recordComputer.id, templateId: template.templateId })} /> : null;
+  const templateStrip = embedded && recordComputer ? <TemplateStrip client={recordComputer.client} onPick={pickTemplate} /> : null;
   return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} onTemplates={onTemplates}
     compact={embedded} templateStrip={templateStrip}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
