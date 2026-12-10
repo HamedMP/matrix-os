@@ -42,6 +42,22 @@
   --studio-focus-offset: 1px;
   --studio-selected-bg: var(--studio-surface-hover); /* selected rows on cards; sidebars keep --studio-sidebar-selected */
 }
+/* Settings › Appearance › Density (3g.13). Compact is Figma's sizing and leaves the root unmarked;
+   rows, tabs and controls that read the size tokens grow with a roomier density. */
+[data-studio-v2][data-studio-density="comfortable"] {
+  --studio-size-row: 32px;
+  --studio-size-control: 32px;
+  --studio-size-tab: 32px;
+  --studio-size-titlebar: 40px;
+  --studio-size-status-bar: 26px;
+}
+[data-studio-v2][data-studio-density="spacious"] {
+  --studio-size-row: 36px;
+  --studio-size-control: 36px;
+  --studio-size-tab: 36px;
+  --studio-size-titlebar: 44px;
+  --studio-size-status-bar: 28px;
+}
 /* Theme scripts set --ring inline on <html>; body re-scopes the shadcn and legacy ring names to the Studio ring. */
 [data-studio-v2] body {
   --ring: var(--studio-focus-color);
