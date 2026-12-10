@@ -8,6 +8,8 @@ type Side = "top" | "bottom" | "left" | "right";
 export interface StudioInfoTipProps {
   /** Accessible name of the (i) trigger, e.g. "About invites". */
   label: string;
+  /** An existing glyph or chip that carries the detail instead of the default (i). */
+  trigger?: ReactNode;
   /** The detail shown on hover and keyboard focus. */
   children: ReactNode;
   /** Preferred side; Figma's hover state opens to the right. Flips when that edge has no room. */
@@ -51,7 +53,7 @@ function placement(rect: DOMRect, preferred: Side): { side: Side; style: CSSProp
  * scrolling pages can't clip it, wraps at 260 px, can be hovered, and Escape dismisses it without also
  * closing the dialog or menu around it (WCAG 1.4.13). Use it to move secondary copy out of the way.
  */
-export function StudioInfoTip({ label, children, position = "right", className }: StudioInfoTipProps) {
+export function StudioInfoTip({ label, trigger, children, position = "right", className }: StudioInfoTipProps) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,7 +105,7 @@ export function StudioInfoTip({ label, children, position = "right", className }
     <span className={cn("st-infotip", className)}>
       <button ref={triggerRef} type="button" className="st-infotip-trigger" aria-label={label} aria-describedby={id}
         onMouseEnter={showLater} onMouseLeave={hideLater} onFocus={show} onBlur={hide}>
-        <Info aria-hidden strokeWidth={1.75} />
+        {trigger ?? <Info aria-hidden strokeWidth={1.75} />}
       </button>
       {canPortal ? createPortal(bubble, document.body) : null}
     </span>

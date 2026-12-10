@@ -200,7 +200,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, paneL
         renameRequest={renameRequest}
         onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
-        action={presencePaneAction(presence)}
+        statusStale={presence?.stale} statusExplain={presence?.explain} children={presence?.children} action={presencePaneAction(presence)}
       />
       {controlsHost && sessionId && chrome.shareControl ? createPortal(chrome.shareControl(sessionId), controlsHost) : null}
       {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}

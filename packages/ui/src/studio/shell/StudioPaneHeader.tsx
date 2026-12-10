@@ -8,9 +8,10 @@ import { openAccountPool } from "../registry/studio-host.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
+import { StudioInfoTip } from "../primitives/InfoTip.js";
 import { MachineChip } from "../primitives/MachineChip.js";
 import { Status } from "../primitives/Status.js";
-import { formatShortcut, isMacPlatform, type MachineConnection } from "../primitives/primitive-model.js";
+import { formatShortcut, isMacPlatform, statusLabel, type MachineConnection } from "../primitives/primitive-model.js";
 
 export interface StudioPaneHeaderProps {
   title: string;
@@ -33,7 +34,7 @@ export interface StudioPaneHeaderProps {
   activity?: string | null;
   /** The status was not observed recently: shown dimmed (liveness rule). */
   statusStale?: boolean;
-  /** Why the status is what it is (Herdr explain lines), on hover. */
+  /** Why the status is what it is (Herdr explain lines), on hover or focus. */
   statusExplain?: readonly string[];
   /** Terminals its agents started (Herdr children): a quiet "2 agents" chip that names them. */
   children?: ReadonlyArray<{ id: string; title: string; status: StudioStatusKind }>;
@@ -101,21 +102,36 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
   );
 }
 
+function PaneStatus({ status, statusStale, statusExplain }: Pick<StudioPaneHeaderProps, "statusStale" | "statusExplain"> & { status: StudioStatusKind }) {
+  const marker = <Status status={status} stale={statusStale} />;
+  if (!statusStale && !statusExplain?.length) return marker;
+  return (
+    <StudioInfoTip label={`${statusLabel(status)} status details`} trigger={marker} position="bottom" className="st-pane-status-tip">
+      <ul className="st-pane-detail-list ph-no-capture">
+        {statusStale ? <li>Status may be out of date.</li> : null}
+        {statusExplain?.map((line) => <li key={line}>{line}</li>)}
+      </ul>
+    </StudioInfoTip>
+  );
+}
+
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
 export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <span className="st-pane-status" title={statusExplain && statusExplain.length > 0 ? statusExplain.join("\n") : undefined}><Status status={status} stale={statusStale} /></span> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
+      {status ? <PaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
       <PaneAgentMark agent={agent} />
       <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
       <span className="st-pane-header-spacer" />
       {children && children.length > 0 ? (
-        <span className="st-pane-children" title={children.map((child) => `${child.title} · ${child.status}`).join("\n")} aria-label={`${children.length} started here: ${children.map((child) => child.title).join(", ")}`}>
-          {children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}
-          {`${children.length} ${children.length === 1 ? "agent" : "agents"}`}
-        </span>
+        <StudioInfoTip position="bottom" className="st-pane-children" label={`${children.length} ${children.length === 1 ? "agent" : "agents"} started here`}
+          trigger={<>{children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}{`${children.length} ${children.length === 1 ? "agent" : "agents"}`}</>}>
+          <ul className="st-pane-detail-list ph-no-capture">
+            {children.map((child) => <li key={child.id}>{child.title} · {statusLabel(child.status)}</li>)}
+          </ul>
+        </StudioInfoTip>
       ) : null}
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />

@@ -4,7 +4,7 @@
 // Fault detected: the Studio Terminal tab showing the legacy floating bar with no title, path or computer.
 import React, { useContext } from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaneNode } from "../../shell/src/stores/terminal-store.js";
 import { PaneControlsHostContext, StudioPaneChromeContext } from "../../shell/src/components/terminal/studio-pane-chrome.js";
@@ -17,7 +17,8 @@ vi.mock("../../shell/src/components/terminal/TerminalPane.js", () => ({
 }));
 
 import { PaneGrid } from "../../shell/src/components/terminal/PaneGrid.js";
-import { studioHost } from "@matrix-os/ui/studio";
+import { gatewayTerminalPresence, studioHost } from "@matrix-os/ui/studio";
+import type { TerminalTabFacts } from "@matrix-os/ui/terminal-agents";
 
 afterEach(cleanup);
 
@@ -70,6 +71,38 @@ describe("PaneGrid in Studio", () => {
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
     // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
     expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");
+  });
+
+  it("shows stale status and child terminal details from gateway facts on keyboard focus", () => {
+    const now = 120_000;
+    const facts: Record<string, TerminalTabFacts> = {
+      "tws_a:tt_1": {
+        ref: { workspaceId: "tws_a", tabId: "tt_1" }, name: "warm-tide", cwd: "projects", state: "live",
+        agentFacts: { observedAtMs: 1, report: { app: "claude", state: "blocked", kind: "permission", atMs: 1 } },
+      },
+      "tws_a:tt_2": {
+        ref: { workspaceId: "tws_a", tabId: "tt_2" }, name: "Run tests", cwd: "/srv/app", state: "live",
+        agentFacts: { parentKey: "tws_a:tt_1", report: { app: "codex", state: "done", atMs: now } },
+      },
+    };
+    const presenceOf = (id: string | undefined) => id ? gatewayTerminalPresence(id, facts, now) : null;
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+
+    const parent = within(screen.getByRole("group", { name: "warm-tide pane" }));
+    expect(parent.getByRole("img", { name: "Needs you" })).toHaveAttribute("data-stale", "true");
+    const status = parent.getByRole("button", { name: "Needs you status details" });
+    act(() => status.focus());
+    expect(status).toHaveAccessibleDescription(/7501 from claude: blocked/);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("7501 from claude: blocked");
+
+    const children = parent.getByRole("button", { name: "1 agent started here" });
+    act(() => children.focus());
+    expect(children).toHaveAccessibleDescription("Run tests · Done");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Run tests · Done");
+    fireEvent.keyDown(children, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(children).toHaveFocus();
+    expect(within(screen.getByRole("group", { name: "Terminal pane" })).queryByRole("button", { name: /started here/ })).toBeNull();
   });
 
   // Launch item: a pane whose agent hit a usage limit offers "Choose another account" for that agent's pool.
