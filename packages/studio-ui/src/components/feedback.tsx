@@ -11,7 +11,7 @@ import { Switch } from "./form";
  * Studio/Dialog (3032:440): 480px, radius 14, dialog shadow over the scrim, fades in 150ms.
  * Footer right-aligned, primary last. Esc and the scrim cancel; focus is trapped and restored.
  */
-export function Dialog({ open, onClose, title, description, children, footer, width = 480, label, lead, titleSize = "heading" }: {
+export function Dialog({ open, onClose, title, description, children, footer, width = 480, label, lead, aside, scrim = true, titleSize = "heading" }: {
   open: boolean;
   onClose(): void;
   title: string;
@@ -22,6 +22,10 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
   label?: string;
   /** Above the title: a back button and stepper (first run 3a.2 `3040:6070`). */
   lead?: ReactNode;
+  /** On the title row, right-aligned: a caption such as "Parent · fix-ci" (80.1 `3190:157616`). */
+  aside?: ReactNode;
+  /** false: no dimmed backdrop, for pickers that sit over the work (80.1). Outside clicks still close. */
+  scrim?: boolean;
   /** `title` = 18px for flow dialogs (3a.2-3a.5); default 15px. */
   titleSize?: "heading" | "title";
 }) {
@@ -67,7 +71,7 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
   }, [open]);
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-overlay-scrim animate-fade-in" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className={cx("fixed inset-0 z-[80] flex items-center justify-center animate-fade-in", scrim && "bg-overlay-scrim")} onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div
         ref={panel}
         role="dialog"
@@ -79,7 +83,14 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
       >
         <div className="flex flex-col gap-1.5 px-5 pt-5 pb-2">
           {lead ? <div className="mb-2.5 flex items-center">{lead}</div> : null}
-          <h2 id={titleId} className={cx(titleSize === "title" ? "type-title" : "type-heading", "m-0 text-text-primary")}>{title}</h2>
+          {aside ? (
+            <div className="flex items-baseline gap-3">
+              <h2 id={titleId} className={cx(titleSize === "title" ? "type-title" : "type-heading", "m-0 min-w-0 flex-1 text-text-primary")}>{title}</h2>
+              <div className="shrink-0">{aside}</div>
+            </div>
+          ) : (
+            <h2 id={titleId} className={cx(titleSize === "title" ? "type-title" : "type-heading", "m-0 text-text-primary")}>{title}</h2>
+          )}
           {description ? <div className="type-body text-text-muted">{description}</div> : null}
         </div>
         {children ? <div className="min-h-0 overflow-auto px-5 pt-2 pb-4">{children}</div> : <div className="h-2" />}
