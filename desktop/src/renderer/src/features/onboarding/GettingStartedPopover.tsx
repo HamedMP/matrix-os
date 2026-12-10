@@ -355,7 +355,7 @@ function GettingStartedPopoverContent() {
             background: colors.surface,
             borderColor: colors.border,
             boxShadow: onboardingChecklist.shadow,
-            fontFamily: onboardingChecklist.fontFamily,
+            fontFamily: studioEnabled ? "var(--studio-font-sans)" : onboardingChecklist.fontFamily,
           }}
         >
           {studioEnabled && completedCount < total ? (
