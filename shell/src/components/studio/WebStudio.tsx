@@ -16,7 +16,7 @@ import {
   useSidebarCollapsed,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
@@ -47,6 +47,7 @@ import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
+import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
@@ -443,6 +444,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
   const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  // Figma 99.1 folder page (fid-team): this computer's folder metadata, WS-9's Files tab, live terminals and actions.
+  const folderHost = useMemo(() => createWebFolderPageHost({
+    thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
+    openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
+  }), [open]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
@@ -565,6 +571,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <MasterChatsChromeProvider value={masterChrome}>
             <StudioInboxContext.Provider value={inboxHost}>
+            <StudioFolderPageContext.Provider value={folderHost}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -577,6 +584,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>
             </StudioPaneChromeContext.Provider>

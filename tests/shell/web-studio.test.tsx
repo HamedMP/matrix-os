@@ -20,7 +20,7 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface } = await import("@matrix-os/ui/studio");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
@@ -32,6 +32,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
         {/* The real Inbox surface, so the host's StudioInboxContext is exercised. */}
         {win.path === "__inbox__" ? <StudioInboxSurface /> : null}
+        {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
+        {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
       </div>
     );
   }
@@ -743,6 +745,17 @@ describe("Web Studio", () => {
     act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
     view.rerender(<QueryClientProvider client={new QueryClient()}><WebViewHost /></QueryClientProvider>);
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
+  });
+
+  // Figma 99.1 (fid-team): Web Studio provides the folder page's host, so a __folder__ tab shows the page, not the
+  // "Open this folder in Studio" fallback that Web Desktop/Canvas get.
+  it("a folder page tab renders the folder page from Web Studio's host", async () => {
+    useWindowManager.setState({ windows: [{ id: "f1", title: "kiki-tools", path: "__folder__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "f1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(await screen.findByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Open this folder in Studio" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open terminal here" })).toBeInTheDocument();
   });
 
   // Hamed 14:4x (projects are folders, no modal): the New project dialog is retired; folders come from the sidebar's
