@@ -120,6 +120,18 @@ describe("buildInboxModel", () => {
     expect(items.every((item) => item.computerChip === "Main")).toBe(true);
   });
 
+  // Lead (97.9): a failed chat's red line says why (Figma "3 of 1200 requests timed out after 10s"). WS-5's
+  // failureReason (87147ba15b) is the reviewed, app-safe copy; it wins over the row meta, and only a failed chat shows it.
+  it("a failed chat's reason line is WS-5's failureReason", () => {
+    const sources: SidebarSources = { computers: [MAIN], now: NOW, chats: [
+      { id: "c-failed", title: "Expenses", status: "failed", updatedAt: ago(5), failureReason: "The agent timed out. Check progress before trying again.", meta: "5m" },
+      { id: "c-ok", title: "Plan", status: "needs-you", updatedAt: ago(5), failureReason: "stale reason" },
+    ] };
+    const items = buildInboxModel(sources).sections["needs-you"].items;
+    expect(items.find((item) => item.title === "Expenses")?.reason).toBe("The agent timed out. Check progress before trying again.");
+    expect(items.find((item) => item.title === "Plan")?.reason).toBeUndefined();
+  });
+
   it("a split lists its waiting pane once, not the split container too", () => {
     const split: SidebarComputerSource = {
       ...MAIN, terminals: [

@@ -280,7 +280,8 @@ function chatCandidate<S extends string>(sources: SidebarSources, chat: SidebarC
     key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId: chat.computerId ?? null,
     row: { type: "chat", key: sidebarChatKey(id), depth: 0, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false, ...(placed.failed ? { failed: true as const } : {}) },
     since: chat.updatedAt ?? null, section: placed.section,
-    ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
+    // WS-5 (87147ba15b): the reviewed, app-safe failure copy wins; the row meta is the older fallback.
+    ...(placed.failed && (failureReason(chat.failureReason) ?? failureReason(meta)) ? { reason: (failureReason(chat.failureReason) ?? failureReason(meta))! } : {}),
     ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
     ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}), ...linkedPr(chat.pr),
   };
