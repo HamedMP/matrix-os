@@ -11,6 +11,7 @@ export interface RunActionButtonsProps {
   run: BrowserRun;
   actions: readonly RunCardAction[];
   busy?: boolean;
+  disabledAction?: RunCardAction;
   /** The pressed segment in a control bar ("Observe" while watching). */
   pressed?: RunCardAction;
   labels?: Partial<Record<RunCardAction, string>>;
@@ -20,7 +21,7 @@ export interface RunActionButtonsProps {
 }
 
 /** The state's buttons, weighted as in Figma 84.0: one primary or outlined lead, the rest quiet. */
-export function RunActionButtons({ run, actions, busy, pressed, labels, primary, onAction }: RunActionButtonsProps) {
+export function RunActionButtons({ run, actions, busy, disabledAction, pressed, labels, primary, onAction }: RunActionButtonsProps) {
   if (!onAction || actions.length === 0) return null;
   return (
     <>
@@ -30,7 +31,7 @@ export function RunActionButtons({ run, actions, busy, pressed, labels, primary,
         const isPressed = pressed === action;
         const label = labels?.[action] ?? RUN_ACTION_LABELS[action];
         return (
-          <Button key={action} tone="studio" size="sm" variant={isPressed ? "outline" : weight} disabled={busy}
+          <Button key={action} tone="studio" size="sm" variant={isPressed ? "outline" : weight} disabled={busy || action === disabledAction}
             data-action={action} data-has-icon={Icon ? "true" : undefined}
             data-pressed={isPressed ? "true" : undefined} aria-pressed={pressed ? isPressed : undefined}
             title={label}

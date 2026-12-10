@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSharedBrowserBroker, SharedBrowserGateError, type SharedBrowserDriverResult } from "../../packages/gateway/src/shared-browser/broker.js";
 import { BrowserRunAccessDenied, browserRunLedger, type SharedBrowserRunLedger } from "../../packages/gateway/src/shared-browser/run-ledger.js";
+import { BrowserRunLifecycle } from "../../packages/gateway/src/browser-runs/run-lifecycle.js";
+import { BrowserRunsStore } from "../../packages/gateway/src/browser-runs/store.js";
+import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
+import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { ChatRewindRepository } from "../../packages/gateway/src/chat/rewind-repository.js";
+import { browserRetryTarget, resolveBrowserRetryTurn } from "../../packages/ui/src/browser-runs/chat-run-retry.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+import { adapter, catalog, owner, principal } from "./chat-orchestrator-test-support.js";
 
 /**
  * Section 84 (spec 2787 browser-use): the shared Chrome broker records each agent run in the owner's
@@ -182,4 +191,98 @@ describe("browserRunLedger adapter", () => {
     const ledger = browserRunLedger(async () => null, { id: "computer:main", name: "Main computer" });
     expect(await ledger.start(binding)).toBeNull();
   });
+
+  it("retries the originating turn from the persisted broker run using owned Chat detail", async () => {
+    const engine = await createTestPGlite();
+    const chatRepository = new ChatRepository(engine.dialect);
+    const provider = vi.fn(adapter(async function* () {
+      yield { type: "assistant.delta", delta: "Checked expenses" };
+      yield { type: "run.completed", outcome: "completed" };
+    }).start);
+    const orchestrator = new CanonicalChatOrchestrator({
+      repository: chatRepository,
+      catalog: { getCatalog: async () => catalog() },
+      adapters: new CanonicalChatProviderRegistry([adapter(provider)]),
+    });
+    const chatId = "chat_browser_retry";
+    try {
+      await chatRepository.bootstrap();
+      await chatRepository.create(owner, { id: chatId, clientRequestId: "req_create_browser_retry", title: "Expenses" });
+      const first = await orchestrator.admitTurn(principal, owner, chatId, {
+        clientRequestId: "req_browser_first",
+        baseRevision: 0,
+        parts: [{ type: "text", text: "Check expenses" }],
+        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+        interactionMode: "default",
+        permissionMode: "supervised",
+      });
+      await orchestrator.drain();
+      const store = new BrowserRunsStore(chatRepository.kysely);
+      await store.bootstrap();
+      const computer = { id: "computer:main", name: "Main computer" };
+      await store.upsertComputer({ computerId: computer.id, computerName: computer.name, windowCap: 1 });
+      await store.setAccess({ computerId: computer.id, state: "allowed", mode: "risky", baseRevision: 0 });
+      const lifecycle = new BrowserRunLifecycle(chatRepository.kysely, store);
+      const ledger = browserRunLedger(async () => lifecycle, computer);
+      const ledgerId = await ledger.start({ ownerId: owner.ownerId, chatId, runId: first.run.id, harness: "codex" });
+      expect(ledgerId).toBeTruthy();
+      await ledger.finish(ledgerId!, { failed: "Page timed out" });
+      const browserRun = await store.get(ledgerId!);
+      expect(first.run.id).not.toBe(first.turn.id);
+      expect(browserRun).toMatchObject({ state: "failed", actor: { turnId: first.run.id } });
+
+      const detail = (await chatRepository.getDetailPage(owner, chatId, { limit: 20 }))!;
+      await expect(orchestrator.retryTurn(principal, owner, chatId, first.run.id, {
+        clientRequestId: "req_browser_wrong_identity",
+        baseRevision: detail.record.chat.revision,
+      })).rejects.toMatchObject({ name: "ZodError" });
+      const turnId = resolveBrowserRetryTurn(browserRun, browserRetryTarget(detail));
+      expect(turnId).toBe(first.turn.id);
+      const retried = await orchestrator.retryTurn(principal, owner, chatId, turnId!, {
+        clientRequestId: "req_browser_retry",
+        baseRevision: detail.record.chat.revision,
+      });
+      expect(retried).toMatchObject({ admission: "accepted", turn: { id: first.turn.id }, run: { attempt: 2 } });
+      await orchestrator.drain();
+      expect(provider).toHaveBeenCalledTimes(2);
+      const updated = (await chatRepository.getDetailPage(owner, chatId, { limit: 20 }))!;
+      expect(updated.runs).toContainEqual(expect.objectContaining({ turnId, attempt: 2, status: "completed" }));
+      expect(resolveBrowserRetryTurn(browserRun, browserRetryTarget(updated))).toBeUndefined();
+      const turnOnly = { ...browserRun, actor: { kind: "chat_agent" as const, chatId, turnId: first.turn.id, harness: "codex" as const } };
+      expect(resolveBrowserRetryTurn(turnOnly, browserRetryTarget(updated))).toBeUndefined();
+
+      const currentLedgerId = (await ledger.start({ ownerId: owner.ownerId, chatId, runId: retried.run.id, harness: "codex" }))!;
+      await ledger.finish(currentLedgerId, { failed: "Page timed out again" });
+      const currentBrowserRun = await store.get(currentLedgerId);
+      expect(resolveBrowserRetryTurn(currentBrowserRun, browserRetryTarget(updated))).toBe(first.turn.id);
+
+      const later = await orchestrator.admitTurn(principal, owner, chatId, {
+        clientRequestId: "req_browser_later",
+        baseRevision: updated.record.chat.revision,
+        parts: [{ type: "text", text: "Check invoices" }],
+        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+        interactionMode: "default",
+        permissionMode: "supervised",
+      });
+      await orchestrator.drain();
+      const latest = (await chatRepository.getDetailPage(owner, chatId, { limit: 20 }))!;
+      expect(latest.turns.at(-1)?.id).toBe(later.turn.id);
+      await new ChatRewindRepository(chatRepository).rewind(owner, chatId, {
+        clientRequestId: "req_browser_rewind",
+        baseRevision: latest.record.chat.revision,
+        throughMessageId: updated.messages.at(-1)!.id,
+      });
+      const rewound = (await chatRepository.getDetailPage(owner, chatId, { limit: 20 }))!;
+      expect(rewound.turns.at(-1)?.id).toBe(first.turn.id);
+      expect(rewound.runs.at(-1)?.id).toBe(retried.run.id);
+      await expect(orchestrator.retryTurn(principal, owner, chatId, first.turn.id, {
+        clientRequestId: "req_browser_retry_after_rewind",
+        baseRevision: rewound.record.chat.revision,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(resolveBrowserRetryTurn(currentBrowserRun, browserRetryTarget(rewound))).toBeUndefined();
+    } finally {
+      await orchestrator.close();
+      await chatRepository.kysely.destroy();
+    }
+  }, 30_000);
 });

@@ -26,9 +26,10 @@ it("offers Retry on a failed run in an Electron Chat and re-runs its turn", asyn
   const routineOrigin = { get: vi.fn().mockResolvedValue({ sourceChatId: "chat-expenses", pending: [], deliveries: [], history: [], hasMore: false, deliveryPending: false }), resolve: vi.fn() };
   const client = { bots: { routineOrigin } } as unknown as ChatAgentClient;
   const chat = { id: "chat-expenses", ownerScope: { type: "personal", ownerId: "owner" }, lifecycle: "active" } as CanonicalChatSummary;
-  const onRetryTurn = vi.fn(async () => true);
-  render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} turns={[]} callbacks={{ copyText: vi.fn() }} onRetryTurn={onRetryTurn} />);
+  const start = vi.fn(async () => true);
+  const browserRetry = { target: { chatId: chat.id, turnId: "cturn_expenses", runId: "turn-6", busy: false }, start };
+  render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} turns={[]} callbacks={{ copyText: vi.fn() }} browserRetry={browserRetry} />);
   const cards = await screen.findAllByTestId("browser-run-card");
   fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
-  expect(onRetryTurn).toHaveBeenCalledWith("turn-6");
+  expect(start).toHaveBeenCalledWith("cturn_expenses");
 });

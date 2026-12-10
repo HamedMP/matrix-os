@@ -4,6 +4,7 @@ import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSe
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
 import { SourceChatRoutines } from "./SourceChatRoutines";
+import { browserRetryTarget } from "@matrix-os/ui/browser-runs";
 import { useDesktopPlanReply } from "./use-desktop-plan-reply";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
@@ -588,8 +589,7 @@ function CanonicalChatWorkspaceContent({
   // Figma 34.12: copy · model · run time under each settled reply, in Studio only.
   const renderMessageMeta = useDesktopReplyMeta(controller.detail, providerCatalog, copyText);
   const retryTurn = controller.retryTurn;
-  // 84.7: Retry on a failed browser run re-runs its turn; admitted when the retry returns the updated chat.
-  const retryBrowserTurn = useCallback(async (turnId: string) => Boolean(await retryTurn(turnId)), [retryTurn]);
+  const browserRetry = useMemo(() => browserRetryTarget(controller.detail), [controller.detail]);
   const submitApproval = controller.submitApproval;
   const modelPickerAvailable = botPresentation?.kind !== "recipe";
   const recoverInNewChatRef = useRef<() => void>(() => undefined);
@@ -1365,7 +1365,8 @@ function CanonicalChatWorkspaceContent({
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
-            <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat} onRetryTurn={retryBrowserTurn}
+            <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
+              browserRetry={browserRetry ? { target: browserRetry, start: retryTurn } : undefined}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
               identity={admissionIdentity} events={eventSource} turns={transcript} callbacks={{

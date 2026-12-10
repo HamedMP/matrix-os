@@ -63,10 +63,11 @@ describe("Browser Use card in the Web Chat transcript", () => {
 
   // #28f 84.7 (t1jb): the failed card had no Retry on Web; it re-runs the run's Chat turn through the chat's retry.
   it("offers Retry on a failed run and re-runs its Chat turn", async () => {
-    const retryTurn = vi.fn(async () => true);
-    render(<WebChatTabSurface chat={{ ...chatState("chat-expenses"), retryTurn } as ChatState} active visible />);
+    const start = vi.fn(async () => true);
+    const browserRetry = { target: { chatId: "chat-expenses", turnId: "cturn_expenses", runId: "turn-6", busy: false }, start };
+    render(<WebChatTabSurface chat={{ ...chatState("chat-expenses"), browserRetry }} active visible />);
     const cards = await screen.findAllByTestId("browser-run-card");
     fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
-    expect(retryTurn).toHaveBeenCalledWith("turn-6");
+    expect(start).toHaveBeenCalledWith("cturn_expenses");
   });
 });

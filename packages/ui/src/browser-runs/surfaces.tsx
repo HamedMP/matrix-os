@@ -11,7 +11,6 @@ import { BrowserRunsView, loadBrowserRuns, type BrowserRunsViewProps } from "./B
 import { ChatBrowserRuns, type ChatBrowserRunsProps } from "./ChatBrowserRuns.js";
 import { useBrowserRunsClient } from "./default-client.js";
 import { normalizeBrowserComputerId } from "./format.js";
-import { chatRunRetry } from "./chat-run-retry.js";
 import { hasActiveRun } from "./run-copy.js";
 import { useBrowserRunNavigation } from "./run-navigation.js";
 import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
@@ -125,8 +124,7 @@ export interface ChatBrowserRunsSlotProps {
   onWatch?: (run: BrowserRun) => void;
   onOpenInBrowser?: (url: string, run: BrowserRun) => void;
   onOpenSettings?: () => void;
-  /** The Chat's retry-turn action (resolves false when refused): a failed or expired run's Retry re-runs its turn. */
-  onRetryTurn?: (turnId: string) => Promise<boolean>;
+  retry?: ChatBrowserRunsProps["retry"];
 }
 
 /**
@@ -135,7 +133,7 @@ export interface ChatBrowserRunsSlotProps {
  * window use the host's bound routes; a route the host lacks hides its action. Renders nothing until a
  * gateway client is bound.
  */
-export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser, onOpenSettings, onRetryTurn }: ChatBrowserRunsSlotProps) {
+export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser, onOpenSettings, retry }: ChatBrowserRunsSlotProps) {
   const { client, version } = useBrowserRunsClient();
   const navigation = useBrowserRunNavigation();
   if (!client) return null;
@@ -143,6 +141,6 @@ export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser,
     <ChatBrowserRuns key={`${version}:${chatId}`} client={client} chatId={chatId} variant={variant}
       onOpenInBrowser={onOpenInBrowser ?? navigation.openInBrowser}
       onWatch={onWatch ?? navigation.watch} onOpenSettings={onOpenSettings ?? navigation.openSettings} onOpenRunWindow={navigation.openRunWindow}
-      onRetry={chatRunRetry(onRetryTurn)} />
+      retry={retry} />
   );
 }

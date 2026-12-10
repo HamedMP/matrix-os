@@ -10,6 +10,7 @@ export interface RunCardProps {
   computerOnline?: boolean;
   /** Disabled while a write for this run is in flight. */
   busy?: boolean;
+  retry?: { disabled: boolean; pending: boolean; feedback?: string; failed?: boolean };
   frameUrl?: string | null;
   onAction?: (action: RunCardAction, run: BrowserRun) => void;
   /** Actions this host cannot perform (no Browser tab, no retry path): hidden rather than inert. */
@@ -49,7 +50,7 @@ function cardWhere(run: BrowserRun): string {
  * Figma `Browser/Run card` `3272:205142`: one agent browser run, inline in a chat thread, rabbit Activity,
  * the overlay or a swarm list. Head (title, where, state pill), live view, then the foot line and actions.
  */
-export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit, canTakeControl = true }: RunCardProps) {
+export function RunCard({ run, computerOnline, busy, retry, frameUrl, onAction, omit, canTakeControl = true }: RunCardProps) {
   const copy = runCardCopy(run, { computerOnline, canTakeControl });
   const hidden = omit && omit.length > 0 ? new Set(omit) : null;
   return (
@@ -65,8 +66,10 @@ export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit, c
       {copy.live ? <LivePreview run={run} frameUrl={frameUrl} /> : null}
       <div className="bu-foot">
         <span className="bu-line">{copy.line}</span>
-        <RunActionButtons run={run} actions={hidden ? copy.actions.filter((action) => !hidden.has(action)) : copy.actions} busy={busy} onAction={onAction} />
+        <RunActionButtons run={run} actions={hidden ? copy.actions.filter((action) => !hidden.has(action)) : copy.actions} busy={busy}
+          disabledAction={retry?.disabled ? "retry" : undefined} labels={retry?.pending ? { retry: "Retrying…" } : undefined} onAction={onAction} />
       </div>
+      {retry?.feedback ? <p className="bu-caption" role={retry.failed ? "alert" : "status"}>{retry.feedback}</p> : null}
     </article>
   );
 }
