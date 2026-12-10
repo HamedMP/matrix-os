@@ -46,7 +46,7 @@ export function registerWebTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "web.session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalRef(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { openWebTerminalRef(ctx.id); window.setTimeout(() => window.dispatchEvent(new CustomEvent(WEB_TERMINAL_RENAME_EVENT, { detail: { terminalRef: ctx.id } })), 250); } });
-  registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
+  registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
     run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(() => onChanged()); } });
   registerSidebarRowMenu({ id: "web.session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)) && !running(sessionOf(ctx)),
     run: (ctx) => { void tabRequest(ctx.id, "", "DELETE").then(() => onChanged()); } });

@@ -31,6 +31,12 @@ describe("terminal row menu (L10.2)", () => {
     ]);
   });
 
+  // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
+  it("Stop agent is not red; Delete is", () => {
+    expect(sidebarRowMenus.get("session.stop")!.destructive).toBe(false);
+    expect(sidebarRowMenus.get("session.delete")!.destructive ?? true).toBe(true);
+  });
+
   it("a plain idle shell has no Stop agent or resume command; another computer's row only opens", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
     expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Rename", "Delete"]);

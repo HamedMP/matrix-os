@@ -43,7 +43,7 @@ export function registerTerminalRowMenu(): void {
     run: (ctx) => { const tabId = openRow(ctx); if (tabId) requestAnimationFrame(() => useStudioTerminalRequests.getState().request(tabId, "rename")); } });
   registerSidebarRowMenu({ id: "session.resume", rowKinds: ["session"], group: "open", order: 60, label: "Copy resume command", icon: Copy, when: (ctx) => Boolean(sessionOf(ctx)?.attachCommand),
     run: (ctx) => { const command = sessionOf(ctx)?.attachCommand; if (command) void navigator.clipboard?.writeText(command).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
-  registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, label: "Stop agent", icon: Square,
+  registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square,
     when: (ctx) => { const session = sessionOf(ctx); return Boolean(session?.agent && runningProgram(session)); },
     run: (ctx) => { void stopAgent(ctx.id); } });
   registerSidebarRowMenu({ id: "session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)),

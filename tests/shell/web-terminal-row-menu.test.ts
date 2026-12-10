@@ -32,6 +32,13 @@ describe("Web terminal row menu", () => {
     expect(sections()).toEqual([["Open in new tab", "Rename"], ["Delete"]]);
   });
 
+  // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
+  it("Stop agent is not red; Delete is", () => {
+    registerWebTerminalRowMenu();
+    expect(sidebarRowMenus.get("web.session.stop")!.destructive).toBe(false);
+    expect(sidebarRowMenus.get("web.session.delete")!.destructive ?? true).toBe(true);
+  });
+
   it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
     expect(labels()).toEqual(["Open in new tab", "Rename", "Delete"]);
