@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { Kysely } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RunSharePreviewSchema, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
+import { RunSharePreviewSchema, type RunSharePublished, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
 import { registerGrowth, type GatewayGrowth, type RegisterGrowthOptions } from '../../../packages/gateway/src/growth/register.js';
 import type { GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
 import { createAppOsDispatch } from '../../../packages/gateway/src/app-os/dispatch.js';
@@ -41,9 +41,13 @@ describe('run share gateway routes', () => {
     access: 'Anyone with the link', expiresAt: null, views: 7,
   } as const;
   const listRunShares = vi.fn(async () => ({ links: [ownerLink] }));
+  const storeRunShare = vi.fn(async (share: { snapshot: RunShareSnapshot; showName: boolean }) => {
+    stored.push(share);
+    return { id: ownerLink.id, url: 'https://matrix.page/s/' + ownerLink.id };
+  });
   const platform: GrowthPlatformClient = {
     reportMilestone: vi.fn(async (report) => ({ milestone: report.milestone, firstTime: true, activated: false, count: 1 })),
-    storeRunShare: vi.fn(async (share) => { stored.push(share); return { id: 'opencode-finished-a-task-Ab3dE6gH9k', url: 'https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k' }; }),
+    storeRunShare,
     revokeRunShare: vi.fn(async () => true),
     listRunShares,
   };
@@ -51,6 +55,7 @@ describe('run share gateway routes', () => {
   beforeEach(async () => {
     history = HISTORY;
     stored.length = 0;
+    storeRunShare.mockClear();
     listRunShares.mockClear();
     home = await mkdtemp(join(tmpdir(), 'ws16-share-'));
     await mkdir(join(home, 'projects', 'billing-api'), { recursive: true });
@@ -109,6 +114,47 @@ describe('run share gateway routes', () => {
     expect(analytics.capture.mock.calls).toEqual([['matrix_run_share_published', {
       harness: 'opencode', steps: preview.snapshot.steps.length - 1, steps_removed: 1, show_name: false,
     }]]);
+  });
+
+  it('refuses a legacy publish when a different preview has replaced the one the owner reviewed', async () => {
+    const hono = await app();
+    const reviewPath = '/api/agent-runs/main_tab-1-t1/share';
+    const first = RunSharePreviewSchema.parse(await (await hono.request(reviewPath, { method: 'POST' })).json());
+    history = '● Changed the checkout message\n✓ Done in 4 min · 1 file changed';
+    const second = RunSharePreviewSchema.parse(await (await hono.request(reviewPath, { method: 'POST' })).json());
+    expect(second.snapshot.steps).not.toEqual(first.snapshot.steps);
+
+    const publish = await hono.request(reviewPath + '/publish', {
+      method: 'POST', body: JSON.stringify({ removeSteps: [], showName: false }), headers: { 'content-type': 'application/json' },
+    });
+    expect(publish.status).toBe(409);
+    expect(storeRunShare).not.toHaveBeenCalled();
+  });
+
+  it('allows only one publish while the same review is being stored', async () => {
+    const hono = await app();
+    const reviewPath = '/api/agent-runs/main_tab-1-t1/share';
+    expect((await hono.request(reviewPath, { method: 'POST' })).status).toBe(200);
+    let start!: () => void;
+    let finish!: (share: RunSharePublished) => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const pending = new Promise<RunSharePublished>(resolve => { finish = resolve; });
+    storeRunShare.mockImplementationOnce(async () => {
+      start();
+      return pending;
+    });
+    const publish = () => hono.request(reviewPath + '/publish', {
+      method: 'POST', body: JSON.stringify({ removeSteps: [], showName: false }), headers: { 'content-type': 'application/json' },
+    });
+    const first = publish();
+    try {
+      await started;
+      expect((await publish()).status).toBe(409);
+      expect(storeRunShare).toHaveBeenCalledTimes(1);
+    } finally {
+      finish({ id: ownerLink.id, url: 'https://matrix.page/s/' + ownerLink.id });
+      expect((await first).status).toBe(201);
+    }
   });
 
   it('refuses to publish without a preview and refuses Gmail material', async () => {
