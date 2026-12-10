@@ -7,7 +7,7 @@ import type { Kysely } from "kysely";
 import type { z } from "zod/v4";
 import { discoverHarnessBinaries, harnessDiscoveryPreview, validateHarnessExecutable, type HarnessBinaryDiscoveryInput } from "./harness-binary-discovery.js";
 import { createHarnessPathRepository, type HarnessPathSettings } from "./harness-path-repository.js";
-import { ProviderSettingsStoreError } from "./provider-settings-store.js";
+import { ProviderSettingsStoreError } from "./provider-settings-errors.js";
 
 const ACP_SETTINGS_MAX_BYTES = 16_384;
 const DISCOVERY_TTL_MS = 60_000;

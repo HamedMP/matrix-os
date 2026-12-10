@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, opendir, realpath, stat } from "node:fs/promises";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, parse } from "node:path";
 import { promisify } from "node:util";
 import { ProviderLocalAcpAgentsSchema, type ProviderDiscoveredHarnessId, type ProviderHarnessBinary,
   type ProviderHarnessDiscoveryEntry, type ProviderLocalAcpAgent } from "@matrix-os/contracts";
@@ -51,8 +51,24 @@ function isUnavailablePath(error: unknown): boolean {
     .includes((error as NodeJS.ErrnoException).code ?? "");
 }
 
+async function trustedParents(executable: string, uid: number | undefined, systemUid: number): Promise<boolean> {
+  if (uid === undefined) return true;
+  let directory = dirname(executable);
+  for (let depth = 0; depth < 128; depth++) {
+    const metadata = await stat(directory);
+    const trustedOwner = metadata.uid === systemUid || metadata.uid === uid;
+    const rootStickyDirectory = metadata.uid === systemUid && (metadata.mode & 0o1000) !== 0;
+    if (!metadata.isDirectory() || !trustedOwner || ((metadata.mode & 0o022) !== 0 && !rootStickyDirectory)) return false;
+    const parent = dirname(directory);
+    if (parent === directory) return true;
+    directory = parent;
+  }
+  return false;
+}
+
 /** Use the verified absolute file as the executable so the stored path cannot supply arguments. */
 export async function validateHarnessExecutable(home: string, path: string): Promise<string | null> {
+  if (CONTROL_CHARACTERS.test(path) || path.split("/").includes("..")) return null;
   const candidate = path.startsWith("~/") && safeAbsolutePath(home) ? join(home, path.slice(2)) : path;
   if (!safeAbsolutePath(candidate)) return null;
   try {
@@ -60,11 +76,12 @@ export async function validateHarnessExecutable(home: string, path: string): Pro
     if (!safeAbsolutePath(resolved)) return null;
     const metadata = await stat(resolved);
     const uid = process.getuid?.();
-    if (!metadata.isFile() || (metadata.mode & 0o6022) !== 0 || (uid !== undefined && metadata.uid !== uid && metadata.uid !== 0)) {
+    const systemUid = uid === undefined ? 0 : (await stat(parse(resolved).root)).uid;
+    if (!metadata.isFile() || (metadata.mode & 0o6022) !== 0 || (uid !== undefined && metadata.uid !== uid && metadata.uid !== systemUid)) {
       return null;
     }
     await access(resolved, constants.X_OK);
-    return resolved;
+    return await trustedParents(resolved, uid, systemUid) ? resolved : null;
   } catch (error) {
     if (isUnavailablePath(error)) return null;
     throw error;

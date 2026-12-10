@@ -10,7 +10,7 @@ beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "matrix-harness-dis
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
 async function executable(path: string, version: string) {
-  await mkdir(dirname(path), { recursive: true });
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o700 });
   return path;
 }
@@ -59,7 +59,9 @@ it("rejects relative, control-bearing, non-executable and writable executable pa
   const link = join(home, "link");
   await symlink(writable, link);
   await chmod(writable, 0o722);
-  for (const invalid of ["bin/tool", "~/bad\npath", "~/plain", "~/link", home]) {
+  const exposed = await executable(join(home, "shared", "codex"), "codex 4.0.0");
+  await chmod(dirname(exposed), 0o777);
+  for (const invalid of ["bin/tool", "~/bad\npath", "~/plain", "~/link", exposed, home]) {
     expect(await validateHarnessExecutable(home, invalid)).toBeNull();
   }
 });

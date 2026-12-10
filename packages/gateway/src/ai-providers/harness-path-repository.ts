@@ -2,7 +2,7 @@ import type { ChatDefaultsWriteTarget, ProviderDiscoveredHarnessId } from "@matr
 import { ProviderDiscoveredHarnessIdSchema, ProviderHarnessPathInputSchema } from "@matrix-os/contracts";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { ProviderSettingsStoreError } from "./provider-settings-store.js";
+import { ProviderSettingsStoreError } from "./provider-settings-errors.js";
 
 const OverridesSchema = z.partialRecord(ProviderDiscoveredHarnessIdSchema, ProviderHarnessPathInputSchema.shape.path.unwrap())
   .refine(overrides => Object.keys(overrides).length <= 23);
