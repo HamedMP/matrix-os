@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunNavigation, bindBrowserRunsClient, createBrowserRunsFixtureClient, studioBrowserRunNavigation,
+  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, chatRunRetry, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunNavigation, bindBrowserRunsClient, createBrowserRunsFixtureClient, studioBrowserRunNavigation,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBrowserPanel.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
@@ -294,6 +294,40 @@ describe("Chat · failed, stopped and queued (84.7)", () => {
     expect(within(cards[1]!).getByText("Waiting to browse vercel.com")).toBeTruthy();
     expect(within(cards[1]!).getByText("2/2 windows busy · queued next")).toBeTruthy();
     expect(within(cards[1]!).queryByTestId("browser-live-view")).toBeNull();
+  });
+
+  // #28f 84.7 (t1jb): the Chat hosts' slot never wired Retry, so QA's failed card had only Open in Browser. The slot
+  // takes the Chat's retry-turn action and Retry re-runs the turn that started the run.
+  it("retries the run's Chat turn from the slot the Chat hosts mount", async () => {
+    const onRetryTurn = vi.fn(async () => true);
+    const client = createBrowserRunsFixtureClient({ now });
+    let unbind = () => {};
+    act(() => { unbind = bindBrowserRunsClient(client); });
+    try {
+      render(<ChatBrowserRunsSlot chatId="chat-expenses" onRetryTurn={onRetryTurn} />);
+      const cards = await screen.findAllByTestId("browser-run-card");
+      fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
+      expect(onRetryTurn).toHaveBeenCalledWith("turn-6");
+    } finally {
+      act(() => unbind());
+    }
+  });
+
+  // A run no Chat turn started (the rabbit's) has nothing to re-run, and a refused retry is logged, not thrown.
+  it("re-runs only a Chat agent's turn, and logs a retry the Chat refuses", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const retryTurn = vi.fn(async () => false);
+      const retry = chatRunRetry(retryTurn)!;
+      const runs = (await createBrowserRunsFixtureClient({ now }).list({ limit: 50 })).runs;
+      retry(runs.find((run) => run.runId === "run-pay")!);
+      expect(retryTurn).not.toHaveBeenCalled();
+      retry(runs.find((run) => run.runId === "run-failed")!);
+      await waitFor(() => expect(warn).toHaveBeenCalledWith("[browser] Retry didn't start:", "RetryUnavailable"));
+      expect(chatRunRetry(undefined)).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   // Fault: a host with no retry path shows a Retry button that does nothing.

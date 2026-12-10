@@ -326,7 +326,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
             </p>
           ) : null)}
           <BotTranscriptFallback placement={botTranscript}/>
-          <ChatBrowserRunsMount chatId={sessionId} />
+          <ChatBrowserRunsMount chatId={sessionId} onRetryTurn={props.onRetryTurn} />
           {busy && <ChatBusyIndicator />}
           <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
           <RoutineOriginApprovals state={routineOrigin} items={[]} />
