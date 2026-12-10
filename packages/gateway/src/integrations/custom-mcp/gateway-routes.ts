@@ -102,7 +102,7 @@ export function registerCustomMcpGatewayRoutes(
   app.all(
     "/api/mcp-servers/*",
     bodyLimit({ maxSize: CUSTOM_MCP_PROXY_BODY_LIMIT }),
-    (context) => {
+    async (context): Promise<Response> => {
       if (context.req.method === "PATCH") {
         const owner = resolveOwner(context);
         if (!owner.ok || !isInteractiveOwnerPrincipal(context, owner.principal)) {
