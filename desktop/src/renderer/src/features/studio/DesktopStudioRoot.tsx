@@ -49,6 +49,7 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
+import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
@@ -370,7 +371,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
   const scope = desktopTabScope(activeTabEntry, computerId);
-  const projectPathOf = useMemo(() => projectPathsByComputer([{ computerId, projects: data.projects }]), [computerId, data.projects]);
+  // P1: a tab on another Matrix computer B reads B's projects through B's client; folders are keyed per computer, so
+  // a slug on both resolves to B's own folder and nothing falls back to this computer's.
+  const scopedProjects = useScopedComputerProjects(scope.computerId);
+  const projectPathOf = useMemo(() => projectPathsByComputer([
+    { computerId, projects: data.projects },
+    ...(scopedProjects && scope.computerId !== computerId ? [{ computerId: scope.computerId, projects: scopedProjects }] : []),
+  ]), [computerId, data.projects, scope.computerId, scopedProjects]);
   const panelContext = useMemo<RightPanelContext>(
     () => rightPanelContextFor({ computerId: scope.computerId, projectId: scope.projectId, activeTab: scope.activeTab }, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)),
     [scope.computerId, scope.projectId, scope.activeTab, projectPathOf],
