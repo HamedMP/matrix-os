@@ -8,7 +8,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
-import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab } from "@/lib/studio-terminal-host";
+import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, studioTerminalTabRequest } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions } from "./web-studio-terminals";
 
 const SESSIONS_REFRESH_MS = 5_000;
@@ -38,6 +38,11 @@ export function useWebStudioTerminals() {
     retry: 1,
   });
   const refresh = useCallback(() => { void reloadSessions(); }, [reloadSessions]);
+  const savePaneTheme = useCallback(async (ref: string, expectedIncarnation: string, baseRevision: number, themeOverrideId: string | null) => {
+    const saved = await studioTerminalTabRequest(ref, "/ui-state", "PATCH", { expectedIncarnation, baseRevision, themeOverrideId });
+    await reloadSessions();
+    return saved;
+  }, [reloadSessions]);
   return {
     sessions: sessions.data ?? [],
     projects: projects.data ?? [],
@@ -45,6 +50,7 @@ export function useWebStudioTerminals() {
     /** The first list answer (or failure) has arrived: until then a missing terminal or scope is "not loaded yet". */
     loaded: sessions.isFetched,
     refresh,
+    savePaneTheme,
   };
 }
 

@@ -22,6 +22,11 @@ export interface StudioPaneChrome {
   presenceOf?: (sessionId: string | undefined) => { agent: string | null; status: StudioStatusKind; activity: string | null; program?: { name: string } | null; kind?: StudioTerminalPresence["kind"] } | null;
   /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
   rename?: (sessionId: string, name: string) => void;
+  themeOf?: (sessionId: string | undefined) => {
+    overrideId: string | null;
+    onSelect(id: string | null): void;
+    onEdit?: () => void;
+  } | undefined;
   /** Bumped by F2; the focused pane's header starts renaming. */
   renameRequest?: number;
   /** Bumped by Cmd+F; the focused pane opens its find bar. */

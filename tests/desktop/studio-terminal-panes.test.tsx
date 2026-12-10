@@ -10,18 +10,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
+const flags = vi.hoisted(() => ({ terminalLooks: false }));
+
+vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_terminals" && flags.terminalLooks,
+}));
 
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: ({ sessionName, focused, controlsHost, findRequest, onPaneAction, attachManager }: {
+  default: ({ sessionName, focused, controlsHost, findRequest, onPaneAction, attachManager, paneTheme }: {
     sessionName: string; focused?: boolean; controlsHost?: HTMLElement | null; findRequest?: number;
-    onPaneAction?: (action: TerminalPaneAction) => void; attachManager?: unknown;
+    onPaneAction?: (action: TerminalPaneAction) => void; attachManager?: unknown; paneTheme?: { background: string };
   }) => {
     if (onPaneAction) paneActions.set(sessionName, onPaneAction);
     return (
       <div data-testid="terminal" data-session={sessionName} data-focused={String(focused)}
         data-controls={controlsHost === undefined ? "floating" : controlsHost ? "header" : "none"}
         data-find={String(findRequest)} data-hosts-panes={String(onPaneAction !== undefined)}
-        data-manager={attachManager ? "own" : "shared"} />
+        data-manager={attachManager ? "own" : "shared"} data-pane-background={paneTheme?.background} />
     );
   },
 }));
@@ -74,9 +80,10 @@ function StudioTab({ tab, slot, find = 0 }: { tab: Tab; slot: HTMLElement; find?
 
 let created: number;
 let create: ReturnType<typeof vi.fn>;
-const api = { post: vi.fn(), get: vi.fn() };
+const api = { post: vi.fn(), get: vi.fn(), patch: vi.fn() };
 
 beforeEach(() => {
+  flags.terminalLooks = false;
   paneActions.clear();
   useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
   created = 1;
@@ -87,6 +94,7 @@ beforeEach(() => {
   useShellSessions.setState({ sessions: [], create: create as never });
   useConnection.setState({ api: api as never });
   api.post.mockReset();
+  api.patch.mockReset();
   vi.mocked(invoke).mockReset();
 });
 
@@ -140,6 +148,30 @@ describe("Studio terminal panes", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
+  });
+
+  it("applies the canonical Paper look to the selected Studio pane and clears it from its menu", async () => {
+    flags.terminalLooks = true;
+    const side = session(2);
+    const right = { name: side, workspaceId: WS, tabId: `tt_${hex(2)}`, revision: 3, workspaceRevision: 7,
+      incarnation: `ti_${hex(2)}`, cwd: "", themeOverrideId: "paper" } as ShellSessionSummary;
+    useShellSessions.setState({ sessions: [right] });
+    api.patch.mockResolvedValue({ tab: { id: right.tabId, name: "Paper pane", cwd: "",
+      incarnation: right.incarnation, revision: 4, status: "running" } });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", side));
+    await waitFor(() => expect(terminals()).toHaveLength(2));
+    expect(terminals()[0]).not.toHaveAttribute("data-pane-background");
+    expect(terminals()[1]).toHaveAttribute("data-pane-background", "#F4EFE4");
+    fireEvent.contextMenu(terminals()[1]!);
+    const theme = await screen.findByRole("menuitem", { name: "Theme" });
+    fireEvent.keyDown(theme, { key: "ArrowRight" });
+    const reset = await screen.findByRole("menuitemradio", { name: /Use default/ });
+    fireEvent.click(reset);
+    await waitFor(() => expect(terminals()[1]).not.toHaveAttribute("data-pane-background"));
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/terminal/workspaces/${WS}/tabs/${right.tabId}/ui-state`,
+      { themeOverrideId: null, baseRevision: 3, expectedIncarnation: right.incarnation });
+    await waitFor(() => expect(useShellSessions.getState().sessions[0]?.revision).toBe(4));
   });
 
   // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.
