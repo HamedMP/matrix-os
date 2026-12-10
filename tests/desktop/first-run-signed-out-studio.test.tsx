@@ -97,7 +97,7 @@ describe("signed-out Studio", () => {
   it("an unreachable terminal service says so and Try again watches again", () => {
     local.status = "unavailable";
     render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach this Mac's terminal service");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach This computer's terminal service");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(local.retry).toHaveBeenCalledTimes(1);
   });

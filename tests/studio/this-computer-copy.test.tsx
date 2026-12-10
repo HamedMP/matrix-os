@@ -4,7 +4,7 @@
 // or Linux user (or anyone).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputersPage, OfflineCard, SETUP_CHECKLIST, StudioSidebar } from "@matrix-os/ui/studio";
 
@@ -28,6 +28,14 @@ describe("This computer copy", () => {
       onAddComputer={vi.fn()} onUseThisMac={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Use This computer" })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/This Mac/);
+  });
+
+  it("the Computers page's add choices name no OS in the WSL title", () => {
+    render(<ComputersPage computers={[]} addChoices={["wsl"]} onAdd={vi.fn()} onOpen={vi.fn()} onReconnect={vi.fn()} onRemove={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Add/ }));
+    expect(screen.getByText("WSL distro")).toBeInTheDocument();
+    expect(screen.getByText("Runs terminals and agents inside WSL on This computer.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/this PC|This Mac/);
   });
 
   it("the setup checklist never says This Mac", () => {
