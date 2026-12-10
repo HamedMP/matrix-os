@@ -43,7 +43,7 @@ The owner can put a chat, terminal or agent out of the way and get it back, on e
   cross-owner read.
 - Input: strict Zod at the op boundary (ids match the existing tab, workspace, incarnation and node-id rules; ISO
   times; at most 4 bounded scope tags; at most 500 items per get; at most 100 per page; cursor is base64url and at
-  most 256 chars, decoded and revalidated). No path or SQL is built from input.
+  most 1024 chars, decoded and revalidated). No path or SQL is built from input.
 - Errors: generic codes (`invalid_request`, `conflict`, `not_found`, `unavailable`); database errors are logged
   server-side only.
 

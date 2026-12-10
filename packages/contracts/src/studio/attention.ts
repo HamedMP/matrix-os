@@ -238,12 +238,13 @@ export const AttentionListInputSchema = z.strictObject({
   shelf: z.enum(ATTENTION_SHELVES),
   scope: AttentionScopeTagSchema.optional(),
   since: IsoTime.optional(),
-  cursor: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  /** Opaque keyset cursor from `nextCursor` (it carries an item key, up to ~600 chars). */
+  cursor: z.string().min(1).max(1024).regex(/^[A-Za-z0-9_-]+$/).optional(),
   limit: z.number().int().min(1).max(ATTENTION_MAX_PAGE).optional(),
 });
 export const AttentionListOutputSchema = z.strictObject({
   states: z.array(AttentionStateSchema).max(ATTENTION_MAX_PAGE),
-  nextCursor: z.string().max(256).nullable(),
+  nextCursor: z.string().max(1024).nullable(),
 });
 
 /** Archived count per scope tag (bounded to the 500 largest) and totals, for the sidebar's "Archive N" row. */
