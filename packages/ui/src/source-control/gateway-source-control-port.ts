@@ -22,7 +22,7 @@ const COPY: Partial<Record<StudioSourceControlErrorCode, string>> = {
   busy: "Another change is still running. Try again in a moment.",
   github_unavailable: "Sign in to GitHub on this computer first.",
   pull_request_exists: "A pull request for this branch is already open.",
-  not_ready: "No AI is set up to write messages on this computer yet.",
+  not_ready: "Set a Matrix AI default in Settings to draft messages.",
   too_large: "These changes are too large to draft a message from.",
 };
 

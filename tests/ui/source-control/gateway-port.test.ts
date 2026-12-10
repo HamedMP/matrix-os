@@ -98,7 +98,7 @@ describe("gateway port: pull requests", () => {
     const [path, init] = request.mock.calls.at(-1)!;
     expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual(["/api/studio/source-control/commit-message", "POST", { project: PROJECT, paths: ["src/a.ts"] }]);
     const { port: notReady } = port(() => json({ error: "not_ready" }, 409));
-    await expect(notReady.suggestCommitMessage?.()).rejects.toMatchObject({ code: "not_ready", copy: "No AI is set up to write messages on this computer yet." });
+    await expect(notReady.suggestCommitMessage?.()).rejects.toMatchObject({ code: "not_ready", copy: "Set a Matrix AI default in Settings to draft messages." });
     const { port: big } = port(() => json({ error: "too_large" }, 413));
     await expect(big.suggestCommitMessage?.()).rejects.toMatchObject({ code: "too_large", copy: "These changes are too large to draft a message from." });
   });
