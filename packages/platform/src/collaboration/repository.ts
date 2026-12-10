@@ -94,6 +94,7 @@ export interface CollaborationCurrentMembershipAppEntry {
   registrationIncarnation: string;
   buildId: string;
   shareRevision: number;
+  availability?: "needs_recheck";
   name?: string;
   iconSha256?: string;
 }
@@ -317,7 +318,7 @@ export class PlatformCollaborationRepository {
     const row = await this.db.selectFrom("collaboration_directory")
       .select(["app_icon_bytes", "app_icon_content_type", "app_icon_sha256"])
       .where("scope_id", "=", scopeId).where("runtime_id", "=", runtimeId)
-      .where("app_icon_sha256", "=", sha256).where("app_state", "=", "active")
+      .where("app_icon_sha256", "=", sha256).where("app_state", "in", ["active", "needs_recheck"])
       .where("audience", "=", "current_membership").executeTakeFirst();
     if (!row?.app_icon_bytes) return null;
     return readDirectoryThumbnail({ base64: Buffer.from(row.app_icon_bytes).toString("base64"),
@@ -590,7 +591,7 @@ export class PlatformCollaborationRepository {
   async listCurrentMembershipAppsForActorPage(
     actorId: string,
     organizationIds: readonly string[],
-    options: { limit: number; after?: { updatedAt: string; scopeId: string } },
+    options: { limit: number; includeNeedsRecheck?: boolean; after?: { updatedAt: string; scopeId: string } },
   ): Promise<{ items: CollaborationCurrentMembershipAppEntry[]; nextCursor?: { updatedAt: string; scopeId: string } }> {
     const organizations = [...new Set(organizationIds)].filter((id) => id.length > 0 && id.length <= 128).slice(0, 100);
     if (organizations.length === 0) return { items: [] };
@@ -598,13 +599,11 @@ export class PlatformCollaborationRepository {
     let query = this.db.selectFrom("collaboration_directory as directory")
       .select([
         "directory.scope_id", "directory.runtime_id", "directory.owner_id", "directory.organization_id",
-        "directory.authority_generation", "directory.app_id", "directory.app_catalog_id",
+        "directory.authority_generation", "directory.audience", "directory.app_id", "directory.app_catalog_id",
         "directory.app_readiness_id", "directory.app_registration_incarnation", "directory.app_build_id",
-        "directory.app_share_revision", "directory.app_name", "directory.app_icon_sha256", "directory.updated_at",
+        "directory.app_share_revision", "directory.app_state", "directory.app_name", "directory.app_icon_sha256", "directory.updated_at",
       ])
       .where("directory.kind", "=", "app")
-      .where("directory.audience", "=", "current_membership")
-      .where("directory.app_state", "=", "active")
       .where("directory.organization_id", "in", organizations)
       .where("directory.owner_id", "!=", actorId)
       .where("directory.app_id", "is not", null)
@@ -613,6 +612,18 @@ export class PlatformCollaborationRepository {
       .where("directory.app_registration_incarnation", "is not", null)
       .where("directory.app_build_id", "is not", null)
       .where("directory.app_share_revision", "is not", null);
+    query = query.where(({ and, eb, or }) => {
+      const active = and([eb("directory.audience", "=", "current_membership"), eb("directory.app_state", "=", "active")]);
+      if (!options.includeNeedsRecheck) return active;
+      // Older owner outboxes omitted audience when a V1 app binding moved into
+      // needs_recheck. Its complete binding can be listed as metadata only.
+      return or([active, and([
+        eb("directory.app_state", "=", "needs_recheck"),
+        eb("directory.organization_grant_id", "is", null),
+        eb("directory.parent_scope_id", "is", null),
+        or([eb("directory.audience", "=", "current_membership"), eb("directory.audience", "is", null)]),
+      ])]);
+    });
     if (options.after) {
       query = query.where(({ and, eb, or }) => or([
         eb("directory.updated_at", "<", options.after!.updatedAt),
@@ -639,8 +650,9 @@ export class PlatformCollaborationRepository {
         registrationIncarnation: row.app_registration_incarnation!,
         buildId: row.app_build_id!,
         shareRevision: Number(row.app_share_revision),
+        ...(row.app_state === "needs_recheck" ? { availability: row.app_state } : {}),
         ...(row.app_name ? { name: row.app_name } : {}),
-        ...(row.app_icon_sha256 ? { iconSha256: row.app_icon_sha256 } : {}),
+        ...(row.app_icon_sha256 && row.audience === "current_membership" ? { iconSha256: row.app_icon_sha256 } : {}),
       })),
       ...(last ? { nextCursor: { updatedAt: toIso(last.updated_at), scopeId: last.scope_id } } : {}),
     };

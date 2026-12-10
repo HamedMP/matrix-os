@@ -149,6 +149,7 @@ export const CollaborativeAppDirectoryItemSchema = z.object({
   owner: CollaborationParticipantSchema,
   /** Owner manifest display name captured at share time; absent from older platforms. */
   name: boundedDisplayText(120, 512).optional(),
+  availability: z.literal("needs_recheck").optional(),
   /** Platform icon route for this scope only; never an owner or member `/icons/<slug>` URL. */
   iconUrl: z.string().max(256).regex(COLLABORATIVE_APP_ICON_PATH).optional(),
 }).strict().superRefine((item, context) => {

@@ -27,7 +27,7 @@ describe("Chat collaboration sharing", () => {
     };
     const api = {
       get: vi.fn(async (path: string) => {
-        if (path === `/api/collaboration/shared-apps/${appScopeId}`) return app;
+        if (path === `/api/collaboration/shared-apps/${appScopeId}?fields=display-status`) return app;
         const cursor = new URL(path, "https://app.matrix-os.com").searchParams.get("cursor");
         const page = cursor ? Number(cursor) : 0;
         return { items: page === 10 ? [app] : [], ...(page < 10 ? { nextCursor: String(page + 1) } : {}) };
@@ -48,7 +48,7 @@ describe("Chat collaboration sharing", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       `/api/collaboration/shared-apps/${appScopeId}/launch`, expect.any(Object),
     ));
-    expect(api.get).toHaveBeenCalledWith(`/api/collaboration/shared-apps/${appScopeId}`);
+    expect(api.get).toHaveBeenCalledWith(`/api/collaboration/shared-apps/${appScopeId}?fields=display-status`);
   });
 
   it("starts a pinned shared-app launch alongside the lookup and launches only once", async () => {
@@ -69,7 +69,7 @@ describe("Chat collaboration sharing", () => {
     const api = {
       baseUrl: "https://app.matrix-os.com",
       get: vi.fn((path: string) => {
-        if (path !== `/api/collaboration/shared-apps/${appScopeId}`) throw new Error(`Unexpected request: ${path}`);
+        if (path !== `/api/collaboration/shared-apps/${appScopeId}?fields=display-status`) throw new Error(`Unexpected request: ${path}`);
         return new Promise((resolve) => { resolveLookup = resolve; });
       }),
       post: vi.fn(async (_path: string, _body: unknown) => ({
@@ -162,7 +162,7 @@ describe("Chat collaboration sharing", () => {
     const api = {
       baseUrl: "https://app.matrix-os.com",
       get: vi.fn(async (path: string) => {
-        if (path === `/api/collaboration/shared-apps/${appScopeId}`) return app;
+        if (path === `/api/collaboration/shared-apps/${appScopeId}?fields=display-status`) return app;
         throw new Error(`Unexpected shared app request: ${path}`);
       }),
       post: vi.fn(async () => ({

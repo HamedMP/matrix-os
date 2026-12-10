@@ -1,5 +1,6 @@
 import { bundledDesktopIconForPath } from "../desktop-shell/bundled-app-icons";
-import { SharedAppBadge, SharedAppDirectoryNotice, sharedAppIconUrl, sharedAppTargetName } from "@matrix-os/ui/collaborative-app-sharing";
+import { SharedAppBadge, SharedAppDirectoryNotice, sharedAppIconUrl, sharedAppTargetName, SHARED_APP_OWNER_CHECK_LABEL, SHARED_APP_OWNER_CHECK_MESSAGE } from "@matrix-os/ui/collaborative-app-sharing";
+import { toast } from "sonner";
 import { useSharedLauncherApps } from "../collaboration/useSharedLauncherApps";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import {
@@ -243,6 +244,10 @@ export default function AppLauncher({
 
   const open = (entry: LauncherEntry) => {
     if (entry.type === "shared") {
+      if (entry.target.availability === "needs_recheck") {
+        toast.info(SHARED_APP_OWNER_CHECK_MESSAGE);
+        return;
+      }
       const tabId = openTab({ kind: "app", slug: entry.target.appId, title: entry.name, sharedAppTarget: entry.target });
       onLaunch?.(tabId);
       seen.markSeen(entry.target.scopeId);
@@ -378,7 +383,8 @@ export default function AppLauncher({
                   key={entry.key}
                   id={tileId(i)}
                   type="button"
-                  aria-label={sharedTileLabel(entry.name, organizationFor(entry), entry.type === "shared" && seen.isNew(entry.target.scopeId))}
+                  aria-label={sharedTileLabel(entry.name, organizationFor(entry), entry.type === "shared" && seen.isNew(entry.target.scopeId))
+                    + (entry.type === "shared" && entry.target.availability === "needs_recheck" ? `, ${SHARED_APP_OWNER_CHECK_LABEL}` : "")}
                   data-launchpad-interactive={presentation === "launchpad" || undefined}
                   className={`flex flex-col items-center gap-2 rounded-xl transition-colors duration-100 ${presentation === "launchpad" ? "border border-transparent p-3" : "border p-4"}`}
                   style={{
@@ -429,6 +435,9 @@ export default function AppLauncher({
                   >
                     {entry.type === "shared" && seen.isNew(entry.target.scopeId) ? <NewAppDot /> : null}{entry.name}
                   </span>
+                  {entry.type === "shared" && entry.target.availability === "needs_recheck" ? (
+                    <span className="text-center text-xs text-muted-foreground">{SHARED_APP_OWNER_CHECK_LABEL}</span>
+                  ) : null}
                 </button>
               );
             })}

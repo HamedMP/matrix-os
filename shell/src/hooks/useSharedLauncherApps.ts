@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { sharedAppIconUrl, sharedAppTargetName, useSharedAppDirectory } from "@matrix-os/ui/collaborative-app-sharing";
+import { toast } from "sonner";
+import { sharedAppIconUrl, sharedAppTargetName, useSharedAppDirectory, SHARED_APP_OWNER_CHECK_MESSAGE } from "@matrix-os/ui/collaborative-app-sharing";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -29,6 +30,10 @@ export function useSharedLauncherApps(enabled: boolean) {
 
 export function openSharedLauncherApp(app: AppEntry): boolean {
   if (!app.sharedAppTarget) return false;
+  if (app.sharedAppTarget.availability === "needs_recheck") {
+    toast.info(SHARED_APP_OWNER_CHECK_MESSAGE);
+    return true;
+  }
   const state = useWindowManager.getState();
   state.openWindow(sharedAppWindowTitle(app.sharedAppTarget), app.path, 0, { sharedAppTarget: app.sharedAppTarget });
   return true;
