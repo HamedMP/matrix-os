@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImportRunSchema, ScanResultSchema, WelcomeReportSchema } from "@matrix-os/contracts/setup-import";
 import { isImportCredentialFile, redactImportTranscript } from "../../packages/gateway/src/setup-import/redaction.js";
 import { scanHome } from "../../packages/gateway/src/setup-import/scanner.js";
@@ -207,6 +207,60 @@ describe("setup import service", () => {
     await service.apply(OWNER, { runId: again.id, baseRevision: again.revision });
     expect((await settled(again.id)).items[0]!.summary).toBe("0 imported · 12 already here");
     expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(12);
+  });
+
+  it("reopens a gracefully stopped import at its checkpoint and resumes the same run", async () => {
+    for (let index = 0; index < 50; index += 1) {
+      await put(join(home, ".codex/sessions/2026", `fixture-${index}.jsonl`), JSON.stringify({ fixture: index }) + "\n");
+    }
+    const store = new SetupImportStore(db);
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const record = store.recordFile.bind(store);
+    vi.spyOn(store, "recordFile").mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await proceed.promise;
+      return record(...args);
+    });
+    const createService = () => createSetupImportService({ store, scanHome: home, matrixHome });
+    service = createService();
+    const preview = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: preview.id, baseRevision: preview.revision });
+    await entered.promise;
+    const shutdown = service.close();
+    proceed.resolve();
+    await shutdown;
+
+    service = createService();
+    const paused = await service.getRun(OWNER, preview.id);
+    expect(paused).toMatchObject({ status: "paused", progress: { done: 50, total: 51 }, checkpointAt: expect.any(String) });
+    const history = join(matrixHome, "history/codex");
+    expect(await readdir(history)).toHaveLength(50);
+
+    const replayEntered = Promise.withResolvers<void>();
+    const replayProceed = Promise.withResolvers<void>();
+    const isImported = store.isImported.bind(store);
+    vi.spyOn(store, "isImported").mockImplementationOnce(async (...args) => {
+      replayEntered.resolve();
+      await replayProceed.promise;
+      return isImported(...args);
+    });
+    const restarted = await service.control(OWNER, { runId: paused.id, baseRevision: paused.revision, action: "resume" });
+    expect(restarted).toMatchObject({ id: preview.id, status: "running" });
+    await replayEntered.promise;
+    const secondShutdown = service.close();
+    replayProceed.resolve();
+    await secondShutdown;
+
+    service = createService();
+    const pausedAgain = await service.getRun(OWNER, preview.id);
+    expect(pausedAgain).toMatchObject({ status: "paused", progress: { done: 50, total: 51 } });
+    expect(await readdir(history)).toHaveLength(50);
+
+    await service.control(OWNER, { runId: pausedAgain.id, baseRevision: pausedAgain.revision, action: "resume" });
+    expect(await settled(preview.id)).toMatchObject({ status: "completed", progress: { done: 51, total: 51 } });
+    expect(await readdir(history)).toHaveLength(51);
+    expect(await store.importedBySource(OWNER)).toEqual([{ source: "codex", files: 51 }]);
   });
 
   it("strips inline credentials before writing history and deduplicates the same source on retry", async () => {
