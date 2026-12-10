@@ -6,7 +6,8 @@
 // Studio view dirs so the view-import ratchet holds.
 import { useMemo, type ReactNode } from "react";
 import type { CollaborationDirectApi } from "@matrix-os/ui";
-import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
+import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
+import { ShellSharedTerminal } from "@/components/terminal/ShellSharedTerminal";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -22,6 +23,22 @@ export function readShellSharedScope(api: Pick<CollaborationDirectApi, "direct">
   };
 }
 
+/**
+ * The per-kind shared views (spec 2789 §19). Terminal: WS-1's Team terminal viewer (ENG-570) with the exact target: the
+ * tab's locator plus the verified scope's organization, and the incarnation bound on an earlier attach (restore); the
+ * incarnation it attaches to is written back into the tab. Other kinds keep the placeholder until their owners' views land.
+ */
+export const renderShellShared: NonNullable<StudioSharedHost["renderShared"]> = (access, locator, view) => {
+  // The gate only grants "ok" for the selected organization, so a verified scope always names it; refuse defensively.
+  const organizationId = access.scope.organizationId;
+  if (locator.kind !== "terminal" || !organizationId) return renderStudioSharedPlaceholder(access, locator, view);
+  const team = {
+    scopeId: locator.scopeId, ownerId: locator.ownerId, runtimeId: locator.runtimeId, organizationId,
+    ...(locator.terminalIncarnation ? { incarnation: locator.terminalIncarnation } : {}),
+  };
+  return <ShellSharedTerminal scopeId={locator.scopeId} team={team} {...(view ? { onIncarnation: view.onTerminalBound } : {})} />;
+};
+
 /** Provides StudioSharedContext around Web Studio's tab panels; the organization is the live verified membership. */
 export function WebStudioSharedProvider({ close, children }: { close: (tabId: string) => void; children: ReactNode }) {
   const platformHost = useBrowserOrigin();
@@ -34,7 +51,7 @@ export function WebStudioSharedProvider({ close, children }: { close: (tabId: st
     organizationReady: status !== "loading",
     close,
     bindTerminalIncarnation: bindWebSharedTerminal,
-    renderShared: renderStudioSharedPlaceholder,
+    renderShared: renderShellShared,
   });
   return <StudioSharedContext.Provider value={host}>{children}</StudioSharedContext.Provider>;
 }

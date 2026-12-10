@@ -4,7 +4,8 @@
 // features/studio so the view-import ratchet holds.
 import { useMemo, type ReactNode } from "react";
 import type { CollaborationDirectApi } from "@matrix-os/ui";
-import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
+import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
+import { DesktopSharedTerminal } from "../features/terminal/DesktopSharedTerminal";
 import { useDesktopCollaborationApi } from "../features/collaboration/DesktopCollaborationOrganization";
 import { useConnection } from "../stores/connection";
 import { bindDesktopSharedTerminal } from "../features/studio/desktop-studio-host";
@@ -19,6 +20,22 @@ export function readDesktopSharedScope(api: Pick<CollaborationDirectApi, "direct
   };
 }
 
+/**
+ * The per-kind shared views (spec 2789 §19). Terminal: WS-1's Team terminal viewer (ENG-570) with the exact target: the
+ * tab's locator plus the verified scope's organization, and the incarnation bound on an earlier attach (restore); the
+ * incarnation it attaches to is written back into the tab. Other kinds keep the placeholder until their owners' views land.
+ */
+export const renderDesktopShared: NonNullable<StudioSharedHost["renderShared"]> = (access, locator, view) => {
+  // The gate only grants "ok" for the selected organization, so a verified scope always names it; refuse defensively.
+  const organizationId = access.scope.organizationId;
+  if (locator.kind !== "terminal" || !organizationId) return renderStudioSharedPlaceholder(access, locator, view);
+  const team = {
+    scopeId: locator.scopeId, ownerId: locator.ownerId, runtimeId: locator.runtimeId, organizationId,
+    ...(locator.terminalIncarnation ? { incarnation: locator.terminalIncarnation } : {}),
+  };
+  return <DesktopSharedTerminal scopeId={locator.scopeId} team={team} {...(view ? { onIncarnation: view.onTerminalBound } : {})} />;
+};
+
 /** Provides StudioSharedContext around Electron Studio's tab panels; the organization is the trusted core's verified one. */
 export function DesktopStudioSharedProvider({ close, children }: { close: (tabId: string) => void; children: ReactNode }) {
   const platformHost = useConnection((state) => state.platformHost);
@@ -32,7 +49,7 @@ export function DesktopStudioSharedProvider({ close, children }: { close: (tabId
     organizationReady: status !== "loading",
     close,
     bindTerminalIncarnation: bindDesktopSharedTerminal,
-    renderShared: renderStudioSharedPlaceholder,
+    renderShared: renderDesktopShared,
   });
   return <StudioSharedContext.Provider value={host}>{children}</StudioSharedContext.Provider>;
 }

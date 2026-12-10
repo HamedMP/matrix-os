@@ -9,6 +9,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const request = vi.fn();
+const sharedTerminal = vi.fn((props: Record<string, unknown>) => <div data-testid="shared-terminal" data-scope={String(props.scopeId)} />);
+vi.mock("@desktop/renderer/src/features/terminal/DesktopSharedTerminal", () => ({ DesktopSharedTerminal: (props: Record<string, unknown>) => sharedTerminal(props) }));
 vi.mock("@desktop/renderer/src/features/collaboration/DesktopCollaborationOrganization", () => ({
   useDesktopCollaborationApi: () => ({ direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
 }));
@@ -87,5 +89,20 @@ describe("Electron Studio shared-item host", () => {
     const tabs = useTabs.getState().tabs;
     expect(tabs.find((tab) => tab.id === id)?.studioRef).toEqual({ ...terminal, terminalIncarnation: "inc_9b2c" });
     expect(tabs.find((tab) => tab.id === other)?.studioRef).toEqual({ kind: "builtin", computerId: "local", path: "__brain__" });
+  });
+
+  // ENG-767 + ENG-570: same as Web, with DesktopSharedTerminal.
+  it("a shared terminal mounts the Team terminal viewer with the exact target and its bound incarnation", async () => {
+    request.mockResolvedValue({ ...SCOPE, kind: "terminal", resourceId: "tt_1" });
+    sharedTerminal.mockClear();
+    useConnection.setState({ platformHost: "https://app.matrix-os.com", organizationStatus: "member", organizationId: "org_alpha" });
+    const terminal = { ...LOCATOR, kind: "terminal" as const, terminalIncarnation: "terminal-abc" };
+    render(<DesktopStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="t9" tabRef={studioSharedRef(terminal)!} active /></DesktopStudioSharedProvider>);
+    expect(await screen.findByTestId("shared-terminal")).toHaveAttribute("data-scope", SCOPE_ID);
+    expect(sharedTerminal).toHaveBeenLastCalledWith(expect.objectContaining({
+      scopeId: SCOPE_ID,
+      team: { scopeId: SCOPE_ID, ownerId: "user_owner", runtimeId: LOCATOR.runtimeId, organizationId: "org_alpha", incarnation: "terminal-abc" },
+      onIncarnation: expect.any(Function),
+    }));
   });
 });

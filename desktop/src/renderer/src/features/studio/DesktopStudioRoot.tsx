@@ -380,6 +380,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id), [sidebarTreeComputers]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert signed out).
   const attention = useStudioAttention(useConnection((s) => s.userId), desktopAttentionClient, sidebarSources, { defaultComputerId: computerId, notify: attentionNotify });
   const placedSources = attention.sources;
@@ -642,6 +643,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
+        computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}

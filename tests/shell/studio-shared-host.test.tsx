@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useContext } from "react";
 
 const request = vi.fn();
+const sharedTerminal = vi.fn((props: Record<string, unknown>) => <div data-testid="shared-terminal" data-scope={String(props.scopeId)} />);
+vi.mock("../../shell/src/components/terminal/ShellSharedTerminal", () => ({ ShellSharedTerminal: (props: Record<string, unknown>) => sharedTerminal(props) }));
 vi.mock("../../shell/src/lib/collaboration-organization", () => ({
   useShellCollaborationApi: () => ({ direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
 }));
@@ -100,5 +102,25 @@ describe("Web Studio shared-item host", () => {
     );
     act(() => { host!.bindTerminalIncarnation!("w1", "inc_9b2c"); });
     expect(parseStudioSharedPath(useWindowManager.getState().windows[0]!.path)).toEqual({ ...ref, terminalIncarnation: "inc_9b2c" });
+  });
+
+  // ENG-767 + ENG-570: a terminal-kind shared tab mounts WS-1's viewer with the exact team target (scope, owner, runtime,
+  // the verified scope's organization, and the bound incarnation on restore) and reports the incarnation it attaches to.
+  // Fault: a terminal share opening the placeholder, or the viewer built from anything but the locator + verified scope.
+  it("a shared terminal mounts the Team terminal viewer with the exact target and its bound incarnation", async () => {
+    request.mockResolvedValue({ ...SCOPE, kind: "terminal", resourceId: "tt_1" });
+    sharedTerminal.mockClear();
+    const terminal = { ...LOCATOR, kind: "terminal" as const, terminalIncarnation: "terminal-abc" };
+    render(
+      <OrganizationStateProvider value={{ status: "member", organizationId: "org_alpha" }}>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w9" tabRef={studioSharedRef(terminal)!} active /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    expect(await screen.findByTestId("shared-terminal")).toHaveAttribute("data-scope", SCOPE_ID);
+    expect(sharedTerminal).toHaveBeenLastCalledWith(expect.objectContaining({
+      scopeId: SCOPE_ID,
+      team: { scopeId: SCOPE_ID, ownerId: "user_owner", runtimeId: LOCATOR.runtimeId, organizationId: "org_alpha", incarnation: "terminal-abc" },
+      onIncarnation: expect.any(Function),
+    }));
   });
 });

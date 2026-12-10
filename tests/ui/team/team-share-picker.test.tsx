@@ -25,6 +25,11 @@ describe("Studio Team Share picker", () => {
     expect(screen.getByText("Studio VM · Acme")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Riley Hart" }));
+    expect(screen.getByRole("button", { name: "Share with 1 person" })).toBe(share);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Morgan Bell" }));
+    expect(screen.getByRole("button", { name: "Share with 2 people" })).toBe(share);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Morgan Bell" }));
+    expect(screen.getByRole("button", { name: "Share with 1 person" })).toBe(share);
     fireEvent.click(share);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({
       organizationId: organization.id,
@@ -40,14 +45,17 @@ describe("Studio Team Share picker", () => {
     const picker = render(<TeamSharePicker organization={organization} resource={terminal} members={members} ready={false} onConfirm={onConfirm} />);
     expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Link sharing is off for terminals/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Full shell access on Studio VM" })).toBeTruthy();
+    expect(screen.getByText(/Viewers see all output, including any secrets printed/)).toBeTruthy();
 
     picker.rerender(<TeamSharePicker organization={organization} resource={terminal} members={members} ready onConfirm={onConfirm} />);
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
     expect(screen.getByText(/same permissions as the shell user/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    const share = screen.getByRole("button", { name: "Share with everyone in Acme" }) as HTMLButtonElement;
+    expect(share.disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /allow everyone in Acme to run commands/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(share);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
       audience: { kind: "organization" }, role: "editor",
     })));
@@ -70,7 +78,7 @@ describe("Studio Team Share picker", () => {
     render(<TeamSharePicker organization={organization} resource={folder} members={members} ready onConfirm={onConfirm} />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Riley Hart" }));
-    const share = screen.getByRole("button", { name: "Share" }) as HTMLButtonElement;
+    const share = screen.getByRole("button", { name: "Share with 1 person" }) as HTMLButtonElement;
     fireEvent.click(share);
     await waitFor(() => expect(share.disabled).toBe(false));
     expect(screen.getByRole("checkbox", { name: "Riley Hart" }).getAttribute("aria-checked")).toBe("true");

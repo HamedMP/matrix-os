@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import { ACTIVE_BROWSER_RUN_STATES, type BrowserAgentAccess, type BrowserRun } from "@matrix-os/contracts/browser-runs";
 
 import { EmptyState } from "../studio/shell/EmptyState.js";
+import { StudioComputerOrderContext } from "../studio/shell/sidebar-computer-order.js";
 import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
@@ -86,10 +87,11 @@ export interface BrowserRunsGroupsProps {
  * embedded hosts (Agents › Running under its Browsers filter).
  */
 export function BrowserRunsGroups({ runs, accessById, openStream, onSelect }: BrowserRunsGroupsProps) {
+  const computerOrder = useContext(StudioComputerOrderContext);
   const streaming = new Set(runs.filter((run) => WATCHABLE.has(run.state)).slice(0, MAX_STREAMING_TILES).map((run) => run.runId));
   return (
     <>
-      {groupRunsByComputer(runs).map((group) => (
+      {groupRunsByComputer(runs, computerOrder).map((group) => (
         <ComputerGroup key={group.computerId} group={group} access={accessById.get(group.computerId)} streaming={streaming} openStream={openStream} onOpen={onSelect} />
       ))}
       <p className="bu-caption">Isolated windows per child · click to watch.</p>
@@ -157,7 +159,7 @@ export function BrowserRunsView({ client, computerId, embedded = false, activeOn
   const list = activeOnly ? scopedList.filter((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)) : scopedList;
   useLiveRefresh(hasActiveRun(list) || health.failing, runs.reload, health.intervalMs);
   const selectedRun = list.find((run) => run.runId === selected) ?? null;
-  const accessById = new Map((access.data?.computers ?? []).map((row) => [row.computerId, row]));
+  const accessById = new Map((access.data?.computers ?? []).map((row) => [normalizeBrowserComputerId(row.computerId) ?? row.computerId, row]));
   // Stable per client, so a refresh doesn't reconnect every tile.
   const openStream = useMemo(() => client.openStream?.bind(client), [client]);
   const subtitle = runs.data
