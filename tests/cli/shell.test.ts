@@ -86,7 +86,10 @@ describe("shell CLI command", () => {
     ]);
   });
 
-  it("shows the identity name of the gateway's explicitly selected slot", async () => {
+  it.each([
+    { savedLaptopName: "Travel Laptop", name: "Travel Laptop" },
+    { savedLaptopName: null, name: "Eclipse" },
+  ])("shows the selected computer as $name using the full owner inventory", async ({ savedLaptopName, name }) => {
     const platform = "https://app.example.test";
     const gateway = platform + "/vm/alice/~runtime/owned-laptop";
     await saveProfiles({ active: "cloud", profiles: { cloud: { platformUrl: platform, gatewayUrl: gateway } } });
@@ -98,27 +101,34 @@ describe("shell CLI command", () => {
         id: WORKSPACE_ID, scope: "main", tabs: [{ id: TAB_ID, name: "Shell", status: "running" }],
       }] });
       if (url === gateway + "/api/terminal/herdr") return json({ available: false, status: "not-installed", sessions: [] });
-      if (url === platform + "/api/v1/computers.list") return json({ ok: true, result: { nextCursor: null, items: [
-        { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
-        { handle: "alice", runtimeSlot: "owned-laptop", label: "Factory Default", availability: "available", kind: "owned", gatewayPath: "/vm/alice?runtime=owned-laptop", capabilities: [] },
-      ] } });
+      if (url === platform + "/api/v1/computers.list") {
+        const after = JSON.parse(String(init?.body)).after;
+        return json({ ok: true, result: after === "primary"
+          ? { nextCursor: null, items: [
+              { handle: "alice", runtimeSlot: "owned-laptop", label: "Eclipse", availability: "available", kind: "owned", gatewayPath: "/vm/alice?runtime=owned-laptop", capabilities: [] },
+            ] }
+          : { nextCursor: "primary", items: [
+              { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
+            ] },
+        });
+      }
       if (url === platform + "/api/v1/computers.identity.named.list") return json({ ok: true, result: { items: [
-        { computerId: "computer:primary", name: "Build Room", identity: null, revision: 1 },
-        { computerId: "computer:owned-laptop", name: "Travel Laptop", identity: null, revision: 1 },
+        { computerId: "device:another-install", name: "Main Computer", identity: null, revision: 1 },
+        { computerId: "computer:owned-laptop", name: savedLaptopName, identity: null, revision: 1 },
       ] } });
-      if (url === platform + "/api/v1/computers.identity.theme.get") return json({ ok: true, result: { theme: "plants", revision: 0 } });
+      if (url === platform + "/api/v1/computers.identity.theme.get") return json({ ok: true, result: { theme: "sky", revision: 1 } });
       throw new Error(`unexpected request ${url}`);
     });
     vi.stubGlobal("fetch", fetchImpl);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
     await shellCommand.subCommands!.list.run!({ args: {} } as never);
-    expect(log).toHaveBeenNthCalledWith(1, "Computer: Travel Laptop");
+    expect(log).toHaveBeenNthCalledWith(1, `Computer: ${name}`);
     expect(log).toHaveBeenNthCalledWith(2, "main:");
 
     await shellCommand.subCommands!.ls.run!({ args: { json: true } } as never);
     expect(JSON.parse(String(log.mock.lastCall?.[0])).data).toMatchObject({
-      computer: { runtimeSlot: "owned-laptop", name: "Travel Laptop" },
+      computer: { runtimeSlot: "owned-laptop", name },
       workspaces: [{ id: WORKSPACE_ID }],
     });
   });
