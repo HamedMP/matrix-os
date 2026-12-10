@@ -7,8 +7,10 @@
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-grant-strip { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
 .matrix-rabbit-grant-actions { display: flex; gap: 4px; }
 /* Live Figma R.9 World: a soft map with one card per computer; offline places are outlined in the alert tone. */
-.matrix-rabbit-world { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-world-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 480px)); justify-content: center; align-items: start; gap: 40px 60px; padding: 40px; border-radius: 14px; background: var(--muted); }
+.matrix-rabbit-world { container: rabbit-world / inline-size; display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
+.matrix-rabbit-world-map { display: grid; grid-template-columns: repeat(2, minmax(0, 480px)); justify-content: center; align-items: start; gap: 40px 60px; padding: 40px; border-radius: 14px; background: var(--muted); }
+/* Two wide columns as in Figma; one column when the window is too narrow for two readable cards. */
+@container rabbit-world (max-width: 760px) { .matrix-rabbit-world-map { grid-template-columns: minmax(0, 480px); } }
 .matrix-rabbit-world-place { display: flex; flex-direction: column; gap: 6px; min-height: 220px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card, var(--background)); }
 .matrix-rabbit-world-place[data-offline] { border-color: var(--destructive); }
 .matrix-rabbit-world-place header { display: flex; align-items: center; gap: 8px; }
