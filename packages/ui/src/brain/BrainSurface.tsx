@@ -165,7 +165,7 @@ interface MainPaneProps {
 function SecondaryView({ store, state, nowMs, onOpenApp, toolbarActions }: Pick<MainPaneProps, "store" | "state" | "nowMs" | "onOpenApp" | "toolbarActions">) {
   const open = (path: string) => void store.openNote(path);
   switch (state.view) {
-    case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} />;
+    case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} toolbarActions={toolbarActions} />;
     case "privacy": return <PrivacyView loadFacts={loadFacts(store)} />;
     case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onOpenApp={onOpenApp} onAsk={(question) => store.showAsk(question)} toolbarActions={toolbarActions} />;
     case "ask":
@@ -304,7 +304,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       onRetry={(dir) => void store.loadFolder(dir)}
     />
   );
-  const viewHasToolbar = state.view === "search" || state.view === "ask" || (state.view === "note" && state.note && state.openPath);
+  const viewHasToolbar = state.view === "search" || state.view === "ask" || state.view === "graph" || (state.view === "note" && state.note && state.openPath);
   const showActionsInView = Boolean(sidebarTarget && viewHasToolbar);
   const brainActions = (
     <>

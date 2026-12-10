@@ -24,7 +24,7 @@ describe("GraphView", () => {
   it("shows true counts, the hidden count and per-type filter counts", async () => {
     const loadGraph = vi.fn().mockResolvedValue(graph({ hiddenCount: 12 }));
     render(<GraphView loadGraph={loadGraph} currentPath={null} onOpenNote={vi.fn()} />);
-    expect(await screen.findByText(/2 notes · 1 links · 12 more hidden/)).toBeTruthy();
+    expect(await screen.findByText(/2 notes · 1 link · 12 more hidden/)).toBeTruthy();
     expect(screen.getByText("Notes").parentElement?.textContent).toContain("5");
     expect((screen.getByRole("button", { name: "Local graph" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -39,6 +39,22 @@ describe("GraphView", () => {
     expect(loadGraph.mock.calls.at(-1)![0]).toMatchObject({ focus: "Projects/Trip.md", depth: 2 });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "More depth" })); });
     expect(loadGraph.mock.calls.at(-1)![0]).toMatchObject({ depth: 3 });
+  });
+
+  it("lets the keyboard select a visible graph node and open its note", async () => {
+    const onOpenNote = vi.fn();
+    render(<GraphView loadGraph={vi.fn().mockResolvedValue(graph())} currentPath={null} onOpenNote={onOpenNote} />);
+    const canvas = await screen.findByLabelText("Graph of 2 notes");
+    expect(canvas.tabIndex).toBe(0);
+    canvas.focus();
+
+    fireEvent.keyDown(canvas, { key: "Home" });
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    expect(screen.getByRole("status").textContent).toBe("Maya selected");
+    fireEvent.keyDown(canvas, { key: "Enter" });
+
+    expect(onOpenNote).toHaveBeenCalledOnce();
+    expect(onOpenNote).toHaveBeenCalledWith("People/Maya.md");
   });
 
   it("shows the allowlisted error copy and an honest empty state", async () => {
