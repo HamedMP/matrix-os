@@ -242,6 +242,8 @@ export const INVOKE_CHANNELS = {
   },
   "auth:sign-out": { request: Empty, response: Ok },
   "auth:session-expired": { request: Empty, response: Ok },
+  /** The user's 'Sign in again' after auth:session-rejected: drop the credential, keep the profile. */
+  "auth:reauthenticate": { request: Empty, response: Ok },
   "support:get-identity": { request: Empty, response: SupportIdentityResponseSchema },
   "runtime:list-computers": {
     request: Empty,
@@ -615,6 +617,8 @@ export const EVENT_CHANNELS = {
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
   "analytics:capture": DesktopAnalyticsDetailSchema,
   "analytics:flush-requested": Empty,
+  /** The computer keeps refusing a sign-in the platform still accepts (t22n P2): offer 'Sign in again'. */
+  "auth:session-rejected": z.strictObject({}),
   "auth:changed": z
     .object({
       signedIn: z.boolean(),

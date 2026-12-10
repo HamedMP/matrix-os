@@ -272,6 +272,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.confirmSessionExpired();
     return { ok: true };
   });
+  // t22n P2: the user's 'Sign in again' after auth:session-rejected; the profile stays for a one-click sign-in.
+  handle("auth:reauthenticate", async () => {
+    await ctx.auth.expireSession();
+    return { ok: true };
+  });
   handle("support:get-identity", () => ctx.fetchSupportIdentity());
 
   handle("app:get-preview", () => ctx.getPreviewContext?.() ?? null);
