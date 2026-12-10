@@ -89,9 +89,9 @@ function dispatcher() {
 }
 
 type Call = Parameters<ReturnType<typeof dispatcher>>[0];
-async function call(operation: Call, input: unknown, options: { binding?: string; scope?: string } = {}) {
+async function call(operation: Call, input: unknown, options: { binding?: string; scope?: string; principal?: { userId: string; source: "jwt" } } = {}) {
   const scope = options.scope ?? (["schedules.list", "schedules.runs"].includes(operation) ? "schedules.read" : "schedules.write");
-  return dispatcher()(operation, USER, {
+  return dispatcher()(operation, options.principal ?? USER, {
     ok: true, app: { identity: "studio", name: "Studio", declared: [], binding: options.binding ?? "owner" }, scope, input,
   } as never);
 }
@@ -125,6 +125,7 @@ beforeEach(async () => {
   service.start();
   releaseOps = registerScheduleOperations({
     cronService: service, cronRuns: { ownerId: OWNER, runs, runner }, routines: () => routines, computer: COMPUTER, fallbackTimeZone: "UTC",
+    ownerIds: [USER.userId],
   });
 }, 30_000);
 
@@ -236,5 +237,15 @@ describe("schedules.* operations", () => {
     expect(await call("schedules.delete", { scheduleId: "job-1" }, { binding: "app-binding" })).toMatchObject({ ok: false, error: { code: "denied" } });
     expect(service.listJobs()).toHaveLength(2);
     expect(await call("schedules.list", {}, { binding: "app-binding" })).toMatchObject({ ok: true });
+  });
+
+  it("refuses anyone who is not this computer's owner: cron jobs and their runs belong to the computer", async () => {
+    const member = { userId: "user_member", source: "jwt" as const };
+    expect(await call("schedules.list", {}, { principal: member })).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await call("schedules.runs", {}, { principal: member })).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await call("schedules.run", { scheduleId: "job-1" }, { principal: member })).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await call("schedules.delete", { scheduleId: "job-1" }, { principal: member })).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(service.listJobs()).toHaveLength(2);
+    expect(await runs.list({ ownerId: OWNER, limit: 10 })).toHaveLength(0);
   });
 });

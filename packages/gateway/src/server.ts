@@ -1094,7 +1094,7 @@ export async function createGateway(config: GatewayConfig) {
   // Cron: ~/system/cron.json jobs; agent jobs run through the dispatcher with run history in owner Postgres.
   const { cronService, cronRuns, stopCron } = await startGatewayCron({ homePath, ownerDatabase: kyselyInstance, dispatcher,
     channelManager, conversations, finalize: finalizeWithSummary, catchUpAfter: channelsReady, logBestEffortFailure,
-    routines: () => botServices?.routines });
+    routines: () => botServices?.routines, ownerIds: terminalRuntimeOwnerIds });
 
   // Heartbeat runner -- periodic kernel invocation
   const heartbeatConfig = readHeartbeatConfig(configPath, logBestEffortFailure);

@@ -34,6 +34,8 @@ export async function startGatewayCron(options: {
   catchUpAfter: Promise<unknown>;
   /** Bot routines for `schedules.*`; read per call because bot services start later. */
   routines: ScheduleOperationServices["routines"];
+  /** This computer's owners; only they may use `schedules.*`. */
+  ownerIds: readonly string[];
   logBestEffortFailure(context: string, error: unknown): void;
 }): Promise<{ cronService: CronService; cronRuns: CronRunsAccess; stopCron(): void }> {
   const { logBestEffortFailure } = options;
@@ -52,7 +54,7 @@ export async function startGatewayCron(options: {
   });
   cronService.start();
   const cronRuns: CronRunsAccess = { ownerId, runs, runner };
-  const releaseOperations = registerScheduleOperations({ cronService, cronRuns, routines: options.routines, computer: scheduleComputer() });
+  const releaseOperations = registerScheduleOperations({ cronService, cronRuns, routines: options.routines, computer: scheduleComputer(), ownerIds: options.ownerIds });
   return {
     cronService,
     cronRuns,

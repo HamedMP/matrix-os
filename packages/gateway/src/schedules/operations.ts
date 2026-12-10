@@ -33,6 +33,8 @@ export interface ScheduleOperationServices {
   computer: ScheduleComputer;
   /** The zone cron jobs saved without one run in (the server's). */
   fallbackTimeZone?: string;
+  /** This computer's owners. Cron jobs and their runs belong to the computer, so only they may use these. */
+  ownerIds: readonly string[];
 }
 
 /** A typed failure raised inside an operation; anything else answers `unavailable`. */
@@ -64,6 +66,7 @@ function routineFailure(error: unknown): never {
 
 export function registerScheduleOperations(services: ScheduleOperationServices): () => void {
   const { cronService, cronRuns, computer } = services;
+  const owners = new Set(services.ownerIds.map((id) => id.trim()).filter(Boolean));
   const fallbackZone = services.fallbackTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const computerFor = (id: string | null): ScheduleComputer =>
     id === null || id === computer.computerId ? computer : { computerId: id, label: "Another computer", kind: "owned", online: false, alwaysOn: true };
@@ -233,7 +236,7 @@ export function registerScheduleOperations(services: ScheduleOperationServices):
   async function run<N extends ScheduleOperation>(name: N, principal: RequestPrincipal, input: AppOsInput<N>, context: OperationContext): Promise<AppOsCallReply> {
     try {
       if (!(await context.isEnabled("studio_v2_agents")) || context.signal?.aborted) return appOsFailure("unavailable");
-      if (!allowedCaller(name, principal, context)) return appOsFailure("denied");
+      if (!owners.has(principal.userId) || !allowedCaller(name, principal, context)) return appOsFailure("denied");
       return { ok: true, result: await handlers[name](principal, input) };
     } catch (error: unknown) {
       if (error instanceof ScheduleOperationError) return appOsFailure(error.code);
