@@ -523,7 +523,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     open,
   });
   const startNewFolder = useNewFolderRequest({
-    computers, location, listing: listing.status, go, refresh: () => setReloadKey((key) => key + 1), newFolder: actions.newFolder,
+    computers, location, listing, go, newFolder: actions.newFolder,
+    onFail: actions.showNotice,
   });
   // A new request is handled once (adjusting state while rendering, not in an effect): it navigates, or
   // for New folder resolves the project's folder first and then starts the inline New folder there.

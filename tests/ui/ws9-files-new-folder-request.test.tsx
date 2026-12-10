@@ -22,9 +22,13 @@ const ownerScope = { type: "user" as const, id: "owner" };
 let homePath: string;
 let computer: FilesComputer;
 let projectId: string;
+let projectsDown = false;
+let listingDown = false;
 
 beforeEach(async () => {
   clearFilesListingCacheForTests();
+  projectsDown = false;
+  listingDown = false;
   homePath = mkdtempSync(join(tmpdir(), "ws9-new-folder-"));
   // An imported folder: only the gateway's answer finds "work/site".
   mkdirSync(join(homePath, "work/site"), { recursive: true });
@@ -46,6 +50,8 @@ beforeEach(async () => {
   });
   const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (projectsDown && url.pathname.startsWith("/api/projects/")) return new Response(null, { status: 503 });
+    if (listingDown && url.pathname === "/api/files/list" && url.searchParams.get("path") === "work/site") return new Response(null, { status: 500 });
     const app = url.pathname.startsWith("/api/projects/") ? projects : files;
     return app.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers, body: init?.body });
   }) as typeof fetch);
@@ -78,6 +84,24 @@ describe("Files › New folder request (L7.1)", () => {
     render(<FilesExplorer computers={[computer]} request={request} />);
     expect(await screen.findByRole("textbox", { name: "Rename untitled folder" }, { timeout: 5000 })).toBeTruthy();
     await waitFor(() => expect(existsSync(join(homePath, "untitled folder"))).toBe(true));
+  });
+
+  // UI review P2: home is for no project or a project the computer doesn't have, never a failed lookup.
+  it("creates nothing and says so when the project lookup fails", async () => {
+    projectsDown = true;
+    const request = { location: { computerId: computer.id, path: "" }, project: { id: projectId, slug: "site" }, action: "new-folder" as const };
+    render(<FilesExplorer computers={[computer]} request={request} />);
+    expect(await screen.findByText("Couldn't open the project's folder. Try again.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(existsSync(join(homePath, "untitled folder"))).toBe(false);
+    expect(existsSync(join(homePath, "work/site/untitled folder"))).toBe(false);
+  });
+
+  it("creates nothing and says so when the project's folder can't be listed", async () => {
+    listingDown = true;
+    const request = { location: { computerId: computer.id, path: "" }, project: { id: projectId, slug: "site" }, action: "new-folder" as const };
+    render(<FilesExplorer computers={[computer]} request={request} />);
+    expect(await screen.findByText("Couldn't add a folder there. Try again.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(existsSync(join(homePath, "work/site/untitled folder"))).toBe(false);
   });
 
   it("only navigates for a plain request (no folder is created)", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FilesComputer, FilesProjectRef } from "./files-provider";
-import type { FilesListingState } from "./use-files-listing";
+import { filesListingKey, type FilesListingState } from "./use-files-listing";
 
 interface Location { computerId: string; path: string }
 
@@ -17,22 +17,23 @@ export interface FilesExplorerRequest {
 
 type Pending =
   | { phase: "resolving"; request: FilesExplorerRequest }
-  | { phase: "go" | "navigating" | "loading" | "create"; target: Location };
+  | { phase: "go" | "navigating" | "create"; target: Location };
 
 const same = (a: Location, b: Location) => a.computerId === b.computerId && a.path === b.path;
 
 /**
  * Runs a New folder request: resolve the folder (files-location), go there, wait for that folder's own
- * listing (it reloads after every move, so a loading pass always comes first), then create "untitled
- * folder" in rename. A failed listing drops the request; nothing is created.
+ * listing (the listing names the folder it is for, so a previous folder's rows never count), then create
+ * "untitled folder" in rename. A failed lookup or listing drops the request and says so; nothing is created.
  */
 export function useNewFolderRequest(options: {
   computers: readonly FilesComputer[];
   location: Location;
-  listing: FilesListingState["status"];
+  listing: Pick<FilesListingState, "status" | "key">;
   go: (next: Location) => void;
-  refresh: () => void;
   newFolder: (() => void) | null;
+  /** Files' notice line: a dropped request says why. */
+  onFail: (message: string) => void;
 }): (request: FilesExplorerRequest) => void {
   const { computers, location, listing } = options;
   const [pending, setPending] = useState<Pending | null>(null);
@@ -45,7 +46,11 @@ export function useNewFolderRequest(options: {
         root = await provider.projectRoot(request.project, signal);
       } catch (error: unknown) {
         if (signal.aborted) return;
+        // Home is for no project or one this computer doesn't have (null), never a failed lookup.
         console.warn("[files] New folder: project lookup failed:", error instanceof Error ? error.name : "UnknownError");
+        options.onFail("Couldn't open the project's folder. Try again.");
+        setPending(null);
+        return;
       }
     }
     if (signal.aborted) return;
@@ -60,23 +65,24 @@ export function useNewFolderRequest(options: {
     return () => controller.abort();
   }, [pending]);
 
-  // Move there while rendering (go and refresh are this component's own state). Already here: reload, so this
-  // folder's listing passes through loading like any move.
+  // Move there while rendering (go is this component's own state); already there, nothing to move.
   if (pending?.phase === "go") {
-    if (same(pending.target, location)) options.refresh();
-    else options.go(pending.target);
+    if (!same(pending.target, location)) options.go(pending.target);
     setPending({ phase: "navigating", target: pending.target });
   }
 
-  // Follow this folder's listing (adjusting state while rendering, not in an effect): it starts over after
-  // the move, then is ready (create the folder) or failed (drop the request).
-  if (pending && pending.phase !== "resolving" && same(pending.target, location)) {
-    if (pending.phase === "navigating" && listing === "loading") setPending({ phase: "loading", target: pending.target });
-    else if (pending.phase === "loading" && listing === "ready") setPending({ phase: "create", target: pending.target });
-    else if (pending.phase === "loading" && listing === "error") setPending(null);
+  // Follow that folder's own listing (adjusting state while rendering, not in an effect): ready creates the
+  // folder, failed drops the request.
+  if (pending?.phase === "navigating" && listing.key === filesListingKey(pending.target.computerId, pending.target.path)) {
+    if (listing.status === "ready") setPending({ phase: "create", target: pending.target });
+    else if (listing.status === "error") {
+      options.onFail("Couldn't add a folder there. Try again.");
+      setPending(null);
+    }
   }
 
-  // The mkdir itself is a side effect: once per request.
+  // The mkdir itself is a side effect: once per request. It starts in rename; Esc on a folder that is still
+  // empty and unnamed removes it again, while one that gained files stays.
   const created = useRef<Pending | null>(null);
   useEffect(() => {
     if (pending?.phase !== "create" || created.current === pending) return;
