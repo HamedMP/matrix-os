@@ -188,7 +188,8 @@ describe("OwnedComputersPanel", () => {
     expect(connected.querySelector(".mx-computer-pill__icon")).not.toBeNull();
     expect(within(rows[1]!).getByText("Offline", { selector: ".st-pill" })).toBeTruthy();
     expect(screen.queryByText(/of 3 used/)).toBeNull();
-    expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
+    // Lead 3g.8 nit: Figma's list has no update note; it lives in each computer's view.
+    expect(screen.queryByText("To update this computer, run the install command on it again.")).toBeNull();
   });
 
   // Figma 3g.8: the hosted Main computer leads the same list as the owned ones (WS-15: it comes from runtime
@@ -231,6 +232,8 @@ describe("OwnedComputersPanel", () => {
   it("offers no updates or backups switch until those jobs exist, and says how to update (ENG-633, ENG-634)", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer()])} />);
     await screen.findByText("Lab server");
+    expect(screen.queryAllByRole("switch")).toEqual([]);
+    await openComputer("Lab server");
     expect(screen.queryAllByRole("switch")).toEqual([]);
     expect(screen.getByText("To update this computer, run the install command on it again.")).toBeTruthy();
   });

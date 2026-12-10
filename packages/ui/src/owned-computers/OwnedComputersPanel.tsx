@@ -332,7 +332,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
           ))}
           {trailingRows}
         </ul>
-        <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
+        {/* Figma 3g.8's list has no update note; it is in each owned computer's view (lead nit). */}
         </>
       )}
       {removeDialog}
