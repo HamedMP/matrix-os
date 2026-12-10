@@ -14,7 +14,7 @@ const PreviewPanel = lazyPreloaded(() => import("./PreviewPanel"), "PreviewPanel
 function usePortsItem(): StatusItem | null {
   const computer = usePreviewComputer();
   const ports = useComputerPorts(fixtureActive("figma") ? null : computer);
-  const label = portsLabel(ports?.ports.length ?? 0);
+  const label = portsLabel(ports?.steady.length ?? 0);
   if (!label) return null;
   return { icon: createElement(Icon, { icon: Plug, size: 12, className: "text-text-muted" }), label, title: "Dev servers on this computer", popover: PortsPopover };
 }

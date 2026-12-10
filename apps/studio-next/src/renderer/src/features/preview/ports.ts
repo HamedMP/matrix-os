@@ -15,7 +15,21 @@ const FRESH_MS = 30_000;
 const MAX_SLOTS = 32;
 const SLOT = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
-export interface ComputerPorts { status: "loading" | "ready" | "error"; ports: readonly StudioPort[]; at: number }
+export interface ComputerPorts {
+  status: "loading" | "ready" | "error";
+  /** Everything listening at the last read (the Preview panel, so a dev server you just started shows). */
+  ports: readonly StudioPort[];
+  /** Ports seen in the last two reads (the first read counts whole): the status bar and its popover, so test runners and other short-lived listeners don't make the count jump. */
+  steady: readonly StudioPort[];
+  at: number;
+}
+
+/** Pure: the ports of `next` that were also listening at the previous read; with no previous read, all of them. */
+export function steadyPorts(previous: readonly StudioPort[] | null, next: readonly StudioPort[]): StudioPort[] {
+  if (!previous) return [...next];
+  const seen = new Set(previous.map((port) => port.port));
+  return next.filter((port) => seen.has(port.port));
+}
 
 interface PortsState {
   bySlot: Record<string, ComputerPorts>;
@@ -55,17 +69,21 @@ export const usePorts = create<PortsState>((set, get) => ({
     if (!force && current && Date.now() - current.at < FRESH_MS) return;
     inflight.add(slot);
     set((state) => {
-      const bySlot = { ...state.bySlot, [slot]: { status: current?.status === "ready" ? "ready" as const : "loading" as const, ports: current?.ports ?? [], at: current?.at ?? 0 } };
+      const bySlot = { ...state.bySlot, [slot]: { status: current?.status === "ready" ? "ready" as const : "loading" as const, ports: current?.ports ?? [], steady: current?.steady ?? [], at: current?.at ?? 0 } };
       // Bounded: the oldest computer drops out first.
       const keys = Object.keys(bySlot);
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_SLOTS))) delete bySlot[key];
       return { bySlot };
     });
     void fetchPorts(slot)
-      .then((ports) => set((state) => ({ bySlot: { ...state.bySlot, [slot]: { status: "ready", ports, at: Date.now() } } })))
+      .then((ports) => set((state) => {
+        const before = state.bySlot[slot];
+        const previous = before?.status === "ready" && before.at > 0 ? before.ports : null;
+        return { bySlot: { ...state.bySlot, [slot]: { status: "ready", ports, steady: steadyPorts(previous, ports), at: Date.now() } } };
+      }))
       .catch((error: unknown) => {
         console.warn("[preview] ports unavailable", slot, error instanceof Error ? error.message : typeof error);
-        set((state) => ({ bySlot: { ...state.bySlot, [slot]: { status: current?.ports.length ? "ready" : "error", ports: current?.ports ?? [], at: Date.now() } } }));
+        set((state) => ({ bySlot: { ...state.bySlot, [slot]: { status: current?.ports.length ? "ready" : "error", ports: current?.ports ?? [], steady: current?.steady ?? [], at: Date.now() } } }));
       })
       .finally(() => inflight.delete(slot));
   },

@@ -38,7 +38,8 @@ export function PortsPopover({ anchor, open, onClose }: { anchor: { readonly cur
   const computer = usePreviewComputer();
   const { computers } = useComputers();
   const label = computers.find((candidate) => candidate.slot === computer)?.label ?? "Main computer";
-  const ports = useComputerPorts(computer)?.ports ?? [];
+  // The same steady list the status bar counts, so "N ports" and the rows agree.
+  const ports = useComputerPorts(computer)?.steady ?? [];
   const preview = (port: StudioPort) => {
     usePreview.getState().setUrl(computer, port.url);
     useWorkspace.getState().showRightPanel("preview");
