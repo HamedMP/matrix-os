@@ -20,19 +20,33 @@ import { ChevronDown, Ellipsis, Plus } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "../RadioGroup.js";
 
 type LimitPolicy = AccountPool["onLimit"];
-const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string; comingSoon?: boolean }> = [
+const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string; switching?: boolean }> = [
   { value: "ask", label: "Ask me", description: "Pause the agent and show the switch dialog." },
-  // ui-review P2: the gateway records only asked/exhausted at a limit today (switch-events onLimitSignal), so these
-  // two can't take effect mid-task yet.
-  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below.", comingSoon: true },
-  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff.", comingSoon: true },
+  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below.", switching: true },
+  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff.", switching: true },
 ];
 
 /**
- * Figma 5.5 'When a limit is hit mid-task' (t14m: on the Accounts card, wired to the pool's onLimit; Ask me is the
- * default, so auto-switch stays opt-in). The pool list below is the fallback order.
+ * WS-15 5.5 contract (requests/ws15-mid-task-account-switch.md): an onLimit saved without `midTaskAutoSwitch` is a
+ * new-run policy, so mid-task it still asks.
  */
-function LimitChoice({ value, onChange }: { value: LimitPolicy; onChange(value: LimitPolicy): void }) {
+const midTaskChoice = (pool: AccountPool): LimitPolicy => pool.midTaskAutoSwitch === true ? pool.onLimit : "ask";
+
+/**
+ * Choosing a switching option is the explicit consent; asking clears it. Consent is written only to a gateway that
+ * reports it (an older one rejects the field).
+ */
+function midTaskPatch(pool: AccountPool, choice: LimitPolicy): PoolPatch {
+  if (choice !== "ask") return { onLimit: choice, midTaskAutoSwitch: true };
+  return { onLimit: "ask", ...(typeof pool.midTaskAutoSwitch === "boolean" ? { midTaskAutoSwitch: false } : {}) };
+}
+
+/**
+ * Figma 5.5 'When a limit is hit mid-task' (t14m: on the Accounts card, wired to the pool's onLimit; Ask me is the
+ * default, so auto-switch stays opt-in). The pool list below is the fallback order. The switching choices stay Coming
+ * soon until the host has a production continuation path (`available`, WS-5 hosted execution receipt).
+ */
+function LimitChoice({ value, available, onChange }: { value: LimitPolicy; available: boolean; onChange(value: LimitPolicy): void }) {
   const titleId = useId();
   return (
     <div className="mx-limit-choice">
@@ -48,15 +62,16 @@ function LimitChoice({ value, onChange }: { value: LimitPolicy; onChange(value: 
       <RadioGroup aria-labelledby={titleId} value={value} onValueChange={(next) => onChange(next as LimitPolicy)}>
         {LIMIT_CHOICES.map((choice) => {
           const id = `${titleId}-${choice.value}`;
+          const comingSoon = choice.switching === true && !available;
           return (
-            <div key={choice.value} className="mx-limit-choice__option" data-disabled={choice.comingSoon ? "" : undefined}>
-              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={choice.comingSoon}
+            <div key={choice.value} className="mx-limit-choice__option" data-disabled={comingSoon ? "" : undefined}>
+              <RadioGroupItem tone="studio" id={id} value={choice.value} disabled={comingSoon}
                 aria-labelledby={`${id}-label`} aria-describedby={`${id}-description`} />
               <label htmlFor={id}>
                 <strong id={`${id}-label`}>{choice.label}</strong>
                 <small id={`${id}-description`}>{choice.description}</small>
               </label>
-              {choice.comingSoon ? (
+              {comingSoon ? (
                 <InfoTip label={`About ${choice.label} (coming soon)`}>Coming soon. Today a limit pauses the run and offers to resume on another account.</InfoTip>
               ) : null}
             </div>
@@ -72,7 +87,7 @@ const POOL_ORDER_ID = "account-pool-order";
 export const POOL_UNDO_MS = 5_000;
 
 type Members = AccountPool["members"];
-type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo">>;
+type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo" | "midTaskAutoSwitch">>;
 const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) => ({
   harness: pool.harness,
   members: members.map(({ accountRef, label, provider, kind, enabled }) => ({ accountRef, label, provider, kind, enabled })),
@@ -81,6 +96,7 @@ const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) =>
   // Run preferences are written only when changed; an omitted one keeps its saved value (WS-15 contract).
   ...(patch.offerResumeOnAnotherAccount === undefined ? {} : { offerResumeOnAnotherAccount: patch.offerResumeOnAnotherAccount }),
   ...(patch.askBeforePayAsYouGo === undefined ? {} : { askBeforePayAsYouGo: patch.askBeforePayAsYouGo }),
+  ...(patch.midTaskAutoSwitch === undefined ? {} : { midTaskAutoSwitch: patch.midTaskAutoSwitch }),
   baseRevision: pool.revision,
 });
 
@@ -94,6 +110,8 @@ const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) =>
 type PoolCardProps = {
   client: AccountPoolClient;
   observations?: Readonly<Record<string, AccountObservation>>;
+  /** True once the host can continue a run on another account mid-task (WS-5 hosted execution receipt). */
+  midTaskSwitchAvailable?: boolean;
 };
 
 export function AccountPoolCard(props: PoolCardProps) {
@@ -101,7 +119,7 @@ export function AccountPoolCard(props: PoolCardProps) {
   return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} />;
 }
 
-function HarnessAccountPool({ client, observations, harness, setHarness }: PoolCardProps & {
+function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = false, harness, setHarness }: PoolCardProps & {
   harness: PoolHarness;
   setHarness(harness: PoolHarness): void;
 }) {
@@ -218,6 +236,10 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     }
   };
 
+  const limitChoice = pool ? (
+    <LimitChoice value={midTaskChoice(pool)} available={midTaskSwitchAvailable && typeof pool.midTaskAutoSwitch === "boolean"}
+      onChange={(choice) => void save(members, midTaskPatch(pool, choice))} />
+  ) : null;
   return (
     <section className="mx-pool" aria-label="Account pool">
       <header className="mx-settings-card__head">
@@ -241,12 +263,12 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       ) : null}
       {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
         ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))}
-        footer={pool ? <LimitChoice value={pool.onLimit} onChange={(onLimit) => void save(members, { onLimit })} /> : null} />
+        footer={limitChoice} />
       : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
-      {!provider && pool ? <LimitChoice value={pool.onLimit} onChange={(onLimit) => void save(members, { onLimit })} /> : null}
+      {!provider ? limitChoice : null}
       {/* Figma 34.11 (revised 3148:94294, Hamed 15:10): an order for new runs; a running session never switches. */}
       <div className="mx-pool__section" id={POOL_ORDER_ID}>
       <header className="mx-pool__rules-head">
@@ -305,7 +327,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
             <small>Off by default. Team seats, API keys or credit only.</small>
           </div>
           <Switch label="Auto-switch for new runs" checked={pool.onLimit !== "ask"}
-            onCheckedChange={(on) => void save(members, { onLimit: on ? "switch" : "ask" })} />
+            onCheckedChange={(on) => void save(members, on ? { onLimit: "switch" } : midTaskPatch(pool, "ask"))} />
         </div>
       {/* Shown only where the gateway saves them; an older gateway omits both. */}
       {typeof pool.offerResumeOnAnotherAccount === "boolean" ? (

@@ -4,6 +4,7 @@ import {
   PoolLimitResetReceiptSchema,
   type PoolLimitResetReceipt,
   MEMBER_LIMIT_PREFERENCE,
+  MID_TASK_SWITCH_PREFERENCE,
   RUN_POLICY_MEDIA_TYPE,
   type AccountPool,
   type AccountPoolUpdate,
@@ -28,6 +29,9 @@ export interface AccountPoolClient {
   candidates(harness: PoolHarness, signal?: AbortSignal): Promise<PoolCandidate[]>;
 }
 
+/** Prefer for policy reads and writes: member limits plus the 5.5 mid-task consent (WS-15 9eafd9b992). */
+export const POOL_POLICY_PREFER = `${MEMBER_LIMIT_PREFERENCE}, ${MID_TASK_SWITCH_PREFERENCE}`;
+
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>;
 const CandidatesSchema = z.object({ candidates: z.array(PoolCandidateSchema).max(16) });
 
@@ -48,12 +52,12 @@ export function createAccountPoolClient(fetcher: Fetcher): AccountPoolClient {
   return {
     async get(harness, signal) {
       return AccountPoolSchema.parse(await json(await fetcher(`/api/ai/accounts/pool?harness=${harness}`, {
-        headers: { accept: RUN_POLICY_MEDIA_TYPE, prefer: MEMBER_LIMIT_PREFERENCE }, signal: timeout(signal),
+        headers: { accept: RUN_POLICY_MEDIA_TYPE, prefer: POOL_POLICY_PREFER }, signal: timeout(signal),
       })));
     },
     async update(update) {
       return AccountPoolSchema.parse(await json(await fetcher("/api/ai/accounts/pool", {
-        method: "PUT", headers: { "content-type": "application/json", accept: RUN_POLICY_MEDIA_TYPE, prefer: MEMBER_LIMIT_PREFERENCE }, body: JSON.stringify(update), signal: timeout(),
+        method: "PUT", headers: { "content-type": "application/json", accept: RUN_POLICY_MEDIA_TYPE, prefer: POOL_POLICY_PREFER }, body: JSON.stringify(update), signal: timeout(),
       })));
     },
     async resetLimit(memberId, observationId) {
