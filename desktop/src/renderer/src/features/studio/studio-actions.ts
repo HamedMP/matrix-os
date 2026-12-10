@@ -3,7 +3,8 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import { sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
@@ -227,6 +228,11 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   const open = useTabs.getState().openTab;
   if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
     open({ kind: "terminal", title: row.session.title, sessionName: localSessionName(row.session.id) });
+  } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
+    // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
+    const target = agentRowTerminalTarget(row)!;
+    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot);
+    return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
     open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {

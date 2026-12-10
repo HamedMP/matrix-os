@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, ChatTurnMenu, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, ChatTurnMenu, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, MessageCopyAction, RewindConfirm, RewindMarker, rewoundMessagesLabel, useBtwSideChat, useChatBranching, useChatMemoryLearning, type TurnActionSource, type Ws5ChatRequest } from "@matrix-os/ui";
+import { toast } from "sonner";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
@@ -74,9 +75,17 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
             }}
           />
         );
+        // A keyboard ⌘⌫ from the turn menu also confirms with an Undo toast (Sonner, Electron's toast host); a menu
+        // pick keeps the inline "Rewound N messages · Undo" marker only. Undo targets this exact rewind.
+        const revert = (source: TurnActionSource) => {
+          void branching.rewindTo(message.id).then((applied) => {
+            if (!applied || source !== "keyboard") return;
+            toast(rewoundMessagesLabel(applied.hiddenMessages), { action: { label: "Undo", onClick: () => { void branching.undoRewind(applied); } } });
+          });
+        };
         // 5.12 turn menu on user turns: Revert to this turn · Fork side chat · Copy, keys local to the turn.
         return message.role === "user"
-          ? <ChatTurnMenu onRevert={rewind} onForkSide={() => { void btw.ask("", message.id); }} onCopy={copy} menuZIndex={DESKTOP_Z_INDEX.popover}>{bar}</ChatTurnMenu>
+          ? <ChatTurnMenu onRevert={revert} onForkSide={() => { void btw.ask("", message.id); }} onCopy={copy} menuZIndex={DESKTOP_Z_INDEX.popover}>{bar}</ChatTurnMenu>
           : bar;
       },
     };

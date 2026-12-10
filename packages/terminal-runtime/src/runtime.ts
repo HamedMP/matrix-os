@@ -6,11 +6,13 @@ import { stopCanonicalNativeHost, tabsRequiringTerminationConfirmation, type Nat
 import { TerminalScrollLineSchema, type TerminalScrollState } from "@matrix-os/contracts";
 import {
   TerminalRefSchema,
+  TerminalEndedTabRestartSchema,
   TerminalPaneActionSchema,
   TerminalTabIdSchema,
   TerminalWorkspaceIdSchema,
   type TerminalPaneAction,
   type TerminalRef,
+  type TerminalEndedTabRestart,
   type TerminalTab,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
@@ -31,6 +33,7 @@ import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type Termina
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 import { readTerminalCommandObservation } from './terminal-command-observation.js';
 import { archiveEndedTerminalTab, TerminalEndedTabArchiveInputSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
+import { endedTerminalRestartSource, restartTerminalTabId } from "./restart-ended-tab.js";
 import { TerminalMouseModeState } from "./mouse-mode-state.js";
 import { applyWorkspaceResize, tabSizingEnabled, workspaceResizeProposal, zellijResizeAttachments, type TerminalSizeListener } from "./workspace-resize.js";
 import { createViewerOutput } from "./viewer-output.js";
@@ -322,6 +325,13 @@ export class TerminalRuntime {
     return this.createTabInternal(workspaceId, input);
   }
 
+  restartEndedTab(refInput: TerminalRef, inputRaw: TerminalEndedTabRestart): Promise<TerminalTab> {
+    const ref = TerminalRefSchema.parse(refInput);
+    const input = TerminalEndedTabRestartSchema.parse(inputRaw);
+    return this.createTabInternal(ref.workspaceId, { tabId: restartTerminalTabId(ref, input), name: "", cwd: "" },
+      { kind: "restart", source: ref, expectedIncarnation: input.expectedIncarnation });
+  }
+
   async prepareNativeTab(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation> {
     const lease = this.nativeDispatchLeases.begin({ workspaceId, tabId: input.tabId }, input.nativeHost);
     try {
@@ -344,10 +354,14 @@ export class TerminalRuntime {
     agent?: TerminalTab["agent"];
     git?: TerminalTab["git"];
     accessScope?: TerminalTab["accessScope"];
-  }, phase?: { kind: "prepare" } | ({ kind: "complete" } & NativeTabCompletion)): Promise<TerminalTab> {
+  }, phase?: { kind: "prepare" } | ({ kind: "complete" } & NativeTabCompletion)
+    | { kind: "restart"; source: TerminalRef; expectedIncarnation: string }): Promise<TerminalTab> {
     const workspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
     const requestedTabId = input.tabId ? TerminalTabIdSchema.parse(input.tabId) : undefined;
     return this.runWorkspaceMutation(async () => {
+      if (phase?.kind === "restart") {
+        input = { ...input, ...await endedTerminalRestartSource(this.store, this.zellij, phase.source, phase.expectedIncarnation) };
+      }
       let existing = requestedTabId
         ? await this.store.getTab({ workspaceId, tabId: requestedTabId })
         : undefined;

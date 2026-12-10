@@ -64,6 +64,28 @@ export const StudioSourceControlCommitRequestSchema = z.strictObject({
 }).refine(oneProject, ONE_PROJECT);
 export const StudioSourceControlCommitResponseSchema = z.strictObject({ commitId: z.string().regex(/^[0-9a-f]{7,64}$/) });
 
+/** 3h.1 "Ask claude to write the message": a draft for exactly the files a commit would take (all when unnamed). */
+export const StudioSourceControlCommitMessageRequestSchema = z.strictObject({
+  ...ProjectRef,
+  paths: z.array(RepoPath).min(1).max(STUDIO_SOURCE_CONTROL_MAX_FILES).optional(),
+}).refine(oneProject, ONE_PROJECT);
+/** Why nothing can draft (WS-5's default-route lookup); the button's hint follows it. */
+export const StudioSourceControlDraftNotReadySchema = z.enum(["no_default", "not_funded", "sign_in", "unsupported", "unavailable"]);
+/** Who would draft the message: the owner's default route's label, or not ready and why (the button says it). */
+export const StudioSourceControlDraftAgentResponseSchema = z.strictObject({
+  ready: z.boolean(),
+  label: z.string().min(1).max(32).nullable(),
+  reason: StudioSourceControlDraftNotReadySchema.nullable(),
+  /** The default route's harness id ("claude", "codex", "matrix"), when known. */
+  harness: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).nullable(),
+});
+export type StudioSourceControlDraftNotReady = z.infer<typeof StudioSourceControlDraftNotReadySchema>;
+export const StudioSourceControlCommitMessageResponseSchema = z.strictObject({
+  /** Conventional Commits, at most 72 characters. */
+  subject: z.string().min(1).max(72),
+  body: z.string().max(STUDIO_SOURCE_CONTROL_MESSAGE_MAX),
+});
+
 export const StudioSourceControlRemoteRequestSchema = z.strictObject(ProjectRef).refine(oneProject, ONE_PROJECT);
 export type StudioSourceControlProjectRef = { project?: string; slug?: string };
 
@@ -121,7 +143,7 @@ export type StudioPrFactsResponse = z.infer<typeof StudioPrFactsResponseSchema>;
 export const StudioSourceControlErrorCodeSchema = z.enum([
   "not_a_project", "not_a_repository", "nothing_to_commit", "identity_missing", "no_remote",
   "push_rejected", "pull_conflict", "busy", "unavailable", "invalid_request",
-  "github_unavailable", "pull_request_exists",
+  "github_unavailable", "pull_request_exists", "too_large", "not_ready",
 ]);
 
 export type StudioSourceControlStatus = z.infer<typeof StudioSourceControlStatusSchema>;

@@ -18,8 +18,8 @@ export const SIDEBAR_STATUS_SHELVES = [
 
 export type SidebarStatusShelf = (typeof SIDEBAR_STATUS_SHELVES)[number]["id"];
 
-/** An item's pull request, when one is known. No source fills it yet (typed until one exists). */
-export interface SidebarPrFact { state: "open" | "merged" | "closed" }
+/** An item's pull request, when one is known (fid-files-office PR facts, `withSidebarPrFacts`); `url` opens it. */
+export interface SidebarPrFact { state: "open" | "merged" | "closed"; url?: string }
 
 /**
  * Snooze, settle and Archive facts (UX research CONFIRMED 14:3x; Inbox 97.9). The hosts fill them from the owner's
