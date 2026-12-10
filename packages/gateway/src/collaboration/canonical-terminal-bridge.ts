@@ -243,6 +243,7 @@ export function createCanonicalTerminalCollaborationBridge(options: {
           createdAt: current.tab.createdAt,
           incarnationVerified: true,
           creatorActorId: ownerId,
+          canonicalTabIncarnation: current.tabIncarnation,
           sessionIncarnation: current.incarnation,
           executionGeneration: current.generation,
           sharedControlMode: binding ? "shared" : "eligible",

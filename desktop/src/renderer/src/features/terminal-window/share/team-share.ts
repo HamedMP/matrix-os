@@ -12,6 +12,8 @@ import {
   type CollaborationTeamTerminalInputMode,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { TeamShareError } from "@matrix-os/ui";
+export { prepareTeamTerminal, TeamShareError } from "@matrix-os/ui";
 
 /** The calls a share needs; `CollaborationDirectApi` provides them. */
 export interface TeamShareApi {
@@ -22,50 +24,11 @@ export interface TeamShareApi {
   delete(path: string, body?: unknown): Promise<unknown>;
 }
 
-export class TeamShareError extends Error {
-  constructor(public readonly code: "unavailable" | "not_shareable") {
-    super("Team terminal sharing is unavailable");
-    this.name = "TeamShareError";
-  }
-}
-
 const GrantsSchema = z.array(CollaborationGrantSchema).max(100);
 const MAX_GRANTS_REVOKED = 100;
 
 const scopePath = (scopeId: string) => `/api/collaboration/scopes/${encodeURIComponent(scopeId)}`;
 const requestId = () => crypto.randomUUID();
-
-/**
- * Shares one canonical tab (`workspaceId:tabId`) with an organization, or
- * returns the existing share for it, and records the computer's name.
- */
-export async function prepareTeamTerminal(api: TeamShareApi, input: {
-  runtimeId: string;
-  organizationId: string;
-  terminalId: string;
-  computerLabel: string;
-}): Promise<CollaborationScope> {
-  const runtime = `/api/collaboration/runtimes/${encodeURIComponent(input.runtimeId)}`;
-  const preflight = CollaborationScopePreflightResponseSchema.parse(await api.post(`${runtime}/scopes/preflight`, {
-    kind: "terminal", resourceId: input.terminalId, organizationId: input.organizationId,
-  }));
-  if (!preflight.eligible && !preflight.existingScopeId) throw new TeamShareError("not_shareable");
-  let scopeId = preflight.existingScopeId;
-  if (!scopeId) {
-    const created = CollaborationScopeSchema.parse(await api.post(`${runtime}/scopes`, {
-      kind: "terminal",
-      resourceId: input.terminalId,
-      organizationId: input.organizationId,
-      clientRequestId: requestId(),
-      expectedRevision: preflight.resourceRevision,
-      confirmationToken: preflight.confirmationToken,
-    }));
-    scopeId = created.id;
-  }
-  if (!api.put) throw new TeamShareError("unavailable");
-  await api.put(`${scopePath(scopeId)}/terminal/team/label`, { computerLabel: input.computerLabel.trim().slice(0, 64) });
-  return CollaborationScopeSchema.parse(await api.get(scopePath(scopeId)));
-}
 
 async function liveGrants(api: TeamShareApi, scopeId: string) {
   const grants = GrantsSchema.parse(await api.get(`${scopePath(scopeId)}/grants`));

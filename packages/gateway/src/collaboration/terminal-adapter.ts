@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { CollaborationCanonicalTerminalIncarnationSchema } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { CollaborationScopeRecord, CollaborationRepository } from "./repository.js";
@@ -15,6 +16,7 @@ const TerminalSessionSchema = z.object({
   status: z.enum(["active", "exited"]),
   createdAt: z.iso.datetime(),
   incarnationVerified: z.boolean(),
+  canonicalTabIncarnation: CollaborationCanonicalTerminalIncarnationSchema.optional(),
   creatorActorId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
   collaborationScopeId: z.uuid().optional(),
   sessionIncarnation: z.string().regex(/^terminal-[a-f0-9]{32}$/).optional(),
@@ -108,7 +110,7 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
     TerminalEligibilitySchema.parse(options.executionEligibility);
   }
 
-  async preflight(input: { ownerId: string; organizationId: string; terminalId: string }): Promise<{
+  async preflight(input: { ownerId: string; organizationId: string; terminalId: string; expectedTerminalIncarnation?: string }): Promise<{
     eligible: boolean;
     reason?: "unsupported" | "unavailable";
     resourceRevision: number;
@@ -116,8 +118,15 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
     existingScopeId?: string;
     existingLifecycle?: CollaborationScopeRecord["lifecycle"];
   }> {
-    let session = await this.readSession(input.terminalId);
-    session = await this.repairOrphanedPrivateBinding(input.ownerId, input.terminalId, session);
+    const pinned = await this.readSession(input.terminalId);
+    const verifyVersion = (session: RegistrySession | null) => {
+      if (input.expectedTerminalIncarnation !== undefined && session?.canonicalTabIncarnation !== input.expectedTerminalIncarnation) {
+        throw new CollaborationTerminalAdapterError("conflict");
+      }
+    };
+    verifyVersion(pinned);
+    const session = await this.repairOrphanedPrivateBinding(input.ownerId, input.terminalId, pinned);
+    verifyVersion(session);
     const resourceRevision = session?.executionGeneration ?? 0;
     if (!session) return { eligible: false, reason: "unavailable", resourceRevision };
     const existing = await this.matchingSharedScope(session, input.ownerId, input.terminalId);

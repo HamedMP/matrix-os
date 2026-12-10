@@ -67,6 +67,7 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
             ownerId: proof.ownerId,
             organizationId: input.organizationId,
             terminalId: input.resourceId,
+            expectedTerminalIncarnation: input.expectedTerminalIncarnation,
           }) : unsupported
         : input.kind === "project" ? await requireProjectScope(options.projectScope).preflight({
             ownerId: proof.ownerId,

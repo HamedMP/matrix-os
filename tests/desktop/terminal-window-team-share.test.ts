@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { prepareStudioTeamTerminalShare } from "../../packages/ui/src/collaboration/team-terminal-share.js";
 import {
   prepareTeamTerminal,
   setTeamInputMode,
@@ -57,6 +58,29 @@ describe("team terminal owner flow (spec 2710 J1, J5, J6)", () => {
     const api = fakeApi({ post: () => ({ eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64), existingScopeId: scopeId, existingLifecycle: "shared" }) });
     await prepareTeamTerminal(api, { runtimeId, organizationId: "org_team", terminalId, computerLabel: "MacBook" });
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the terminal picker version through to owner preflight before writing", async () => {
+    const expectedTerminalIncarnation = `ti_${"a".repeat(32)}`;
+    const api = fakeApi({ post: () => { throw new TeamShareError("not_shareable"); } });
+    const target = { runtimeId, organizationId: "org_team", terminalId, computerLabel: "Main", expectedTerminalIncarnation };
+    await expect(prepareTeamTerminal(api, target)).rejects.toBeInstanceOf(TeamShareError);
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(`/api/collaboration/runtimes/${encodeURIComponent(runtimeId)}/scopes/preflight`,
+      { kind: "terminal", resourceId: terminalId, organizationId: "org_team", expectedTerminalIncarnation });
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("uses the canonical picker version and refuses a viewer projection ID before preflight", async () => {
+    const api = fakeApi({ post: (path) => path.endsWith("/preflight")
+      ? { eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64) }
+      : scope() });
+    const resource = { kind: "terminal" as const, id: terminalId, runtimeId, version: incarnation };
+    await expect(prepareStudioTeamTerminalShare(api, { resource, organizationId: "org_team" }, "Main")).rejects.toBeInstanceOf(TeamShareError);
+    expect(api.post).not.toHaveBeenCalled();
+    const version = `ti_${"a".repeat(32)}`;
+    await expect(prepareStudioTeamTerminalShare(api, { resource: { ...resource, version }, organizationId: "org_team" }, "Main"))
+      .resolves.toMatchObject({ id: scopeId });
+    expect(api.post.mock.calls[0]?.[1]).toMatchObject({ expectedTerminalIncarnation: version });
   });
 
   it("reports a tab that cannot be shared", async () => {

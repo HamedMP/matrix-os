@@ -165,6 +165,7 @@ describe("collaboration gateway routes", () => {
       createdAt: now.toISOString(),
       incarnationVerified: true,
       creatorActorId: collaborationActors.owner,
+      canonicalTabIncarnation: `ti_${"b".repeat(32)}`,
       sessionIncarnation: terminalIncarnation,
       executionGeneration: 4,
       sharedControlMode: "eligible",
@@ -528,6 +529,16 @@ describe("collaboration gateway routes", () => {
       .set({ execution_generation: 10 })
       .where("id", "=", collaborationIds.scope).execute();
     await expect(capability(collaborationActors.owner)).resolves.toBe(false);
+  });
+
+  it("pins the Studio Share confirmation to the exact canonical terminal version", async () => {
+    const path = `/api/collaboration/runtimes/${collaborationIds.runtime}/scopes/preflight`;
+    const preflight = (expectedTerminalIncarnation: string) => signedJson({ actorId: collaborationActors.owner, method: "POST", path,
+      body: { kind: "terminal", resourceId: terminalId, organizationId: "org_matrix_team", expectedTerminalIncarnation } });
+    expect((await preflight(`ti_${"a".repeat(32)}`)).status).toBe(409);
+    const matched = await preflight(`ti_${"b".repeat(32)}`);
+    expect(matched.status).toBe(200);
+    await expect(matched.json()).resolves.toMatchObject({ eligible: true, confirmationToken: expect.any(String) });
   });
 
   it("prepares a private project scope for the owner runtime", async () => {
