@@ -1,7 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { browserTabsPersistence } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
+import { act, renderHook } from "@testing-library/react";
+import { publishBrowserNotice, useBrowserNotice } from "../../packages/ui/src/browser-runs/run-focus.js";
+import { toast } from "sonner";
+import { browserTabsPersistence, useBrowserNoticeToasts } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
 
 vi.mock("electron", () => ({ net: { request: vi.fn() }, session: { fromPartition: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 // Detects: one installation-wide tab store, where the next account on a shared Mac
 // would see (and load through its own computer) the previous account's URLs.
@@ -47,5 +52,18 @@ describe("WS-9 Electron Browser tabs per account", () => {
     expect(browserTabsPersistence("user_bob", storage)!.load()).toBeNull();
     // Today's Browser (WS-9 off) keeps its own tabs.
     expect(store.has("matrix.desktop.browser.session.v1")).toBe(true);
+  });
+});
+
+// ui-review on 0868ec9b56: the Electron Browser's notices (an Open in Browser page that couldn't open) go to the
+// app's toast stack, like its other one-line notices (api-command-host).
+describe("WS-9 Electron Browser notices", () => {
+  it("shows each Browser notice as one toast, then clears it", () => {
+    renderHook(() => useBrowserNoticeToasts());
+    const seen = renderHook(() => useBrowserNotice());
+    act(() => publishBrowserNotice("QA Laptop is offline, so the page didn't open."));
+    expect(toast).toHaveBeenCalledWith("QA Laptop is offline, so the page didn't open.");
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(seen.result.current).toBeNull();
   });
 });
