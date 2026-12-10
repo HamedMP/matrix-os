@@ -2,7 +2,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
-import { searchForWorkspaceRoot, type UserConfig } from "vite";
+import { searchForWorkspaceRoot, type ProxyOptions, type UserConfig } from "vite";
+import { presentsDoorOrigin } from "./src/shared/dev-proxy";
 
 /**
  * One renderer config for both hosts: Electron (electron-vite) and the plain
@@ -62,9 +63,14 @@ function workspacePrebundle(): string[] {
 
 export function rendererConfig(options: { port?: number } = {}): UserConfig {
   // The gateway denies /api/v1 calls from an Origin it doesn't serve (403 "denied"), and the web page's
-  // origin is 127.0.0.1:53xx. Dev only: the proxy presents the door's own origin instead.
+  // origin is 127.0.0.1:53xx. Dev only: the proxy presents the door's own origin instead, except for
+  // app files and icons, which keep the browser's Origin (src/shared/dev-proxy.ts says why).
   const origin = new URL(DOOR_URL).origin;
-  const proxy = Object.fromEntries(MATRIX_PATHS.map((path) => [path, { target: DOOR_URL, changeOrigin: true, ws: true, headers: { origin } }]));
+  const configure: ProxyOptions["configure"] = (server) => {
+    server.on("proxyReq", (proxyReq, req) => { if (presentsDoorOrigin(req.url)) proxyReq.setHeader("origin", origin); });
+    server.on("proxyReqWs", (proxyReq, req) => { if (presentsDoorOrigin(req.url)) proxyReq.setHeader("origin", origin); });
+  };
+  const proxy: Record<string, ProxyOptions> = Object.fromEntries(MATRIX_PATHS.map((path) => [path, { target: DOOR_URL, changeOrigin: true, ws: true, configure }]));
   return {
     root: resolve(__dirname, "src/renderer"),
     plugins: [react(), tailwindcss()],
