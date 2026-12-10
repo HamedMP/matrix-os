@@ -81,8 +81,7 @@ export function TerminalSurface({ tab, active }: SurfaceProps) {
       <div className="flex min-h-0 flex-1 flex-col px-2 pt-2">
         <div className="relative flex min-h-0 flex-1">
           {/* Every leaf stays mounted (its xterm keeps its screen); zoom only hides the others. */}
-          <PaneCanvas layout={layout} tabId={tab.id} active={active} priority={priority} fixture={fixture} renaming={renaming} />
-          {findOpen && active ? <FindBar tabId={tab.id} paneId={focused.id} /> : null}
+          <PaneCanvas layout={layout} tabId={tab.id} active={active} priority={priority} fixture={fixture} renaming={renaming} findOpen={findOpen && active} />
         </div>
         <Hints panes={all.length} name={focusedName ?? ""} zoomed={Boolean(visible)} />
       </div>
@@ -150,8 +149,8 @@ const HALF_GAP = 4;
  * never remounts a pane, so its xterm and its attachment stay put. 8px gaps; each gap is
  * a drag handle that resizes the two sides.
  */
-function PaneCanvas({ layout, tabId, active, priority, fixture, renaming }: {
-  layout: PaneLayout; tabId: string; active: boolean; priority: number; fixture: boolean; renaming: string | null;
+function PaneCanvas({ layout, tabId, active, priority, fixture, renaming, findOpen }: {
+  layout: PaneLayout; tabId: string; active: boolean; priority: number; fixture: boolean; renaming: string | null; findOpen: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -181,7 +180,8 @@ function PaneCanvas({ layout, tabId, active, priority, fixture, renaming }: {
         const style = zoomed === leaf.id ? { left: 0, top: 0, width: size.width, height: size.height } : place(rects.get(leaf.id)!);
         return (
           <Pane key={leaf.id} leaf={leaf} tabId={tabId} focused={layout.focused === leaf.id} single={all.length === 1 || zoomed === leaf.id} first={leaf.id === all[0]?.id}
-            active={active} priority={priority} fixture={fixture} renaming={renaming === leaf.id} hidden={hidden} zoomed={zoomed === leaf.id} style={style} />
+            active={active} priority={priority} fixture={fixture} renaming={renaming === leaf.id} hidden={hidden} zoomed={zoomed === leaf.id} style={style}
+            find={findOpen && layout.focused === leaf.id && !hidden} />
         );
       }) : null}
       {zoomed === null && size.width > 0 ? dividers(layout.root).map((divider) => (
@@ -241,9 +241,11 @@ let paneDrag: { tabId: string; leafId: string } | null = null;
 const ZONE_LABEL: Record<Direction, string> = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
 const ZONE_RECT: Record<Direction, string> = { left: "inset-y-0 left-0 w-1/2", right: "inset-y-0 right-0 w-1/2", up: "inset-x-0 top-0 h-1/2", down: "inset-x-0 bottom-0 h-1/2" };
 
-function Pane({ leaf, tabId, focused, single, active, priority, fixture, renaming, hidden, zoomed, first, style }: {
+function Pane({ leaf, tabId, focused, single, active, priority, fixture, renaming, hidden, zoomed, first, style, find }: {
   leaf: PaneLeaf; tabId: string; focused: boolean; single: boolean; active: boolean; priority: number; fixture: boolean; renaming: boolean; hidden: boolean; zoomed: boolean; first: boolean;
   style: { left: number; top: number; width: number; height: number };
+  /** ⌘F's find bar sits on the pane it searches (the focused one), under its header. */
+  find: boolean;
 }) {
   const client = useClient();
   const { computers } = useComputers();
@@ -348,6 +350,7 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
         </div>
       ) : null}
       {menu ? <PaneMenu tabId={tabId} leafId={leaf.id} at={menu} onClose={() => setMenu(null)} /> : null}
+      {find ? <FindBar tabId={tabId} paneId={leaf.id} /> : null}
     </section>
   );
 }

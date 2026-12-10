@@ -41,7 +41,7 @@ export function FindBar({ tabId, paneId }: { tabId: string; paneId: string }) {
   };
 
   return (
-    <div role="search" aria-label="Find in terminal" className="absolute top-9 right-3 z-20 flex h-8 w-[300px] items-center gap-1 rounded-lg border border-border-default bg-surface-raised pr-1 pl-2 shadow-[var(--shadow-float)] animate-fade-in">
+    <div role="search" aria-label="Find in terminal" className="absolute top-9 right-3 z-20 flex h-8 w-[300px] max-w-[calc(100%-24px)] items-center gap-1 rounded-lg border border-border-default bg-surface-raised pr-1 pl-2 shadow-[var(--shadow-float)] animate-fade-in">
       <Icon icon={Search} size={14} className="shrink-0 text-text-muted" />
       <input
         ref={input}
