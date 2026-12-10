@@ -7,7 +7,13 @@ import { buildPlatformSyncVerificationToken, timingSafeTokenEquals } from '../pl
 const HandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const SlotSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).default('primary');
 
-export interface StoreMachine { ownerId: string; machineId: string; handle: string; runtimeSlot: string }
+export interface StoreMachine {
+  ownerId: string;
+  machineId: string;
+  handle: string;
+  runtimeSlot: string;
+  runtimeTokenEpoch: number;
+}
 
 /**
  * Machine-bound auth for `/internal/containers/:handle/store/*` (spec 2786 auth matrix): the
@@ -26,5 +32,20 @@ export async function authenticateStoreMachine(c: Context, db: PlatformDB | null
     || !timingSafeTokenEquals(bearer, buildPlatformSyncVerificationToken({ handle: machine.handle, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot }, platformSecret, machine.runtimeTokenEpoch))) {
     throw new StoreError('forbidden');
   }
-  return { ownerId: machine.clerkUserId, machineId: machine.machineId, handle: machine.handle, runtimeSlot: machine.runtimeSlot };
+  return {
+    ownerId: machine.clerkUserId, machineId: machine.machineId, handle: machine.handle,
+    runtimeSlot: machine.runtimeSlot, runtimeTokenEpoch: machine.runtimeTokenEpoch,
+  };
+}
+
+/** Keep slot admission current through a Store write or protected read. */
+export async function lockCurrentStoreMachine(trx: PlatformDB, machine: StoreMachine): Promise<void> {
+  const active = await trx.executor.selectFrom('user_machines').select('machine_id')
+    .where('machine_id', '=', machine.machineId).where('handle', '=', machine.handle)
+    .where('runtime_slot', '=', machine.runtimeSlot).where('clerk_user_id', '=', machine.ownerId)
+    .where('runtime_token_epoch', '=', machine.runtimeTokenEpoch)
+    .where('provisioning_class', 'in', ['customer', 'owned'])
+    .where('status', '=', 'running').where('activation_state', '=', 'authorized').where('deleted_at', 'is', null)
+    .forShare().executeTakeFirst();
+  if (!active) throw new StoreError('not_found');
 }

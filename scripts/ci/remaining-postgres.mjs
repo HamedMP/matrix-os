@@ -59,6 +59,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/store/artifact-race-postgres.test.ts',
   'tests/platform/store/kill-list-race-postgres.test.ts',
   'tests/platform/store/migration-scope.test.ts',
+  'tests/platform/store/rabbit-template-links.test.ts',
   'tests/platform/store/ratings-race-postgres.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
 ];

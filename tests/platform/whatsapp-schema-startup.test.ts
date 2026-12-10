@@ -17,6 +17,13 @@ import { OWNED_MACHINES_SCHEMA_REVISION } from '../../packages/platform/src/owne
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { MESSAGING_V2_SCHEMA_REVISION } from '../../packages/platform/src/database/messaging-v2-migration-revision.js';
+import { MATRIX_STORE_SCHEMA_REVISION } from '../../packages/platform/src/store/migration-revision.js';
+import { RABBIT_TEMPLATE_SCHEMA_REVISION } from '../../packages/platform/src/store/rabbit-template-migration-revision.js';
+import { ACADEMY_SCHEMA_REVISION } from '../../packages/platform/src/academy/migration-revision.js';
+import { COMPUTER_IDENTITIES_SCHEMA_REVISION } from '../../packages/platform/src/computer-identities/migration.js';
+import { STUDIO_ATTENTION_SCHEMA_REVISION } from '../../packages/platform/src/studio-attention/migration.js';
+import { STUDIO_RAIL_SCHEMA_REVISION } from '../../packages/platform/src/studio-rail/migration.js';
+import { STUDIO_UI_SCHEMA_REVISION } from '../../packages/platform/src/studio-ui/migration.js';
 
 describe('WhatsApp schema startup', () => {
   it('upgrades existing public sites to explicit public access without changing their publication state',async()=>{
@@ -86,17 +93,26 @@ describe('WhatsApp schema startup', () => {
         SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope
       `.execute(db);
       expect(revisions.rows).toEqual([
+        { scope: 'academy', ...ACADEMY_SCHEMA_REVISION },
+        { scope: 'api-token-revocations', generation: 1, fingerprint: 'api-token-revocation-jobs-v1' },
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
+        { scope: 'computer-identities', ...COMPUTER_IDENTITIES_SCHEMA_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
         { scope: 'discovery-public', generation: 1, fingerprint: 'discovery-public-links-v1' },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
         { scope: 'funded-pricing-review', ...FUNDED_PRICING_REVIEW_REVISION },
         { scope: 'funded-probe-cache', ...FUNDED_PROBE_CACHE_REVISION },
+        { scope: 'matrix-store', ...MATRIX_STORE_SCHEMA_REVISION },
+        { scope: 'matrix-store-rabbit-templates', ...RABBIT_TEMPLATE_SCHEMA_REVISION },
         { scope: 'messaging-v2', ...MESSAGING_V2_SCHEMA_REVISION },
         { scope: 'owned-machines', ...OWNED_MACHINES_SCHEMA_REVISION },
+        { scope: 'platform-external-actions', generation: 1, fingerprint: 'platform-external-action-log-v1' },
         { scope: 'preview-pairs', generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' },
         { scope: 'sites', ...SITES_SCHEMA_REVISION },
         { scope: 'sites-social', generation: 1, fingerprint: 'public-app-sites-social-previews-v1' },
+        { scope: 'studio-attention', ...STUDIO_ATTENTION_SCHEMA_REVISION },
+        { scope: 'studio-rail', ...STUDIO_RAIL_SCHEMA_REVISION },
+        { scope: 'studio-ui', ...STUDIO_UI_SCHEMA_REVISION },
         { scope: 'whatsapp', ...WHATSAPP_SCHEMA_REVISION },
       ]);
       await runPlatformStartupMigrations(db);

@@ -844,7 +844,7 @@ export function createApp(deps: {
   const storeSigner = resolveStoreSigner(process.env);
   app.shutdownStore = mountMatrixStore(app, {
     db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore,
-    env: process.env, signer: storeSigner, featureFlags: deps.featureFlags,
+    env: appEnv, signer: storeSigner, featureFlags: deps.featureFlags,
     rabbitTemplates: storeRabbitTemplatePolicy(clerkAuth ?? undefined, deps.collaboration, Boolean(deps.teamOrgRoutes)),
   });
 

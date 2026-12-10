@@ -7,7 +7,7 @@ export async function migrateStoreRabbitTemplates(db: Transaction<PlatformDataba
   await sql`
     CREATE TABLE IF NOT EXISTS store_rabbit_template_links (
       slug TEXT PRIMARY KEY,
-      creator_id TEXT NOT NULL,
+      creator_id TEXT NOT NULL REFERENCES users(clerk_id) ON DELETE CASCADE,
       source_machine_id TEXT NOT NULL,
       source_slot TEXT NOT NULL,
       client_request_id TEXT NOT NULL,

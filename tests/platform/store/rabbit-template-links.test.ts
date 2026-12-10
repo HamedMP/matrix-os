@@ -6,6 +6,9 @@ import { ShareLinkSchema } from '@matrix-os/contracts';
 import {
   canonicalRabbitTemplateJson, RabbitTemplatePublishResponseSchema, RabbitTemplateResolveResponseSchema, RabbitTemplateV1Schema,
 } from '@matrix-os/contracts/rabbits';
+import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
+import { exportOwnerPlatformData } from '../../../packages/platform/src/account-deletion/export.js';
+import { AccountDeletionRepository } from '../../../packages/platform/src/account-deletion/repository.js';
 import { insertUserMachine, type PlatformDatabase, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
@@ -20,6 +23,7 @@ import { createRealPlatformCollaborationTestDatabase } from '../collaboration-te
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
 const secret = 'fixture-only-rabbit-template-platform-secret';
+const deletionSecret = 'fixture-only-rabbit-template-deletion-secret';
 const source = { handle: 'template-source', machineId: '8b97cfc9-94c5-4581-9ae8-21b48ea8ec93', runtimeSlot: 'source', clerkUserId: 'user_source' };
 const recipient = { handle: 'template-recipient', machineId: 'aa70a7c7-a1ba-41d7-88ef-0c1b2ceec6bc', runtimeSlot: 'selected', clerkUserId: 'user_recipient' };
 const wrongSlot = { ...recipient, machineId: 'e0f3cb4d-a1de-44c8-ba63-7d833df4e82f', runtimeSlot: 'other' };
@@ -48,7 +52,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
   let clock = new Date('2026-12-10T23:00:00.000Z');
   let projection: ReturnType<typeof createOrganizationMembershipProjection>;
   let orgRepository: PlatformOrganizationRepository;
-  let membershipBarrier: (() => Promise<void>) | undefined;
+  let membershipBarrier: ((actorId: string) => Promise<void>) | undefined;
 
   function reconcileTeam(organizationId: string, members: readonly string[], sourceRevision: number) {
     return orgRepository.reconcileOrganization({
@@ -57,6 +61,16 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
       members: members.map(actorId => ({ actorId, membershipId: `orgmem_${actorId}`, role: 'org:member',
         sourceUpdatedAt: new Date(sourceRevision) })),
     }, clock);
+  }
+
+  async function setRecipientMembership(state: 'active' | 'removed') {
+    const current = await orgRepository.getMembership({ organizationId: team.organizationId, actorId: recipient.clerkUserId });
+    const updatedAt = new Date(Math.max(clock.getTime(), (current?.sourceUpdatedAt.getTime() ?? 0) + 1));
+    const result = await orgRepository.applyMembership({
+      organizationId: team.organizationId, actorId: recipient.clerkUserId,
+      membershipId: `orgmem_${recipient.clerkUserId}`, role: 'org:member', state, sourceUpdatedAt: updatedAt,
+    });
+    expect(result.outcome).toBe('applied');
   }
 
   beforeAll(async () => {
@@ -79,7 +93,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
       await insertUserMachine(db, { ...machine, status: 'running', provisionedAt: clock.toISOString() });
     }
     stop = mountMatrixStore(app, {
-      db, platformSecret: secret, env: {}, signer: null, seedDrainMs: 10,
+      db, platformSecret: secret, env: { ACCOUNT_DELETION_SECRET: deletionSecret }, signer: null, seedDrainMs: 10,
       rabbitTemplates: {
         clerkAuth: {
           extractToken: (header) => header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : null,
@@ -94,7 +108,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
         },
         isCurrentMember: async (input) => {
           const member = await projection.isCurrentMember(input);
-          if (input.actorId === recipient.clerkUserId) await membershipBarrier?.();
+          if (member) await membershipBarrier?.(input.actorId);
           return member;
         },
         readDefaults: (trx, owner) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, owner),
@@ -185,12 +199,66 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
     await expectUnavailable(await machineRequest(thirdParty, 'resolve', { slug: link.slug }));
     await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }, { token: '' }));
-    await reconcileTeam(team.organizationId, [source.clerkUserId], 2_000);
+    await setRecipientMembership('removed');
     try {
       await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }));
     } finally {
-      await reconcileTeam(team.organizationId, [source.clerkUserId, recipient.clerkUserId], 3_000);
+      await setRecipientMembership('active');
     }
+  });
+
+  it('will not publish after the selected runtime bearer epoch is revoked', async () => {
+    const checked = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    membershipBarrier = async (actorId) => {
+      if (actorId !== source.clerkUserId) return;
+      checked.resolve();
+      await unblock.promise;
+    };
+    const publishing = publish('req_epoch_revoked_in_flight', { audience: team });
+    const machine = db.kysely.updateTable('user_machines').where('machine_id', '=', source.machineId);
+    try {
+      await checked.promise;
+      await machine.set({ runtime_token_epoch: 2 }).execute();
+    } finally {
+      membershipBarrier = undefined;
+      unblock.resolve();
+    }
+    try {
+      await expectUnavailable(await publishing);
+      const leaked = await db.kysely.selectFrom('store_rabbit_template_links').select('slug')
+        .where('client_request_id', '=', 'req_epoch_revoked_in_flight').executeTakeFirst();
+      expect(leaked).toBeUndefined();
+    } finally {
+      await machine.set({ runtime_token_epoch: 1 }).execute();
+    }
+  });
+
+  it('rechecks the projected team membership if the recipient leaves during resolution', async () => {
+    const link = await readLink(await publish('req_member_leaves_in_flight', { audience: team }));
+    const checked = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    membershipBarrier = async (actorId) => {
+      if (actorId !== recipient.clerkUserId) return;
+      checked.resolve();
+      await unblock.promise;
+    };
+    const resolving = machineRequest(recipient, 'resolve', { slug: link.slug });
+    try {
+      await checked.promise;
+      await setRecipientMembership('removed');
+    } finally {
+      membershipBarrier = undefined;
+      unblock.resolve();
+    }
+    try { await expectUnavailable(await resolving); }
+    finally { await setRecipientMembership('active'); }
+  });
+
+  it('rejects a template title PostgreSQL cannot store before any record is written', async () => {
+    const badTemplate = { ...template, character: { ...template.character, name: 'Pixel\u0000Test' } };
+    const badVersion = { template: badTemplate, sha256: createHash('sha256').update(canonicalRabbitTemplateJson(badTemplate)).digest('hex') };
+    expect((await publish('req_nul_title', { version: badVersion })).status).toBe(400);
   });
 
   it('returns a generic denial when creator revokes while recipient membership resolves', async () => {
@@ -268,5 +336,41 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     expect(retry).toEqual(saved);
     expect(newLink).toMatchObject({ requireSignIn: false, expiresAt: '2026-12-17T23:00:00.000Z' });
     expect(teamLink).toMatchObject({ requireSignIn: true, expiresAt: newLink.expiresAt });
+  });
+
+  it('exports only the creator’s templates and cascades erasure through the existing account row', async () => {
+    const make = async (machine: typeof source, id: string) => readLink(await machineRequest(machine, 'publish', {
+      version, clientRequestId: id, audience: publicAudience,
+    }));
+    const live = await make(thirdParty, 'req_erasure_active');
+    const old = await make(thirdParty, 'req_erasure_revoked');
+    const remaining = await make(recipient, 'req_other_owner_survives');
+    const revoked = await app.request(`${inventory}/${old.slug}`, { method: 'DELETE', headers: asClerk(thirdParty.clerkUserId) });
+    expect(revoked.status).toBe(204);
+
+    const data = await exportOwnerPlatformData(db, thirdParty.clerkUserId);
+    expect(data.rabbitTemplates).toHaveLength(2);
+    expect(data.rabbitTemplates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slug: live.slug, version, revokedAt: null }),
+      expect.objectContaining({ slug: old.slug, version, revokedAt: expect.any(String) }),
+    ]));
+    expect(data.rabbitTemplates).not.toContainEqual(expect.objectContaining({ slug: remaining.slug }));
+
+    const deletion = new AccountDeletionRepository(db.kysely, { secret: deletionSecret, now: () => clock });
+    await deletion.accept({ clerkUserId: thirdParty.clerkUserId, appleTokens: [] }, true);
+    await expectUnavailable(await machineRequest(thirdParty, 'resolve', { slug: remaining.slug }));
+    await expectUnavailable(await machineRequest(thirdParty, 'publish', {
+      version, clientRequestId: 'req_pending_deletion_publish', audience: publicAudience,
+    }));
+    // The erasure worker first completes runtime teardown, then deletes platform data.
+    await db.kysely.updateTable('user_machines').set({ status: 'deleted', deleted_at: clock.toISOString() })
+      .where('machine_id', '=', thirdParty.machineId).execute();
+    await eraseOwnerPlatformData(db, thirdParty.clerkUserId, owner => deletion.ownerHash(owner));
+
+    const rows = await db.kysely.selectFrom('store_rabbit_template_links').select('slug')
+      .where('slug', 'in', [live.slug, old.slug, remaining.slug]).execute();
+    expect(rows).toEqual([{ slug: remaining.slug }]);
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: live.slug }));
+    expect((await machineRequest(source, 'resolve', { slug: remaining.slug })).status).toBe(200);
   });
 });
