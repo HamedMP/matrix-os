@@ -111,3 +111,32 @@ it("keeps a stale capability from submitting a request the gateway can no longer
   expect(screen.queryByRole("form", { name: "Request a swap" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Bins: You, mark done" })).toBeVisible();
 });
+
+it("reloads the accepted assignments when a stale card cannot decline the swap", async () => {
+  let rows = [
+    { id: "bins", name: "Bins", assignee: "You", day: 0, weight: 1 },
+    { id: "laundry", name: "Laundry", assignee: "Sam", day: 2, weight: 1 },
+  ];
+  let swap = { id: "swap-1", chore_id: "bins", with_chore_id: "laundry", status: "requested" };
+  const update = vi.fn(async () => {
+    rows = [{ ...rows[0]!, assignee: "Sam" }, { ...rows[1]!, assignee: "You" }];
+    swap = { ...swap, status: "accepted" };
+    throw new Error("Synthetic rejected decline response");
+  });
+  Object.defineProperty(window, "MatrixOS", {
+    configurable: true,
+    value: { db: {
+      find: async (table: string) => table === "chores" ? rows : table === "swaps" ? [swap] : [],
+      personalWritesAvailable: async () => true, acceptChoreSwap: vi.fn(), update,
+    } },
+  });
+  render(<App />);
+
+  const decline = await screen.findByRole("button", { name: "Not this week" });
+  await act(async () => { fireEvent.click(decline); });
+
+  expect(update).toHaveBeenCalledExactlyOnceWith("swaps", "swap-1", { status: "declined" });
+  expect(screen.queryByRole("button", { name: "Not this week" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bins: Sam, mark done" })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't decline the swap. Check the refreshed rota.");
+});

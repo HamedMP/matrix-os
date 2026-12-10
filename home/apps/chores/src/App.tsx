@@ -158,6 +158,26 @@ export default function App() {
     }
   }
 
+  async function decline(swap: Swap) {
+    const db = appDb();
+    if (!db || busy.current) return;
+    setDecidingSwap(true);
+    setSwapError("");
+    try {
+      await run(async () => {
+        try {
+          const result = await db.update(SWAPS, swap.id, { status: "declined" });
+          if (result.ok) return;
+        } catch (failure: unknown) {
+          console.warn("[chores] swap decline failed:", errorText(failure));
+        }
+        setSwapError("Couldn't decline the swap. Check the refreshed rota.");
+      });
+    } finally {
+      setDecidingSwap(false);
+    }
+  }
+
   const name = (choreId: string) => chores.find((c) => c.id === choreId)?.name ?? "a chore";
 
   return (
@@ -252,7 +272,7 @@ export default function App() {
               <p>Swap {name(swap.choreId)} for {name(swap.withChoreId)} this week?</p>
               <div className="people-actions">
                 {swapAvailable && <button type="button" className="bp-btn bp-btn--primary" disabled={decidingSwap} onClick={() => { void accept(swap); }}>Swap</button>}
-                <button type="button" className="bp-btn bp-btn--quiet" disabled={decidingSwap} onClick={() => void run(async () => appDb()?.update(SWAPS, swap.id, { status: "declined" }))}>Not this week</button>
+                <button type="button" className="bp-btn bp-btn--quiet" disabled={decidingSwap} onClick={() => { void decline(swap); }}>Not this week</button>
               </div>
             </div>
           ))}
