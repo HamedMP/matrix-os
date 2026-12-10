@@ -772,7 +772,7 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
 
 (binary ? describe : describe.skip)("local terminals on the real herdr-core", () => {
   // A short path: Unix sockets cannot live under a long temporary directory.
-  const root = binary ? mkdtempSync("/tmp/mxh-") : "";
+  const root = binary ? realpathSync(mkdtempSync("/tmp/mxh-")) : "";
   const base: LocalTerminalHostOptions = {
     binaryPath: binary!, expectedVersion: LOCAL_TERMINAL_VERSION, runtimeDir: join(root, "r"), dataDir: join(root, "d"),
     home: root, shell: "/bin/sh", uid: userInfo().uid,
@@ -822,6 +822,24 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     for (const name of names) expect(name, name).not.toMatch(/^(XDG_(STATE_HOME|CONFIG_HOME|RUNTIME_DIR)$|HC_|MATRIX_|ELECTRON_|NODE_)/);
     host.detach(attachId);
   }, 30_000);
+
+  it("follows a real local terminal's folder through the main-process watch after detaching", async () => {
+    mkdirSync(join(root, "two  spaces"));
+    const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
+    try {
+      await host.watch();
+      host.input(attachId, "cd 'two  spaces'\r", false);
+      await vi.waitFor(async () => expect((await host.watch()).find((tab) => tab.id === terminalId)?.currentFolder?.cwd)
+        .toBe("two  spaces"), { timeout: 8_000 });
+      host.input(attachId, "cd ..\r", false);
+      host.detach(attachId);
+      await vi.waitFor(async () => expect((await host.watch()).find((tab) => tab.id === terminalId)?.currentFolder?.cwd)
+        .toBe(""), { timeout: 8_000 });
+    } finally {
+      host.detach(attachId);
+      host.unwatch();
+    }
+  }, 20_000);
 
   it("runs matrix-status in the login shell and relays bounded status messages", async () => {
     const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });

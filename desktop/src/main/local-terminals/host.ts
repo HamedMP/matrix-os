@@ -355,6 +355,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
   const events = (options.createEvents ?? createLocalTerminalEvents)({
     open: () => options.openSocket(socketPath),
     expectedVersion: options.expectedVersion,
+    homePath: options.home,
     onChange: (terminals) => sink.facts?.(terminals),
     now,
   });
