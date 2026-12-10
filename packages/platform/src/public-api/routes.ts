@@ -161,6 +161,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (operation.kind !== 'call') return appOsFailure('invalid_request');
     const input = operation.input.safeParse(body);
     if (!input.success) return appOsFailure('invalid_request');
+    if (audit && (name === 'mcp.servers.list' || name === 'mcp.servers.retry') &&
+      (input.data as { includeDiagnostics?: boolean }).includeDiagnostics) return appOsFailure('denied');
 
     // Keep targets to validated identifiers. Other inputs can contain user content.
     const target = name === 'computers.get' ? `computer=${APP_OS_OPERATIONS['computers.get'].input.parse(input.data).computer}`
