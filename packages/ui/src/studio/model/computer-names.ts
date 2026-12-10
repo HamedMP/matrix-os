@@ -40,6 +40,15 @@ export function useNamedSidebarSources<S extends Pick<SidebarSources, "computers
   return useMemo(() => applyComputerNames(sources, (id) => computerIdentityStore.customName(id, snapshot)), [sources, snapshot]);
 }
 
+/** A host's computer list labelled with the sidebar's display names, so the sidebar's other parts name them alike. */
+export function withSidebarComputerNames<C extends { id: string; label: string }>(computers: readonly C[], named: readonly Pick<SidebarComputerSource, "id" | "label">[]): C[] {
+  const labels = new Map(named.map((computer) => [computer.id, computer.label]));
+  return computers.map((computer) => {
+    const label = labels.get(computer.id);
+    return label && label !== computer.label ? { ...computer, label } : computer;
+  });
+}
+
 /**
  * The sidebar rename's one chip row for a computer: the first free Places, then the first free theme words, skipping
  * the other computers' display names (this computer's own name stays offered).

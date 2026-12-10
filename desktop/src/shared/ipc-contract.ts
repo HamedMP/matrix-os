@@ -414,6 +414,8 @@ export const INVOKE_CHANNELS = {
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
   "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
+  /** This computer's host name (allowed characters, ≤ 64), "" when unavailable: its default Studio name (Hamed 16:2x). */
+  "app:get-device-name": { request: Empty, response: z.strictObject({ deviceName: z.string().max(64) }) },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
     request: ZoomFactorResultSchema,
