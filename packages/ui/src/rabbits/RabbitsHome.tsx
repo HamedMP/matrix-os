@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
+import type { RabbitSummary, RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
 import { TemplateGallery } from "./templates/TemplateGallery.js";
@@ -72,12 +72,13 @@ function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: (
   };
 }
 
-function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onTemplates, onOpenChat, actions, warrens, embedded }: {
+function HomeMain({ view, setView, recordComputer, templates, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onTemplates, onOpenChat, actions, warrens, embedded }: {
   /** Inside a host that owns navigation (the Agents Rabbits tab, 3d.1). */
   embedded: boolean;
   view: HomeView;
   setView: (view: HomeView) => void;
   recordComputer: RabbitComputerSource | undefined;
+  templates: readonly RabbitTemplateSummary[];
   visible: ReturnType<typeof useRabbits>["rabbits"];
   slices: ReturnType<typeof useRabbits>["slices"];
   refresh: () => void;
@@ -109,6 +110,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
       }
       return <HatchFlow key={view.templateId ?? "scratch"} client={recordComputer.client}
         {...(view.templateId ? { templateId: view.templateId } : {})} onCancel={back}
+        templates={templates} onPickTemplate={(templateId) => setView({ kind: "hatch", computerId: view.computerId, templateId })}
         onHatched={({ rabbitId }) => { setView({ kind: "profile", computerId: view.computerId, rabbitId }); refresh(); }} />;
     case "relationships":
       if (!client) break;
@@ -174,20 +176,22 @@ function RabbitsHomeOwnInventory(props: RabbitsHomeProps) {
   return <RabbitsHomeBody {...props} inventory={inventory} />;
 }
 
-/** The template catalog's size for the sidebar (R.1 "Rabbit templates · 24"). Unknown until it loads; a failure hides it. */
-function useTemplateCount(client: RabbitComputerSource["client"] | undefined): number | null {
-  const [count, setCount] = useState<number | null>(null);
+/** One read supplies the R.1 sidebar count and the R.3 shortcuts for the record computer. */
+function useTemplateCatalog(client: RabbitComputerSource["client"] | undefined): readonly RabbitTemplateSummary[] {
+  const [loaded, setLoaded] = useState<{ client: NonNullable<typeof client>; templates: RabbitTemplateSummary[] } | null>(null);
   useEffect(() => {
     if (!client) return;
     const controller = new AbortController();
-    client.templates(controller.signal).then((templates) => setCount(templates.length), (error: unknown) => {
+    client.templates(controller.signal).then((templates) => {
+      if (!controller.signal.aborted) setLoaded({ client, templates });
+    }, (error: unknown) => {
       if (controller.signal.aborted) return;
-      console.warn("[rabbits] template count unavailable", error instanceof RabbitsClientError ? error.code : "UnknownError");
-      setCount(null);
+      console.warn("[rabbits] template catalog unavailable", error instanceof RabbitsClientError ? error.code : "UnknownError");
+      setLoaded(null);
     });
     return () => { controller.abort(); };
   }, [client]);
-  return count;
+  return loaded && loaded.client === client ? loaded.templates : [];
 }
 
 function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
@@ -205,11 +209,11 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
   const onNewRabbit = recordComputer ? () => setView({ kind: "hatch", computerId: recordComputer.id }) : undefined;
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
-  const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
+  const templates = useTemplateCatalog(navigation === "sidebar" || view.kind === "hatch" ? recordComputer?.client : undefined);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
     search={{ query: sidebarQuery, onQueryChange: setSidebarQuery }}
     {...(view.kind === "hatch" ? { currentAction: "new" as const } : view.kind === "templates" ? { currentAction: "templates" as const } : {})}
-    onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templateCount ? { templateCount } : {})}
+    onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templates.length ? { templateCount: templates.length } : {})}
     warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
     onNewWarren={recordComputer ? async (name) => {
       const created = await warrens.create(name);
@@ -224,7 +228,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
         <div className="matrix-rabbits-home" data-external-navigation={navigation === "none" || Boolean(navigationTarget) || undefined}>
           {navigation === "none" ? null : navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
           <div className="matrix-rabbits-main">
-            <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
+            <HomeMain view={view} setView={setView} recordComputer={recordComputer} templates={templates} visible={visible} slices={slices} refresh={refresh}
               onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onTemplates={onTemplates} onOpenChat={onOpenChat} actions={actions} warrens={warrens} embedded={navigation === "none"} />
             <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
               error={actions.error} onDismiss={actions.dismiss} />

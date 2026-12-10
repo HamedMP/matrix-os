@@ -280,6 +280,15 @@
 .matrix-hatch-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; flex: 1; }
 .matrix-hatch-main { display: flex; flex-direction: column; gap: 16px; padding: 24px; overflow: auto; }
 .matrix-hatch-step { display: flex; flex-direction: column; gap: 14px; }
+.matrix-hatch-purpose .matrix-hatch-field textarea { width: min(100%, 448px); padding: 10px 14px; border: 0; border-radius: 16px; background: var(--secondary); line-height: 1.55; resize: vertical; }
+.matrix-hatch-purpose .matrix-hatch-field textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-hatch-name { max-width: 240px; }
+.matrix-hatch-career, .matrix-hatch-template-shortcuts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.matrix-hatch-template-shortcuts { color: var(--muted-foreground); font-size: 12px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-hatch-template-shortcuts button {
+  background: color-mix(in srgb, var(--studio-status-info) 12%, var(--background));
+  color: color-mix(in srgb, var(--studio-status-info) 70%, var(--foreground));
+}
 .matrix-hatch-step h2 { margin: 0; font-size: 15px; font-weight: 500; }
 .matrix-hatch-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .matrix-hatch-field > span { font-weight: 500; }

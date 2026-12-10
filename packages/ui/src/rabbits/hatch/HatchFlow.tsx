@@ -1,5 +1,5 @@
-import { useCallback, useContext, useId, useState, type KeyboardEvent } from "react";
-import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type HatchCommitResponse, type HatchDraftPayload, type HatchStep } from "@matrix-os/contracts/rabbits";
+import { useCallback, useContext, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type HatchCommitResponse, type HatchDraftPayload, type HatchStep, type RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import type { RabbitsClient } from "../rabbits-client.js";
 import { useHatchDraft } from "../use-hatch-draft.js";
 import { Button } from "../../Button.js";
@@ -37,10 +37,14 @@ function draftLabel(choice: { payload: HatchDraftPayload }): string {
   return text.length > 40 ? `${text.slice(0, 39)}…` : text;
 }
 
-function StepBody({ hatch, rabbits }: { hatch: ReturnType<typeof useHatchDraft>; rabbits: readonly ReportsToRabbit[] }) {
+function StepBody({ hatch, rabbits, templateShortcuts }: {
+  hatch: ReturnType<typeof useHatchDraft>;
+  rabbits: readonly ReportsToRabbit[];
+  templateShortcuts: ReactNode;
+}) {
   const { step, payload, update, work } = hatch;
   switch (step) {
-    case "purpose": return <PurposeStep payload={payload} update={update} />;
+    case "purpose": return <PurposeStep payload={payload} update={update}>{templateShortcuts}</PurposeStep>;
     case "personality": return <PersonalityStep payload={payload} update={update} />;
     case "skills": return <SkillsStep payload={payload} update={update} />;
     case "environment": return <EnvironmentStep payload={payload} update={update} work={work} rabbits={rabbits} />;
@@ -90,10 +94,12 @@ function DraftNotice({ claimed, resumed, hatching, onFinish, onStartOver }: {
 }
 
 /** R.3–R.5c Hatch: five steps, a live preview, Advanced collapsed, then the hatch moment. */
-export function HatchFlow({ client, onHatched, onCancel, templateId }: {
+export function HatchFlow({ client, onHatched, onCancel, templateId, templates = [], onPickTemplate }: {
   client: RabbitsClient;
   /** Start from a server-owned template (34.1). */
   templateId?: string;
+  templates?: readonly RabbitTemplateSummary[];
+  onPickTemplate?: (templateId: string) => void;
   onHatched: (result: HatchCommitResponse) => void;
   onCancel: () => void;
 }) {
@@ -103,6 +109,20 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   const rabbits = useReportsToRabbits(client);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
+  const shortcuts = [
+    { id: "support-replies", label: "Support replies" },
+    { id: "recruiter", label: "Recruiter" },
+    { id: "ci-failure-triage", label: "CI medic" },
+  ].filter(({ id }) => templates.some((template) => template.templateId === id));
+  const templateShortcuts = !templateId && onPickTemplate && shortcuts.length > 0 ? (
+    <div className="matrix-hatch-template-shortcuts">
+      <span>or start from a template</span>
+      {shortcuts.map(({ id, label }) => (
+        <Button key={id} type="button" size="sm" variant="secondary" tone={studio ? "studio" : undefined}
+          onClick={() => onPickTemplate(id)}>{label}</Button>
+      ))}
+    </div>
+  ) : null;
   const workBlocksNext = hatch.step === "environment" && hatch.work.invalid;
   const back = () => { if (index > 0) hatch.go(HATCH_STEPS[index - 1]!); };
   const next = () => { if (index < HATCH_STEPS.length - 1) hatch.go(HATCH_STEPS[index + 1]!); };
@@ -138,7 +158,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
           <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
-            <StepBody hatch={hatch} rabbits={rabbits} />
+            <StepBody hatch={hatch} rabbits={rabbits} templateShortcuts={templateShortcuts} />
           </fieldset>
           {hatch.hasConflict ? <div className="matrix-rabbits-stale" role="alert">
             These fields changed in another window. Choose which edits to keep.

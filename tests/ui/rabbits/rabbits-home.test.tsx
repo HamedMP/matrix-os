@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HatchDraftSchema, MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { templatePayload, templateSummaries } from "../../../packages/gateway/src/rabbits/template-catalog.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
 import { rabbitMenuItems } from "../../../packages/ui/src/rabbits/rabbit-menu-model.js";
 import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
@@ -122,6 +123,36 @@ describe("Rabbits computer ownership", () => {
 });
 
 describe("Studio Rabbit navigation", () => {
+  it("starts a catalog template from Purpose and saves the open scratch draft", async () => {
+    const scratch = hatchClient();
+    const [existing] = await scratch.drafts.list();
+    scratch.drafts.list.mockClear();
+    const templateId = "support-replies";
+    const draft = HatchDraftSchema.parse({
+      ...existing, draftId: "hdr_supportdraft0001", source: "template", templateId, payload: templatePayload(templateId),
+    });
+    const create = vi.fn(async () => draft);
+    const update = vi.fn(async () => existing);
+    const discard = vi.fn();
+    const client = Object.assign(scratch, {
+      templates: vi.fn(async () => templateSummaries()),
+      drafts: { list: vi.fn(async (_signal?: AbortSignal, query?: { templateId?: string }) => query ? [] : [existing]), create, update, discard },
+    });
+    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" studio />);
+
+    const purpose = await screen.findByRole("textbox", { name: "What is your rabbit for?" });
+    const button = await screen.findByRole("button", { name: "Support replies" });
+    expect(await screen.findByRole("button", { name: "CI medic" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Recruiter" })).toBeNull();
+    fireEvent.change(purpose, { target: { value: "My own purpose" } });
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "What is your rabbit for?" })).toHaveProperty("value", draft.payload.purpose));
+    expect(update).toHaveBeenCalledWith(existing.draftId, { baseRevision: 1, payload: { purpose: "My own purpose" } });
+    expect(create).toHaveBeenCalledWith({ clientRequestId: expect.any(String), source: "template", templateId });
+    expect(discard).not.toHaveBeenCalled();
+  });
+
   it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
     const client = hatchClient();
     await renderHome(client);
