@@ -45,6 +45,8 @@ import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMas
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
+import { toast } from "sonner";
+import { renameStudioSession } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -425,6 +427,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow}
             onToggle={toggleCollapsed}
+            // Hamed 2026-12-10: rename a terminal inline in the sidebar.
+            onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal and New project target that computer.

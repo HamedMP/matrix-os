@@ -1,12 +1,11 @@
 import { toast } from "sonner";
-import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
-import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow } from "@matrix-os/ui/studio";
+import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2, Hash } from "lucide-react";
+import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow, copyTerminalId, requestSidebarRename } from "@matrix-os/ui/studio";
 import {
   activeStudioTab, activeStudioTabId, findStudioSession, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
 import { closeStudioTab, openStudioRow } from "./studio-actions";
 import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
-import { useStudioTerminalRequests } from "./use-studio-terminal-keys";
 
 /** The computer whose sessions the menu can rename, stop and end (set by the Studio root). */
 let currentComputerId = "computer:primary";
@@ -39,7 +38,8 @@ export function registerTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, run: (ctx) => { openRow(ctx); } });
   registerSidebarRowMenu({ id: "session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => { openBeside(ctx); } });
   registerSidebarRowMenu({ id: "session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
-    run: (ctx) => { const tabId = openRow(ctx); if (tabId) requestAnimationFrame(() => useStudioTerminalRequests.getState().request(tabId, "rename")); } });
+    // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
+    run: (ctx) => { requestSidebarRename(ctx.id); } });
   registerTerminalPinMenu("session", ctx => studioApi() ? sessionOf(ctx) : undefined, (ctx, pinned) => {
     if (studioApi()) void patchStudioSessionUiState(ctx.id, { pinned }).then(ok => {
       if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");
@@ -47,6 +47,8 @@ export function registerTerminalRowMenu(): void {
   });
   registerSidebarRowMenu({ id: "session.resume", rowKinds: ["session"], group: "open", order: 60, label: "Copy resume command", icon: Copy, when: (ctx) => Boolean(sessionOf(ctx)?.attachCommand),
     run: (ctx) => { const command = sessionOf(ctx)?.attachCommand; if (command) void navigator.clipboard?.writeText(command).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
+  registerSidebarRowMenu({ id: "session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
+    run: (ctx) => { copyTerminalId(ctx.id); } });
   registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square,
     when: (ctx) => { const session = sessionOf(ctx); return Boolean(session?.agent && runningProgram(session)); },
     run: (ctx) => { void interruptStudioTerminal(ctx.id); } });

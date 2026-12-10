@@ -27,7 +27,7 @@ describe("terminal row menu (L10.2)", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
     // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
     expect(labels()).toEqual([
-      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy resume command"]],
+      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy resume command", "Copy ID"]],
       ["destructive", ["Stop agent", "Delete"]],
     ]);
   });
@@ -49,8 +49,23 @@ describe("terminal row menu (L10.2)", () => {
 
   it("a plain idle shell has no Stop agent or resume command; another computer's row only opens", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
-    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Delete"]);
+    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Copy ID", "Delete"]);
     expect(buildRowMenu({ ...ctx, computerId: "computer:other" }, sidebarRowMenus.list(), () => true).flatMap((s) => s.items.map((i) => i.label))).toEqual(["Open in new tab"]);
+  });
+
+  // Hamed 2026-12-10: Rename edits the sidebar row in place; Copy ID copies the terminal's tab ID.
+  it("Rename starts the sidebar's inline edit and Copy ID copies the tab ID", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
+    const renames: unknown[] = [];
+    const onRename = (event: Event) => renames.push((event as CustomEvent).detail);
+    window.addEventListener("matrix:studio-sidebar-rename", onRename);
+    sidebarRowMenus.get("session.rename")!.run(ctx);
+    window.removeEventListener("matrix:studio-sidebar-rename", onRename);
+    expect(renames).toEqual([{ sessionId: "tws_a:tt_1" }]);
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    sidebarRowMenus.get("session.copy-id")!.run(ctx);
+    expect(writeText).toHaveBeenCalledWith("tt_1");
   });
 
   it("Delete asks in the pane while an agent runs, and never ends it directly", () => {
