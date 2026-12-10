@@ -221,7 +221,7 @@ export function Composites({ notify }: { notify(message: string): void }) {
           onSelect={setModel}
           effort={effort}
           efforts={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]}
-          onEffort={setEffort}
+          onEffort={(next) => setEffort(next as typeof effort)}
           groups={[
             { label: "Matrix AI", routes: [{ id: "glm", label: "GLM 5.3 Flash", mark: <AgentMark agent="matrix" />, note: "Included" }, { id: "kimi", label: "Kimi K3", mark: <AgentMark agent="matrix" />, note: "Credit" }] },
             { label: "Claude · your account", routes: [{ id: "opus-5", label: "Opus 5", mark: <AgentMark agent="claude" />, note: "Max" }, { id: "sonnet-5", label: "Sonnet 5", mark: <AgentMark agent="claude" />, note: "Max" }] },

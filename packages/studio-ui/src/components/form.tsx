@@ -53,9 +53,12 @@ export const Textarea = forwardRef<HTMLTextAreaElement, { invalid?: boolean } & 
   );
 });
 
+/** The default hint: Figma's "⌘K" on macOS, the platform's own "Ctrl+K" elsewhere. */
+const DEFAULT_SEARCH_SHORTCUT = typeof navigator !== "undefined" && !/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Ctrl+K" : "⌘K";
+
 /** Studio/Search (3030:196): filled field on chrome with a ⌘K hint. Focus lifts it to the base surface. */
 export const SearchField = forwardRef<HTMLInputElement, { shortcut?: string } & InputHTMLAttributes<HTMLInputElement>>(function SearchField(
-  { shortcut = "⌘K", className, placeholder = "Search", ...rest },
+  { shortcut = DEFAULT_SEARCH_SHORTCUT, className, placeholder = "Search", ...rest },
   ref,
 ) {
   return (

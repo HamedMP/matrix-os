@@ -48,7 +48,7 @@ export function Gallery() {
         <PageTabs
           label="Sections"
           value={section}
-          onChange={setSection}
+          onChange={(next) => setSection(next as typeof section)}
           tabs={[
             { value: "all", label: "All" },
             { value: "foundations", label: "Foundations" },

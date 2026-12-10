@@ -100,7 +100,7 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           <Select
             label="Sort"
             value={sort}
-            onChange={setSort}
+            onChange={(next) => setSort(next as typeof sort)}
             options={[
               { value: "recent", label: "Most recent" },
               { value: "name", label: "Name" },
@@ -110,16 +110,16 @@ export function Primitives({ notify }: { notify(message: string): void }) {
         </Row>
       </Board>
       <Board title="Page tab · Segmented" node="3030:224" note="Underlined page tabs (Schedules / Runs). 2px primary underline when active. Segments pick one of a few values.">
-        <PageTabs label="Schedules" value={page} onChange={setPage} tabs={[{ value: "schedules", label: "Schedules" }, { value: "runs", label: "Runs", count: 12 }]} />
+        <PageTabs label="Schedules" value={page} onChange={(next) => setPage(next as typeof page)} tabs={[{ value: "schedules", label: "Schedules" }, { value: "runs", label: "Runs", count: 12 }]} />
         <Row>
-          <SegmentedControl label="Effort" value={effort} onChange={setEffort} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />
+          <SegmentedControl label="Effort" value={effort} onChange={(next) => setEffort(next as typeof effort)} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />
         </Row>
         <Row>
           <SegmentedControl
             label="Open a"
             size="lg"
             value={launch}
-            onChange={setLaunch}
+            onChange={(next) => setLaunch(next as typeof launch)}
             options={[{ value: "terminal", label: "Terminal", icon: SquareTerminal }, { value: "agent", label: "Agent", icon: SwarmIcon }, { value: "chat", label: "Chat", icon: MessageSquare }]}
           />
         </Row>
