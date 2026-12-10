@@ -26,7 +26,7 @@ export function localMidnightIso(nowMs: number): string {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
 }
 
-export function useInboxHistory(attention: StudioAttention | null, sources: SidebarSources | null): {
+export function useInboxHistory(attention: StudioAttention | null, sources: SidebarSources | null, includeArchive = true): {
   settled: InboxHistoryView; archive: InboxHistoryView; showMore: (shelf: Shelf) => void;
 } {
   const [pages, setPages] = useState<Record<Shelf, PageState>>({ settled: EMPTY, archive: EMPTY });
@@ -59,8 +59,8 @@ export function useInboxHistory(attention: StudioAttention | null, sources: Side
   useEffect(() => {
     if (!list) { setPages({ settled: EMPTY, archive: EMPTY }); return; }
     load("settled", false, null);
-    load("archive", false, null);
-  }, [list, version, load]);
+    if (includeArchive) load("archive", false, null);
+  }, [list, version, load, includeArchive]);
 
   const pagesRef = useRef(pages);
   useEffect(() => { pagesRef.current = pages; }, [pages]);

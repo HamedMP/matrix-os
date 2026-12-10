@@ -12,10 +12,11 @@ import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import type { TabSurfaceProps } from "../registry/registries.js";
 import { runAttentionAction } from "./attention-actions.js";
 import { EmptyState } from "./EmptyState.js";
+import { useInboxHistory } from "./inbox-history.js";
 import { useInboxItemActions } from "./inbox-row-actions.js";
 import { ScopeCrumbs, ScopeHeader } from "./ScopePageChrome.js";
 import { scopePageToken, STUDIO_QUEUE_PAGE_PATH } from "./scope-page-open.js";
-import { StudioInboxContext, StudioInboxRow, type InboxAttentionView, type StudioInboxProps } from "./StudioInbox.js";
+import { StudioInboxContext, StudioInboxHistoryPanel, StudioInboxRow, type InboxAttentionView, type StudioInboxProps } from "./StudioInbox.js";
 import { NOTHING_NEEDS_YOU_MESSAGE } from "./use-next-needing-you-command.js";
 
 /**
@@ -30,6 +31,7 @@ export interface StudioQueuePageProps extends Pick<StudioInboxProps, "onOpen" | 
   /** Snooze and Archive on each card, while the attention source is live. */
   onAttention?: InboxAttentionView["onAction"];
   onShowMore?: () => void;
+  resolved?: Pick<InboxAttentionView, "idleShelfDays" | "settled" | "onAction" | "onShowMore"> & { selected: boolean; onSelect(): void };
 }
 
 const COUNT_WORDS: Record<SidebarStatusShelf, string> = { "needs-you": "waiting on you", review: "to review", working: "working", idle: "idle", done: "done" };
@@ -51,20 +53,32 @@ const EMPTY: Record<SidebarStatusShelf, { icon: LucideIcon; title: string; descr
 /** A card's status pill per shelf (97.6: "Needs you"; a failed item reads "Failed" in red). */
 const PILL_TONES: Record<SidebarStatusShelf, PillTone> = { "needs-you": "needs-you", review: "info", working: "working", idle: "neutral", done: "done" };
 const FAILED_CARD = { pill: "Failed", tone: "failed" } as const;
+const RESOLVED_LABEL = "Resolved today";
 
-export function StudioQueuePage({ model, onSelectShelf, onOpen, actionsFor, detailFor, onAttention, onShowMore }: StudioQueuePageProps) {
+export function StudioQueuePage({ model, onSelectShelf, onOpen, actionsFor, detailFor, onAttention, onShowMore, resolved }: StudioQueuePageProps) {
   const empty = EMPTY[model.shelf];
   const hidden = model.total - model.items.length;
   const attention = onAttention ? { place: "waiting" as const, onAction: onAttention } : undefined;
   const card = { pill: model.label, tone: PILL_TONES[model.shelf] };
+  const liveTabs = model.tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: <span className="st-page-tab-count">{tab.count}</span> }));
+  const tabs = resolved ? [...liveTabs.slice(0, 2), {
+    id: "settled", label: RESOLVED_LABEL, badge: <span className="st-page-tab-count">{resolved.settled.items.length}</span>,
+  }, ...liveTabs.slice(2)] : liveTabs;
+  const selected = resolved?.selected ? "settled" : model.shelf;
+  const label = resolved?.selected ? RESOLVED_LABEL : model.label;
   return (
     <div className="st-scope-page st-queue-page">
-      <ScopeCrumbs trail={["Home", "Status", model.label]} />
-      <ScopeHeader lead={<span className="st-scope-shelf-dot" data-shelf={model.shelf} aria-hidden />} title={model.label} subline={queueSubline(model)} />
-      <PageTabs label="Status" value={model.shelf} onChange={(id) => { if (isSidebarStatusShelf(id)) onSelectShelf(id); }}
-        items={model.tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: <span className="st-page-tab-count">{tab.count}</span> }))} />
-      <div className="st-inbox-panel" role="tabpanel" aria-label={model.label}>
-        {model.items.length === 0 ? (
+      <ScopeCrumbs trail={["Home", "Status", label]} />
+      <ScopeHeader lead={<span className="st-scope-shelf-dot" data-shelf={resolved?.selected ? "done" : model.shelf} aria-hidden />} title={label}
+        subline={resolved?.selected ? "Across all computers" : queueSubline(model)} />
+      <PageTabs label="Status" value={selected} items={tabs} onChange={(id) => {
+        if (id === "settled") resolved?.onSelect();
+        else if (isSidebarStatusShelf(id)) onSelectShelf(id);
+      }} />
+      <div className="st-inbox-panel" role="tabpanel" aria-label={label}>
+        {resolved?.selected ? (
+          <StudioInboxHistoryPanel tab="settled" label={RESOLVED_LABEL} view={resolved.settled} attention={resolved} onOpen={onOpen} />
+        ) : model.items.length === 0 ? (
           <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />
         ) : (
           // Titles carry prompt text and project names: keep them out of session replay.
@@ -94,8 +108,9 @@ export function StudioQueuePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   // An unknown or missing shelf opens Needs you (ui-review), never a "go to Studio" note inside Studio.
   const opened: SidebarStatusShelf = isSidebarStatusShelf(param) ? param : "needs-you";
   // A tab click picks another shelf; a new ref (Web reuses its one window per path) starts from the ref's shelf again.
-  const [picked, setPicked] = useState<{ from: SidebarStatusShelf; shelf: SidebarStatusShelf } | null>(null);
-  const shelf = picked && picked.from === opened ? picked.shelf : opened;
+  const [picked, setPicked] = useState<{ from: SidebarStatusShelf; shelf: SidebarStatusShelf; resolved?: boolean } | null>(null);
+  const current = picked?.from === opened ? picked : null;
+  const shelf = current?.shelf ?? opened;
   const [limit, setLimit] = useState(INBOX_LIMIT);
   const sources = host?.sources;
   const idleShelfDays = host?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS;
@@ -103,7 +118,8 @@ export function StudioQueuePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const model = useMemo(() => (sources ? buildQueueModel(sources, { shelf, limit, idleSettleDays: idleShelfDays, ...(accountComputers ? { accountComputers } : {}) }) : null),
     [sources, shelf, limit, idleShelfDays, accountComputers]);
   const rowActions = useInboxItemActions(host, model?.items ?? NO_ITEMS);
-  const live = host?.attention?.live ? host.attention : null;
+  const live = host?.ready !== false && host?.attention?.live ? host.attention : null;
+  const history = useInboxHistory(live, sources ?? null, false);
   const notify = host?.notify;
   const onAttention = useMemo<InboxAttentionView["onAction"] | undefined>(
     () => (live ? (item, action) => { if (item.attentionRef) void runAttentionAction(live, item.attentionRef, action, notify); } : undefined),
@@ -116,7 +132,9 @@ export function StudioQueuePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   return (
     <>
       <StudioQueuePage model={model} onSelectShelf={(next) => setPicked({ from: opened, shelf: next })} onOpen={host.onOpen} actionsFor={rowActions.actionsFor}
-        detailFor={rowActions.detailFor} onAttention={onAttention} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} />
+        detailFor={rowActions.detailFor} onAttention={onAttention} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)}
+        resolved={onAttention ? { idleShelfDays, settled: history.settled, onAction: onAttention, onShowMore: history.showMore,
+          selected: current?.resolved === true, onSelect: () => setPicked({ from: opened, shelf, resolved: true }) } : undefined} />
       {rowActions.panel}
     </>
   );

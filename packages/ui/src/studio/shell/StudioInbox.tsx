@@ -233,20 +233,22 @@ function SectionBlock({ section, onOpen, actionsFor, detailFor, onShowMore, onAc
 }
 
 /** Settled today or Archive history: a list with Show more, the house empty state, or a quiet load error. */
-function HistoryPanel({ tab, view, attention, onOpen, actionsFor }: {
-  tab: "settled" | "archive"; view: InboxHistoryView; attention: InboxAttentionView; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"];
+export function StudioInboxHistoryPanel({ tab, label, view, attention, onOpen, actionsFor }: {
+  tab: "settled" | "archive"; label?: string; view: InboxHistoryView;
+  attention: Pick<InboxAttentionView, "idleShelfDays" | "onAction" | "onShowMore">;
+  onOpen: StudioInboxProps["onOpen"]; actionsFor?: StudioInboxProps["actionsFor"];
 }) {
   if (view.items.length === 0) {
     if (view.loading) return <p className="st-inbox-quiet" role="status">Loading…</p>;
     if (view.failed) return <EmptyState icon={tab === "settled" ? Check : Archive} title="Couldn't load this list" description="Check your connection, then open the tab again." />;
     const empty = emptyFor(tab, true, attention.idleShelfDays);
-    return <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />;
+    return <EmptyState icon={empty.icon} title={label ? `Nothing ${label.toLowerCase()}` : empty.title} description={empty.description} />;
   }
   const row = { place: tab, onAction: attention.onAction } as const;
   return (
     // Titles carry prompt text and project names: keep them out of session replay.
     <div className="st-inbox-card ph-no-capture">
-      <ul className="st-inbox-list" aria-label={tab === "settled" ? "Settled today" : "Archive"}>
+      <ul className="st-inbox-list" aria-label={label ?? (tab === "settled" ? "Settled today" : "Archive")}>
         {view.items.map((item) => <StudioInboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={row} />)}
       </ul>
       {view.failed ? <p className="st-inbox-quiet" role="status">Couldn't load more. Try again.</p> : null}
@@ -338,7 +340,7 @@ export function StudioInbox({ model, onOpen, actionsFor, detailFor, onNextNeedin
         items={tabs.map((entry) => ({ id: entry.id, label: entry.label, badge: <span className="st-page-tab-count">{counts[entry.id]}</span> }))} />
       <div className="st-inbox-panel" role="tabpanel" aria-label={spec.label}>
         {spec.id === "invitations" && invitations ? <StudioInboxInvitationsPanel view={invitations} />
-          : history && attention ? <HistoryPanel tab={history} view={history === "settled" ? attention.settled : attention.archive} attention={attention} onOpen={onOpen} actionsFor={actionsFor} />
+          : history && attention ? <StudioInboxHistoryPanel tab={history} view={history === "settled" ? attention.settled : attention.archive} attention={attention} onOpen={onOpen} actionsFor={actionsFor} />
           : <SectionsPanel spec={spec} model={model} lead={spec.id === "needs-you" && invited > 0 ? invitations : null} attention={attention}
             onOpen={onOpen} actionsFor={actionsFor} detailFor={detailFor} onShowMore={onShowMore} />}
         {attention ? <p className="st-inbox-quiet st-inbox-footer">{inboxSettleFooter(attention.idleShelfDays)}</p> : null}

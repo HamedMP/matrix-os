@@ -11,11 +11,11 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { StudioTabRefSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { StudioTabRefSchema, type AttentionItemRef, type AttentionState, type StudioTabRef } from "@matrix-os/contracts/studio";
 import {
   buildQueueModel, buildSidebarModel, canOpenStudioScope, DEFAULT_SIDEBAR_CONFIG, isStudioQueuePageRef, openStudioScope, registerStudioBuiltins,
   STUDIO_QUEUE_PAGE_PATH, StudioInboxContext, StudioQueuePageSurface, studioHost, studioScopeOpener, tabSurfaces,
-  type InboxTerminalOps, type SidebarSources, type StudioInboxHost,
+  type InboxTerminalOps, type SidebarSources, type StudioAttention, type StudioInboxHost,
 } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
@@ -170,6 +170,35 @@ describe("StudioQueuePageSurface", () => {
     cleanup();
     mount("done");
     expect(screen.getByRole("region", { name: "Nothing done yet" })).toBeInTheDocument();
+  });
+
+  it("shows today's resolved attention items without listing Archive", async () => {
+    const ref: AttentionItemRef = { kind: "terminal", computerId: "computer:main", workspaceId: `tws_${"c".repeat(32)}`, tabId: `tt_${"c".repeat(32)}` };
+    const completed: AttentionState = {
+      item: ref, snoozedAt: null, snoozedUntil: null, snooze: null, settledAt: ago(3), settleReason: "visit", archivedAt: null, scopes: [], revision: 1, updatedAt: ago(3),
+    };
+    const sources: SidebarSources = {
+      ...SOURCES,
+      computers: SOURCES.computers.map((computer) => computer.id !== ref.computerId ? computer : ({
+        ...computer,
+        terminals: [...computer.terminals, { id: `${ref.workspaceId}:${ref.tabId}`, title: "Resolved review", status: "done", lifecycle: { settledAt: ago(3) } }],
+      })),
+    };
+    const list = vi.fn<StudioAttention["list"]>().mockResolvedValue({ states: [completed], nextCursor: null });
+    const set = vi.fn<StudioAttention["set"]>().mockResolvedValue({ ok: true, eventId: "00000000-0000-4000-8000-000000000001" });
+    const attention: StudioAttention = { live: true, sources, counts: null, version: 1, list, set, undo: vi.fn(), settleDerived: vi.fn(), visitRow: vi.fn() };
+    mount("needs-you", { attention, sources });
+
+    const tab = await screen.findByText("Resolved today");
+    fireEvent.click(tab);
+    const history = await screen.findByRole("list", { name: "Resolved today" });
+    expect(history.closest(".ph-no-capture")).not.toBeNull();
+    expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
+    const now = new Date();
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    expect(list.mock.calls).toEqual([[{ shelf: "settled", since, limit: 50 }]]);
+    fireEvent.click(within(history).getByRole("button", { name: "Unsettle" }));
+    expect(set).toHaveBeenCalledWith(ref, { type: "unsettle" });
   });
 
   // Outside Studio (no host) it says where queues live; an unknown shelf inside Studio opens Needs you (test above).
