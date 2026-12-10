@@ -114,10 +114,13 @@ export function buildPalette(input: PaletteInput): PaletteSection[] {
   const goTo = ranked(input.rail, (item) => `go to ${item.label}`, query).map((item): PaletteEntry => ({
     id: `go:${item.featureId}`, label: `Go to ${item.label}`, icon: item.icon, context: null, run: () => input.goTo(item.featureId),
   }));
-  const sections: PaletteSection[] = [
-    ...(sessions.length ? [{ title: "Terminals & chats", items: sessions }] : []),
-    ...(actions.length || goTo.length ? [{ title: "Actions", items: [...actions, ...goTo] }] : []),
-  ];
+  const sessionSection = sessions.length ? [{ title: "Terminals & chats", items: sessions }] : [];
+  const actionSection = actions.length || goTo.length ? [{ title: "Actions", items: [...actions, ...goTo] }] : [];
+  // Sessions come first unless an action matches better ("Board" beats the agent "Port Board to Electron"), so ↵ opens it.
+  const best = (scores: Array<number | null>) => Math.min(Infinity, ...scores.filter((score): score is number => score !== null));
+  const sessionBest = best([...input.rows.map((row) => matchScore(`${row.title} ${row.project?.name ?? ""}`, query)), ...input.recent.map((tab) => matchScore(tab.title, query))]);
+  const actionBest = best([...input.commands.map((command) => matchScore(command.title, query)), ...input.rail.map((item) => matchScore(item.label, query))]);
+  const sections: PaletteSection[] = actionBest < sessionBest ? [...actionSection, ...sessionSection] : [...sessionSection, ...actionSection];
   if (sections.length) return sections;
 
   // 3b.11: nothing matched; offer what can take the typed text.

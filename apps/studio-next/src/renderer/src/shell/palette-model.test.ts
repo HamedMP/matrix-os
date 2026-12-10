@@ -51,6 +51,16 @@ describe("palette (3b.9 / 3b.10 / 3b.11)", () => {
     expect(sections[1]!.items.map((item) => item.label)).toEqual(["Reconnect"]);
   });
 
+  it("puts actions first when one matches the typed text better than every session, so ↵ opens it", () => {
+    const sections = buildPalette(input({
+      query: "Board",
+      rows: [row("1", "Port Board to Electron")],
+      commands: [command("agents.board", "Board"), command("chat.new", "New chat")],
+    }));
+    expect(sections.map((section) => section.title)).toEqual(["Actions", "Terminals & chats"]);
+    expect(sections[0]!.items[0]!.label).toBe("Board");
+  });
+
   it("offers only commands that take the typed text when nothing matches (3b.11)", () => {
     const run = vi.fn();
     const sections = buildPalette(input({
