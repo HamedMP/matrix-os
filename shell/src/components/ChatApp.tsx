@@ -12,7 +12,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, useChatActionRequest, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -662,6 +662,8 @@ function ChatAppContent({
     },
     toggleInspector: () => setInspectorOpen(value => !value),
   };
+  // Studio row menu Rename (L10.1) opens this chat and asks its header title editor to start.
+  useChatActionRequest(sessionId, "rename", sessionHeaderActions.startRename, Boolean(onRenameConversation && activeConversationTitle && !collaborationView));
   const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
     collaborationSlot: setCollaborationHeaderContainer, projectName: chatProject?.name ?? focusedProject?.name, computerLabel: studioTab?.computerLabel });
 

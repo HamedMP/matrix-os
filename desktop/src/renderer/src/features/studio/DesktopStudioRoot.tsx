@@ -13,6 +13,7 @@ import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
+import { openStudioChat, useDesktopStudioChats } from "./desktop-studio-chats";
 import { presenceBadge, terminalPresence } from "./terminal-presence";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -204,7 +205,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
   const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
+  // Figma 3b.2 + L10.1: this computer's chats under Pinned and Chats, with the chat row menu.
+  const studioChats = useDesktopStudioChats(computerId);
+  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search, pinned: studioChats.pinned, chats: studioChats.chats }),
+    [computers, selection, collapsed, search, studioChats.pinned, studioChats.chats]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
@@ -251,6 +255,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const openRow = (row: SidebarRow) => {
     if (row.type === "computer") setSelection(row.computer.id);
+    else if (row.type === "chat") openStudioChat(row.chat.id, row.chat.title);
     else openStudioRow(row, computerId);
   };
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
@@ -442,6 +447,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {studioChats.dialog}
     </div>
   );
 }

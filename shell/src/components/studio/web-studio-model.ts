@@ -52,7 +52,12 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number }>, limit = 50): TreeChat[] {
-  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
-    .map((c) => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle" as const }));
+interface WebChatRowInput { id: string; preview: string; updatedAt: number; canonicalRecord?: { chat: { userState?: { pinned?: boolean } } } }
+
+/** The sidebar's Pinned and Chats (Figma 3b.2) for this computer, newest first; each row names its computer (L10.1 menu). */
+export function webChats(conversations: ReadonlyArray<WebChatRowInput>, computerId: string, limit = 50): { pinned: TreeChat[]; chats: TreeChat[] } {
+  const rows = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  const row = (c: WebChatRowInput): TreeChat => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle", ref: { kind: "chat", computerId, chatId: c.id } });
+  const pinned = (c: WebChatRowInput) => c.canonicalRecord?.chat.userState?.pinned === true;
+  return { pinned: rows.filter(pinned).slice(0, limit).map(row), chats: rows.filter((c) => !pinned(c)).slice(0, limit).map(row) };
 }

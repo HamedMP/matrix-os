@@ -39,6 +39,7 @@ import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
+import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
@@ -108,8 +109,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
-  const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
+  const chatRows = useMemo(() => webChats(chat?.conversations ?? [], COMPUTER_ID), [chat?.conversations]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, pinned: chatRows.pinned, chats: chatRows.chats }), [computers, selection, collapsed, search, chatRows]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -215,6 +216,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (chatId) chat?.switchConversation(chatId);
     openMatrixChat();
   }, [chat, openMatrixChat]);
+  // Figma L10.1: right-click a chat row (Rename, Pin, Move to project ›, Fork, Share… | Archive, Delete).
+  const openChatRow = useCallback((chatId: string) => { chat?.switchConversation(chatId); openMatrixChat(); }, [chat, openMatrixChat]);
+  const chatDeleteDialog = useWebStudioChatRowMenu({ chat, computerId: COMPUTER_ID, openChat: openChatRow });
   const openMatrixModelSettings = useCallback(() => openSettings("agents-providers"), [openSettings]);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.
@@ -309,7 +313,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   const openRow = (row: SidebarRow) => {
     if (row.type === "session") { setPage(null); setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
-    else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
+    else if (row.type === "chat") openChatRow(row.chat.id);
   };
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? `s:${COMPUTER_ID}:${openedTerminal}` : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
@@ -454,6 +458,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
       {newProjectOpen ? <WebStudioNewProject computerName={COMPUTER_LABEL} onClose={() => setNewProjectOpen(false)} /> : null}
+      {chatDeleteDialog}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
     <ShellNotificationStack placement="studio" />

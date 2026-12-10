@@ -66,6 +66,9 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A row menu renders in a portal, so its keys bubble here through React: → opening "Move to project ›" must
+    // not also move the tree's focus (which closes the menu). Only keys from the tree's own DOM drive it.
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     const row = rows[focus];
     if (!row) return;
     switch (event.key) {
