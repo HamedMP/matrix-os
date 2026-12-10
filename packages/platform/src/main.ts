@@ -604,10 +604,12 @@ export function createApp(deps: {
     });
   }
   const apiTokenRepository = createApiTokenRepository(db);
+  let growthReferralSummary: ReturnType<typeof registerGrowthRoutes>;
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     computerHealth: createComputerHealthReader(db, { platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher }),
     appOrigin: appOrigin(appEnv), ownedSlotActions: deps.ownedSlotActions, gate: studioGate, logRouteError: logPlatformRouteError,
     workerChannel: { substrates, fetchDispatcher: customerVpsProxyDispatcher },
+    growthReferralSummary: (owner) => growthReferralSummary?.(owner),
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {
@@ -817,7 +819,7 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, env: appEnv, config: deps.freeTier?.config, releaseHolds: deps.freeTier?.capacity?.releaseInviteHolds });
-  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
+  growthReferralSummary = registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
     flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
   // WS-18 Academy verify pages: off unless MATRIX_ACADEMY_CERTIFICATES=on AND the owner's studio_v2_academy is on.
   app.route('/', createAcademyCertificateRoutes({

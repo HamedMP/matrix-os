@@ -48,7 +48,7 @@ export interface RegisterGrowthDeps {
   log?: (message: string) => void;
 }
 
-export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): void {
+export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps) {
   const log = deps.log ?? ((message: string) => console.warn(message));
   const gates = createGrowthGates({ env: deps.env, ...(deps.flags ? { flags: deps.flags } : {}) });
   if (!gates.umbrellaOn) return;
@@ -71,6 +71,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(telemetry ? { telemetry } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
+  let referralSummary: ReturnType<typeof createReferralRoutes>['readSummary'] | undefined;
   if (deps.env.PLATFORM_SECRET) {
     const grant = deps.fundedRepository?.grantCreditInTransaction;
     app.route('/', createGmailGrantRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates, pilot: loadPilotCohortPolicy(deps.env) }));
@@ -84,11 +85,13 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
         });
       } } : {}),
     }));
-    app.route('/', createReferralRoutes({
+    const referral = createReferralRoutes({
       db: deps.db, gates, resolveUserId: deps.resolveUserId, emailHmacKey: config.emailHmacKey,
       ...(config.clerkSecretKey ? { emails: createClerkVerifiedEmailReader({ secretKey: config.clerkSecretKey }) } : {}),
       ...(grant ? { grant } : {}),
-    }));
+    });
+    app.route('/', referral.routes);
+    referralSummary = referral.readSummary;
     app.route('/', createRuntimeStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
     app.route('/', createCreditStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
     app.route('/', createRunShareRoutes({
@@ -114,6 +117,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(deps.env.PLATFORM_SECRET ? { operatorSecret: deps.env.PLATFORM_SECRET } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
+  return referralSummary;
 }
 
 function telemetryFor(capture: RegisterGrowthDeps['capture']): GrowthTelemetry | undefined {

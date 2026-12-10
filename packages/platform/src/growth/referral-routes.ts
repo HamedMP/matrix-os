@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { ReferralAttachRequestSchema } from '@matrix-os/contracts/growth';
+import { ReferralAttachRequestSchema, type ReferralSummary } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter } from '../request-admission.js';
 import type { CampaignLedgerGrant } from './campaign-claim.js';
@@ -28,17 +28,21 @@ export interface ReferralRouteDeps {
   now?: () => Date;
 }
 
-export function createReferralRoutes(deps: ReferralRouteDeps): Hono {
+type ReferralReadError = 'busy' | 'unavailable';
+export type ReferralSummaryRead = { ok: true; result: ReferralSummary } | { ok: false; code: ReferralReadError };
+
+export function createReferralRoutes(deps: ReferralRouteDeps) {
   const app = new Hono();
   const now = deps.now ?? (() => new Date());
   const limiter = createBoundedRateLimiter(10);
 
-  async function owner(c: Context): Promise<string | Response> {
-    const userId = await deps.resolveUserId(c);
-    if (!userId) return growthError(c, 401, 'unauthorized');
-    if (!await deps.gates.enabled('referrals', userId)) return growthError(c, 503, 'unavailable');
-    if (!limiter.check(userId)) return growthError(c, 429, 'rate_limited');
-    return userId;
+  async function admissionError(userId: string): Promise<ReferralReadError | null> {
+    if (!await deps.gates.enabled('referrals', userId)) return 'unavailable';
+    return limiter.check(userId) ? null : 'busy';
+  }
+
+  function refusal(c: Context, code: ReferralReadError) {
+    return code === 'busy' ? growthError(c, 429, 'rate_limited') : growthError(c, 503, 'unavailable');
   }
 
   async function hmacFor(clerkUserId: string): Promise<string | null> {
@@ -53,24 +57,34 @@ export function createReferralRoutes(deps: ReferralRouteDeps): Hono {
     return user ? new Date(user.created_at as unknown as string) : now();
   }
 
-  app.get('/api/growth/referral', async (c) => {
-    const userId = await owner(c);
-    if (userId instanceof Response) return userId;
+  async function readSummary(userId: string): Promise<ReferralSummaryRead> {
+    const denied = await admissionError(userId);
+    if (denied) return { ok: false, code: denied };
     try {
       const campaign = await getCampaign(deps.db, REFERRAL_CAMPAIGN_ID);
       const amount = campaign?.state === 'active' ? campaign.amountMicrousd : 0;
-      return c.json(await referralSummary(deps.db, {
+      const result = await referralSummary(deps.db, {
         clerkUserId: userId, linkOrigin: deps.linkOrigin ?? 'https://matrix-os.com', amounts: { friend: amount, referrer: amount },
-      }));
+      });
+      return { ok: true, result };
     } catch (error: unknown) {
       console.error('[growth] referral summary failed', error instanceof Error ? error.name : 'unknown');
-      return growthError(c, 503, 'unavailable');
+      return { ok: false, code: 'unavailable' };
     }
+  }
+
+  app.get('/api/growth/referral', async (c) => {
+    const userId = await deps.resolveUserId(c);
+    if (!userId) return growthError(c, 401, 'unauthorized');
+    const summary = await readSummary(userId);
+    return summary.ok ? c.json(summary.result) : refusal(c, summary.code);
   });
 
   app.post('/api/growth/referral/attach', bodyLimit({ maxSize: 1024, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {
-    const userId = await owner(c);
-    if (userId instanceof Response) return userId;
+    const userId = await deps.resolveUserId(c);
+    if (!userId) return growthError(c, 401, 'unauthorized');
+    const denied = await admissionError(userId);
+    if (denied) return refusal(c, denied);
     let raw: unknown;
     try { raw = await c.req.json(); } catch (error: unknown) {
       void error;
@@ -94,7 +108,7 @@ export function createReferralRoutes(deps: ReferralRouteDeps): Hono {
     }
   });
 
-  return app;
+  return { routes: app, readSummary };
 }
 
 /** Pending rewards whose conditions may now hold (computer ready, friend activated): bounded pass for the worker. */

@@ -1,3 +1,4 @@
+import { createMatrixClient, MatrixClientError } from "@matrix-os/client";
 import {
   FreeCapacitySchema,
   GrowthErrorCodeSchema,
@@ -7,7 +8,6 @@ import {
   FirstRunStateSchema,
   FirstRunStartResponseSchema,
   CreditStateSchema,
-  ReferralSummarySchema,
   ReferralAttachResponseSchema,
   HoldViewSchema,
   MyWaitlistSchema,
@@ -162,7 +162,23 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
       return parsed(await request("/api/growth/milestones"), MilestoneListSchema);
     },
     async getReferral() {
-      return parsed(await request("/api/growth/referral"), ReferralSummarySchema);
+      const token = options.getToken ? await options.getToken() : null;
+      const sdk = createMatrixClient({
+        platformUrl: base,
+        auth: token ? { kind: "bearer", token } : { kind: "session" },
+        fetch: (url, init) => doFetch(url, { ...init, credentials: "same-origin" }),
+      });
+      try {
+        return await sdk.growth.referrals.get({}, { timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+      } catch (error: unknown) {
+        if (!(error instanceof MatrixClientError)) throw error;
+        if (error.code === "busy") throw new GrowthClientError("rate_limited");
+        if (error.code === "denied") throw new GrowthClientError("forbidden");
+        const code = GrowthErrorCodeSchema.safeParse(error.code);
+        throw new GrowthClientError(code.success ? code.data : "unavailable");
+      } finally {
+        sdk.dispose();
+      }
     },
     async attachReferral(input) {
       return parsed(await request("/api/growth/referral/attach", { method: "POST", body: input }), ReferralAttachResponseSchema);
