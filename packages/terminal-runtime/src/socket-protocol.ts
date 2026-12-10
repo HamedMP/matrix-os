@@ -32,7 +32,9 @@ const NativeTabCompletionSchema = TerminalRefSchema.extend({
 export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("PrepareNativeTab"), input: NativeTabAdmissionSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("CompleteNativeTab"), input: NativeTabCompletionSchema }).strict(),
-  z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({}).strict() }).strict(),
+  // Adopted Herdr spaces (scope `herdr`, spec 2772 herdr-import) only when asked: an older
+  // gateway's strict workspace parser never receives them.
+  z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({ includeHerdr: z.literal(true).optional() }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListHerdrImport"), input: z.object({}).strict() }).strict(),

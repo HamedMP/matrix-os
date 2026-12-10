@@ -853,6 +853,7 @@ export async function createGateway(config: GatewayConfig) {
     terminalOwnerIds: terminalRuntimeOwnerIds,
     projectAdmission: createTerminalWorkspaceProjectAdmission({
       runtime: terminalWorkspaceRuntime,
+      terminalOwnerIds: terminalRuntimeOwnerIds,
       ...(gatewayCollaboration ? { projectOperationAdmission: gatewayCollaboration.projectOperationAdmission } : {}),
     }),
     ...(herdrSessions ? { herdr: herdrSessions } : {}),

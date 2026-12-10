@@ -236,6 +236,7 @@ export function createTerminalEventHub(options: {
   let facts: Map<string, TerminalTabFacts> | null = null;
   // Bounded by the listing (at most 1,000 workspaces); replaced on every tick.
   let herdrWorkspaces: ReadonlySet<string> = new Set();
+  let previousHerdr: ReadonlySet<string> = new Set();
   let done: Map<string, DoneTab> = new Map();
   let attention: { tabs: Record<string, TerminalTabAttention>; json: string } | null = null;
   let seq = 0;
@@ -319,7 +320,11 @@ export function createTerminalEventHub(options: {
       }) ?? new Map<string, string>(),
     ]);
     // Known before any frame of this tick is built, so a filter never sees an unknown herdr tab.
-    herdrWorkspaces = new Set(workspaces.filter((workspace) => workspace.scope === "herdr").map((workspace) => workspace.id));
+    // A removed adopted space keeps its classification for this tick, so its `removed` events
+    // stay hidden from subscribers that never saw it.
+    const listedHerdr = workspaces.filter((workspace) => workspace.scope === "herdr").map((workspace) => workspace.id);
+    herdrWorkspaces = new Set([...listedHerdr, ...previousHerdr]);
+    previousHerdr = new Set(listedHerdr);
     const listed = factsFrom(workspaces, statuses, agentFacts, parents);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];

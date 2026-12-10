@@ -13,7 +13,7 @@ const SPACE = "spe474ff3ac540877c875fedcb7c2b6d4a";
 const OTHER = "spaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const terminal = (address: string, space = SPACE, adopted = false): HerdrImportTerminal => ({
   address, name: null, title: `title ${address}`, space: { id: space, name: space === SPACE ? "matrix-os" : "atv" },
-  tab: null, cwd: "projects/matrix-os", createdAtMs: 1, adopted, facts: { observedAtMs: 1 },
+  tab: { id: "tbad4120267f5e028657acd9119406b8f4", name: "retire fast-ci" }, cwd: "projects/matrix-os", createdAtMs: 1, adopted, facts: { observedAtMs: 1 },
 });
 const homes: string[] = [];
 afterEach(async () => { for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true }); });
@@ -39,6 +39,8 @@ describe("Herdr adoption service", () => {
     const result = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: ["t3"] });
     expect(result.workspace).toMatchObject({ scope: "herdr", herdrSession: "default", herdrSpace: { id: SPACE, name: "matrix-os" } });
     expect(result.tabs.map((tab) => tab.name)).toEqual(["title t1", "title t2"]);
+    // Herdr's own tab grouping comes along, for grouping inside the space.
+    expect(result.tabs[0]!.herdrTab).toEqual({ id: "tbad4120267f5e028657acd9119406b8f4", name: "retire fast-ci" });
     expect(result.skipped).toEqual([{ address: "t3", reason: "excluded" }]);
     expect(h.call.mock.calls.map(([, params]) => (params as { terminal: string }).terminal)).toEqual(["t1", "t2"]);
     // Routed to the owner's own core.
@@ -129,5 +131,20 @@ describe("Adopt/UnadoptHerdrTerminals over the runtime socket", () => {
       await on.close();
       await off.close();
     }
+  });
+});
+
+describe("adopt and un-adopt are serialized per session", () => {
+  it("two adopts racing on the same space create each canonical tab once, even from a stale list", async () => {
+    const h = await harness([terminal("t1"), terminal("t2")]);
+    const [first, second] = await Promise.all([
+      h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] }),
+      h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] }),
+    ]);
+    expect(second.workspace.id).toBe(first.workspace.id);
+    const listed = (await h.store.listWorkspaces()).find((workspace) => workspace.id === first.workspace.id)!;
+    expect(listed.tabs.map((tab) => tab.name).sort()).toEqual(["title t1", "title t2"]);
+    // The core was labelled once per terminal.
+    expect(h.call.mock.calls.map(([, params]) => (params as { terminal: string }).terminal).sort()).toEqual(["t1", "t2"]);
   });
 });

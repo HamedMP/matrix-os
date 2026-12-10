@@ -3,7 +3,7 @@ import type { TerminalTab, TerminalWorkspace } from "@matrix-os/contracts";
 import type { HerdrImportTerminal } from "@matrix-os/contracts/terminal-agent-status";
 import { TerminalRuntimeError } from "./errors.js";
 import { labelHerdrAdoption, planHerdrAdoption, unlabelHerdrTerminals, type HerdrAdoptionPlan } from "./herdr-adoption.js";
-import { herdrAddressFromPaneId } from "./herdr-labels.js";
+import { herdrAddressFromPaneId, herdrPaneId } from "./herdr-labels.js";
 import type { ZellijRuntimeAdapter } from "./runtime.js";
 import type { TerminalWorkspaceStore } from "./workspace-store.js";
 
@@ -29,6 +29,15 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
   makeAdapter: (session: string) => A;
 }) {
   const bySession = new Map<string, A>();
+  // One adopt/un-adopt at a time per owner session: plan, core labels and store change are one step.
+  const locks = new Map<string, Promise<unknown>>();
+  const serialized = <T>(session: string, work: () => Promise<T>): Promise<T> => {
+    const previous = locks.get(session) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    const settled = next.finally(() => { if (locks.get(session) === settled) locks.delete(session); });
+    locks.set(session, settled);
+    return next;
+  };
   const byWorkspaceSession = new Map<string, A>();
 
   const adapterFor = (session: string): A => {
@@ -65,6 +74,20 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
       workspace: TerminalWorkspace; tabs: TerminalTab[]; skipped: HerdrAdoptionPlan["skipped"];
     }> {
       if (!SESSION.test(input.session) || MATRIX_SESSION.test(input.session)) throw new TerminalRuntimeError("invalid_request");
+      return serialized(input.session, () => adoptNow(input));
+    },
+
+    /** Removes Matrix's labels and tab records; the programs keep running in Herdr. */
+    async unadopt(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<{ released: string[]; failed: string[] }> {
+      const runtime = await options.store.getRuntimeWorkspace(input.workspaceId);
+      if (!runtime || runtime.scope !== "herdr") throw new TerminalRuntimeError("not_found");
+      return serialized(runtime.herdrSession, () => unadoptNow(input));
+    },
+  };
+
+  async function adoptNow(input: { session: string; spaceId: string; exclude: readonly string[] }): Promise<{
+    workspace: TerminalWorkspace; tabs: TerminalTab[]; skipped: HerdrAdoptionPlan["skipped"];
+  }> {
       const terminals = await options.list(input.session);
       const plan = planHerdrAdoption({
         session: input.session, spaceId: input.spaceId, exclude: input.exclude, terminals,
@@ -73,13 +96,22 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
       if (!plan.space) throw new TerminalRuntimeError("not_found");
       const workspace = await options.store.adoptHerdrWorkspace({ herdrSession: input.session, herdrSpace: plan.space });
       const workspaceSessionName = await route(workspace.id);
+      // Revalidate against the store: a terminal that already has a tab here is adopted,
+      // whatever a list read before the last adopt still says.
+      const held = await options.store.getRuntimeWorkspace(workspace.id);
+      const heldPanes = new Set(Object.values(held?.tabs ?? {}).map((tab) => tab.zellijPaneId));
+      plan.adopt = plan.adopt.filter((entry) => {
+        if (!heldPanes.has(herdrPaneId(entry.address) ?? "")) return true;
+        plan.skipped.push({ address: entry.address, reason: "adopted" });
+        return false;
+      });
       if (plan.adopt.length === 0) return { workspace, tabs: [], skipped: plan.skipped };
       const call = options.call(input.session);
       const labelled = await labelHerdrAdoption({ call, session: input.session, workspaceSessionName, plan });
       let tabs: TerminalTab[];
       try {
         tabs = await options.store.adoptHerdrTabs(workspace.id, labelled.map((entry) => ({
-          internalName: entry.internalName, address: entry.address, name: entry.title ?? entry.name, cwd: entry.cwd,
+          internalName: entry.internalName, address: entry.address, name: entry.title ?? entry.name, cwd: entry.cwd, herdrTab: entry.tab,
         })));
       } catch (error: unknown) {
         // Records failed: take the labels back so the session looks as it did.
@@ -88,10 +120,9 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
       }
       const refreshed = (await options.store.listWorkspaces()).find((candidate) => candidate.id === workspace.id) ?? workspace;
       return { workspace: refreshed, tabs, skipped: plan.skipped };
-    },
+  }
 
-    /** Removes Matrix's labels and tab records; the programs keep running in Herdr. */
-    async unadopt(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<{ released: string[]; failed: string[] }> {
+  async function unadoptNow(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<{ released: string[]; failed: string[] }> {
       const runtime = await options.store.getRuntimeWorkspace(input.workspaceId);
       if (!runtime || runtime.scope !== "herdr") throw new TerminalRuntimeError("not_found");
       const wanted = input.tabIds ? new Set(input.tabIds) : null;
@@ -109,6 +140,5 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
         released.push(tab.id);
       }
       return { released, failed };
-    },
-  };
+  }
 }

@@ -66,7 +66,7 @@ export class TerminalRuntimeSocketClient {
    * ordinary TerminalRefs.
    */
   async listWorkspaces({ timeoutMs, includeHerdr = false }: { timeoutMs?: number; includeHerdr?: boolean } = {}): Promise<TerminalWorkspace[]> {
-    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
+    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", includeHerdr ? { includeHerdr: true } : {}, timeoutMs));
     return includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
   }
 

@@ -2,7 +2,7 @@
 // an adopted Herdr space (or a ref it cannot resolve) in snapshots, incremental events or a
 // resnapshot after reconnect; the owner's opted-in client missing it; and the list route
 // leaking it without `scopes=herdr` or through preview delegation.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTerminalEventHub, type TerminalEventFrame } from "../../packages/gateway/src/terminal-agent/events.js";
 import { createTerminalAgentStatusSource } from "../../packages/gateway/src/terminal-agent/status-source.js";
 import { createTerminalWorkspaceRoutes, terminalRuntimeRefAccess } from "../../packages/gateway/src/shell/workspace-routes.js";
@@ -98,5 +98,57 @@ describe("GET /api/terminal/workspaces and ref checks: scopes=herdr", () => {
     const ref = { workspaceId: HERDR, tabId: adopted.id };
     expect(await terminalRuntimeRefAccess({ userId: OWNER } as never, [OWNER], runtime, ref)).toBe("allowed");
     expect(await terminalRuntimeRefAccess({ userId: "someone" } as never, [OWNER], runtime, ref, OWNER)).toBe("not_found");
+  });
+});
+
+describe("events stream: removal keeps the classification", () => {
+  it("never sends a legacy subscriber the removal of an adopted tab or space it was never shown", async () => {
+    const h = hubWith([mainWs([mainTab]), herdrWs([adopted])]);
+    const legacy: TerminalEventFrame[] = [];
+    h.hub.subscribe({ send: (frame) => { legacy.push(frame); }, close: () => undefined, visible: (ref) => !h.hub.isHerdrWorkspace(ref.workspaceId) });
+    await h.hub.tick();
+    h.set([mainWs([mainTab])]);
+    await h.hub.tick();
+    expect(JSON.stringify(legacy)).not.toContain(HERDR);
+    expect(JSON.stringify(legacy)).not.toContain(adopted.id);
+  });
+});
+
+describe("withWorkspace admission and the socket producer", () => {
+  it("admits an adopted space for the owner only, without a project, and still admits projects through project admission", async () => {
+    const { createTerminalWorkspaceProjectAdmission } = await import("../../packages/gateway/src/shell/workspace-routes.js");
+    const project = { ...base, id: "tws_11111111111111111111111111111111", scope: "project", projectId: "proj_alpha", tabs: [] };
+    const seen: Array<{ includeHerdr?: boolean } | undefined> = [];
+    const withLegacyAdmission = vi.fn(async (_input: unknown, op: () => Promise<unknown>) => op());
+    const admission = createTerminalWorkspaceProjectAdmission({
+      runtime: { listWorkspaces: async (options?: { includeHerdr?: boolean }) => { seen.push(options); return (options?.includeHerdr ? [mainWs([]), project, herdrWs([adopted])] : [mainWs([]), project]) as never; } },
+      projectOperationAdmission: { withLegacyAdmission } as never,
+      terminalOwnerIds: ["user_owner"],
+    });
+    await expect(admission.withWorkspace("user_owner", HERDR, "write", async () => "ran")).resolves.toBe("ran");
+    await expect(admission.withWorkspace("someone", HERDR, "write", async () => "ran")).rejects.toThrow();
+    await expect(admission.withWorkspace("user_owner", project.id, "run", async () => "ran")).resolves.toBe("ran");
+    expect(withLegacyAdmission).toHaveBeenCalledTimes(1);
+    expect(seen.every((options) => options?.includeHerdr === true)).toBe(true);
+  });
+
+  it("the runtime socket leaves adopted spaces out unless the caller asks", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { TerminalRuntimeSocketServer } = await import("../../packages/terminal-runtime/src/socket-server.js");
+    const { TerminalRuntimeSocketClient } = await import("../../packages/terminal-runtime/src/socket-client.js");
+    const dir = await mkdtemp(join(tmpdir(), "matrix-herdr-scope-socket-"));
+    const server = new TerminalRuntimeSocketServer({ socketPath: join(dir, "r.sock"), runtime: { listWorkspaces: async () => [mainWs([mainTab]), herdrWs([adopted])] } as never });
+    await server.start();
+    try {
+      const client = new TerminalRuntimeSocketClient({ socketPath: join(dir, "r.sock") });
+      const raw = await (client as unknown as { call(op: string, input: object): Promise<Array<{ scope: string }>> }).call("ListWorkspaces", {});
+      expect(raw.map((workspace) => workspace.scope)).toEqual(["main"]);
+      expect((await client.listWorkspaces({ includeHerdr: true })).map((workspace) => workspace.scope)).toEqual(["main", "herdr"]);
+    } finally {
+      await server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

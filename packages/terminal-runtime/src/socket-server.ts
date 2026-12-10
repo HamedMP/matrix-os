@@ -432,7 +432,10 @@ export class TerminalRuntimeSocketServer {
         if (!this.options.runtime.completeNativeTab) throw new TerminalRuntimeError("unavailable");
         return this.options.runtime.completeNativeTab(request.input, request.input);
       }
-      case "ListWorkspaces": return this.options.runtime.listWorkspaces();
+      case "ListWorkspaces": {
+        const workspaces = await this.options.runtime.listWorkspaces();
+        return request.input.includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
+      }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.()) ?? [];
       case "ListHerdrImport": return this.options.herdrImport ? await this.options.herdrImport.list() : null;

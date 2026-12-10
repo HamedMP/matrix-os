@@ -122,6 +122,8 @@ export interface TerminalWorkspaceProjectAdmission {
 export function createTerminalWorkspaceProjectAdmission(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
+  /** The terminal owner: an adopted Herdr space (scope `herdr`) admits only them. */
+  terminalOwnerIds?: readonly string[];
 }): TerminalWorkspaceProjectAdmission {
   async function withProject<T>(
     ownerId: string,
@@ -146,12 +148,20 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       kind: "write" | "run",
       operation: () => Promise<T>,
     ): Promise<T> {
+      // Without project admission the route's own owner gate and the ref check (which keeps
+      // adopted Herdr spaces owner-only) are the whole admission.
       if (!options.projectOperationAdmission) return operation();
       // Herdr terminals (spec 2701) belong to no Matrix project; the owner gate still applies.
       if (isHerdrTerminalRef({ workspaceId })) return operation();
-      const workspace = (await options.runtime.listWorkspaces())
+      // Adopted Herdr spaces (spec 2772 herdr-import) are ordinary refs here, so look them up too.
+      const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true }))
         .find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
+      // They belong to no project: admission is the owner, explicitly.
+      if (workspace.scope === "herdr") {
+        if (options.terminalOwnerIds && !options.terminalOwnerIds.includes(ownerId)) throw new TerminalRuntimeError("not_found");
+        return operation();
+      }
       const projectId = workspace.scope === "project" ? workspace.projectId : undefined;
       return withProject(ownerId, projectId, kind, operation);
     },

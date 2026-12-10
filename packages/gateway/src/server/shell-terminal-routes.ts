@@ -183,6 +183,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   }));
   const terminalWorkspaceProjectAdmission = createTerminalWorkspaceProjectAdmission({
     runtime: terminalWorkspaceRuntime,
+    terminalOwnerIds: terminalRuntimeOwnerIds,
     ...(gatewayCollaboration ? {
       projectOperationAdmission: gatewayCollaboration.projectOperationAdmission,
     } : {}),
