@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useActiveTalkController } from "../voice/use-talk-host.js";
 import { useTalk } from "../voice/talk-store.js";
+import { talkPhaseLabel } from "../voice/talk-model.js";
 import type { OnboardingClient } from "./onboarding-client.js";
 
 const REFRESH_MS = 1_500;
@@ -15,6 +16,7 @@ export function useHerVoice(client: OnboardingClient, refresh: () => Promise<voi
   const controller = useActiveTalkController();
   const [briefId, setBriefId] = useState<string | null>(null);
   const phase = useTalk((state) => state.phase);
+  const label = useTalk(talkPhaseLabel);
   const open = useTalk((state) => state.open);
   const locality = useTalk((state) => state.audioLocality);
   const caption = useTalk((state) => [...state.captions].reverse().find((entry) => entry.who === "you") ?? null);
@@ -45,7 +47,7 @@ export function useHerVoice(client: OnboardingClient, refresh: () => Promise<voi
 
   return {
     available: Boolean(controller && briefId),
-    talking, phase, locality, error,
+    talking, phase, label, locality, error,
     caption: caption ? { text: caption.text, provisional: caption.provisional } : null,
     start, stop,
   };

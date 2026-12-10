@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { Brain } from "lucide-react";
+import { RabbitGlyph } from "../matrix-agent/RabbitGlyph.js";
 import type { BrainOnboardingSummary, BrainPrivacyFacts } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 import { PrivacyView } from "../brain/PrivacyView.js";
@@ -15,8 +15,11 @@ import { SuggestionsView } from "./SuggestionsView.js";
 import { useHerOnboarding } from "./use-her-onboarding.js";
 import { useHerVoice } from "./use-her-voice.js";
 import { voicePrivacyLine, voiceProcessingBadge } from "../voice/privacy-line.js";
+import { VoiceWaveform } from "../voice/VoiceWaveform.js";
+import rabbitHello from "./assets/her-rabbit-hello.png";
 import rabbitThinking from "./assets/rabbit-thinking.png";
 import "./her.css";
+import "./her-voice.css";
 
 export interface HerOnboardingProps {
   /** The same host transport the Brain surface uses. */
@@ -97,6 +100,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const ExtraStep = extraStep?.component;
   const showPrivacy = loadPrivacy ? () => navigatePrivacy({ kind: "facts" }, "heading") : onPrivacy;
   const paused = sourceStage && sourcesPaused === true;
+  const voiceStage = !privacy && session && (stage === "hello" || stage === "life");
 
   const onboarding = (
     <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} sources={sources} voice={voice}
@@ -135,9 +139,9 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   ) : onboarding;
 
   return (
-    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "") + (reviewStage || stage === "done" ? " her-root--review" : "") + (stage === "done" ? " her-root--complete" : "")} role="region" aria-label="Meet your brain">
+    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "") + (voiceStage ? " her-root--voice" : "") + (reviewStage || stage === "done" ? " her-root--review" : "") + (stage === "done" ? " her-root--complete" : "")} role="region" aria-label="Meet your brain">
       <header className="her-topbar">
-        <span className="her-brand">Matrix</span>
+        <span className="her-brand">{voiceStage && <RabbitGlyph size={14} />}Matrix</span>
         <ol className="her-progress" aria-label={`Step ${progress + 1} of ${steps.length}`}>
           {steps.map((entry, index) => <li key={entry} className={index <= progress ? "is-done" : ""} aria-current={index === progress ? "step" : undefined} />)}
         </ol>
@@ -145,7 +149,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
           {voice.talking && voice.locality ? <span className={`her-pill${voice.locality === "on_device" ? " her-pill--local" : ""}`}>{voiceProcessingBadge(voice.locality)}</span> : null}
           {paused ? <span className="her-pill her-pill--paused">Learning paused</span>
             : sourceStage && showPrivacy ? <button type="button" ref={privacyTrigger} className="her-pill her-pill--local" onClick={showPrivacy}>Processing on your computer</button>
-            : sourceStage ? <span className="her-pill her-pill--local">Processing on your computer</span> : session && !voice.talking ? (
+            : sourceStage ? <span className="her-pill her-pill--local">Processing on your computer</span> : session && !voice.talking && !(stage === "hello" && voice.available) ? (
             session.notedBy.kind === "local_rules"
               ? <span className="her-pill her-pill--local">Processing on your computer</span>
               : <span className="her-pill">Noting with {session.notedBy.label}</span>
@@ -165,10 +169,13 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
 
 function HelloView({ busy, onStart, voice }: { busy: boolean; onStart(): void; voice: ReturnType<typeof useHerVoice> }) {
   return (
-    <div className="her-stage">
-      <div className="her-avatar" aria-hidden="true"><Brain size={56} /></div>
-      <h1 className="her-title">Hi, I'm Matrix.</h1>
-      <p className="her-subtitle">Tell me how your life works and I'll keep track of it with you. It takes about five minutes. You can stop any time.</p>
+    <div className="her-stage her-stage--hello">
+      <div className="her-hello-portrait"><img src={rabbitHello} alt="" width={160} height={160} /></div>
+      {voice.available && <div className="her-hello-wave"><VoiceWaveform level={1} height={54} tone="var(--studio-brand-accent, var(--her-ok))" /></div>}
+      <div className="her-hello-copy">
+        <h1 className="her-title">Hi, I'm Matrix.</h1>
+        <p className="her-subtitle">Tell me what matters.<br />About five minutes. Stop anytime.</p>
+      </div>
       <div className="her-footer">
         {voice.available ? (
           <>
@@ -177,7 +184,7 @@ function HelloView({ busy, onStart, voice }: { busy: boolean; onStart(): void; v
           </>
         ) : <button type="button" className="her-button her-button--primary" disabled={busy} onClick={onStart}>Start</button>}
       </div>
-      {voice.available && voice.locality ? <p className="her-footnote">{voicePrivacyLine(voice.locality)}</p> : null}
+      {voice.available && voice.locality ? <p className="her-footnote her-hello-copy">{voicePrivacyLine(voice.locality)}</p> : null}
     </div>
   );
 }
@@ -221,6 +228,6 @@ function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources,
   return (
     <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted}
       onDone={() => { void voice.stop(); if (sources) void her.toSources(); else void her.toLearned(); }}
-      voice={voice.available ? { talking: voice.talking, caption: voice.caption, error: voice.error?.message ?? null, onStart: () => void voice.start(), onStop: () => void voice.stop() } : null} />
+      voice={voice.available ? { talking: voice.talking, phase: voice.phase, label: voice.label, caption: voice.caption, error: voice.error?.message ?? null, onStart: () => void voice.start(), onStop: () => void voice.stop() } : null} />
   );
 }
