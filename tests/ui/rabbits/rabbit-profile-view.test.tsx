@@ -346,6 +346,32 @@ describe("AutonomyControl matches live Figma R.11", () => {
 });
 
 describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
+  it("shows an existing path Ask rule as blocked and offers the supported choices", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "ask" } } });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Blocked until file approvals are supported");
+  });
+
+  it("shows a newer path rule after a conflict without replacing it", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "allow" } } });
+    const changed = profile(4, { actionOverrides: { "edit_path:site/**": { rule: "deny" } } });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: false as const, conflict: changed }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "That changed somewhere else first. Check it and try again.");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
   it("shows saved path overrides and removes one without changing other rules", async () => {
     const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "deny" }, merge_pr: { rule: "ask" } } });
     const updated = profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } });

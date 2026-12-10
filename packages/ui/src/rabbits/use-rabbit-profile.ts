@@ -10,6 +10,13 @@ export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
 const SAFE_ERROR = "That didn't save. Your change is still here; try again.";
 
+function autonomyTargetUnchanged(change: RabbitAutonomyChange, before: RabbitProfile, after: RabbitProfile): boolean {
+  if (change.kind === "level") return before.autonomy === after.autonomy;
+  const previous = before.actionOverrides[change.action];
+  const current = after.actionOverrides[change.action];
+  return previous?.rule === current?.rule && previous?.thresholdMicroUsd === current?.thresholdMicroUsd;
+}
+
 /**
  * Edits that could not be saved when their profile closed (an unresolved conflict, or a leave-time save that was
  * refused). Reopening that rabbit shows them again as a conflict, so the owner decides; never saved silently.
@@ -136,13 +143,14 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const edit = useCallback((fields: RabbitProfileFields) => dispatch({ type: "edit", fields }), []);
   const profile = visibleProfile(state);
   const work = useRabbitWorkFields(profile ?? {}, edit);
-  /** Pause, resume and autonomy: queued after any save, retried once on a fresher revision, never silently dropped. */
-  const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>) => {
+  /** Queue each action behind profile saves. Retry autonomy only if its target rule stayed the same. */
+  const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>, canRetry?: (before: RabbitProfile, after: RabbitProfile) => boolean) => {
     const step = (queue.current ?? Promise.resolve()).then(async () => {
       if (revision.current === null) return;
       try {
+        const base = saved.current;
         let result = await run(revision.current);
-        if (!result.ok) {
+        if (!result.ok && (!canRetry || (base && canRetry(base, result.conflict)))) {
           remember(result.conflict);
           result = await run(result.conflict.revision);
         }
@@ -201,7 +209,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
         else overrides[change.action] = { rule: change.rule, ...(change.thresholdMicroUsd !== undefined ? { thresholdMicroUsd: change.thresholdMicroUsd } : {}) };
       }
       return client.setAutonomy(rabbitId, { baseRevision: revision, autonomy: change.kind === "level" ? change.autonomy : base.autonomy, overrides });
-    }),
+    }, (before, after) => autonomyTargetUnchanged(change, before, after)),
     retry: () => dispatch({ type: "retry" }),
     pinMemory: (item: RabbitMemoryItem) => updateMemory(() => client.memory.pin(rabbitId, item.itemId, item.revision, !item.pinned)),
     editMemory: (item: RabbitMemoryItem, content: string) => updateMemory(() => client.memory.edit(rabbitId, item.itemId, item.revision, content)),

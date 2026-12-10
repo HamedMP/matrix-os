@@ -34,6 +34,8 @@ function pathOverrideLabel(action: string): string {
 const OVERRIDE_RULES = [
   { value: "default", label: "Same as level" }, { value: "ask", label: "Ask before" }, { value: "allow", label: "Act and report" }, { value: "deny", label: "Never" },
 ] as const;
+const PATH_RULES = OVERRIDE_RULES.filter(({ value }) => value !== "ask");
+const SAVED_PATH_ASK_RULES = [...PATH_RULES, { value: "ask", label: "Blocked until file approvals are supported" }] as const;
 
 type OverrideRule = "ask" | "allow" | "deny";
 
@@ -70,10 +72,12 @@ export function AutonomyControl({ profile, onChange, heading = true }: { profile
       <ul className="matrix-rabbit-overrides">
         {rows.map((entry) => {
           const current = overrides[entry.action]?.rule;
+          const pathRules = current === "ask" ? SAVED_PATH_ASK_RULES : PATH_RULES;
+          const options = entry.action.startsWith(EDIT_PATH_PREFIX) ? pathRules : OVERRIDE_RULES;
           return (
             <li key={entry.action}>
               <span>{entry.label}</span>
-              <RabbitSelect label={entry.label} value={current ?? "default"} options={OVERRIDE_RULES}
+              <RabbitSelect label={entry.label} value={current ?? "default"} options={options}
                 onChange={(rule) => setOverride(entry.action, rule === "default" ? null : rule, entry.threshold)} />
             </li>
           );
