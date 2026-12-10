@@ -6,8 +6,8 @@ import { GOAL_TAB, openGoalTab, openOrchestrator, ORCHESTRATOR_TAB } from "./ope
 
 /**
  * The orchestration layer (Figma section 94): the Matrix orchestrator's lane with plans to approve
- * (94.1), a goal's page with Limits, Pause and the conductor Timeline (94.5-94.7), and Settings ›
- * Watches and hooks (`WatchesHooksPage`, 94.4) for the Settings owner to mount.
+ * (94.1) and a goal's page with Limits, Pause and the conductor Timeline (94.5-94.7). Settings ›
+ * Orchestration, Watches and hooks (13.1, 94.4) live in features/settings/pages/Orchestration.tsx.
  * Other features open a goal with `openGoalTab(goalId, title)` from `./open`.
  */
 const OrchestratorSurface = lazyPreloaded(() => import("./OrchestratorSurface"), "OrchestratorSurface");

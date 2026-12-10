@@ -2,8 +2,8 @@ import type { GoalDetail, GoalSummary } from "@matrix-os/contracts/agents-missio
 
 /**
  * DESIGN FIXTURE (`?fixture=figma`, dev builds only) for section 94: the plan, the goal page and the
- * conductor rows drawn in 94.1, 94.4, 94.6 and 94.7. The conductor events, nudges, watches, hooks and
- * goal caps have no gateway route yet (see requests/studio-next-gaps.md, browser-orchestration), so
+ * conductor rows drawn in 94.1, 94.6 and 94.7. The conductor events, nudges and goal caps have no
+ * gateway route yet (see requests/studio-next-gaps.md, browser-orchestration), so
  * live sessions show what the gateway has and say what is missing.
  */
 
@@ -77,27 +77,6 @@ export const FIXTURE_NUDGES = [
   { agent: "ws9-d2", harness: "claude", used: 2 },
   { agent: "ws9-d1", harness: "codex", used: 0 },
   { agent: "ws9-v1", harness: "codex", used: 1 },
-];
-
-export interface WatchRow { when: string; does: string; last: string; on: boolean }
-/** 94.4 · conductor watches (FIXTURE). */
-export const FIXTURE_WATCHES: WatchRow[] = [
-  { when: "idle 25 min", does: "Nudge: report or ask", last: "12m ago", on: true },
-  { when: "blocked", does: "Notify me + phone", last: "1h ago", on: true },
-  { when: "layer done", does: "Spawn a verifier", last: "3h ago", on: true },
-  { when: "pr review < 5", does: "Wake the author", last: "—", on: true },
-  { when: "limit 90%", does: "Suggest Move", last: "20m ago", on: true },
-  { when: "ci = fail", does: "Wake the author", last: "yesterday", on: false },
-];
-
-export interface HookRow { harness: string; label: string; events: string; state: "installed" | "install" | "built_in" }
-/** 94.4 · per-harness hooks (FIXTURE). */
-export const FIXTURE_HOOKS: HookRow[] = [
-  { harness: "claude", label: "Claude Code", events: "Stop · Notification · PreToolUse", state: "installed" },
-  { harness: "codex", label: "Codex", events: "turn complete · permission", state: "installed" },
-  { harness: "antigravity", label: "Antigravity", events: "hooks.json", state: "install" },
-  { harness: "opencode", label: "OpenCode", events: "permission.asked", state: "install" },
-  { harness: "pi", label: "Pi", events: "Reports through matrix agents", state: "built_in" },
 ];
 
 export const FIXTURE_CAPS = { atOnce: 6, atOnceMax: 12, depth: 2, depthMax: 4, spawnsPerMinute: 6, spawnsMax: 6, spentMinor: 2500 };
