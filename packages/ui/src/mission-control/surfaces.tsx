@@ -6,6 +6,7 @@ import type { TabSurfaceProps } from "../studio/registry/registries.js";
 import { useMissionClient } from "./default-client.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { MissionControlApp } from "./MissionControlApp.js";
+import { MissionRunningQueue } from "./MissionRunningPanel.js";
 import { PermissionRulesPage } from "./PermissionRulesPage.js";
 
 const clientKeys = new WeakMap<AgentsMissionClient, number>();
@@ -69,6 +70,12 @@ export function MissionBoardPanel({ computerId, onNewChat, onNewTerminal }: { co
   const programId = usePickedProgram(key);
   return <MissionControlApp key={key} client={client} chrome="board" onNewChat={onNewChat} onNewTerminal={onNewTerminal}
     programId={programId} onProgram={(id) => pickProgram(key, id)} />;
+}
+
+/** The owner-wide Fleet and heavy-job queue on Agents › Running (85.10). */
+export function MissionRunningPanel() {
+  const client = useMissionClient();
+  return <MissionRunningQueue key={keyOf(client)} client={client} />;
 }
 
 /** The Board tab badge: the goal count of the program the Board shows, or null when there is no program or the Board is unavailable. */
