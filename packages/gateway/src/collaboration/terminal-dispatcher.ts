@@ -307,7 +307,7 @@ export class CollaborationTerminalDispatcher {
       if (!modes.clearControlRequest(scopeId, action.requestId)) throw new CollaborationTerminalDispatcherError("not_found");
       return this.setInputMode(identity, "shared");
     }
-    modes.clearControlRequest(scopeId, action.requestId);
+    if (!modes.clearControlRequest(scopeId, action.requestId)) throw new CollaborationTerminalDispatcherError("not_found");
     this.options.team?.()?.inputModeChanged(scopeId);
     return { scopeId, incarnation, inputMode: "owner" };
   }

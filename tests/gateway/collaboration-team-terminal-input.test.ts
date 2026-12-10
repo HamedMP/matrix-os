@@ -9,7 +9,7 @@ const terminalId = "main:tab_shared";
 const incarnation = "terminal-0123456789abcdef0123456789abcdef";
 const requestId = "20000000-0000-4000-8000-000000000001";
 
-function setup(options: { contributorControl?: boolean } = {}) {
+function setup(options: { contributorControl?: boolean; now?: () => number } = {}) {
   const roles = new Map<string, CollaborationRole>([
     ["user_owner", "owner"], ["user_editor", "editor"], ["user_editor_b", "editor"], ["user_viewer", "viewer"],
   ]);
@@ -45,7 +45,7 @@ function setup(options: { contributorControl?: boolean } = {}) {
     }),
   };
   const control = new TerminalControlCoordinator({ startTimer: false });
-  const inputModes = new TeamTerminalInputModes();
+  const inputModes = new TeamTerminalInputModes({ now: options.now });
   const team = { subscribe: vi.fn(() => true), noteSharedInput: vi.fn(), inputModeChanged: vi.fn(), hasEditor: vi.fn(() => true) };
   const dispatcher = new CollaborationTerminalDispatcher({ authority, terminal, control, inputModes, team: () => team });
   const send = (actorId: string, type: "input_shared" | "paste_shared", data = "echo hi\r") => dispatcher.dispatch({
@@ -303,6 +303,27 @@ describe("team terminal requests to resume shared input", () => {
       .rejects.toMatchObject({ code: "forbidden" });
     expect(inputModes.get(scopeId, incarnation)).toBe("owner");
     control.close();
+  });
+
+  it("refuses a Hand back that finishes admission after its request expired", async () => {
+    let time = 1_000;
+    const { dispatcher, setMode, inputModes, terminal, control } = setup({ now: () => time });
+    try {
+      await setMode("user_owner", "owner");
+      await controlAction(dispatcher, "user_editor", { type: "request_control" });
+      const pending = inputModes.controlRequest(scopeId, incarnation)!;
+      const metadata = await terminal.get();
+      terminal.get.mockResolvedValueOnce(metadata).mockImplementationOnce(async () => {
+        time += 60_000;
+        return metadata;
+      });
+      await expect(controlAction(dispatcher, "user_owner", { type: "decide_control_request", requestId: pending.id, decision: "hand_back" }))
+        .rejects.toMatchObject({ code: "not_found" });
+      expect(inputModes.get(scopeId, incarnation)).toBe("owner");
+    } finally {
+      inputModes.clear();
+      control.close();
+    }
   });
 });
 
