@@ -364,6 +364,7 @@ export function createProjectManager(options: {
   now?: () => string;
   ownerDatabase?: () => Kysely<any> | null | undefined;
   runtimeSlot?: string;
+  folderProjectLimit?: number;
 }) {
   const homePath = resolve(options.homePath);
   const commandRunner = options.runCommand ?? defaultRunCommand;
@@ -377,8 +378,9 @@ export function createProjectManager(options: {
 
   const cloner = createGithubProjectCloner({ homePath, runCommand, env });
 
-  const folderProjects = createFolderProjectMetadata({
-    homePath, runtimeSlot, now: options.now,
+  const { registerLegacyFolder, ...folderProjects } = createFolderProjectMetadata({
+    homePath, runtimeSlot, now: options.now, folderProjectLimit: options.folderProjectLimit,
+    hasDatabase: () => Boolean(options.ownerDatabase?.()),
     lock: createProjectFolderLock(options.ownerDatabase ?? (() => null)),
     readProject: async slug => {
       const record = await registry.peekConfig<ProjectConfig | Omit<ProjectConfig, "kind">>(slug);
@@ -388,8 +390,7 @@ export function createProjectManager(options: {
   });
 
   return {
-    readFolderMetadata: folderProjects.readFolderMetadata,
-    ensureFolderProject: folderProjects.ensureFolderProject,
+    ...folderProjects,
     cloneRepositoryToFolder: cloner.cloneRepositoryToFolder,
     async createProject(input: {
       url?: string;
@@ -507,8 +508,8 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
-        return options.ownerDatabase?.()
-          ? folderProjects.registerLegacyFolder({
+        return options.ownerDatabase
+          ? registerLegacyFolder({
             path: relative(realHomePath, realLocalPath), ownerScope, slug,
           }, create)
           : create();

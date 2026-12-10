@@ -30,6 +30,7 @@ import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEven
 import { DesktopComputerBindingProvider } from "./features/settings/DesktopComputerBindingProvider";
 import { DesktopStudioFlagsBridge, useDesktopStudioGate } from "./features/studio/use-desktop-studio-flags";
 import { useClientViewMode } from "./stores/studio/studio-shell";
+import { useSessionRejectedNotice } from "./features/signin/use-session-rejected-notice";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
@@ -44,6 +45,8 @@ export default function App() {
   useEffect(() => wireSharedAppDeepLinks(), []);
   useEffect(() => { if (status === "signed-in") return wireDesktopNotificationRouting(); }, [scope, status]);
   useEffect(() => startDesktopProviderCatalogCoordinator(), []);
+  // t22n P2: main sends this only while signed in, when the computer keeps refusing a sign-in the platform accepts.
+  useSessionRejectedNotice();
 
   useEffect(() => {
     wireConnectionEvents();

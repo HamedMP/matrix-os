@@ -1,10 +1,11 @@
+import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 import { relativeAge } from "./current-computer.js";
 import type { SidebarRow } from "./session-tree.js";
 import { computerForest, forestRow, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
 import { sidebarChatKey, type SidebarChatSource, type SidebarComputerSource, type SidebarSources } from "./sidebar-model.js";
-import { sidebarStatusShelf, type SidebarLifecycleFacts } from "./sidebar-shelves.js";
+import { attentionStatusOf, lifecycleAttention, sidebarStatusShelf, type SidebarLifecycleFacts, type SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar slice 1c (Figma 97.9 `3620:2` Home · Inbox; requests/sidebar-option-a.md "UX research CONFIRMED"): the
@@ -13,9 +14,9 @@ import { sidebarStatusShelf, type SidebarLifecycleFacts } from "./sidebar-shelve
  *
  * - Needs you: needs-you items, oldest waiting first, then failed items (flagged; their reason shows in red).
  * - Review: items with an open PR that do not need you.
- * - Snoozed: items with a future `snoozedUntil` or `snooze: "until-reply"` (no source sends them yet).
- * - Settled today: done items whose `settledAt` is today (no source sends it yet).
- * - Archive belongs to the chats/agents owners; the Inbox shows its empty state.
+ * - Snoozed: items effectiveAttention reads as snoozed (the owner's stored attention state, `withAttention`).
+ * - Settled today: done items whose stored `settledAt` is today. Archived items never wait anywhere.
+ * - Settled today and Archive history (studio.attention.list) map back to rows with `inboxHistoryItems`.
  * Computer chips show only when the listed items span 2+ computers. Each section is capped (`limit`) and keeps its total.
  */
 
@@ -60,6 +61,8 @@ export interface InboxItem {
   since: string | null;
   age?: string;
   lifecycle?: SidebarLifecycleFacts;
+  /** The owner-scoped attention item it stands for (snooze, archive and settle act on it); absent without a store. */
+  attentionRef?: AttentionItemRef;
 }
 
 export interface InboxSection { id: InboxSectionId; label: string; items: readonly InboxItem[]; total: number }
@@ -81,6 +84,8 @@ export interface InboxModelOptions {
   computerId?: string | null;
   now?: number;
   limit?: number;
+  /** The owner's idleShelfDays (auto-settle); the contract default when absent. */
+  idleSettleDays?: number;
 }
 
 interface Candidate extends Omit<InboxItem, "computerChip" | "age"> {
@@ -99,16 +104,26 @@ function sameDay(a: number, b: number): boolean {
   return new Date(a).toDateString() === new Date(b).toDateString();
 }
 
-/** The section an item belongs to, or null when it does not wait on the person. */
-function sectionOf(status: StudioStatusKind, pr: Parameters<typeof sidebarStatusShelf>[1], lifecycle: SidebarLifecycleFacts | null | undefined, now: number): { section: InboxSectionId; failed: boolean } | null {
-  const until = parseTime(lifecycle?.snoozedUntil);
-  if (lifecycle?.snooze === "until-reply" || (until !== null && until > now)) return { section: "snoozed", failed: false };
-  const { shelf, failed } = sidebarStatusShelf(status, pr);
-  if (shelf === "needs-you") return { section: "needs-you", failed };
-  if (shelf === "review") return { section: "review", failed: false };
-  const settled = parseTime(lifecycle?.settledAt);
-  if (shelf === "done" && settled !== null && sameDay(settled, now)) return { section: "settled", failed: false };
-  return null;
+interface PlaceInput { status: StudioStatusKind; pr: SidebarPrFact | null | undefined; lifecycle: SidebarLifecycleFacts | null | undefined; updatedAt: string | null | undefined }
+type Place = (input: PlaceInput) => { section: InboxSectionId; failed: boolean } | null;
+
+/**
+ * The section an item belongs to, or null when it does not wait on the person. effectiveAttention places it, like the
+ * sidebar: archived items never wait; snoozed ones sit on Snoozed until they wake; done items settled today (stored) on
+ * Settled today.
+ */
+function placeIn(now: number, idleSettleDays: number | undefined): Place {
+  return ({ status, pr, lifecycle, updatedAt }) => {
+    const attention = lifecycleAttention(lifecycle, { status: attentionStatusOf(status), updatedAt, pr }, { nowMs: now, idleSettleDays });
+    if (attention.archived) return null;
+    if (attention.snoozed) return { section: "snoozed", failed: false };
+    const { shelf, failed } = sidebarStatusShelf(status, pr);
+    if (shelf === "needs-you") return { section: "needs-you", failed };
+    if (shelf === "review") return { section: "review", failed: false };
+    const settled = parseTime(lifecycle?.settledAt);
+    if (shelf === "done" && attention.settled && settled !== null && sameDay(settled, now)) return { section: "settled", failed: false };
+    return null;
+  };
 }
 
 /** An age ("16h") or a bare status word is not a failure reason; the age shows only at the row's right edge. */
@@ -153,7 +168,7 @@ function sortSection(id: InboxSectionId, items: Candidate[]): Candidate[] {
   }
 }
 
-function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
+function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
   const out: Candidate[] = [];
   // A cross-computer parent (a swarm coordinator on another computer) is named by its node.
   const nodeTitles = new Map((sources.agents ?? []).map((agent) => [`${agent.runtimeSlot ?? ""}\u0000${agent.nodeId}`, agent.title]));
@@ -168,7 +183,7 @@ function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
       if (listed && !(terminalId && seenTerminals.has(terminalId))) {
         if (terminalId) seenTerminals.add(terminalId);
         const lifecycle = item.node?.lifecycle ?? item.terminal?.lifecycle ?? null;
-        const placed = sectionOf(item.status, item.node?.pr ?? item.terminal?.pr, lifecycle, now);
+        const placed = place({ status: item.status, pr: item.node?.pr ?? item.terminal?.pr, lifecycle, updatedAt: item.updatedAt });
         if (placed) {
           const row = forestRow(item, 0, {}, ctx);
           const projectId = item.terminal?.projectId ?? null;
@@ -184,7 +199,7 @@ function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
             ...(reason ? { reason } : {}), ...(space ? { space } : {}),
             ...(parentTitle ? { parent: parentTitle } : {}),
             ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
-            ...(lifecycle ? { lifecycle } : {}),
+            ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}),
           });
         }
       }
@@ -195,8 +210,8 @@ function nodeCandidates(sources: SidebarSources, now: number): Candidate[] {
   return out;
 }
 
-function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, now: number): Candidate | null {
-  const placed = sectionOf(chat.status, chat.pr, chat.lifecycle, now);
+function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, place: Place): Candidate | null {
+  const placed = place({ status: chat.status, pr: chat.pr, lifecycle: chat.lifecycle, updatedAt: chat.updatedAt });
   if (!placed) return null;
   const { id, title, status, meta, ref } = chat;
   const project = chat.projectId ? sources.computers.find((computer) => computer.id === chat.computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
@@ -206,7 +221,7 @@ function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, now: nu
     since: chat.updatedAt ?? null, section: placed.section,
     ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
     ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
-    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}),
+    ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}),
   };
 }
 
@@ -219,9 +234,10 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
   const computers = sources.computers.map((computer) => ({ id: computer.id, label: computer.label }));
   const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
   const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
+  const place = placeIn(now, options.idleSettleDays);
   const all = [
-    ...nodeCandidates(sources, now),
-    ...(sources.chats ?? []).slice(0, MAX_CHATS).flatMap((chat) => chatCandidate(sources, chat, now) ?? []),
+    ...nodeCandidates(sources, place),
+    ...(sources.chats ?? []).slice(0, MAX_CHATS).flatMap((chat) => chatCandidate(sources, chat, place) ?? []),
   ];
   const badge = all.filter((item) => item.section === "needs-you").length;
   const visible = computerId ? all.filter((item) => item.computerId === computerId) : all;
@@ -259,4 +275,41 @@ export function buildInboxModel(sources: SidebarSources, options: InboxModelOpti
     computers,
     computerId,
   };
+}
+
+const CLOSED_TITLES: Record<AttentionItemRef["kind"], string> = { terminal: "Closed terminal", "native-terminal": "Closed terminal", agent: "Agent", chat: "Chat" };
+
+/**
+ * Settled and Archive history (studio.attention.list pages) as Inbox rows: an item the sources still list keeps its row
+ * (it opens like a sidebar click); one they no longer list (a closed terminal) shows a kind label and is inert, but can
+ * still be unarchived. `since` is when it settled or was archived.
+ */
+export function inboxHistoryItems(sources: SidebarSources, states: readonly AttentionState[], options: { now: number; shelf: "settled" | "archived" }): InboxItem[] {
+  const known = new Map<string, Candidate>();
+  const any: Place = ({ status }) => ({ section: "settled", failed: status === "failed" });
+  const index = (candidate: Candidate | null) => {
+    const ref = candidate?.attentionRef;
+    if (candidate && ref && !known.has(attentionItemKey(ref))) known.set(attentionItemKey(ref), candidate);
+  };
+  nodeCandidates(sources, any).forEach(index);
+  for (const chat of (sources.chats ?? []).slice(0, MAX_CHATS)) index(chatCandidate(sources, chat, any));
+  return states.map((state): InboxItem => {
+    const key = attentionItemKey(state.item);
+    const since = (options.shelf === "settled" ? state.settledAt : state.archivedAt) ?? state.updatedAt;
+    const age = relativeAge(since ?? undefined, options.now);
+    const hit = known.get(key);
+    if (hit) {
+      const { section: _section, projectKey: _projectKey, ...item } = hit;
+      return { ...item, since, ...(age ? { age } : {}), attentionRef: state.item };
+    }
+    const title = CLOSED_TITLES[state.item.kind];
+    const rowKey = `attention:${key}`;
+    const row: InboxItem["row"] = state.item.kind === "chat"
+      ? { type: "chat", key: rowKey, depth: 0, chat: { id: state.item.chatId, title, status: "idle" }, pinned: false }
+      : { type: "session", key: rowKey, depth: 0, computerId: state.item.computerId, projectId: LOOSE_PROJECT_ID, inert: true, session: { id: key, title, kind: state.item.kind === "agent" ? "agent" : "terminal", status: "idle" } };
+    return {
+      key: rowKey, kind: state.item.kind === "native-terminal" ? "terminal" : state.item.kind, title, status: "idle", failed: false, row, inert: true, computerId: state.item.computerId,
+      since, ...(age ? { age } : {}), attentionRef: state.item,
+    };
+  });
 }

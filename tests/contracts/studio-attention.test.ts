@@ -31,6 +31,22 @@ function apply(state: AttentionState | null, action: Parameters<typeof applyAtte
 }
 
 describe("attention item refs", () => {
+  // fid-shell: This Computer and SSH terminals (Electron's local engine) have no tws_/tt_ ids, only a native address.
+  it("keys This Computer and SSH terminals by native address, and refuses gateway computers or bad addresses", () => {
+    const local = { kind: "native-terminal", computerId: "local", address: "t14m" } as const;
+    const remote = { kind: "native-terminal", computerId: "ssh:build-box", address: "vps/t7" } as const;
+    expect(AttentionItemRefSchema.safeParse(local).success).toBe(true);
+    expect(AttentionItemRefSchema.safeParse(remote).success).toBe(true);
+    expect(attentionItemKey(local)).toBe("native-terminal|local|t14m");
+    expect(attentionItemKey(remote)).toBe("native-terminal|ssh:build-box|vps/t7");
+    expect(attentionItemKey(local)).not.toBe(attentionItemKey({ ...local, computerId: "ssh:build-box" }));
+    expect(AttentionItemRefSchema.safeParse({ ...local, computerId: "computer:main" }).success).toBe(false);
+    for (const address of ["", "t", "x14", "../t1", "a/b/t1", "T1", `${"a".repeat(33)}/t1`]) {
+      expect(AttentionItemRefSchema.safeParse({ ...local, address }).success).toBe(false);
+    }
+    expect(AttentionItemRefSchema.safeParse({ ...local, extra: 1 }).success).toBe(false);
+  });
+
   it("keys chats, terminals (with incarnation) and agents per computer, one key per item", () => {
     expect(attentionItemKey(terminal)).toBe(`terminal|local|${WS}|${TAB}|${INC}`);
     expect(attentionItemKey({ ...terminal, incarnation: undefined })).toBe(`terminal|local|${WS}|${TAB}|`);

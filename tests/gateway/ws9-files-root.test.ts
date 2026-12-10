@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { createFilesRootPolicy, registerFilesRootPolicy } from "../../packages/gateway/src/files-root.js";
+import { Kysely } from "kysely";
+import { KyselyPGlite } from "kysely-pglite";
+import { createFileTagsRecentsRepository } from "../../packages/gateway/src/files/tags-recents-repository.js";
+import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
+import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
+import { renameJournalPath } from "../../packages/gateway/src/file-jobs/batch-rename.js";
 
 /**
  * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
@@ -155,18 +161,14 @@ describe("Files state features on a separate root", () => {
     release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
   });
 
-  it("refuses Trash, versions, tags, recents, jobs and search, and writes nothing into the home", async () => {
+  it("refuses Trash, versions and text search, and writes nothing into the home", async () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
     const refused = [
       await post(app, "/api/files/delete", { path: "notes.md" }),
       await get(app, "/api/files/trash", {}),
       await get(app, "/api/files/versions", { path: "notes.md" }),
-      await get(app, "/api/files/tags", { dir: "" }),
-      await get(app, "/api/files/recents", {}),
-      await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] }),
       await get(app, "/api/files/text-search", { q: "Notes" }),
-      await get(app, "/api/files/search", { q: "notes" }),
     ];
     for (const response of refused) expect(response.status).toBe(503);
     expect(existsSync(join(home, "notes.md"))).toBe(true);
@@ -179,5 +181,71 @@ describe("Files state features on a separate root", () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: matrixHome, stateHome: matrixHome });
     expect((await get(app, "/api/files/trash", {})).status).not.toBe(503);
+  });
+});
+
+// Part B1: features that keep no state in the root come back on This computer's home.
+describe("Files features with no state in the root (B1)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("searches names in the home, never inside excluded folders", async () => {
+    writeFileSync(join(home, "projects/site/notes-site.md"), "x");
+    writeFileSync(join(home, ".aws/notes-aws.md"), "x");
+    writeFileSync(join(matrixHome, "notes-matrix.md"), "x");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    const response = await get(app, "/api/files/search", { q: "notes" });
+    expect(response.status).toBe(200);
+    const found = ((await response.json()) as { results: Array<{ path: string }> }).results.map((result) => result.path);
+    expect(found).toEqual(expect.arrayContaining(["notes.md", "projects/site/notes-site.md"]));
+    expect(found.some((path) => path.includes("notes-aws") || path.includes("notes-matrix"))).toBe(false);
+  });
+
+  it("tags files in the home (state in Postgres) and refuses excluded ones", async () => {
+    const pglite = await KyselyPGlite.create();
+    const db = new Kysely<any>({ dialect: pglite.dialect });
+    try {
+      const repository = createFileTagsRecentsRepository(db);
+      await repository.bootstrap();
+      const app = new Hono();
+      registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+      registerFileTagsRecentsRoutes(app, { homePath: home, repository, ownerOf: () => "owner-1", enabled: () => true });
+      expect((await post(app, "/api/files/tags", { path: "notes.md", tag: "red", on: true })).status).toBeLessThan(300);
+      expect((await post(app, "/api/files/tags", { path: ".aws/credentials", tag: "red", on: true })).status).toBeGreaterThanOrEqual(400);
+      // Review nit: the tag route itself refuses a path through a symlink into an excluded folder (resolved check
+      // for writes), even without the Files routes' excluded answer in front of it.
+      const tagsOnly = new Hono();
+      registerFileTagsRecentsRoutes(tagsOnly, { homePath: home, repository, ownerOf: () => "owner-1", enabled: () => true });
+      expect((await post(tagsOnly, "/api/files/tags", { path: "keys/id_ed25519", tag: "red", on: true })).status).toBeGreaterThanOrEqual(400);
+      expect((await post(tagsOnly, "/api/files/tags", { path: "notes.md", tag: "blue", on: true })).status).toBeLessThan(300);
+      expect((await get(app, "/api/files/recents", {})).status).toBe(200);
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
+// Part B2: file jobs on This computer's home. Archives are the user's own files; the batch-rename journal is Files'
+// state and lives in MATRIX_HOME.
+describe("File jobs on This computer's home (B2)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("compresses and batch-renames in the home, keeping the rename journal in MATRIX_HOME", async () => {
+    writeFileSync(join(home, "projects/site/a.txt"), "a");
+    writeFileSync(join(home, "projects/site/b.txt"), "b");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    registerFileJobRoutes(app, { homePath: home, stateHome: matrixHome, enabled: () => true, ownerOf: () => "owner-1" });
+    expect((await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] })).status).toBeLessThan(300);
+    const renamed = await post(app, "/api/files/jobs/batch-rename", { folder: "projects/site", renames: [{ from: "a.txt", to: "a2.txt" }, { from: "b.txt", to: "b2.txt" }] });
+    expect(renamed.status).toBeLessThan(300);
+    expect(existsSync(join(home, "projects/site/a2.txt"))).toBe(true);
+    expect(existsSync(join(home, "system"))).toBe(false);
+    expect(renameJournalPath(home, matrixHome).startsWith(`${matrixHome}/`)).toBe(true);
+    expect(renameJournalPath(matrixHome, matrixHome)).toBe(join(matrixHome, "system/file-jobs/rename-journal.json"));
   });
 });

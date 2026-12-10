@@ -17,6 +17,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
+  useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -71,6 +72,9 @@ const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
 const webUiConfigClient = () => getShellMatrixClient() as unknown as UiConfigSdkClient;
 /** Section 89: the account client for computer identities. Web has no This Mac, so no device key. */
 const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIdentityClient;
+/** Attention shelves (snooze, settle, Archive): `client.studio.attention.*` on the same account client. */
+const webAttentionClient = () => getShellMatrixClient() as unknown as AttentionSdkClient;
+const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
 
 const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
@@ -182,9 +186,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
-  const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
+  // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert with no owner).
+  const attention = useStudioAttention(startup.cacheScope?.userId ?? null, webAttentionClient, sidebarSources, { defaultComputerId: COMPUTER_ID, notify: attentionNotify });
+  const placedSources = attention.sources;
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
+  const settleDerived = attention.settleDerived;
+  useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -411,6 +421,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, []);
 
   const openRow = (row: SidebarRow) => {
+    // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
+    attention.visitRow(row);
     if (row.type === "session") { setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") openChatRow(row.chat.id);
   };
@@ -422,7 +434,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
-  const inboxHost: StudioInboxHost = { sources: sidebarSources, onOpen: (item) => openRow(item.row) };
+  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
@@ -541,7 +553,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
-            inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: openStudioInbox }}
+            inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
+            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
           />}

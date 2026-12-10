@@ -433,6 +433,8 @@ if (!gotLock) {
         loadProfile: () => store.get("profile"),
         saveProfile: (profile) => store.set("profile", profile),
         clearProfile: () => store.delete("profile"),
+        // t22n P2: the computer keeps refusing a sign-in the platform accepts; the renderer offers 'Sign in again'.
+        onSessionRejected: () => sendEvent("auth:session-rejected", {}),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
           resetRoutedBrowser(ws9Router);

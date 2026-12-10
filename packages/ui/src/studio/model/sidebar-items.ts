@@ -1,9 +1,11 @@
-import { effectiveAttention, type AttentionItemFacts } from "@matrix-os/contracts/studio";
+import type { AttentionItemFacts, EffectiveAttention } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
-import { SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarStatusShelf } from "./sidebar-shelves.js";
+import {
+  attentionStatusOf, lifecycleAttention, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
+} from "./sidebar-shelves.js";
 import type { SidebarChatSource, SidebarComputerSource } from "./sidebar-model.js";
 
 /**
@@ -40,6 +42,7 @@ export interface Ctx {
   /** Offline or unavailable computers: their rows are dimmed. */
   offline: ReadonlySet<string>;
   shelves: Map<Item, SidebarStatusShelf>;
+  attention: Map<Item, EffectiveAttention>;
 }
 
 export interface Builder {
@@ -116,21 +119,34 @@ function attentionStatus(ctx: Ctx, item: Item): AttentionItemFacts["status"] {
   const shelf = itemShelf(ctx, item);
   if (shelf === "needs-you") return item.status === "failed" ? "failed" : "needs-you";
   if (shelf === "working" || shelf === "idle" || shelf === "done") return shelf;
-  const own = item.status;
-  return own === "needs-you" || own === "failed" || own === "working" || own === "done" ? own : "idle";
+  return attentionStatusOf(item.status);
 }
 
 const itemPr = (item: Item) => (item.kind === "chat" ? item.chat.pr : item.node.node?.pr ?? item.node.terminal?.pr) ?? null;
 
+/** The item's own lifecycle facts: an agent's, else its terminal's (the Inbox reads them the same way). */
+export const itemLifecycle = (item: Item): SidebarLifecycleFacts | null =>
+  (item.kind === "chat" ? item.chat.lifecycle : item.node.node?.lifecycle ?? item.node.terminal?.lifecycle) ?? null;
+
 /**
- * t14m (idleShelfDays = 7, one auto-settle setting): a done item settles on a merged PR or after `idleShelfDays` idle
- * (`effectiveAttention`, herdr-parity's shared rule) and leaves Live. No attention store yet, so the state is null.
- * Idle (not done) items never settle here; they stay on their group's Idle shelf.
+ * t14m (idleShelfDays = 7, one auto-settle setting) and the attention store: `effectiveAttention` over the owner's
+ * stored state (lifecycle facts). Archived and snoozed items leave Live; a done item settles on visit, a merged PR or
+ * after `idleShelfDays` idle and leaves Live until newer activity. Idle (not done) items never settle; they stay on
+ * their group's Idle shelf. A swarm reads its most urgent shelf, so a worker that needs you keeps it from settling.
  */
-export function isSettled(ctx: Ctx, item: Item): boolean {
-  const pr = itemPr(item);
-  const facts: AttentionItemFacts = { status: attentionStatus(ctx, item), lastActivityAt: item.updatedAt ?? null, ...(pr ? { pr } : {}) };
-  return effectiveAttention(null, facts, { nowMs: ctx.now, idleSettleDays: ctx.config.idleShelfDays }).settled;
+export function itemAttention(ctx: Ctx, item: Item): EffectiveAttention {
+  const hit = ctx.attention.get(item);
+  if (hit) return hit;
+  const result = lifecycleAttention(itemLifecycle(item), { status: attentionStatus(ctx, item), updatedAt: item.updatedAt, pr: itemPr(item) },
+    { nowMs: ctx.now, idleSettleDays: ctx.config.idleShelfDays });
+  ctx.attention.set(item, result);
+  return result;
+}
+
+/** Whether an item stays out of Live: archived, snoozed or settled. */
+export function isShelved(ctx: Ctx, item: Item): boolean {
+  const attention = itemAttention(ctx, item);
+  return attention.archived || attention.snoozed || attention.settled;
 }
 
 /** A collapsed group's roll-up: one entry per item, at the item's shelf (a swarm counts once, at its most urgent). */

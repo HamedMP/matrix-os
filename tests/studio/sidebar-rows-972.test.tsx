@@ -133,6 +133,13 @@ describe("Archive N footer", () => {
     expect(screen.queryByRole("treeitem", { name: /^Archive/ })).toBeNull();
   });
 
+  // ui-review (slice 3 nit): with nothing to open it on, the row would be a focusable dead tree item; it stays hidden.
+  it("is absent when the host can't open the archive", () => {
+    renderSidebar({ archivedCount: 41 });
+    expect(screen.queryByRole("treeitem", { name: /^Archive/ })).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+  });
+
   it("ends Live as a muted row that opens the archive", () => {
     const onOpenArchive = vi.fn();
     renderSidebar({ archivedCount: 41, onOpenArchive });

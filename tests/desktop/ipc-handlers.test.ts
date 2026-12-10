@@ -177,6 +177,13 @@ describe("registerIpcHandlers", () => {
     expect(harness.ctx.auth.expireSession).not.toHaveBeenCalled();
   });
 
+  // t22n P2: the user's 'Sign in again' after main reported a rejected sign-in drops the credential (profile kept).
+  it("auth:reauthenticate drops the session for a fresh sign-in", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:reauthenticate")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.expireSession).toHaveBeenCalledTimes(1);
+  });
+
   it("returns a generic error when handler implementations throw raw errors", async () => {
     const harness = makeHarness();
     vi.mocked(harness.ctx.auth.signOut).mockRejectedValue(

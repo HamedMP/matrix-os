@@ -22,6 +22,7 @@ import type { StudioV2ModuleContext, StudioV2ModuleHandle, StudioV2Port } from "
 /** Same id and shape as the composer's built-in `gateway.productAnalytics` port. */
 const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
+import { gatewayFilesRoot } from "../files-root.js";
 
 /**
  * `desktop.icons.placeNew` for other gateway modules (D20 port): WS-7 personal
@@ -130,6 +131,9 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   // A batch rename a crash interrupted is rolled back before anything can touch those files.
   try {
     if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+    // D9: an account-home Files root keeps its own journal in MATRIX_HOME.
+    const files = gatewayFilesRoot(ctx.homePath);
+    if (files.separate && await recoverBatchRenames(files.root, undefined, files.stateHome)) console.warn("[ws9] Rolled back an interrupted batch rename in the account home");
   } catch (error: unknown) {
     console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
   }
@@ -166,7 +170,9 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
   registerFileJobRoutes(ctx.app, {
-    homePath: ctx.homePath,
+    // D9: jobs act on the Files root; the rename journal stays in MATRIX_HOME.
+    homePath: gatewayFilesRoot(ctx.homePath).root,
+    stateHome: gatewayFilesRoot(ctx.homePath).stateHome,
     enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     ownerOf: (c) => ctx.requirePrincipal(c).userId,
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
@@ -178,7 +184,8 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   const stopFollowingMoves = tagsRecents ? setFilesMovedListener((ownerId, moves) => tagsRecents.movePaths(ownerId, moves)) : () => {};
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
-      homePath: ctx.homePath,
+      // D9: tags and recents name paths in the Files root (This computer's home when it is set).
+      homePath: gatewayFilesRoot(ctx.homePath).root,
       repository: tagsRecents,
       ownerOf: (c) => ctx.requirePrincipal(c).userId,
       enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
