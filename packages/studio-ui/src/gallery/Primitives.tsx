@@ -194,6 +194,9 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           <FilterChip label="All" />
           <FilterChip label="Stalled · 1" selected />
           <FilterChip label="Deadlock" />
+          <FilterChip label="Linear · ENG" variant="outline" />
+          <FilterChip label="All 11" variant="tag" />
+          <FilterChip label="Browsers 4" variant="tag" selected />
         </Row>
         <InboxRow context="ws11-team · opencode · kiki-staging" pill={{ label: "Stalled", tone: "needs-you" }} title="No progress for 14 min" line="Idle since 13:58 · re-ping in 16m."
           selected onSelect={() => notify("row")} actions={<><Button size="sm" variant="primary">Nudge</Button><Button size="sm">Interrupt</Button><Button size="sm" variant="ghost">Open</Button></>} />

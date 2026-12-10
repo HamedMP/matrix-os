@@ -4,16 +4,36 @@ import { Pill, type PillTone } from "./badges";
 
 /**
  * Filter chip (Agents › Activity filters 3442:238698): 25px pill on the sunken surface, 12 medium muted;
- * the active chip fills with the primary action colour.
+ * the active chip fills with the primary action colour. `outline`: inactive chips are hairline-bordered on the
+ * base surface (Tasks source chips, 3e.5 `3045:9368`). `tag`: 20px square tags with the brand fill when active
+ * (Running · Browsers 4, 84.15 `3283:211915`).
  */
-export function FilterChip({ label, selected = false, className, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & { label: string; selected?: boolean }) {
+export function FilterChip({ label, selected = false, variant = "sunken", className, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & { label: string; selected?: boolean; variant?: "sunken" | "outline" | "tag" }) {
+  if (variant === "tag") {
+    return (
+      <button
+        type="button"
+        aria-pressed={selected}
+        className={cx(
+          "type-caption-medium inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-sm px-1.5",
+          selected ? "bg-brand-accent text-brand-on-accent" : "bg-surface-sunken text-text-muted hover:bg-surface-hover hover:text-text-primary",
+          className,
+        )}
+        {...rest}
+      >
+        {label}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
       aria-pressed={selected}
       className={cx(
         "type-small-medium inline-flex h-[25px] shrink-0 items-center whitespace-nowrap rounded-full px-2.5",
-        selected ? "bg-action-primary text-action-primary-fg" : "bg-surface-sunken text-text-muted hover:bg-surface-hover hover:text-text-primary",
+        selected ? "bg-action-primary text-action-primary-fg"
+          : variant === "outline" ? "border border-border-default bg-surface-base text-text-muted hover:bg-surface-hover hover:text-text-primary"
+            : "bg-surface-sunken text-text-muted hover:bg-surface-hover hover:text-text-primary",
         className,
       )}
       {...rest}
