@@ -14,6 +14,10 @@ import { hardAttachUrl, openHardAttach, type GridSize, type HardConnection } fro
 import { isLocal, localBridge, type LocalStreamHandle } from "./local";
 import type { PaneTarget } from "./layout";
 import { TERMINAL_FONT, terminalTheme } from "./xterm-theme";
+import { chosenXtermTheme, useTerminalAppearance } from "./appearance";
+
+/** The pane's colours: the look chosen in Settings › Terminal, else the Figma `term/*` tokens. */
+const paneTheme = () => chosenXtermTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light") ?? terminalTheme();
 
 /**
  * One terminal (xterm.js) streaming a computer terminal through the SDK's
@@ -78,7 +82,7 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     if (!element) return;
     const term = new Terminal({
       ...TERMINAL_FONT,
-      theme: terminalTheme(),
+      theme: paneTheme(),
       allowProposedApi: true,
       cursorBlink: false,
       scrollback: 5_000,
@@ -120,7 +124,18 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     const handleFocus = () => onFocusRef.current();
     textarea?.addEventListener("focus", handleFocus);
 
-    const themeObserver = new MutationObserver(() => { term.options.theme = terminalTheme(); });
+    // The padding around the grid takes the look's background too, so a chosen look has no token-coloured frame.
+    const applyTheme = () => {
+      const theme = paneTheme();
+      term.options.theme = theme;
+      if (element.parentElement) element.parentElement.style.backgroundColor = theme.background ?? "";
+    };
+    applyTheme();
+    const themeObserver = new MutationObserver(applyTheme);
+    if (useTerminalAppearance.getState().status === "idle") void useTerminalAppearance.getState().load();
+    const appearanceChanged = useTerminalAppearance.subscribe((next, previous) => {
+      if (next.doc !== previous.doc || next.themes !== previous.themes) applyTheme();
+    });
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 
     // Computer terminals share their workspace's canonical grid (the gateway sizes it; App OS
@@ -192,6 +207,7 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
       if (resizeTimer) clearTimeout(resizeTimer);
       observer.disconnect();
       themeObserver.disconnect();
+      appearanceChanged();
       textarea?.removeEventListener("focus", handleFocus);
       live.delete(paneId);
       termRef.current = null;
