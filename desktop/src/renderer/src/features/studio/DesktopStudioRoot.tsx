@@ -62,6 +62,7 @@ import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMas
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
+import { useDesktopHostShortcuts } from "../../lib/desktop-host-shortcuts";
 import { useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
@@ -242,6 +243,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  // 3b.12: keys Electron binds outside the registry (Settings ⌘, from its own catalog), with the current binding.
+  const hostShortcuts = useDesktopHostShortcuts();
   const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, undefined, useDesktopStudioMaterial());
   useStudioActiveViewMarker(true);
@@ -753,7 +756,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} hostShortcuts={hostShortcuts} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
       {chatDeleteDialog}
     </div>
   );
