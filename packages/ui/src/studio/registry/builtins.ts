@@ -5,7 +5,7 @@ import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } 
 import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
 import { registerStudioScopePageSurfaces } from "../shell/scope-page-register.js";
 import { registerFolderPageSurface } from "../folder-page/folder-page-surface.js";
-import { registerStudioSharedSurface } from "../shell/StudioShared.js";
+import { registerStudioSharedSurface } from "../shell/shared-register.js";
 
 /**
  * WS-3's own rail items (Studio, Apps, Files, Inbox, More, Settings). Agents, Team, Rabbits, Brain and Schedules are

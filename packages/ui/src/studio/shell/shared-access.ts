@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import { CollaborationScopeSchema, type CollaborationScope } from "@matrix-os/contracts";
 import { StudioSharedLocatorSchema, type StudioSharedLocator } from "./shared-open.js";
 
@@ -38,7 +38,12 @@ export interface StudioSharedHost {
   close?(tabId: string): void;
 }
 
+/** Hosts provide it around their tab panels; the registered `__shared__` surface only receives tab props. */
+export const StudioSharedContext = createContext<StudioSharedHost | null>(null);
+
 export const STUDIO_SHARED_REAUTHORIZE_TIMEOUT_MS = 10_000;
+/** Manual Retry attempts per item while its owner's computer is offline; there is no automatic retry. */
+export const STUDIO_SHARED_MAX_RETRIES = 3;
 
 const unavailable = (reason: StudioSharedUnavailableReason): StudioSharedAccess => ({ status: "unavailable", reason });
 

@@ -104,6 +104,8 @@ export * from "./shell/studio-attention.js";
 export * from "./shell/shared-open.js";
 export * from "./shell/shared-access.js";
 export * from "./shell/StudioShared.js";
+export * from "./shell/shared-host.js";
+export * from "./shell/shared-register.js";
 export * from "./shell/attention-actions.js";
 export * from "./shell/attention-row-menu.js";
 export { localMidnightIso, useInboxHistory } from "./shell/inbox-history.js";
