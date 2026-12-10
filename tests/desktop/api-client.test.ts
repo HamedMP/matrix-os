@@ -14,6 +14,25 @@ describe("buildGatewayUrl", () => {
       fetchFn: vi.fn(async () => jsonResponse(400, { code: "invalid_request", reason: "prompt_too_large", message: "private" })) });
     await expect(api.post("/api/other", {})).rejects.toMatchObject({ httpStatus: 400, reason: undefined });
   });
+  // UI review (8f11780da9). Fault: Electron dropped the Store's org refusal details, so a member could
+  // not ask the org for the refused release. Other routes never carry a response body on the error.
+  it("keeps a Store refusal's JSON body for the Store to validate, and no other route's", async () => {
+    const body = { error: "org_approval_required", block: { org: { id: "org_acme", name: "Acme" }, listingId: "abc:garden", versionId: "abc:garden@1.1.0" } };
+    // Codex r8 P3: only the fields the Store reads are kept, never the rest of a body.
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, { ...body, debug: "internal detail" })) });
+    const kept = await api.post("/api/store/installed/garden/update", {}).catch((failure: unknown) => failure as { payload?: unknown; httpStatus?: number });
+    expect(kept.httpStatus).toBe(423);
+    // Codex r9 (r8 P3-1 partial): only a validated block on a 423 is kept; the code travels as `detail`.
+    expect(kept.payload).toEqual({ block: body.block });
+    for (const [status, sent] of [[423, { ...body, block: { ...body.block, scopes: ["gmail.send"] } }], [423, { error: "x".repeat(5000) }], [409, body]] as const) {
+      const refused = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(status, sent)) });
+      const failure = await refused.post("/api/store/installed/garden/update", {}).catch((caught: unknown) => caught as { payload?: unknown });
+      expect(failure.payload).toBeUndefined();
+    }
+    const other = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, body)) });
+    const error = await other.post("/api/other", {}).catch((failure: unknown) => failure as { payload?: unknown });
+    expect(error.payload).toBeUndefined();
+  });
   it("joins base and path", () => {
     expect(buildGatewayUrl("https://app.matrix-os.com", "/api/workspace/projects", "primary")).toBe(
       "https://app.matrix-os.com/api/workspace/projects",

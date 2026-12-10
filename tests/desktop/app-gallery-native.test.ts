@@ -43,9 +43,13 @@ describe("Electron Desktop gallery", () => {
   });
 
   it("allows starter inventory only, while denying forged senders, wrong apps and retired owner registrations", async () => {
-    const { bridge, fetchFn, changeOwner } = fixture();
+    // The gateway vouches for the folder behind the starter's name, then the inventory is read.
+    const { bridge, fetchFn, changeOwner } = fixture(vi.fn<typeof fetch>(async url => new Response(String(url).endsWith("/api/app-gallery/folio/provenance") ? '{"starter":true}' : "{}")));
     bridge.register(72, "folio");
     await bridge.gatewayFetch({ id: 72, url: `${origin}/apps/folio/` }, { url: "/api/integrations" });
+    expect(fetchFn.mock.calls.map(call => String(call[0]))).toEqual([`${origin}/api/app-gallery/folio/provenance`, `${origin}/api/integrations`]);
+    fetchFn.mockClear();
+    await bridge.gatewayFetch(sender, { url: "/api/integrations" });
     await expect(bridge.gatewayFetch({ id: 72, url: `${origin}/apps/folio/` }, { url: "/api/app-gallery" })).rejects.toThrow();
     bridge.register(73, "notes-other");
     bridge.register(74, "custom/app-gallery", "app-gallery");

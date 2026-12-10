@@ -13,7 +13,7 @@ import { registerAppRuntimeRoutes } from "../../packages/gateway/src/server/app-
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { HTTP_CACHE_RESET_PATH, httpCacheResetResponse } from "../../packages/contracts/src/service-worker-retirement.js";
 import { appDomainServiceWorkerResponse } from "../../packages/platform/src/app-domain-service-worker.js";
-import { APP_IFRAME_SANDBOX, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers.js";
+import { APP_IFRAME_SANDBOX, OWNER_PAGE_HEADER, appDocumentSource, injectBridgeIntoAppHtml } from "../../shell/src/components/app-viewer-helpers.js";
 
 const require = createRequire(new URL("../../shell/package.json", import.meta.url));
 const TOKEN = "synthetic-runtime-token-for-browser-check";
@@ -126,12 +126,51 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   expect(framed).toMatchObject({ origin: "null", api: "blocked", bridge: "object" });
 
   const isolated = { origin: "null", api: "blocked", storage: "blocked", worker: "blocked" };
-  for (const path of ["/apps/fixture/", "/apps/fixture/inline.html", "/files/apps/fixture/inline.html", "/api/files/blob?path=apps/fixture/inline.html"]) {
+  for (const path of ["/apps/fixture/", "/apps/fixture/inline.html"]) {
     await page.goto(`${origin}${path}`);
     expect(await readReport(), path).toMatchObject(isolated);
     await page.reload();
     expect(await readReport(), `${path} reloaded`).toMatchObject(isolated);
   }
+  // An owner-file URL opened as a page is inert: plain text under a scriptless sandbox, never run.
+  for (const path of ["/files/apps/fixture/inline.html", "/api/files/blob?path=apps/fixture/inline.html"]) {
+    const opened = (await page.goto(`${origin}${path}`))!;
+    expect(opened.headers()["content-type"], path).toContain("text/plain");
+    expect(opened.headers()["content-security-policy"], path).toContain("sandbox;");
+    expect(await page.locator("html[data-report]").count(), path).toBe(0);
+  }
+  // A frame pointed at an owner-file URL gets the same inert answer: a frame load proves nothing
+  // about who asked, so the page does not run there, sandboxed or not (ENG-764 Codex r8 P1-1).
+  await page.goto(`${origin}/`);
+  for (const sandbox of [APP_IFRAME_SANDBOX, null]) {
+    const ran = await page.evaluate(({ src, sandbox }) => new Promise((resolve) => {
+      addEventListener("message", (event) => { if (event.data?.type === "report") resolve("ran"); });
+      const frame = document.createElement("iframe");
+      if (sandbox) frame.setAttribute("sandbox", sandbox);
+      frame.addEventListener("load", () => setTimeout(() => resolve("inert"), 500));
+      frame.src = src;
+      document.body.append(frame);
+    }), { src: "/files/apps/fixture/inline.html", sandbox });
+    expect(ran, `frame with sandbox ${sandbox}`).toBe("inert");
+  }
+  // A legacy file app still runs the way the shell opens it: the page's text, read from /files/
+  // and marked by the gateway as the owner's own, in the sandboxed srcdoc frame with the bridge.
+  const legacyPage = appDocumentSource("apps/fixture/inline.html", origin);
+  if (legacyPage.kind !== "page") throw new Error("a legacy file app is a page");
+  const read = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return { text: await response.text(), type: response.headers.get("content-type"), ownerPage: response.headers.get("x-matrix-owner-page") };
+  }, legacyPage.url);
+  expect(read).toMatchObject({ type: expect.stringContaining("text/plain"), ownerPage: "1" });
+  expect(OWNER_PAGE_HEADER).toBe("x-matrix-owner-page");
+  const legacy = await page.evaluate(({ srcdoc, sandbox }) => new Promise((resolve) => {
+    addEventListener("message", (event) => { if (event.data?.type === "report") resolve(event.data); });
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", sandbox);
+    frame.srcdoc = srcdoc;
+    document.body.append(frame);
+  }), { srcdoc: injectBridgeIntoAppHtml(read.text, "fixture/inline", {}, legacyPage.baseHref), sandbox: APP_IFRAME_SANDBOX });
+  expect(legacy).toMatchObject({ ...isolated, bridge: "object" });
 
   // An earlier app worker retires on its next update, also when its scope is wider than the app.
   // Only a trusted page can register one here: every isolated page above reports `worker: "blocked"`.

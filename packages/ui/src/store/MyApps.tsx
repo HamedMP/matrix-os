@@ -1,111 +1,150 @@
-import { useEffect, useState } from "react";
-import { STORE_UNDO_MS, deriveStoreIntegrationStates, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreInstalledPage, type StoreUninstallResult } from "@matrix-os/contracts/store";
-import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
-import { StoreRequestError, type StoreClient, type StorePort, type StoreUpdate } from "./store-port.js";
+import { useCallback, useEffect, useState } from "react";
+import { Monitor } from "lucide-react";
+import { STORE_INSTALLED_PAGE_MAX, STORE_UNDO_MS, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreInstalledPage, type StoreUninstallResult, type StoreUpdatesPage } from "@matrix-os/contracts/store";
+import { InstalledTable } from "./InstalledTable.js";
+import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
 import { UpdatesPanel } from "./UpdatesPanel.js";
+import { pendingSlugs, usePendingRecheck } from "./use-pending-recheck.js";
 import { Button } from "../Button.js";
 
-type RowState = { slug: string; kind: "confirm" } | { slug: string; kind: "removing" } | null;
-type Undo = { app: StoreInstalledApp; result: StoreUninstallResult; status: "idle" | "restoring" | "failed" };
+/** One offer per removal, keyed by its Trash entry, so overlapping removals each keep their own Undo. */
+type Undo = { id: string; app: StoreInstalledApp; result: StoreUninstallResult; status: "idle" | "restoring" | "failed" };
 
 function codeOf(error: unknown): string {
   return error instanceof StoreRequestError ? error.code : "unknown";
 }
 
-function limitedBy(app: StoreInstalledApp, inventory: readonly StoreConnection[] | null | undefined): string[] {
-  if (!inventory) return [];
-  const states = deriveStoreIntegrationStates(app.worksWith, inventory);
-  return app.worksWith.filter((service, i) => !service.optional && states[i]?.state !== "connected").map(s => s.name);
-}
-
-function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
-  app: StoreInstalledApp; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
-  row: RowState; setRow(row: RowState): void; onUninstall(app: StoreInstalledApp): void;
-}) {
-  const limited = limitedBy(app, inventory);
-  const states = deriveStoreIntegrationStates(app.worksWith, inventory ?? null);
-  const mine = row?.slug === app.slug ? row : null;
-  return (
-    <li className="mxst-installed" aria-busy={mine?.kind === "removing"}>
-      <StoreAppIcon src={port.iconUrl(app.icon)} name={app.name} size={36} />
-      <span className="mxst-installed__name"><strong>{app.name}</strong><span className="mxst-meta">v{app.version} · {app.creator.name}</span></span>
-      <span className="mxst-installed__chips">
-        {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i]?.state ?? "unknown"} />)}
-        {limited.length > 0 ? <span className="mxst-limited" title={`Connect ${limited.join(", ")} to use everything`}>Limited</span> : null}
-      </span>
-      {mine?.kind === "removing" ? <span className="mxst-muted" role="status">Removing…</span>
-        : mine?.kind === "confirm" ? (
-          <span className="mxst-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
-            <span className="mxst-muted">Move to Trash? Its data stays in your Matrix database.</span>
-            <Button variant="secondary" size="sm" onClick={() => onUninstall(app)}>Move to Trash</Button>
-            <Button variant="ghost" size="sm" onClick={() => setRow(null)}>Cancel</Button>
-          </span>
-        ) : (
-          <span className="mxst-installed__actions">
-            <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>
-            <Button variant="ghost" size="sm" aria-label={`Uninstall ${app.name}`} onClick={() => setRow({ slug: app.slug, kind: "confirm" })}>Uninstall</Button>
-          </span>
-        )}
-    </li>
-  );
-}
-
 /** R-MY-1..4: installed Store apps on this computer, Open, and uninstall with a 5 s Undo. */
 /** `refresh` changes when an install finishes elsewhere: the lists reload in place (an Undo offer stays). */
-export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged }: {
-  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
-  refresh?: number; onBrowse(): void; onChanged(): void;
+export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged, onOpenListing }: {
+  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem" | "showOnDesktop">; inventory: readonly StoreConnection[] | null | undefined;
+  refresh?: number; onBrowse(): void; onChanged(): void; onOpenListing?(listingId: string): void;
 }) {
   const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
   const [updates, reloadUpdates] = useStoreLoad(`updates:${refresh}`, signal => client.updates(signal));
-  const updateItems = updates.status === "ready" ? updates.value : [];
-  const [row, setRow] = useState<RowState>(null);
+  // Codex r10 P1-1 / P2-1: unsettled installs and updates are checked again, less often, then not.
+  const installedRecheck = usePendingRecheck(state, page => pendingSlugs(page.items, app => app.pendingPublication === true), reload);
+  const updatesRecheck = usePendingRecheck(updates, page => pendingSlugs(page.items, row => row.pending === true), reloadUpdates);
+  const stalled = installedRecheck.stalled || updatesRecheck.stalled;
+  const checkAgain = () => {
+    if (installedRecheck.stalled) installedRecheck.checkAgain();
+    if (updatesRecheck.stalled) updatesRecheck.checkAgain();
+  };
+  const [confirmingSlug, setConfirmingSlug] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Record<string, true>>({});
   const [error, setError] = useState<string | null>(null);
-  const [undo, setUndo] = useState<Undo | null>(null);
-
-  // A failed restore stays readable for twice the Undo window, and can be dismissed sooner.
-  useEffect(() => {
-    if (!undo || undo.status === "restoring") return;
-    const timer = setTimeout(() => setUndo(null), undo.status === "failed" ? 2 * STORE_UNDO_MS : STORE_UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [undo]);
+  const [undos, setUndos] = useState<Undo[]>([]);
+  // Every update names its own offer, so a settling restore never touches a newer one.
+  const setOfferStatus = (id: string, status: Undo["status"]) => {
+    setUndos(list => list.map(offer => offer.id === id ? { ...offer, status } : offer));
+  };
+  // Stable, so a re-render never restarts an offer's 5 s timer.
+  const expire = useCallback((id: string) => setUndos(list => list.filter(u => u.id !== id)), []);
 
   // Never clear the row before the server confirms: it shows "Removing…" until then.
   const uninstall = (app: StoreInstalledApp) => {
-    setRow({ slug: app.slug, kind: "removing" });
+    setConfirmingSlug(current => current === app.slug ? null : current);
+    setRemoving(current => ({ ...current, [app.slug]: true }));
     setError(null);
+    const done = () => setRemoving(current => {
+      const { [app.slug]: _finished, ...pending } = current;
+      return pending;
+    });
     client.uninstall(app.slug).then(
-      result => { setRow(null); setUndo({ app, result, status: "idle" }); reload(); reloadUpdates(); onChanged(); },
-      (failure: unknown) => { setRow(null); setError(storeErrorCopy(codeOf(failure))); },
+      result => {
+        done();
+        const offer: Undo = { id: result.undo.entryId, app, result, status: "idle" };
+        setUndos(list => [...list.filter(item => item.id !== offer.id), offer].slice(-STORE_INSTALLED_PAGE_MAX));
+        reload(); reloadUpdates(); onChanged();
+      },
+      (failure: unknown) => { done(); setError(storeErrorCopy(codeOf(failure))); },
     );
   };
   const restore = (current: Undo) => {
-    setUndo({ ...current, status: "restoring" });
+    setOfferStatus(current.id, "restoring");
     client.restore(current.app.slug, { trashPath: current.result.undo.trashPath, entryId: current.result.undo.entryId }).then(
-      () => { setUndo(null); reload(); reloadUpdates(); onChanged(); },
-      () => setUndo({ ...current, status: "failed" }),
+      () => { expire(current.id); reload(); reloadUpdates(); onChanged(); },
+      () => setOfferStatus(current.id, "failed"),
     );
   };
 
-  return <MyAppsBody state={state} reload={reload} updateItems={updateItems} updatesFailed={updates.status === "error"} onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} row={row} setRow={setRow}
-    uninstall={uninstall} error={error} undo={undo} restore={restore} onDismissUndo={() => setUndo(null)} onBrowse={onBrowse} onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />;
+  return (
+    <section aria-labelledby="mxst-my-apps" className="mxst-my-apps">
+      <h2 id="mxst-my-apps" className="mxst-page-title">My apps</h2>
+      {stalled ? <p className="mxst-muted" role="status"><span>Still finishing. Check again later.</span> <Button variant="ghost" size="sm" onClick={checkAgain}>Check again</Button></p> : null}
+      <MyAppsBody state={state} reload={reload} updates={updates}
+        onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
+        removing={removing} onConfirm={setConfirmingSlug} uninstall={uninstall} onBrowse={onBrowse} onOpenListing={onOpenListing}
+        onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />
+      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
+      {undos.length > 0 ? (
+        <div className="mxst-toasts">
+          {undos.map(undo => <UndoToast key={undo.id} undo={undo} restore={restore} expire={expire} />)}
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
+/** A failed restore stays readable longer than the Undo window, and can be dismissed. */
+const FAILED_UNDO_MS = 2 * STORE_UNDO_MS;
 
-function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates, client, port, inventory, row, setRow, uninstall, error, undo, restore, onDismissUndo, onBrowse, onUpdated }: {
-  state: Loadable<StoreInstalledPage>; reload(): void; updateItems: StoreUpdate[]; updatesFailed: boolean; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
-  inventory: readonly StoreConnection[] | null | undefined; row: RowState; setRow(row: RowState): void; uninstall(app: StoreInstalledApp): void;
-  error: string | null; undo: Undo | null; restore(undo: Undo): void; onDismissUndo(): void; onBrowse(): void; onUpdated(): void;
+/** R-MY-4: each offer keeps its own 5 s window and shows the result of a restore. */
+function UndoToast({ undo, restore, expire }: { undo: Undo; restore(undo: Undo): void; expire(id: string): void }) {
+  useEffect(() => {
+    if (undo.status === "restoring") return;
+    const timer = setTimeout(() => expire(undo.id), undo.status === "failed" ? FAILED_UNDO_MS : STORE_UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undo.id, undo.status, expire]);
+  return (
+    <div className="mxst-toast" role="status">
+      {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
+      {undo.status === "failed"
+        ? <Button variant="ghost" size="sm" onClick={() => expire(undo.id)}>Dismiss</Button>
+        : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
+    </div>
+  );
+}
+
+function updateSummary(page: StoreUpdatesPage | null): string {
+  const count = page?.items.length ?? 0;
+  if (!count) return "";
+  return ` · ${count} update${count === 1 ? "" : "s"}${page?.incomplete ? " shown" : ""}`;
+}
+
+function AppUpdates({ state, client, onUpdated, onRefresh, onUpdateSystem }: {
+  state: Loadable<StoreUpdatesPage>; client: StoreClient; onUpdated(): void; onRefresh(): void; onUpdateSystem?(): void;
+}) {
+  if (state.status === "loading") return null;
+  if (state.status === "error") {
+    return <p className="mxst-inline-error" role="alert">Couldn't check for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Try again</Button></p>;
+  }
+  return (
+    <>
+      {state.value.incomplete ? <p className="mxst-muted" role="status">More updates are available.</p> : null}
+      {/* Not an empty success: these apps are not known to be up to date. */}
+      {state.value.unchecked ? (
+        <p className="mxst-muted" role="status">Couldn't check {state.value.unchecked} app{state.value.unchecked === 1 ? "" : "s"} for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Check again</Button></p>
+      ) : null}
+      <UpdatesPanel client={client} updates={state.value.items} onUpdated={onUpdated} onRefresh={onRefresh} onUpdateSystem={onUpdateSystem} />
+    </>
+  );
+}
+
+function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inventory, confirmingSlug, removing, onConfirm, uninstall, onBrowse, onUpdated, onOpenListing }: {
+  state: Loadable<StoreInstalledPage>; reload(): void; updates: Loadable<StoreUpdatesPage>; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem" | "showOnDesktop">;
+  inventory: readonly StoreConnection[] | null | undefined; confirmingSlug: string | null; removing: Readonly<Record<string, true>>; onConfirm(slug: string | null): void;
+  uninstall(app: StoreInstalledApp): void; onBrowse(): void; onUpdated(): void; onOpenListing?(listingId: string): void;
 }) {
   if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
   if (state.status === "error") {
     return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
   }
   const { items, computer } = state.value;
+  const updatePage = updates.status === "ready" ? updates.value : null;
   return (
-    <section aria-labelledby="mxst-my-apps" className="mxst-my-apps">
-      <h2 id="mxst-my-apps" className="mxst-page-title">My apps</h2>
+    <>
       {items.length === 0 ? (
         <div className="mxst-empty-state">
           <p><strong>No apps yet</strong></p>
@@ -114,29 +153,15 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
         </div>
       ) : (
         <>
-          <p className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}{updateItems.length > 0 ? ` · ${updateItems.length} update${updateItems.length === 1 ? "" : "s"}` : ""}</p>
-          {updatesFailed ? <p className="mxst-inline-error" role="alert">Couldn't check for updates. <Button variant="ghost" size="sm" onClick={onReloadUpdates}>Try again</Button></p> : null}
-          <UpdatesPanel client={client} updates={updateItems} onUpdated={onUpdated} onRefresh={onReloadUpdates} />
-          <ul className="mxst-installed-list">
-            {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} row={row} setRow={setRow} onUninstall={uninstall} />)}
-          </ul>
+          <p className="mxst-my-apps__summary">
+            <span className="mxst-computer-chip"><Monitor size={13} aria-hidden="true" />{computer.name}</span>
+            <span className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"}{updateSummary(updatePage)}</span>
+          </p>
+          <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={() => { onReloadUpdates(); reload(); }} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} />
+          <InstalledTable apps={items} computerName={computer.name} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
+            removing={removing} onConfirm={onConfirm} onUninstall={uninstall} onOpenListing={onOpenListing} />
         </>
       )}
-      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
-      {undo ? <UndoToast undo={undo} restore={restore} onDismiss={onDismissUndo} /> : null}
-    </section>
-  );
-}
-
-/** R-MY-4: "moved to Trash" with Undo; a failed restore says so and can be dismissed. */
-function UndoToast({ undo, restore, onDismiss }: { undo: Undo; restore(undo: Undo): void; onDismiss(): void }) {
-  const failed = undo.status === "failed";
-  return (
-    <div className="mxst-toast" role="status">
-      {failed ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
-      {failed
-        ? <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
-        : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
-    </div>
+    </>
   );
 }

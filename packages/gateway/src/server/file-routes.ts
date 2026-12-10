@@ -62,6 +62,7 @@ import { withProjectLock } from "../state-ops.js";
 import { isFsError, pinDirectory } from "../app-gallery/pinned-directory.js";
 import { createProjectAgentConfigFile } from "../project-agent-context.js";
 import { homeRelativePath, type FilesMovedListener } from "../files/files-moved.js";
+import { ownerFileServedPolicy, storeQuarantinedFileResponse, storeServedFilePolicy } from "../store/served-content.js";
 
 const ProjectConfigTouchSchema = z.strictObject({
   path: z.string().min(1).max(4096),
@@ -531,6 +532,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       return c.text("Not found", 404);
     }
     if (info.isDirectory()) return c.text("Is a directory", 400);
+    if ((await storeServedFilePolicy(homePath, fullPath))?.blocked) return storeQuarantinedFileResponse();
     return c.body(null, 200);
   });
 
@@ -573,6 +575,15 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       svg: "image/svg+xml",
     };
 
+    // Markup is inert here for every request, and Matrix Store code is refused when quarantined.
+    // The owner's own page is marked as such: the shell reads a legacy file app's text from this
+    // route and runs it in its sandboxed srcdoc app frame.
+    const served = await ownerFileServedPolicy(homePath, fullPath, imageMimeTypes[ext] ?? textMimeTypes[ext] ?? "text/plain", { ownerPage: true });
+    if (served?.blocked) return storeQuarantinedFileResponse();
+    const inert = served?.headers ?? {};
+    // Store code sets its own cache policy (never stored): none of the route's cache headers join it.
+    if (inert["Cache-Control"]) return c.body(await readFileAsync(fullPath), 200, inert);
+
     if (imageMimeTypes[ext]) {
       const etag = `"${info.mtimeMs.toString(36)}-${info.size.toString(36)}"`;
       if (isNotModified(c, imageMimeTypes[ext], etag)) {
@@ -584,12 +595,13 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
         "Cache-Control": "public, max-age=86400, immutable",
         "CDN-Cache-Control": "public, max-age=86400",
         "ETag": etag,
+        ...inert,
       });
     }
 
-    const content = await readFileAsync(fullPath, "utf-8");
-    return c.body(content, 200, {
+    return c.body(await readFileAsync(fullPath), 200, {
       "Content-Type": textMimeTypes[ext] ?? "text/plain",
+      ...inert,
     });
   });
 

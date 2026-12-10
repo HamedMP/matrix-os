@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { isReservedAppBridgeIdentity } from "../app-gallery-bridge-policy.js";
 
 /** Spec 2786 R-BR-1: the eight Store categories, in display order. */
 export const STORE_CATEGORIES = [
@@ -26,7 +27,44 @@ export type StoreListingKind = z.infer<typeof StoreListingKindSchema>;
 
 export const StoreListingIdSchema = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,95}$/);
 export const StoreSlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+/**
+ * Slugs no computer installs a community app under, so no listing is published with one:
+ * - a bundled starter's or a system app's name (the app bridges give those names more access);
+ * - PostgreSQL's own schema names (an app's slug names its storage).
+ * One rule for the publish list on the computer and for submission and promotion on the
+ * platform; installCommunityApp refuses the same names.
+ */
+export function isReservedStoreSlug(slug: string): boolean {
+  return slug === "public" || slug === "information_schema" || slug.startsWith("pg_") || isReservedAppBridgeIdentity(slug);
+}
+
+/**
+ * How a share link reaches the Store. The platform resolves `/store/listing/<id>` for a live
+ * public listing and sends the browser to the app with the id in the `store` query parameter
+ * and in a cookie of 30 minutes (sign-in and choosing a computer drop the query). The shell
+ * reads either one once, removes both, and opens the Store on that listing.
+ */
+export const STORE_LINK_PARAM = "store";
+export const STORE_LINK_COOKIE = "matrix_store_link";
+export const STORE_LINK_MAX_AGE_SECONDS = 30 * 60;
+
+/**
+ * The listing id a share link left on this page: from `location.search`, else from
+ * `document.cookie`. Only a well-formed listing id is returned; it is a public id, and the
+ * Store still decides whether there is such a listing.
+ */
+export function storeLinkListingId(search: string, cookie: string): string | null {
+  const candidates = [new URLSearchParams(search).get(STORE_LINK_PARAM)];
+  for (const part of cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name !== STORE_LINK_COOKIE) continue;
+    try { candidates.push(decodeURIComponent(value.join("="))); }
+    catch (error) { if (!(error instanceof URIError)) throw error; }
+  }
+  return candidates.find((candidate): candidate is string => candidate !== null && StoreListingIdSchema.safeParse(candidate).success) ?? null;
+}
 export const StoreServiceIdSchema = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+export const StoreVersionNumberSchema = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -70,15 +108,41 @@ export const StoreListingSchema = z.strictObject({
   accent: z.enum(["forest", "blue", "amber", "rose", "violet", "teal"]).optional(),
   creator: StoreCreatorSchema,
   firstParty: z.boolean(),
-  version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/),
+  version: StoreVersionNumberSchema,
   rating: z.strictObject({ average: z.number().min(0).max(5), count: z.number().int().min(0) }),
   installCount: z.number().int().min(0),
   worksWith: z.array(StoreWorksWithSchema).max(8),
   highlights: z.array(text(100)).max(4),
+  /** When the listing was first published. Not the date of the release it serves now: that is `releasedAt`. */
   publishedAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /**
+   * When the live release (`version`) was published: the decision that made it live. On every
+   * listing the platform serves (browse, search and detail). Absent on a listing the computer
+   * builds itself (a bundled starter the platform was not asked about): show no release date then.
+   */
+  releasedAt: z.iso.datetime().optional(),
+  /**
+   * The listing's canonical public link, issued by the platform and unique across publishers (two
+   * publishers can use one slug). Share uses it as given. Absent when the platform was not asked.
+   */
+  permalink: z.url({ protocol: /^https?$/ }).max(300).optional(),
+  /**
+   * The live release's minimum Matrix version, on every listing the platform serves (browse,
+   * search and detail). The computer turns it into `incompatible` for itself (R-ER-4) and does not
+   * pass it on to the Store UI. Absent or null: the release runs on any Matrix.
+   */
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
 });
 export type StoreListing = z.infer<typeof StoreListingSchema>;
+
+/** Platform listing detail: the same listing (its install requirement is `minMatrixVersion`). */
+export const StoreListingDetailSchema = StoreListingSchema;
+export type StoreListingDetail = z.infer<typeof StoreListingDetailSchema>;
+
+/** R-ER-4: a release needs a newer Matrix than this computer runs. */
+export const StoreIncompatibilitySchema = z.strictObject({ minVersion: z.string().max(40), currentVersion: z.string().max(40) });
+export type StoreIncompatibility = z.infer<typeof StoreIncompatibilitySchema>;
 
 /**
  * A listing as seen from one computer: its install state. Integration states are derived on the
@@ -87,5 +151,7 @@ export type StoreListing = z.infer<typeof StoreListingSchema>;
 export const StoreListingViewSchema = StoreListingSchema.extend({
   installed: z.boolean(),
   launchPath: z.string().max(512).optional(),
+  /** On home, browse, search and detail: the live release cannot be installed on this computer yet (no Get). */
+  incompatible: StoreIncompatibilitySchema.optional(),
 });
 export type StoreListingView = z.infer<typeof StoreListingViewSchema>;

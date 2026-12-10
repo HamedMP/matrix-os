@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 import type { SettingsSectionId } from "@/components/Settings";
+import { bindSettingsRequests } from "@/lib/settings-requests";
 
 const DEFAULT_SECTION: SettingsSectionId = "agents-providers";
 
@@ -34,6 +35,8 @@ export function useSettingsNavigation() {
   const consumeSettingsOptions = useCallback((options: StudioSettingsOptions) => {
     setState(previous => previous.options === options ? { ...previous, options: undefined } : previous);
   }, []);
+  // Built-in windows (the Matrix Store) are not wired to this state: they ask through the binding.
+  useEffect(() => bindSettingsRequests(openSettings), [openSettings]);
 
   return {
     settingsOpen: state.open,

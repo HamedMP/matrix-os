@@ -1,9 +1,10 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
+import { StoreAnalyticsDaysSchema, StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreListingIdSchema, StoreSlugSchema } from "@matrix-os/contracts/store";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
-import { isStoreFlagEnabled } from "./feature-gate.js";
+import { notingPause, type StoreSwitches } from "./feature-gate.js";
+import type { ListingAnalyticsReader } from "./listing-analytics.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
 /**
@@ -12,15 +13,20 @@ import type { StorePlatformClient } from "./platform-client.js";
  * after its owner-auth middleware, so every route here is owner-only.
  */
 export function registerStorePublishRoutes(app: Hono, deps: {
-  homePath: string; env: NodeJS.ProcessEnv; platform: StorePlatformClient | null;
+  homePath: string; switches: StoreSwitches; platform: StorePlatformClient | null;
+  /** Reads a listing's analytics from the platform; null or absent on a computer without one. */
+  listingAnalytics?: ListingAnalyticsReader | null;
   readBody(c: Context): Promise<unknown>; smallBody: MiddlewareHandler; mapStoreError(c: Context, error: unknown): Response;
 }): StoreDrafts {
-  const { env, platform, readBody, smallBody, mapStoreError } = deps;
+  const { switches, platform, readBody, smallBody, mapStoreError } = deps;
   const drafts = createStoreDrafts({ homePath: deps.homePath });
   const draftBody = bodyLimit({ maxSize: 64 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
-  const requirePublishSwitch = () => { if (!isStoreFlagEnabled("matrix_store_publish", env)) throw new StoreError("paused"); };
+  // The publish runtime switch: env capability AND the platform's PostHog answer (createStoreSwitches).
+  const requirePublishSwitch = async () => { if (!await switches.enabled("publish")) throw new StoreError("paused"); };
   const draftId = (c: Context) => { const id = StoreDraftIdSchema.safeParse(c.req.param("id")); if (!id.success) throw new StoreError("invalid_request"); return id.data; };
-  const CreateDraftSchema = z.strictObject({ type: z.literal("create"), appSlug: StoreSlugSchema });
+  // `newVersion`: also start the next version when the app's draft was already submitted (a
+  // listing's "New version"). Without it a submitted draft is returned as it is (its timeline).
+  const CreateDraftSchema = z.strictObject({ type: z.literal("create"), appSlug: StoreSlugSchema, newVersion: z.boolean().optional() });
   const ActionSchema = (type: string) => z.strictObject({ type: z.literal(type) });
 
   app.get("/api/store/publish/apps", async c => {
@@ -29,10 +35,10 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   });
   app.post("/api/store/drafts", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const body = CreateDraftSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
-      return c.json(await drafts.create(body.data.appSlug), 201);
+      return c.json(await drafts.create(body.data.appSlug, { newVersion: body.data.newVersion }), 201);
     } catch (error) { return mapStoreError(c, error); }
   });
   app.get("/api/store/drafts/:id", async c => {
@@ -41,7 +47,7 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   });
   app.patch("/api/store/drafts/:id", draftBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       const body = StoreDraftPatchSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
@@ -50,7 +56,7 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   });
   app.post("/api/store/drafts/:id/scrub", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       if (!ActionSchema("start").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       return c.json(await drafts.startScrub(id), 202);
@@ -58,7 +64,7 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   });
   app.post("/api/store/drafts/:id/refresh", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       if (!ActionSchema("refresh").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       return c.json(await drafts.refresh(id));
@@ -66,18 +72,19 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   });
   app.post("/api/store/drafts/:id/submit", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       if (!ActionSchema("submit").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       const submit = platform?.submit;
       if (!submit) throw new StoreError("unavailable");
-      return c.json(await drafts.submit(id, submission => submit(submission)));
+      // The platform gates the submission too: its `paused` means this computer's allow is out of date.
+      return c.json(await drafts.submit(id, submission => notingPause(switches, "publish", () => submit(submission))));
     } catch (error) { return mapStoreError(c, error); }
   });
 
   app.post("/api/store/drafts/:id/new-version", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       if (!ActionSchema("new_version").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       return c.json(await drafts.newVersion(id));
@@ -91,9 +98,22 @@ export function registerStorePublishRoutes(app: Hono, deps: {
     } catch (error) { return mapStoreError(c, error); }
   });
 
+  // R-PS-3: one of the owner's listings over the last days (30 unless asked), from the platform.
+  // A computer with no platform credential answers `unavailable`, never an empty report.
+  app.get("/api/store/publisher/listings/:id/analytics", async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      const asked = c.req.queries("days") ?? [];
+      const days = StoreAnalyticsDaysSchema.optional().safeParse(asked[0]);
+      if (!id.success || asked.length > 1 || !days.success) throw new StoreError("invalid_request");
+      if (!deps.listingAnalytics) throw new StoreError("unavailable");
+      return c.json(await deps.listingAnalytics(id.data, days.data, c.req.raw.signal));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.delete("/api/store/drafts/:id", smallBody, async c => {
     try {
-      requirePublishSwitch();
+      await requirePublishSwitch();
       const id = draftId(c);
       if (!ActionSchema("discard").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       await drafts.discard(id);

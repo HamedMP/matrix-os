@@ -33,9 +33,13 @@ export interface HomeUtilityRouteOptions {
   appRemoval?: AppRemoval;
   /** Cron run history and run-now (spec 2796); absent without an owner database. */
   cronRuns?: CronRunsAccess;
+  runningVersion?: string;
+  /** The owner database's app registry (null without one); the Matrix Store creates app tables through it. */
+  appRegistry?: Parameters<typeof registerAppManagementRoutes>[1]["appRegistry"];
 }
 
-export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
+/** Returns the shutdown of the app management routes (the Matrix Store), for the gateway's close path. */
+export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): { close(): Promise<void> } {
   const { app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure } = options;
   const conversationBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -203,7 +207,10 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath, ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}) });
+  const appManagement = registerAppManagementRoutes(app, {
+    homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion,
+    ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}),
+  });
 
   const { cronRuns } = options;
   app.get("/api/cron", async (c) => {
@@ -324,4 +331,5 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(report);
   });
 
+  return appManagement;
 }

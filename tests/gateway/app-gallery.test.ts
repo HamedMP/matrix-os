@@ -14,6 +14,8 @@ import { registerAppGalleryRoutes } from "../../packages/gateway/src/app-gallery
 import { createPrivateStage, PrivateStage, readLimited, readTemplate, DEFAULT_LIMITS, pinDirectory } from "../../packages/gateway/src/app-gallery/filesystem.js";
 import { PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { resolveWritableFileApiPath } from "../../packages/gateway/src/path-security.js";
+import { APP_FILE_DENIED_PREFIXES } from "../../packages/contracts/src/app-files.js";
 
 let root: string, homePath: string, catalogPath: string, templatePath: string;
 const definition = { id: "folio", name: "Folio", collection: "personal", category: "Finance", description: "A ledger", tagline: "Your spending", icon: "wallet", accent: "forest", view: "finance", entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" }], services: [], importGoal: "Extract receipts", highlights: ["Currency totals"] };
@@ -217,6 +219,36 @@ describe.skipIf(process.platform !== "linux")("Linux descriptor-anchored gallery
   it("installs through authenticated Hono and returns canonical paths", async () => {
     assert.equal((await app().request("/api/app-gallery")).status, 200); const response = await app().request("/api/app-gallery/folio/install", { method: "POST", body: "{}" }); assert.equal(response.status, 201); assert.equal((await response.json()).path, "apps/folio");
     assert.equal((await app().request("/api/app-gallery/folio/install", { method: "POST", body: "{}" })).status, 200);
+  });
+  it("vouches only for a starter folder the gallery installed itself (ENG-764 P0-1)", async () => {
+    const provenance = async () => { const response = await app().request("/api/app-gallery/folio/provenance"); assert.equal(response.status, 200); return response.json(); };
+    assert.deepEqual(await provenance(), { starter: false }); assert.deepEqual(await readdir(homePath), []);
+    // Another app under the starter's name, with every manifest field the gallery writes.
+    await mkdir(target("."), { recursive: true });
+    await writeFile(target("matrix.json"), JSON.stringify({ name: "Folio", slug: "folio", icon: "gallery-folio", listingTrust: "first_party", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0" }));
+    assert.deepEqual(await provenance(), { starter: false });
+    await rm(target("."), { recursive: true });
+    await service().install("folio");
+    assert.deepEqual(await provenance(), { starter: true });
+    // The gallery's record is about its own folder: a Store-stamped app there is not the starter.
+    const manifest = JSON.parse(await readFile(target("matrix.json"), "utf8"));
+    await writeFile(target("matrix.json"), JSON.stringify({ ...manifest, listingTrust: "community", installed_from: { store: { listingId: "abc:folio", versionId: "v1" } } }));
+    assert.deepEqual(await provenance(), { starter: false });
+    await rm(target("."), { recursive: true });
+    assert.deepEqual(await provenance(), { starter: false });
+  });
+  it("keeps the starter record where neither the owner file API nor an app's files reach it (ENG-764 P0-1)", async () => {
+    await service().install("folio");
+    assert.deepEqual(await readdir(join(homePath, "data/app-gallery-installs")), ["folio.json"]);
+    assert.equal(resolveWritableFileApiPath(homePath, "data/app-gallery-installs/folio.json"), null);
+    assert(APP_FILE_DENIED_PREFIXES.some(prefix => prefix === "data/app-gallery-installs"));
+  });
+  it("withholds the starter record when the app was not published", async () => {
+    patch(PrivateStage.prototype, "publish", original => async function(this: PrivateStage, name, destination, filename) {
+      if (filename === "matrix.json") throw new Error("publication failed");
+      return original.call(this, name, destination, filename);
+    }); await assert.rejects(service().install("folio"), /publication failed/);
+    assert.deepEqual(await (await app().request("/api/app-gallery/folio/provenance")).json(), { starter: false });
   });
 });
 

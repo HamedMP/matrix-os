@@ -3,6 +3,7 @@
 // this module never sees the credential. Every call has a timeout.
 import { AppError, classifyHttpStatus, classifyTransportError, safeErrorDetail } from "../../../shared/app-error";
 import { CanonicalChatRunIdSchema, chatFundingVersionUrl } from "@matrix-os/contracts";
+import { storeOrgApprovalBlock } from "@matrix-os/contracts/store";
 import { isRoutineOriginPath, botCreationFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../../shared/request-session";
 
@@ -149,8 +150,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       let detail: string | undefined;
       let activeRunId: string | undefined;
       let reason: BotCreationFailureReason | undefined;
+      let payload: Readonly<Record<string, unknown>> | undefined;
       try {
         const body = (await response.clone().json()) as { error?: unknown; code?: unknown; activeRunId?: unknown };
+        // A Store org refusal (423) keeps only its validated block; its code travels as `detail` like any other.
+        if (/^\/api\/store\//.test(path) && response.status === 423 && typeof body === "object" && body !== null && !Array.isArray(body)) {
+          const fields = body as { error?: unknown; block?: unknown };
+          const block = storeOrgApprovalBlock(fields.error, fields.block);
+          if (block) payload = { block };
+        }
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
         const err = body.error ?? (botPath ? body : undefined);
         // Some routes pair a human `error` string with a top-level safe `code` slug.
@@ -164,7 +172,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         console.warn("[api] Error response metadata unavailable:", error instanceof Error ? error.name : "UnknownError");
       }
       throw new AppError(classifyHttpStatus(response.status), {
-        detail, reason, httpStatus: response.status, ...(activeRunId ? { cause: { activeRunId } } : {}),
+        detail, reason, httpStatus: response.status, ...(activeRunId ? { cause: { activeRunId } } : {}), ...(payload ? { payload } : {}),
       });
     }
     return response;

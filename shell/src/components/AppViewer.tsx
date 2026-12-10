@@ -4,7 +4,7 @@ import { RemoteBrowserView } from "./RemoteBrowserView";
 import { isSettingsDeepLink, parseSettingsConnectLink, remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
-import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
+import { authorizeBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
 import {
   CollaborativeAppShareButton,
@@ -18,11 +18,13 @@ import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-part
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useGatewayUrl } from "@/lib/use-gateway-url";
+import { AppPublicationPending } from "./AppPublicationPending";
+import { isPublicationPendingAnswer, useRetryWhilePublicationPending } from "./app-publication-pending";
+import { AppPageBlocked } from "./AppPageBlocked";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
   handleBridgeMessage,
-  buildBridgeScript,
   type BridgeHandler,
   type ThemeVars,
 } from "@/lib/os-bridge";
@@ -47,6 +49,8 @@ import {
   appDataChangeMessageForIdentity,
   shouldRenderAppIframe,
   injectBridgeIntoAppHtml,
+  appDocumentSource,
+  isRunnableAppDocument,
 } from "./app-viewer-helpers";
 
 const GATEWAY_URL = getGatewayUrl();
@@ -102,9 +106,10 @@ function readCurrentDesign(): string {
 
 async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal): Promise<void> {
   try {
-    const bound = prepareBridgeFetchRequest(appName, payload);
+    const gatewayUrl = getGatewayUrl();
+    const bound = await authorizeBridgeFetchRequest(appName, payload, { gatewayUrl, signal });
     const requestInit = bound.init;
-    const response = await fetch(resolveBridgeFetchUrl(getGatewayUrl(), bound.url), {
+    const response = await fetch(resolveBridgeFetchUrl(gatewayUrl, bound.url), {
       method: requestInit.method,
       headers: requestInit.headers,
       body: requestInit.body,
@@ -250,6 +255,10 @@ function SharedAppWebViewer({ target }: { target: CollaborativeAppDirectoryItem 
 function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false }: AppViewerProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
+  // The page whose answer said it is not the owner's own, so it can't run here.
+  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
+  // The app document the gateway refused because its install or update is still settling.
+  const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
@@ -290,42 +299,12 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     }
   });
 
-  // Legacy file paths can only receive the bridge when same-origin DOM access is
-  // available. Runtime apps use srcdoc injection below so the sandbox can omit
-  // allow-same-origin.
-  useEffect(() => {
-    const iframe = iframeRef.current;
-    const slug = extractSlug(path);
-    if (!iframe || slug) return;
-
-    const onLoad = () => {
-      try {
-        const themeVars = readCurrentTheme();
-        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant);
-        // Inject bridge directly into iframe DOM, then trigger reload.
-        const doc = iframe.contentDocument;
-        if (doc) {
-          const el = doc.createElement("script");
-          // Bridge + zoom forwarding in a single script injection.
-          el.textContent = script
-            + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}`
-            + `\n;`;
-          doc.head.appendChild(el);
-        } else {
-          console.warn("[app-viewer] bridge injection skipped: iframe document is not accessible");
-        }
-      } catch (err) {
-        // Cross-origin iframe -- bridge injection isn't possible.
-        // SecurityError is expected; anything else worth logging.
-        if (!(err instanceof DOMException) || err.name !== "SecurityError") {
-          console.warn("[app-viewer] bridge injection failed:", err instanceof Error ? err.message : String(err));
-        }
-      }
-    };
-
-    iframe.addEventListener("load", onLoad);
-    return () => iframe.removeEventListener("load", onLoad);
-  }, [appName, ownerParticipant, path, refreshKey]);
+  // Runtime apps and legacy file apps (an HTML page of the owner's) both get the
+  // bridge by srcdoc injection below, so the sandbox can omit allow-same-origin
+  // and the frame is never pointed at a document the gateway would have to run.
+  const source = useMemo(() => appDocumentSource(path, GATEWAY_URL), [path]);
+  const documentUrl = source.kind === "file" ? null : source.url;
+  const documentBaseHref = source.kind === "file" ? null : source.baseHref;
 
   // Observe theme changes and broadcast to iframe (T2071)
   useEffect(() => {
@@ -491,17 +470,29 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setIframeHtml calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
   useEffect(() => {
-    if (!slug || !sessionReady) {
+    if (!documentUrl || !documentBaseHref || !sessionReady) {
       // react-doctor-disable-next-line react-hooks-js/set-state-in-effect, react-doctor/no-adjust-state-on-prop-change -- clears the previously-loaded srcdoc when slug/session changes so a stale app's HTML is never shown while the new one loads; not derivable in render because the loaded HTML is the async result of the fetch below.
       setIframeHtml(null);
       return;
     }
 
     let cancelled = false;
-    const baseHref = `${GATEWAY_URL}/apps/${slug}/`;
-    fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
+    const baseHref = documentBaseHref;
+    fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
+      // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the status is read right below: 409 pending, ok/404/410 settled, and a non-ok answer throws before response.text().
       .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        // A page, or the app gone (taken back), settles it; a passing failure such as a 503 is no
+        // answer and keeps the window finishing and checking (Codex r12 P2-1).
+        const pending = isPublicationPendingAnswer(source, response);
+        const settled = response.ok || response.status === 404 || response.status === 410;
+        if (!cancelled) setPendingUrl(current => (pending ? documentUrl : settled ? null : current));
+        if (pending) throw new Error("Publication pending");
+        // A file page runs only when the gateway marks it as the owner's own: Matrix
+        // Store code read from a file route stays text and is never put in the frame.
+        if (!isRunnableAppDocument(source, response)) {
+          if (response.ok && !cancelled) setBlockedUrl(documentUrl);
+          throw new Error(response.ok ? "Not an app page" : `HTTP ${response.status}`);
+        }
         return response.text();
       })
       .then(async (html) => {
@@ -512,21 +503,25 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
+          // A runnable answer replaces an earlier refusal for the same page (it changed on disk).
+          setBlockedUrl(null);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            // A legacy page's scripts and styles come from /files/, which answers no credentialed CORS request.
+            source.kind === "page" ? "plain" : "credentialed",
           ));
         }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        console.warn("[app-viewer] app html bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
+        console.warn("[app-viewer] app html bootstrap failed:", slug ?? appName, err instanceof Error ? err.message : String(err));
         setIframeHtml(null);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [slug, sessionReady, appName, ownerParticipant, refreshKey]);
+  }, [source, documentUrl, documentBaseHref, slug, sessionReady, appName, ownerParticipant, refreshKey]);
 
   // Cookie-expiry recovery: listen for matrix-os:session-expired from the
   // gateway's 401 interstitial HTML. Bumping refreshKey remounts the iframe
@@ -563,16 +558,27 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => window.removeEventListener("message", handler);
   }, [slug]);
 
+  const publicationPending = pendingUrl !== null && pendingUrl === documentUrl;
+  const pendingRetry = useRetryWhilePublicationPending(slug, publicationPending ? pendingUrl : null, GATEWAY_URL, setRefreshKey);
+
   // Runtime (slug) apps MUST only ever load through the bridged srcDoc — loading
   // the raw /apps/{slug}/ document in the iframe runs the app in the sandboxed,
   // null-origin context WITHOUT window.MatrixOS injected, so the app's data layer
   // sees no bridge and falls back to localStorage (SecurityError) or a direct
   // fetch (CORS/CSP). Hold on about:blank until the injected srcDoc HTML is ready;
-  // never expose the un-bridged document. Legacy file paths keep /files/{path}.
-  const iframeSrc = !slug ? `/files/${path}` : "about:blank";
+  // never expose the un-bridged document. A legacy file app (an HTML page) loads
+  // the same way: the gateway serves /files/{page} inert to every request, frame
+  // loads included. Only a file that is not a page keeps /files/{path}.
+  const iframeSrc = source.kind === "file" ? source.src : "about:blank";
 
   if (!shouldRenderAppIframe(path)) {
     return null;
+  }
+  if (source.kind === "page" && blockedUrl === documentUrl) {
+    return <AppPageBlocked path={path} />;
+  }
+  if (publicationPending) {
+    return <AppPublicationPending stalled={pendingRetry.stalled} onCheckAgain={pendingRetry.checkAgain} />;
   }
 
   return (
@@ -589,7 +595,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         ref={iframeRef}
         key={refreshKey}
         src={iframeSrc}
-        srcDoc={slug && iframeHtml ? iframeHtml : undefined}
+        srcDoc={source.kind !== "file" && iframeHtml ? iframeHtml : undefined}
         className="min-h-0 w-full flex-1 border-0"
         sandbox={APP_IFRAME_SANDBOX}
         title={path}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
-import type { StoreCreator, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
+import type { StoreCreator, StoreIncompatibility, StoreInstallSource, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
 import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
 import { Button, type ButtonProps } from "../Button.js";
@@ -12,16 +12,19 @@ export function StoreButton(props: Omit<ButtonProps, "tone">) {
   return <Button tone="studio" {...props} />;
 }
 
-const CHIP_COPY: Record<Exclude<StoreIntegrationState, "unknown">, string> = {
+type ChipState = StoreIntegrationState | "not_granted";
+
+const CHIP_COPY: Record<Exclude<ChipState, "unknown">, string> = {
   connected: "Connected",
   needs_connecting: "Needs connecting",
   optional: "Optional",
   failed: "Didn’t connect",
+  not_granted: "Access not granted",
 };
 
 /** R-UI-2/R-UI-3: a state is never colour alone; the text label and accessible name carry it.
  * Store/Integration chip (`3188:146366`): logo, name, then a check or dot with the state. */
-export function StoreIntegrationChip({ service, state }: { service: Pick<StoreWorksWith, "name"> & { id?: string }; state: StoreIntegrationState }) {
+export function StoreIntegrationChip({ service, state }: { service: Pick<StoreWorksWith, "name"> & { id?: string }; state: ChipState }) {
   return (
     <span className="mxst-chip" data-state={state} aria-label={state === "unknown" ? service.name : `${service.name}, ${CHIP_COPY[state].toLowerCase()}`}>
       <McpServiceLogo presetId={service.id} name={service.name} size={16} bare />
@@ -76,14 +79,36 @@ export function StoreMeta({ listing, withCategory }: { listing: StoreListingView
 
 export interface StoreActionProps {
   listing: StoreListingView;
-  onGet(listing: StoreListingView): void;
+  /** `source`: where Get was pressed, when the page alone does not say (Made for you on Discover). */
+  onGet(listing: StoreListingView, source?: StoreInstallSource): void;
   onOpen(listing: StoreListingView): void;
+  /** The host's system update for this computer (`StorePort.updateSystem`), when it has one. */
+  onUpdateSystem?(): void;
 }
 
-/** Get becomes Open once installed (R-BR-4). */
-export function StoreGetButton({ listing, onGet, onOpen }: StoreActionProps) {
+/**
+ * R-ER-4: what a release needs when this computer's Matrix is too old for it. Shown in place of
+ * Get (listing detail) and Update (My apps), with the same words as the install dialog. Where the
+ * host can open this computer's system update, the action is offered; elsewhere the words say
+ * where to find it.
+ */
+export function StoreNeedsMatrix({ incompatible, onUpdateSystem }: { incompatible: StoreIncompatibility; onUpdateSystem?(): void }) {
+  const needs = `Needs Matrix ${incompatible.minVersion} or newer · this computer runs ${incompatible.currentVersion}.`;
+  if (!onUpdateSystem) return <span className="mxst-muted" role="status">{needs} Update it from Settings → System.</span>;
+  return (
+    <>
+      <span className="mxst-muted" role="status">{needs}</span>
+      <StoreButton variant="secondary" size="sm" onClick={onUpdateSystem}>Open system update</StoreButton>
+    </>
+  );
+}
+
+/** Get becomes Open once installed (R-BR-4). An app this computer cannot run yet has no Get. */
+export function StoreGetButton({ listing, onGet, onOpen, onUpdateSystem }: StoreActionProps) {
   return listing.installed ? (
     <StoreButton variant="secondary" size="sm" aria-label={`Open ${listing.name}`} onClick={() => onOpen(listing)}>Open</StoreButton>
+  ) : listing.incompatible ? (
+    <StoreNeedsMatrix incompatible={listing.incompatible} onUpdateSystem={onUpdateSystem} />
   ) : (
     <StoreButton variant="secondary" size="sm" aria-label={`Get ${listing.name}`} onClick={() => onGet(listing)}>Get</StoreButton>
   );

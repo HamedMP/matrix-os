@@ -32,7 +32,7 @@ function actionsLine(actions: readonly string[]): string {
  * Permissions, Version history). Sections the Store has no data for yet (screenshots, the creator's
  * other apps, earlier versions) are left out rather than faked.
  */
-export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews, onGet, onOpen }: StoreListingDetailProps) {
+export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews, onGet, onOpen, onUpdateSystem }: StoreListingDetailProps) {
   const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
   const connected = states.filter(s => s.state === "connected").length;
   return (
@@ -52,7 +52,7 @@ export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews
         </div>
         <div className="mxst-detail__actions">
           {share}
-          <StoreGetButton listing={listing} onGet={onGet} onOpen={onOpen} />
+          <StoreGetButton listing={listing} onGet={onGet} onOpen={onOpen} onUpdateSystem={onUpdateSystem} />
         </div>
       </header>
 
@@ -121,7 +121,8 @@ export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews
             </div>
             <p className="mxst-version">
               <span className="mxst-version__number">{listing.version}</span>
-              <span className="mxst-muted">{new Date(listing.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
+              {/* When the live release came out (not the listing's first publication). No date when unknown. */}
+              {listing.releasedAt ? <span className="mxst-muted">Released {new Date(listing.releasedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span> : null}
             </p>
           </section>
         </aside>

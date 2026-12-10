@@ -21,22 +21,24 @@ const PEM_END = /-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
  * automatically) is replaced in the bytes that leave the computer. Findings are re-derived from the
  * checked text and replaced in the full text, so a match spanning lines is covered; a private key
  * loses its whole PEM block. A removal that cannot be applied blocks the submit (`conflict`)
- * instead of uploading the original value. Ids of other files' findings are ignored.
+ * instead of uploading the original value. The selected ids belong to this file.
  */
-export function rewriteRemovedFindings(file: string, text: string, removedIds: ReadonlySet<string>): { text: string; rewritten: number } {
+export function rewriteRemovedFindings(
+  file: string,
+  text: string,
+  removedIds: ReadonlySet<string>,
+  checkedStarts: Readonly<Record<string, number>> | null,
+): { text: string; rewritten: number } {
   if (removedIds.size === 0) return { text, rewritten: 0 };
-  const lineStarts = [0];
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  const pending = new Set(removedIds);
   const edits: { start: number; end: number; replacement: string }[] = [];
-  // The same text can match twice on one line: each occurrence searches after the previous one.
-  const nextFrom = new Map<string, number>();
   for (const hit of scanDeterministicSecrets(text)) {
-    const key = `${hit.ruleId}\0${hit.line}\0${hit.match}`;
-    const from = nextFrom.get(key) ?? lineStarts[hit.line - 1];
-    const start = from === undefined ? -1 : text.indexOf(hit.match, from);
-    if (start >= 0) nextFrom.set(key, start + hit.match.length);
-    if (!removedIds.has(findingId(file, hit))) continue;
-    if (start < 0) throw new StoreError("conflict");
+    // Older drafts made one decision for identical matches on the same line. Replay that
+    // decision at every matching scanner span in the hash-verified text.
+    const id = findingId(file, checkedStarts === null ? { ...hit, start: undefined } : hit);
+    if (!removedIds.has(id)) continue;
+    const start = hit.start;
+    if (checkedStarts !== null && checkedStarts[id] !== start) throw new StoreError("conflict");
     let end = start + hit.match.length;
     let replacement = replacementFor(hit);
     if (hit.ruleId === "secret.private-key") {
@@ -47,7 +49,9 @@ export function rewriteRemovedFindings(file: string, text: string, removedIds: R
       replacement = "";
     }
     edits.push({ start, end, replacement });
+    pending.delete(id);
   }
+  if (pending.size) throw new StoreError("conflict");
   edits.sort((x, y) => x.start - y.start);
   let out = "";
   let cursor = 0;

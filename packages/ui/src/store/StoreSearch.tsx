@@ -94,6 +94,15 @@ function searchServiceNames(serviceNames: ReadonlyMap<string, string>, state: Se
   return names;
 }
 
+/** Typed text reads "for “q”"; a filter-only search names its filters (Works with, Category). */
+function searchScope(q: string, filters: StoreSearchFilters, names: ReadonlyMap<string, string>): { scope: string; prompt: string | null } {
+  const serviceList = filters.worksWith.map(id => names.get(id) ?? id).join(" and ");
+  const typed = q.trim();
+  const scope = typed ? `for “${typed}”`
+    : [serviceList ? `that work with ${serviceList}` : null, filters.category ? `in ${storeCategoryLabel(filters.category)}` : null].filter(Boolean).join(" ");
+  return { scope, prompt: appGalleryBuildPromptForStore(typed || (serviceList ? `an app that works with ${serviceList}` : "")) };
+}
+
 /** Figma 79.2 filter bar: Category, Works with chips (active ones keep an ×), and Clear filters with results. */
 function SearchFilterBar({ filters, setFilters, inventory, names, onClear }: {
   filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void; inventory: Inventory; names: ReadonlyMap<string, string>; onClear?(): void;
@@ -106,7 +115,7 @@ function SearchFilterBar({ filters, setFilters, inventory, names, onClear }: {
   return (
     <div className="mxst-filters" role="group" aria-label="Filters">
       <Select value={filters.category ?? ""} onValueChange={next => setFilters({ ...filters, category: next === "all" ? null : next as StoreCategoryId })}>
-        <SelectTrigger size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
+        <SelectTrigger tone="studio" size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All categories</SelectItem>
           {STORE_CATEGORIES.map(c => <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>)}
@@ -128,7 +137,7 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
 }) {
   const skeleton = useDelayedTrue(state.status === "loading");
   const names = searchServiceNames(serviceNames, state);
-  const prompt = appGalleryBuildPromptForStore(q);
+  const { scope, prompt } = searchScope(q, filters, names);
   const filtersOn = filters.category !== null || filters.worksWith.length > 0 || filters.readyFirst;
   const clearFilters = filtersOn ? () => setFilters({ category: null, worksWith: [], readyFirst: false }) : undefined;
   // The empty state carries its own Clear filters (79.26); the bar's is for a page with results (79.2).
@@ -136,19 +145,19 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
   return (
     <section aria-labelledby="mxst-search-title" className="mxst-search">
       <SearchFilterBar filters={filters} setFilters={setFilters} inventory={inventory} names={names} onClear={hasResults ? clearFilters : undefined} />
-      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} onClearFilters={clearFilters}
+      <SearchBody q={q} scope={scope} state={state} retry={retry} filters={filters} inventory={inventory} onClearFilters={clearFilters}
         onToggleReady={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}
         iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
     </section>
   );
 }
 
-/** Figma 79.26: centred search icon, the heading, the hint, Clear filters (when any are on) and Build it. */
-function NoResults({ q, onClearFilters, onBuild, prompt }: { q: string; onClearFilters?(): void; onBuild(prompt: string): void; prompt: string | null }) {
+/** Figma 79.26: centred search icon, the heading, the hint, Clear filters (when any are on) and Build it, above any close matches. */
+function NoResults({ scope, onClearFilters, onBuild, prompt }: { scope: string; onClearFilters?(): void; onBuild(prompt: string): void; prompt: string | null }) {
   return (
     <div className="mxst-no-results" role="status">
       <span className="mxst-no-results__icon" aria-hidden="true"><Search size={16} /></span>
-      <h2 id="mxst-search-title" className="mxst-no-results__title">No apps for “{q}”</h2>
+      <h2 id="mxst-search-title" className="mxst-no-results__title">No apps {scope}</h2>
       <p className="mxst-muted">Try fewer words, clear filters, or build it.</p>
       <div className="mxst-dialog__actions">
         {onClearFilters ? <Button variant="secondary" size="sm" onClick={onClearFilters}>Clear filters</Button> : null}
@@ -158,54 +167,72 @@ function NoResults({ q, onClearFilters, onBuild, prompt }: { q: string; onClearF
   );
 }
 
-function SearchBody({ q, state, retry, filters, onClearFilters, onToggleReady, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
-  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; onClearFilters?(): void; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
+function SearchBody({ q, scope, state, retry, filters, onClearFilters, onToggleReady, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
+  q: string; scope: string; state: SearchState; retry(): void; filters: StoreSearchFilters; onClearFilters?(): void; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null; skeleton: boolean; actions: Actions;
 }) {
   if (state.status === "loading") return skeleton ? <div className="mxst-skeleton" aria-label="Searching"><div className="mxst-skeleton__row" /><div className="mxst-skeleton__row" /></div> : <div className="mxst-pending" />;
   if (state.status === "error") return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>;
-  if (state.page.items.length === 0) return <NoResults q={q} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />;
-  if (state.page.match === "any") {
+  if (state.page.items.length === 0 && state.page.incomplete) {
+    // The Store did not answer: this is not "no app does this", so nothing is pitched.
+    return (
+      <div className="mxst-error" role="alert">
+        <h2 id="mxst-search-title" className="mxst-page-title">Couldn't finish searching {scope}</h2>
+        <p className="mxst-muted">The Matrix Store didn't answer, so this search is incomplete.</p>
+        <Button variant="secondary" size="sm" onClick={retry}>Try again</Button>
+      </div>
+    );
+  }
+  if (state.page.items.length === 0) return <NoResults scope={scope} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />;
+  if (state.page.match === "any" && !state.page.incomplete) {
     // No listing matched every word: say so, then show the ones that matched some (79.26).
     return (
       <>
-        <NoResults q={q} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />
+        <NoResults scope={scope} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />
         <CloseMatches page={state.page} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />
       </>
     );
   }
-  return <SearchResults q={q} page={state.page} filters={filters} onToggleReady={onToggleReady} inventory={inventory} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />;
+  return <SearchResults scope={scope} typed={q.trim() !== ""} page={state.page} retry={retry} filters={filters} onToggleReady={onToggleReady} inventory={inventory} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />;
 }
 
-/** Figma 79.2: bold count and query, then "· sorted by …" small. */
-function SearchHeading({ q, count, hasMore, filters }: { q: string; count: number; hasMore: boolean; filters: StoreSearchFilters }) {
-  const apps = `${count}${hasMore ? "+" : ""} app${count === 1 ? "" : "s"}`;
+/** Figma 79.2: bold count and query, then "· sorted by …" small. An unfinished search only counts what it found. */
+function SearchHeading({ scope, typed, count, hasMore, incomplete, filters }: { scope: string; typed: boolean; count: number; hasMore: boolean; incomplete: boolean; filters: StoreSearchFilters }) {
+  const apps = `${count}${hasMore && !incomplete ? "+" : ""} app${count === 1 ? "" : "s"}`;
   return (
     <h2 id="mxst-search-title" className="mxst-search__title">
-      {apps} for “{q}”{" "}<span className="mxst-search__sort">· sorted by {filters.readyFirst ? "ready to use first" : "best match"}</span>
-      {filters.category ? <>{" "}<span className="mxst-search__sort">· {storeCategoryLabel(filters.category)}</span></> : null}
+      {incomplete ? <>{apps} found so far {scope}</> : <>{apps} {scope}{" "}<span className="mxst-search__sort">· sorted by {filters.readyFirst ? "ready to use first" : "best match"}</span></>}
+      {typed && filters.category ? <>{" "}<span className="mxst-search__sort">· {storeCategoryLabel(filters.category)}</span></> : null}
     </h2>
   );
 }
 
-function SearchResults({ q, page, filters, onToggleReady, inventory, iconUrl, actions, fetchMore }: {
-  q: string; page: StoreSearchPage; filters: StoreSearchFilters; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
+function SearchResults({ scope, typed, page, retry, filters, onToggleReady, inventory, iconUrl, actions, fetchMore }: {
+  scope: string; typed: boolean; page: StoreSearchPage; retry(): void; filters: StoreSearchFilters; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; actions: Actions;
 }) {
   const more = useMorePages(page, fetchMore);
   const count = more.items.length;
+  // An unfinished first page is searched again; an unfinished later page continues from its cursor.
+  const incomplete = page.incomplete === true || more.incomplete;
   return (
     <>
       <div className="mxst-search__head">
-        <SearchHeading q={q} count={count} hasMore={more.hasMore} filters={filters} />
+        <SearchHeading scope={scope} typed={typed} count={count} hasMore={more.hasMore} incomplete={incomplete} filters={filters} />
         <button type="button" className="mxst-search__ready" aria-pressed={filters.readyFirst} disabled={!inventory} onClick={onToggleReady}>Ready to use first</button>
       </div>
+      {incomplete ? (
+        <div className="mxst-banner" role="alert">
+          <p>The Matrix Store didn't answer, so this search is incomplete.</p>
+          <Button variant="secondary" size="sm" disabled={more.loading} aria-busy={more.loading || undefined} onClick={page.incomplete ? retry : more.loadMore}>Try again</Button>
+        </div>
+      ) : null}
       <ul className="mxst-result-cards" aria-label="Results">
         {orderResults(more.items, filters.readyFirst, inventory).map(({ listing, matched }) => (
           <StoreResultCard key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} inventory={inventory} {...actions} />
         ))}
       </ul>
-      <StoreShowMore more={more} />
+      {incomplete ? null : <StoreShowMore more={more} />}
     </>
   );
 }

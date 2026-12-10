@@ -8,9 +8,10 @@ import {
   type StoreCategoryId,
   type StoreHome,
   type StoreHomeSection,
+  type StoreInstallSource,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
-import { StoreAppRow, StoreAppTile, StoreButton, StoreIntegrationChip, StoreMatrixAvatar, StoreMeta, StoreAppIcon, type StoreActionProps } from "./StoreParts.js";
+import { StoreAppRow, StoreAppTile, StoreButton, StoreIntegrationChip, StoreMatrixAvatar, StoreMeta, StoreAppIcon, StoreNeedsMatrix, type StoreActionProps } from "./StoreParts.js";
 import type { StoreInventory } from "./use-store-data.js";
 
 const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
@@ -70,7 +71,8 @@ export interface StoreDiscoverProps {
   onRetry?(): void;
   inventory: StoreInventory | undefined;
   iconUrl(listing: StoreListingView): string;
-  onSelect(listing: StoreListingView): void;
+  /** `source`: where the owner found it, when the page alone does not say (Made for you). */
+  onSelect(listing: StoreListingView, source?: StoreInstallSource): void;
   onCategory(category: StoreCategoryId): void;
   /** "All categories": every app, across categories. */
   onAllCategories?(): void;
@@ -79,6 +81,8 @@ export interface StoreDiscoverProps {
   systemIconUrl?(slug: string): string;
   onGet: StoreActionProps["onGet"];
   onOpen: StoreActionProps["onOpen"];
+  /** The host's system update, for a release this computer is too old for. */
+  onUpdateSystem?(): void;
 }
 
 function SectionHead({ id, title, action, onAction, children }: { id?: string; title: string; action: string; onAction?: () => void; children?: ReactNode }) {
@@ -101,7 +105,7 @@ function sectionItems(home: StoreHome, inventory: StoreInventory | undefined, se
 }
 
 /** A home section's See all page: every item the home payload carries for it. */
-export function StoreSectionPage({ home, inventory, section, iconUrl, onSelect, onGet, onOpen }: {
+export function StoreSectionPage({ home, inventory, section, iconUrl, onSelect, onGet, onOpen, onUpdateSystem }: {
   home: StoreHome; inventory: StoreInventory | undefined; section: StoreHomeSectionKey; iconUrl(listing: StoreListingView): string;
   onSelect(listing: StoreListingView): void;
 } & Omit<StoreActionProps, "listing">) {
@@ -112,7 +116,7 @@ export function StoreSectionPage({ home, inventory, section, iconUrl, onSelect, 
       <h2 className="mxst-page-title">{title}</h2>
       {items === null ? <SectionError /> : items.length === 0 ? <p className="mxst-muted">Nothing here yet.</p> : (
         <ul className="mxst-rows mxst-rows--grid">
-          {items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} onSelect={onSelect} onGet={onGet} onOpen={onOpen} />)}
+          {items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} onSelect={onSelect} onGet={onGet} onOpen={onOpen} onUpdateSystem={onUpdateSystem} />)}
         </ul>
       )}
     </section>
@@ -125,7 +129,7 @@ function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
-function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit<StoreDiscoverProps, "home" | "onCategory" | "onRetry"> & { listing: StoreListingView }) {
+function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen, onUpdateSystem }: Omit<StoreDiscoverProps, "home" | "onCategory" | "onRetry"> & { listing: StoreListingView }) {
   const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
   return (
     <section className="mxst-hero" aria-labelledby="mxst-hero-title" data-accent={listing.accent}>
@@ -145,7 +149,10 @@ function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit
         <p className="mxst-hero__actions">
           {listing.installed
             ? <StoreButton variant="primary" onClick={() => onOpen(listing)}>Open</StoreButton>
-            : <StoreButton variant="primary" onClick={() => onGet(listing)}>Get</StoreButton>}
+            : listing.incompatible
+              // Codex r6 P1-6: the same treatment as every other Get, never a dialog with directions only.
+              ? <StoreNeedsMatrix incompatible={listing.incompatible} onUpdateSystem={onUpdateSystem} />
+              : <StoreButton variant="primary" onClick={() => onGet(listing)}>Get</StoreButton>}
           <StoreButton variant="ghost" onClick={() => onSelect(listing)}>See details</StoreButton>
           <StoreMeta listing={listing} />
         </p>
@@ -169,7 +176,7 @@ function RowSection({ sectionKey, section, props }: { sectionKey: Exclude<StoreH
       {section.status === "error" ? <SectionError /> : section.items.length === 0 ? <p className="mxst-muted">Nothing here yet.</p> : (
         <ul className="mxst-rows">
           {section.items.slice(0, DISCOVER_PREVIEW).map(listing => (
-            <StoreAppRow key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
+            <StoreAppRow key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
           ))}
         </ul>
       )}
@@ -220,7 +227,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
           </SectionHead>
           <div className="mxst-tiles">
             {madeForYou.map(listing => (
-              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
+              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={item => props.onSelect(item, "made_for_you")} onGet={item => props.onGet(item, "made_for_you")} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
             ))}
           </div>
         </section>

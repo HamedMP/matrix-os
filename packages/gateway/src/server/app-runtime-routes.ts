@@ -22,6 +22,7 @@ import {
 } from "../app-runtime/index.js";
 import { storeQuarantineGuard } from "../store/kill-list.js";
 import { appDistributionStatus } from "../store/runtime-trust.js";
+import { isPublicationPending, PUBLICATION_PENDING, storePublicationGuard } from "../store/publication-settlement.js";
 
 const APP_SESSION_BODY_LIMIT_BYTES = 4096;
 const HANDLE_PATTERN = /^[a-z][a-z0-9-]{2,30}$/;
@@ -84,7 +85,9 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     const appDir = resolved.entry.appDir;
     const runtimeState = await computeRuntimeState(result.manifest, appDir);
     const distributionStatus = await appDistributionStatus(homePath, slug, result.manifest.listingTrust);
-    return c.json({ manifest: result.manifest, runtimeState, distributionStatus });
+    // Present only while the app's Store install or update is not settled: a session is refused then.
+    const publicationPending = await isPublicationPending(homePath, slug);
+    return c.json({ manifest: result.manifest, runtimeState, distributionStatus, ...(publicationPending ? { publicationPending: true } : {}) });
   });
 
   app.post("/api/apps/:slug/ack", appSessionBodyLimit, async (c) => {
@@ -124,6 +127,14 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     } else {
       const appsDir = join(homePath, "apps");
       const result = await loadManifest(appsDir, slug);
+      // A Store install or update that is not settled may still be taken back: it does not open.
+      // Asked once the manifest lookup has answered and before that answer is used: an update
+      // has the previous app in Trash before the new one is published, so a lookup that found
+      // nothing (or the new release) while a checkpoint is there met an app that is being
+      // updated, not a missing one. Asked earlier, an update that began during the lookup was 404.
+      if (await isPublicationPending(homePath, slug)) {
+        return c.json({ error: PUBLICATION_PENDING }, 409);
+      }
       if (!result.ok) {
         if (result.error.code === "not_found") return c.json({ error: "not found" }, 404);
         return c.json({ error: "internal" }, 500);
@@ -183,6 +194,11 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     } else {
       const appsDir = join(homePath, "apps");
       const result = await loadManifest(appsDir, slug);
+      // The same settlement gate as a browser session, asked at the same point for the same
+      // reason: a native launch opens nothing either.
+      if (await isPublicationPending(homePath, slug)) {
+        return c.json({ error: PUBLICATION_PENDING }, 409);
+      }
       if (!result.ok) {
         if (result.error.code === "not_found") return c.json({ error: "not found" }, 404);
         return c.json({ error: "internal" }, 500);
@@ -286,6 +302,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
 
   // Matrix Store kill list (spec 2786): a quarantined app's documents are refused, its data kept.
   app.use("/apps/:slug/*", storeQuarantineGuard(homePath));
+  // A release that is not settled (its checkpoint is still there) serves nothing until it is.
+  app.use("/apps/:slug/*", storePublicationGuard(homePath));
   // Below this point every /apps/ response is app content, not an OS surface.
   app.use("/apps/:slug/*", appDocumentIsolation((slug) => deriveAppSessionKey(appSessionMasterSecret, slug)));
 

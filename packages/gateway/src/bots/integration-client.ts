@@ -56,10 +56,29 @@ export type BotIntegrationTransport = (ownerId: string, request: {
   /** Trusted server value; never serialized into the body or accepted from tool JSON. */
   processingClaim?: GoogleProcessingClaim;
   ownerConsentProof?: string;
-  /** Trusted authorization at the actual transport boundary, after any queue wait. */
+  /**
+   * Trusted authorization at the actual transport boundary, after any queue wait: the caller's
+   * last word. Every transport asks it at the moment the request leaves (the platform transport
+   * queues first). When it rejects, nothing is sent and its error reaches the caller unchanged:
+   * a broker guard's BotBrokerActionError, or an app gate's BotIntegrationNotSentError.
+   */
   beforeSend?: (signal: AbortSignal) => Promise<void>;
   signal: AbortSignal;
 }) => Promise<Response>;
+
+/** A `beforeSend` gate refused the request: it never left the gateway, so it had no effect. */
+export class BotIntegrationNotSentError extends Error {
+  constructor(readonly reason: unknown) {
+    super("Integration request not sent");
+    this.name = "BotIntegrationNotSentError";
+  }
+}
+
+/** Asks a request's gate; its refusal becomes the one error that means "not sent". */
+async function askBeforeSend(gate: (() => Promise<void>) | undefined): Promise<void> {
+  try { await gate?.(); }
+  catch (error: unknown) { throw new BotIntegrationNotSentError(error); }
+}
 
 const InventorySchema = z.array(z.object({
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
@@ -147,16 +166,25 @@ async function readJson(response: Response, maxBytes: number, signal: AbortSigna
 }
 
 export function createBotIntegrationClient(transport: BotIntegrationTransport) {
-  async function send<T>(ownerId: string, request: Omit<Parameters<BotIntegrationTransport>[1], "signal">, timeoutMs: number, parse: (response: Response, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, mayHaveEffect = false): Promise<T> {
+  async function send<T>(ownerId: string, request: Omit<Parameters<BotIntegrationTransport>[1], "signal">, timeoutMs: number, parse: (response: Response, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, mayHaveEffect = false, appGate?: () => Promise<void>): Promise<T> {
     const bounded = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
     // Cancellation before entering the transport proves no service action was sent.
     if (bounded.aborted) throw new BotIntegrationError("unavailable");
     let response: Response;
     try {
-      response = await transport(ownerId, { ...request, signal: bounded });
+      // The app gate is asked here for every transport, and again (with the broker guard, which is
+      // asked only there) by the transport when the request leaves.
+      await askBeforeSend(appGate);
+      const guard = request.beforeSend;
+      const beforeSend = appGate
+        ? async (leaving: AbortSignal) => { await askBeforeSend(appGate); await guard?.(leaving); }
+        : guard;
+      response = await transport(ownerId, { ...request, ...(beforeSend ? { beforeSend } : {}), signal: bounded });
     } catch (error: unknown) {
       // The late guard refused before the transport sent anything. Keep the broker's definite refusal.
       if (error instanceof BotBrokerActionError) throw error;
+      // Refused by the caller's own gate: nothing was sent, so there is no effect to be unsure of.
+      if (error instanceof BotIntegrationNotSentError) throw error;
       console.warn("[bots] integration request failed:", error instanceof Error ? error.name : "UnknownError");
       // Once transport is entered, a lost response cannot prove a write/send failed.
       throw new BotIntegrationError("unavailable", mayHaveEffect);
@@ -174,7 +202,7 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
 
   type CallInput = { service: string; action: string; label: string; connectionId?: string; params: Record<string, unknown>; read: boolean; processingClaim?: GoogleProcessingClaim;
     beforeSend?: (signal: AbortSignal) => Promise<void> };
-  async function call(ownerId: string, input: CallInput, maxBytes: number, signal?: AbortSignal) {
+  async function call(ownerId: string, input: CallInput, maxBytes: number, signal?: AbortSignal, appGate?: () => Promise<void>) {
     return send(ownerId, {
       method: "POST",
       path: input.read ? "/read-call" : "/call",
@@ -186,7 +214,7 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
       const result = CallResultSchema.safeParse(await readJson(response, maxBytes, bounded));
       if (!result.success) throw new BotIntegrationError("unavailable");
       return { data: result.data.data, ...(result.data.summary !== undefined ? { summary: result.data.summary } : {}) };
-    }, signal, !input.read);
+    }, signal, !input.read, appGate);
   }
 
   return {
@@ -234,10 +262,14 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
         ? MAX_GMAIL_ATTACHMENT_CALL_BYTES : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
-    /** Trusted app seam: action-specific read budgets do not expand ordinary bot calls. */
-    async callAppAction(ownerId: string, input: CallInput, signal?: AbortSignal) {
+    /**
+     * Trusted app seam: action-specific read budgets do not expand ordinary bot calls.
+     * `beforeSend` is asked at the moment the action leaves (see BotIntegrationTransport); when it
+     * rejects, the action is not sent and this rejects with BotIntegrationNotSentError.
+     */
+    async callAppAction(ownerId: string, input: CallInput, signal?: AbortSignal, beforeSend?: () => Promise<void>) {
       const maxBytes = input.read ? appIntegrationReplyBytes(input.service, input.action) : MAX_CALL_BYTES;
-      return call(ownerId, input, maxBytes, signal);
+      return call(ownerId, input, maxBytes, signal, beforeSend);
     },
   };
 }
@@ -255,6 +287,7 @@ export function createPlatformIntegrationTransport(options: { baseUrl: string; m
       ...(input.body ? { body: structuredClone(input.body) } : {}),
       ...(input.processingClaim ? { processingClaim: structuredClone(input.processingClaim) } : {}),
     };
+    // The pacer asks `beforeSend` once the request has waited its turn, right before it starts it.
     return paced(request.signal, async () => {
       const headers = new Headers({
         authorization: `Bearer ${options.machineToken}`,

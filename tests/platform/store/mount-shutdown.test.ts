@@ -19,7 +19,7 @@ function controlledDb() {
 }
 
 const mount = (db: PlatformDB, seedDrainMs?: number) => mountMatrixStore(new Hono(), {
-  db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, ...(seedDrainMs ? { seedDrainMs } : {}),
+  db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, signer: null, ...(seedDrainMs ? { seedDrainMs } : {}),
 });
 const settled = async (promise: Promise<unknown>) => {
   let done = false;
@@ -53,6 +53,14 @@ describe('Matrix Store mount shutdown drains the first-party seed', () => {
     await stopping;
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(control.seedStarted()).toBe(false);
+  });
+
+  it('a database without a readiness promise (a bare test fixture) mounts without seeding instead of throwing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let stop: (() => Promise<void>) | undefined;
+    expect(() => { stop = mount({} as PlatformDB); }).not.toThrow();
+    await stop?.();
+    expect(warn).toHaveBeenCalledWith('[store] first-party seed skipped', 'database not ready');
   });
 
   it('a database that never becomes ready doesn\'t hold shutdown past the drain bound', async () => {

@@ -1,5 +1,7 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   matchStoreListing,
+  storeFilterMatchFields,
   storeSearchTerms,
   type StoreSearchPage,
   type StoreSearchQuery,
@@ -15,8 +17,10 @@ import {
 } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
+import { storeIncompatibility } from "./compatibility.js";
+import { isGalleryInstall } from "./gallery-provenance.js";
 import { listCommunityInstalls } from "./community-installs.js";
-import type { StorePlatformClient } from "./platform-client.js";
+import type { InstallableListing, StorePlatformClient } from "./platform-client.js";
 
 /** Offset cursor for the bundled catalog when no platform is configured (`local.<offset>`). */
 function decodeLocalCursor(value: string | undefined): number {
@@ -28,22 +32,28 @@ function decodeLocalCursor(value: string | undefined): number {
 
 interface SearchCursor { o: number; r: string | null; s: number; d: boolean }
 
-function encodeSearchCursor(cursor: SearchCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+const searchCursorKey = randomBytes(32);
+
+function signSearchCursor(scope: string, payload: string): Buffer {
+  return createHmac("sha256", searchCursorKey).update(scope).update("\0").update(payload).digest();
 }
 
-function decodeSearchCursor(value: string | undefined): SearchCursor {
+function encodeSearchCursor(cursor: SearchCursor, scope: string): string {
+  const payload = `${cursor.o}.${cursor.s}.${Number(cursor.d)}.${cursor.r ?? ""}`;
+  return `${signSearchCursor(scope, payload).toString("base64url")}.${payload}`;
+}
+
+function decodeSearchCursor(value: string | undefined, scope: string): SearchCursor {
   if (!value) return { o: 0, r: null, s: 0, d: false };
-  try {
-    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<SearchCursor>;
-    const valid = Number.isInteger(parsed.o) && parsed.o! >= 0 && parsed.o! <= 1000 && Number.isInteger(parsed.s) && parsed.s! >= 0 && parsed.s! <= 24
-      && typeof parsed.d === "boolean" && (parsed.r === null || (typeof parsed.r === "string" && /^[A-Za-z0-9_.-]{1,200}$/.test(parsed.r)));
-    if (!valid) throw new StoreError("invalid_request");
-    return parsed as SearchCursor;
-  } catch (error) {
-    if (error instanceof StoreError) throw error;
-    throw new StoreError("invalid_request", error);
+  const parts = /^([\w-]{43})\.(\d{1,4}\.(?:[0-9]|1[0-9]|2[0-4])\.[01]\.[\w.-]*)$/.exec(value);
+  if (!parts) throw new StoreError("invalid_request");
+  const tag = Buffer.from(parts[1]!, "base64url");
+  const payload = parts[2]!;
+  if (tag.toString("base64url") !== parts[1] || !timingSafeEqual(tag, signSearchCursor(scope, payload))) {
+    throw new StoreError("invalid_request");
   }
+  const [offset, skipped, done, ...remote] = payload.split(".");
+  return { o: Number(offset), r: remote.join(".") || null, s: Number(skipped), d: done === "1" };
 }
 
 /** Fixed publish date for bundled starters: they ship with the OS, so they are never "new this week". */
@@ -54,7 +64,8 @@ const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface StoreCatalogService {
   home(): Promise<StoreHome>;
   list(query: StoreCatalogQuery): Promise<Omit<StoreCatalogPage, "items"> & { items: StoreListingView[] }>;
-  listing(id: string): Promise<StoreListingView>;
+  /** `withPlatformCopy` (detail pages): a bundled app also gets its counts and link from the platform when it answers. */
+  listing(id: string, withPlatformCopy?: boolean): Promise<StoreListingView & Pick<InstallableListing, "minMatrixVersion">>;
   search(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 
@@ -63,8 +74,10 @@ interface CommunityResult { page: StoreCatalogPage | null; failed: boolean }
 export function createStoreCatalogService(options: {
   gallery: AppGalleryService;
   platform: StorePlatformClient | null;
-  /** When set, community installs are read from manifests so Get becomes Open. */
+  /** When set, Store installs are verified from the local manifests. */
   homePath?: string;
+  /** The target computer's Matrix version: home, browse and search listings say when it is too old for a release. */
+  computer?: { version: string };
   cache?: StoreCatalogCache<StoreCatalogPage>;
   now?: () => number;
 }): StoreCatalogService {
@@ -73,12 +86,17 @@ export function createStoreCatalogService(options: {
 
   async function firstParty(): Promise<StoreListingView[]> {
     await refreshCommunity();
-    const apps = await options.gallery.list();
-    return apps.map(app => ({
-      ...firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT),
-      installed: app.installed,
-      ...(app.installed && app.launchPath ? { launchPath: app.launchPath } : {}),
-    }));
+    const listings: StoreListingView[] = [];
+    for (const app of await options.gallery.list()) {
+      const installed = Boolean(app.installed && options.homePath
+        && await isGalleryInstall(options.homePath, app.id, app.launchPath));
+      listings.push({
+        ...firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT),
+        installed,
+        ...(installed ? { launchPath: app.launchPath } : {}),
+      });
+    }
+    return listings;
   }
 
   /** Fresh cache, then the platform, then stale cache. A platform outage never blanks the Store. */
@@ -106,9 +124,19 @@ export function createStoreCatalogService(options: {
   }
   function view(listing: StoreListing, local: Map<string, StoreListingView>): StoreListingView {
     const mine = local.get(listing.id);
-    if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount };
+    // The release date is the platform's too, but only when it is about the release this
+    // computer bundles: the date of any other release would be shown against the wrong version.
+    if (mine) return {
+      ...mine, rating: listing.rating, installCount: listing.installCount,
+      ...(listing.permalink ? { permalink: listing.permalink } : {}),
+      ...(listing.releasedAt && listing.version === mine.version ? { releasedAt: listing.releasedAt } : {}),
+    };
+    const { minMatrixVersion, ...shown } = listing;
     const path = installedCommunity.get(listing.id);
-    return path ? { ...listing, installed: true, launchPath: path } : { ...listing, installed: false };
+    if (path) return { ...shown, installed: true, launchPath: path };
+    // R-ER-4, from the same rule as detail and install: no Get for a release this computer cannot run.
+    const incompatible = options.computer ? storeIncompatibility(options.computer, minMatrixVersion) : null;
+    return { ...shown, installed: false, ...(incompatible ? { incompatible } : {}) };
   }
 
   function section(items: StoreListingView[] | null): StoreHomeSection {
@@ -168,16 +196,22 @@ export function createStoreCatalogService(options: {
      * platform's pages, remembering how many items of the current platform page were already shown.
      */
     async search(query) {
-      const mode = query.match ?? "all";
       const terms = storeSearchTerms(query.q);
-      if (terms.length === 0) throw new StoreError("invalid_request");
-      const cursor = decodeSearchCursor(query.cursor);
+      // No terms: a filter-only search (the Works with and Category chips). Everything inside the
+      // filters matches, most installed first; with no filter either there is nothing to search.
+      const filterMatched = storeFilterMatchFields(query);
+      const filterOnly = terms.length === 0;
+      if (filterOnly && filterMatched.length === 0) throw new StoreError("invalid_request");
+      const mode = filterOnly ? "all" : query.match ?? "all";
+      const remoteQuery = { ...query, q: terms.join(" "), match: mode, worksWith: query.worksWith?.toSorted() };
+      const scope = JSON.stringify([remoteQuery.q, mode, query.category, remoteQuery.worksWith ?? [], query.orgOnly ?? "0"]);
+      const cursor = decodeSearchCursor(query.cursor, scope);
       const local = await firstParty();
       const byId = new Map(local.map(l => [l.id, l]));
       const passesFilters = (l: StoreListingView) => (!query.category || l.category === query.category)
         && (!query.worksWith?.length || query.worksWith.every(id => l.worksWith.some(s => s.id === id)));
       const localHits = local.filter(passesFilters)
-        .map(listing => ({ listing, match: matchStoreListing(listing, terms, mode) }))
+        .map(listing => ({ listing, match: filterOnly ? { matched: filterMatched, score: 0 } : matchStoreListing(listing, terms, mode) }))
         .filter((h): h is { listing: StoreListingView; match: NonNullable<typeof h.match> } => h.match !== null)
         .sort((a, b) => b.match.score - a.match.score || b.listing.installCount - a.listing.installCount)
         .map(h => ({ listing: h.listing, matched: h.match.matched }));
@@ -190,7 +224,7 @@ export function createStoreCatalogService(options: {
       let asOf = new Date(now()).toISOString();
       for (let fetches = 0; items.length < 24 && !remoteDone && fetches < 3; fetches += 1) {
         let page: StoreSearchPage;
-        try { page = await options.platform!.search!({ ...query, ...(remote ? { cursor: remote } : { cursor: undefined }) }); }
+        try { page = await options.platform!.search!({ ...remoteQuery, ...(remote ? { cursor: remote } : { cursor: undefined }) }); }
         catch (error) { if (!(error instanceof StoreError)) throw error; stale = true; break; }
         asOf = page.asOf;
         const rest = page.items.slice(skip);
@@ -204,16 +238,28 @@ export function createStoreCatalogService(options: {
       const more = localOffset < localHits.length || !remoteDone;
       return {
         items: items.slice(0, 24),
-        nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }) : null,
+        // A first page the platform did not answer is retried as a whole search. A later page keeps
+        // its place: the cursor resumes at the platform page that failed, so "Show more" can retry.
+        nextCursor: more && (!stale || query.cursor !== undefined) ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }, scope) : null,
         asOf, stale, match: mode,
+        // The platform failed part-way: these are the matches found so far, not a finished search.
+        ...(stale ? { incomplete: true } : {}),
       };
     },
 
-    async listing(id) {
+    async listing(id, withPlatformCopy = false) {
       if (isFirstPartyListingId(id)) {
         const mine = (await firstParty()).find(l => l.id === id);
         if (!mine) throw new StoreError("not_found");
-        return mine;
+        if (!withPlatformCopy || !options.platform) return mine;
+        // A bundled app opens without the platform; only its counts and its link come from there.
+        try {
+          const copy = await options.platform.listing(id);
+          return copy ? view(copy, new Map([[mine.id, mine]])) : mine;
+        } catch (error) {
+          if (!(error instanceof StoreError)) throw error;
+          return mine;
+        }
       }
       if (!options.platform) throw new StoreError("not_found");
       await refreshCommunity();

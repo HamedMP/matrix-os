@@ -9,8 +9,11 @@ import { SiteAccessLinkCreateRequestSchema, SiteAccessLinksQuerySchema, SiteIdSc
 import { requireRequestPrincipal, isRequestPrincipalError } from '../request-principal.js';
 import { resolveAppBySlug } from '../app-runtime/app-index.js';
 import { BuildOrchestrator } from '../app-runtime/build-orchestrator.js';
-import { parseManifest, type AppManifest } from '../app-runtime/manifest-schema.js';
-import { collectSiteFiles, type SiteFile } from './bundle.js';
+import { withAppBuildLock } from '../app-runtime/build-lock.js';
+import { BuildError } from '../app-runtime/errors.js';
+import { parseManifest, requiresPrebuiltArtifacts, type AppManifest } from '../app-runtime/manifest-schema.js';
+import { collectSiteFiles, collectStoreReleaseFiles, storeReleaseAssets, UnverifiedAssetsError, type SiteFile, type StoreReleaseAsset } from './bundle.js';
+import { readInstallRecord } from '../store/community-installer.js';
 import { SitePlatformError, type SitePlatformClient } from './platform-client.js';
 import { createPublicationDeadline } from './publish-deadline.js';
 import type { SiteSubmissionRepository } from './submission-repository.js';
@@ -20,7 +23,21 @@ const MAX_PUBLISH_MANIFEST_BYTES=1024*1024;
 interface AppDirectoryBinding {path:string;dev:bigint;ino:bigint}
 function publicationInputs(manifest:AppManifest){
  return {slug:manifest.slug,runtime:manifest.runtime,runtimeVersion:manifest.runtimeVersion,
-  scope:manifest.scope,build:manifest.build,publishing:SitePublishingSchema.parse(manifest.publishing??{})};
+  scope:manifest.scope,build:manifest.build,prebuilt:requiresPrebuiltArtifacts(manifest),publishing:SitePublishingSchema.parse(manifest.publishing??{})};
+}
+const StoreProvenance=z.object({store:z.object({listingId:z.string(),versionId:z.string()})});
+/**
+ * The public files of a Store install: the ones its install record lists for the installed release.
+ * Null when no record vouches for this release; the app folder is never used in its place.
+ */
+async function storeReleasePublicAssets(homePath:string,manifest:AppManifest):Promise<StoreReleaseAsset[]|null>{
+ const from=StoreProvenance.safeParse(manifest.installed_from).data?.store;
+ if(!from)return null;
+ let record;
+ try{record=await readInstallRecord(homePath,manifest.slug);}
+ catch(error){if(error instanceof SyntaxError)return null;throw error;}
+ if(!record||record.listingId!==from.listingId||record.versionId!==from.versionId||!Object.keys(record.files).length)return null;
+ return storeReleaseAssets(record.files,manifest.runtime==='static'?null:'dist');
 }
 async function sameAppDirectory(appDir:string,binding:AppDirectoryBinding):Promise<boolean>{
  if(await realpath(appDir)!==binding.path)return false;
@@ -73,6 +90,15 @@ export function createSiteRoutes(options:SiteRouteOptions):Hono {
   try{return c.json(await capability(c.req.param('slug')!,c.req.raw.signal));}
   catch(error){if(error instanceof SitePlatformError)return c.json({error:'Site unavailable'},503);throw error;}
  });
+ // What a publish would share, for the owner to see first. Only a Store release has a fixed list.
+ app.get(base+'/publish-files',async c=>{
+  c.header('Cache-Control','no-store');
+  const resolved=await resolveAppBySlug(join(options.homePath,'apps'),c.req.param('slug')!);if(!resolved.ok)return c.json({error:'App not found'},404);
+  const {manifest}=resolved.entry;
+  if(!requiresPrebuiltArtifacts(manifest))return c.json({verifiedFileCount:null});
+  try{return c.json({verifiedFileCount:(await storeReleasePublicAssets(options.homePath,manifest))?.length??null});}
+  catch(error){console.warn('[sites] Store release assets unavailable',error instanceof Error?error.name:'UnknownError');return c.json({verifiedFileCount:null});}
+ });
  app.post(base,bodyLimit({maxSize:80*1024,onError:c=>c.json({error:'Too many requests'},413)}),async c=>{
   const parsed=await body(c,SitePublishRequestSchema);if(!parsed.success)return c.json({error:'Invalid request'},400);
   if(activeBuilds>=4)return c.json({error:'Too many requests'},429);
@@ -86,32 +112,44 @@ export function createSiteRoutes(options:SiteRouteOptions):Hono {
    const [appsReal,appReal]=await Promise.all([realpath(join(options.homePath,'apps')),realpath(appDir)]);
    if(!appReal.startsWith(appsReal+sep))return c.json({error:'Site changed; reload and try again'},409);
    const info=await stat(appReal,{bigint:true}),binding={path:appReal,dev:info.dev,ino:info.ino};
-   if(manifest.runtime!=='vite'||manifest.scope!=='personal'||!manifest.build)return c.json({error:'App needs a public build'},400);
+   const prebuilt=requiresPrebuiltArtifacts(manifest);
+   if(manifest.scope!=='personal'||(prebuilt?manifest.runtime==='node':manifest.runtime!=='vite'||!manifest.build))return c.json({error:'App needs a public build'},400);
    const config=SitePublishingSchema.parse(manifest.publishing??{});
    if(config.forms.length&&!options.submissions)return c.json({error:'Site unavailable'},503);
    const {reviewedConfig,...metadata}=parsed.data as z.infer<typeof SitePublishRequestSchema>;
    if(!isDeepStrictEqual(config,reviewedConfig))return c.json({error:'Site changed; reload and try again'},409);
-   type Snapshot={ok:true;files:SiteFile[]}|{ok:false;reason:'changed'|'artifacts'};
+   type Snapshot={ok:true;files:SiteFile[]}|{ok:false;reason:'changed'|'artifacts'|'unverified'};
    deadline.check();
    // Queueing, install, build, capture and activation share the publication
    // deadline. BuildOrchestrator applies the manifest timeout independently to
    // each install/build command within that overall budget.
    const buildDeadlineAt=deadline.deadlineAt;
-   const building=build.buildWithSnapshot<Snapshot>(manifest.slug,appDir,{deadlineAt:buildDeadlineAt},async()=>{
+   const capture=async():Promise<Snapshot>=>{
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
     let files:SiteFile[];
-    try{files=await collectSiteFiles(binding.path,manifest.build!.output);}
-    catch(error){console.warn('[sites] Production artifact rejected',error instanceof Error?error.name:'UnknownError');return {ok:false,reason:'artifacts'};}
+    try{
+     if(prebuilt){
+      // A Store install publishes its recorded release files, never whatever the folder holds now.
+      const assets=await storeReleasePublicAssets(options.homePath,manifest);
+      if(!assets)return {ok:false,reason:'unverified'};
+      files=await collectStoreReleaseFiles(binding.path,assets);
+     }else files=await collectSiteFiles(binding.path,manifest.build!.output);
+    }
+    catch(error){console.warn('[sites] Production artifact rejected',error instanceof Error?error.name:'UnknownError');return {ok:false,reason:error instanceof UnverifiedAssetsError?'unverified':'artifacts'};}
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
     deadline.check();
     return {ok:true,files};
-   });
+   };
+   const building=prebuilt
+    ? withAppBuildLock(appDir,async()=>({ok:true as const,snapshot:await capture()}),{deadlineAt:buildDeadlineAt})
+      .catch((error:unknown)=>{if(error instanceof BuildError)return {ok:false as const,error};throw error;})
+    : build.buildWithSnapshot(manifest.slug,appDir,{deadlineAt:buildDeadlineAt},capture);
    pendingBuild=building;
    const result=await deadline.wait(building);
-   if(!result.ok)return c.json({error:'App needs a public build'},400);
-   if(!result.snapshot.ok)return result.snapshot.reason==='changed'?c.json({error:'Site changed; reload and try again'},409):c.json({error:'App needs a public build'},400);
+   if(!result.ok)return c.json({error:'App needs a public build',...(result.error?.code==='prebuilt_required'?{code:'prebuilt_required'}:{})},400);
+   if(!result.snapshot.ok)return result.snapshot.reason==='changed'?c.json({error:'Site changed; reload and try again'},409):c.json({error:'App needs a public build',...(result.snapshot.reason==='unverified'?{code:'unverified_assets'}:prebuilt?{code:'prebuilt_required'}:{})},400);
    // Captured bytes no longer depend on dist, so transport runs after ownership releases.
    deadline.check();
    return await call(c,'POST',{title:manifest.name,description:manifest.description??'',...metadata,config,files:result.snapshot.files},'',deadline.signal,deadline.deadlineAt);

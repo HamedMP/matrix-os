@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
-import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
+import type { StoreCatalogPage, StoreInstallStart } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
-import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+import { StoreRequestError, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+let homePath: string;
+beforeEach(async () => {
+  homePath = await mkdtemp(join(tmpdir(), "matrix-store-discover-"));
+  await mkdir(join(homePath, "apps/folio"), { recursive: true });
+  await writeFile(join(homePath, "apps/folio/matrix.json"), JSON.stringify({ icon: "gallery-folio", listingTrust: "first_party" }));
+});
+afterEach(async () => {
+  cleanup();
+  vi.useRealTimers();
+  await rm(homePath, { recursive: true, force: true });
+});
 
 const gallery = AppGalleryCatalogSchema.parse(catalogJson);
 
@@ -22,10 +35,16 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = options.platform == null ? null : createStorePlatformClient({
     url: "http://platform.test",
-    fetchImpl: async () => options.platform === "down" ? new Response("", { status: 503 }) : Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage),
+    // `options.platform` is read per request, so a test can bring the platform back up.
+    fetchImpl: async url => {
+      if (options.platform === "down") return new Response("", { status: 503 });
+      const page = { items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage;
+      const target = new URL(String(url));
+      return Response.json(target.pathname.endsWith("/search") ? { ...page, match: target.searchParams.get("match") === "any" ? "any" : "all" } : page);
+    },
   });
   registerStoreRoutes(app, {
-    homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
+    homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
     gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: a.id === "folio", ...(a.id === "folio" ? { launchPath: "apps/folio" } : {}) })); }, async install() { throw new Error("unused"); } },
   });
   const get = async (path: string) => {
@@ -98,6 +117,40 @@ describe("StoreView Discover (79.1)", () => {
     expect(tiles.length).toBeLessThanOrEqual(4);
   });
 
+  // Codex r9 (r8 P1-6 partial). Fault: opening a Made for you tile's details and pressing Get there
+  // reported the install as Other.
+  it("an install started from a Made for you tile's details still says Made for you", async () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    const starts: StoreInstallStart[] = [];
+    const listings = new Map<string, { name: string; slug: string }>();
+    Object.assign(port, {
+      installPlan: async (listingId: string) => {
+        const target = listings.get(listingId)!;
+        return { planId: "44444444-4444-4444-8444-444444444444", planRevision: 1, listingId, slug: target.slug, name: target.name, version: "1.0.0",
+          computer: { name: "Maya's Matrix", version: "2026.12.1" }, integrations: [], permissions: [], firstParty: true, alreadyInstalled: false,
+          org: null, incompatible: null, expiresAt: "2099-12-09T00:00:00.000Z" };
+      },
+      installStart: async (body: StoreInstallStart) => { starts.push(body); throw new StoreRequestError("unavailable"); },
+    });
+    const listing = port.listing;
+    port.listing = async id => { const view = await listing(id) as { name: string; slug: string }; listings.set(id, view); return view; };
+    render(<StoreView port={port} />);
+    const section = (await screen.findByRole("heading", { name: "Made for you" })).closest("section")!;
+    // A tile for an app this computer doesn't have yet.
+    const tile = [...section.querySelectorAll<HTMLElement>(".mxst-tile")].find(t => within(t).queryByRole("button", { name: /^Get / }))!;
+    const name = within(tile).getByRole("button", { name: /^Get / }).getAttribute("aria-label")!;
+    fireEvent.click(tile.querySelector<HTMLButtonElement>(".mxst-tile__art")!);
+    await screen.findByRole("button", { name: "Back to Discover" });
+    const get = await screen.findByRole("button", { name });
+    fireEvent.click(get);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /install/i }));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect(starts[0]!.source).toBe("made_for_you");
+  });
+
   it("hides Made for you, instead of showing it empty, when the integration inventory can't be read", async () => {
     const { port } = gatewayPort({ connectionsStatus: 503 });
     render(<StoreView port={port} />);
@@ -168,7 +221,9 @@ describe("StoreView Discover (79.1)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
     await screen.findByRole("heading", { name: "Folio" });
     expect(screen.queryByRole("search")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Money" }));
+    const back = screen.getByRole("button", { name: "Back to Money" });
+    expect(back.textContent).toBe("Money");
+    fireEvent.click(back);
     await screen.findByRole("heading", { name: "Money" });
   });
 
@@ -179,6 +234,16 @@ describe("StoreView Discover (79.1)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
     const heading = await screen.findByRole("heading", { name: /^Works with/ });
     expect(heading.textContent).toBe("Works with");
+  });
+
+  it("the detail page never promises that connecting later lifts the limit (Codex r4 P1-2)", async () => {
+    const { port } = gatewayPort({ connections: [] });
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
+    await screen.findByRole("heading", { name: /^Works with/ });
+    expect(screen.queryByText(/until you connect it/)).toBeNull();
+    expect(screen.getByText("Missing one? You can still install it with limited access. To add access later, connect it, then uninstall the app in My apps and install it again. Its data is kept.")).toBeTruthy();
   });
 });
 
@@ -203,14 +268,21 @@ describe("StoreView Discover filter chips (79.1)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
   });
 
-  it("Works with lists the connected integrations and searches for apps that use the chosen one", async () => {
+  // Codex r6 P1-3. Fault: the chip searched for the service *label* as text, so a listing naming the
+  // integration differently ("Drive" for google_drive) was left out, and Close matches ran on the label.
+  it("Works with lists the connected integrations and filters by the chosen one, without typing its name", async () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
-    render(<StoreView port={port} />);
+    const searches: Parameters<StorePort["search"]>[0][] = [];
+    const search = port.search;
+    render(<StoreView port={{ ...port, search: (q, signal) => { searches.push(q); return search(q, signal); } }} />);
     // The chip names integrations the way the Store's listings do, so it fills in once Home has loaded.
     await screen.findByRole("heading", { name: "Made by Matrix" });
     await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
     expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: true })).toBeTruthy();
-    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
+    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("");
+    expect(await screen.findByRole("heading", { name: /^\d+\+? apps? that work with Gmail/ })).toBeTruthy();
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every(q => q.q === "" && q.worksWith?.join() === "gmail" && q.match !== "any")).toBe(true);
     // Figma 79.2: with results and a filter on, the filter bar offers Clear filters.
     await screen.findByRole("list", { name: "Results" });
     expect(within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name: "Clear filters" })).toBeTruthy();
@@ -224,7 +296,6 @@ describe("StoreView Discover filter chips (79.1)", () => {
     expect(screen.queryByRole("button", { name: "Org only" })).toBeNull();
   });
 });
-
 describe("StoreView search (79.2, 79.26)", () => {
   it("'/' focuses search; results say how many apps matched and in which fields", async () => {
     const { port } = gatewayPort({ connections: [{ service: "stripe", status: "active" }] });
@@ -250,6 +321,10 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.change(box, { target: { value: "stripe chess" } });
     await screen.findByRole("heading", { name: "No apps for “stripe chess”" });
     expect(within(screen.getByRole("region", { name: "Close matches" })).getAllByRole("button", { name: /details$/ }).length).toBeGreaterThan(0);
+    // Figma 79.26 (live frame 3195:181033, owner decision over Codex r8/r9 P2-4): the empty state with
+    // Build it sits above the close matches, and building is not offered a second time below them.
+    expect(within(screen.getByRole("status")).getByRole("button", { name: "Build it with Matrix" })).toBeTruthy();
+    expect(screen.queryByText(/Not quite it\?/)).toBeNull();
     fireEvent.change(box, { target: { value: "qqqzzz" } });
     await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
     // Figma 79.26 copy; Clear filters only appears when a filter is on.
@@ -274,6 +349,69 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
     expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: false })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
+  // Codex r8 P2-5. Fault: filters changed on the results page were lost on Back from a listing.
+  it("filters changed on the results page are still on after Back from a listing", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    const results = await screen.findByRole("list", { name: "Results" });
+    fireEvent.click(screen.getByRole("button", { name: "Ready to use first" }));
+    expect(screen.getByRole("button", { name: "Ready to use first" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(results).getAllByRole("button", { name: /details$/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /Back/ }));
+    expect((await screen.findByRole("button", { name: "Ready to use first" })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Works with Gmail", pressed: true })).toBeTruthy();
+  });
+
+  // Fault: turning off the only filter of a filter-only search asked the Store for nothing at all.
+  it("turning off the only filter of a Works with search goes back to Discover", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    fireEvent.click(await screen.findByRole("button", { name: "Works with Gmail", pressed: true }));
+    expect(await screen.findByRole("heading", { name: "Made by Matrix" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // Codex r4 P1-13. Fault: a platform outage shown as "No app does this yet" with a pitch to build one.
+  it("a search the Store could not finish asks to try again instead of saying no app does this", async () => {
+    const options: Parameters<typeof gatewayPort>[0] = { platform: "down" };
+    const { port } = gatewayPort(options);
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.change(box, { target: { value: "qqqzzz" } });
+    await screen.findByRole("heading", { name: "Couldn't finish searching for “qqqzzz”" });
+    expect(screen.queryByText(/No app does this yet/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
+    options.platform = "up";
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
+    expect(screen.getByRole("button", { name: "Build it with Matrix" })).toBeTruthy();
+  });
+
+  it("keeps the matches it has when the Store does not answer, says the search is incomplete, and offers to try again", async () => {
+    const options: Parameters<typeof gatewayPort>[0] = { platform: "down" };
+    const { port } = gatewayPort(options);
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.change(box, { target: { value: "stripe" } });
+    await screen.findByRole("heading", { name: /apps? found so far for “stripe”/ });
+    expect(screen.getByRole("button", { name: "Revenue details" })).toBeTruthy();
+    expect(screen.getByText("The Matrix Store didn't answer, so this search is incomplete.")).toBeTruthy();
+    // Close matches from an unfinished search are not presented as "no exact matches".
+    fireEvent.change(box, { target: { value: "stripe chess" } });
+    await screen.findByRole("heading", { name: /apps? found so far for “stripe chess”/ });
+    expect(screen.queryByRole("region", { name: "Close matches" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
+    options.platform = "up";
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("region", { name: "Close matches" });
   });
 
 });

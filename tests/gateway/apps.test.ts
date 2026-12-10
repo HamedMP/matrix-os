@@ -39,6 +39,7 @@ describe("T711: GET /api/apps", () => {
       icon: "check",
       file: "todo.html",
       path: "/files/apps/todo.html",
+      origin: "owner",
     });
   });
 

@@ -70,6 +70,41 @@ export function shouldRenderAppIframe(path: string): boolean {
   return !path.startsWith("__");
 }
 
+/**
+ * The gateway's mark on GET /files/<page>: "1" when the HTML page is the owner's own, never
+ * Matrix Store code (packages/gateway/src/store/served-content.ts, OWNER_PAGE_HEADER).
+ */
+export const OWNER_PAGE_HEADER = "x-matrix-owner-page";
+
+/**
+ * Where the viewer gets what it shows for a path.
+ * - `runtime`: an app by slug, read from /apps/<slug>/.
+ * - `page`: a legacy file app (an HTML page of the owner's), read from /files/<path>. The gateway
+ *   serves that text inert to every request, so the frame is never pointed at it.
+ * Both are fetched as text and run in the sandboxed srcdoc frame with the bridge injected.
+ * - `file`: anything else is a plain frame load of /files/<path>, which the gateway serves inert.
+ */
+export type AppDocumentSource =
+  | { kind: "runtime" | "page"; url: string; baseHref: string }
+  | { kind: "file"; src: string };
+
+export function appDocumentSource(path: string, gatewayUrl: string): AppDocumentSource {
+  const slug = extractSlug(path);
+  if (slug) {
+    const url = `${gatewayUrl}/apps/${slug}/`;
+    return { kind: "runtime", url, baseHref: url };
+  }
+  if (!/\.html$/i.test(path)) return { kind: "file", src: `/files/${path}` };
+  const segments = path.split("/").filter(Boolean).map(encodeURIComponent);
+  const folder = segments.slice(0, -1).join("/");
+  return { kind: "page", url: `${gatewayUrl}/files/${segments.join("/")}`, baseHref: `${gatewayUrl}/files/${folder ? `${folder}/` : ""}` };
+}
+
+/** Whether the shell may run this answer in its app frame: an app's page, or a file page the gateway marks as the owner's own. */
+export function isRunnableAppDocument(source: AppDocumentSource, response: Response): boolean {
+  return response.ok && (source.kind === "runtime" || (source.kind === "page" && response.headers.get(OWNER_PAGE_HEADER) === "1"));
+}
+
 export function injectBridgeIntoAppHtml(
   html: string,
   appName: string,
@@ -77,6 +112,15 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  /**
+   * How the document's linked scripts and stylesheets load from the sandboxed (null-origin) frame.
+   * - `credentialed` (runtime apps): marked crossorigin="use-credentials", so the app-session
+   *   cookie goes with them; /apps/<slug>/ answers those CORS requests.
+   * - `plain` (a legacy page read from /files/): left as the page wrote them. /files/ gives no
+   *   credentialed CORS answer, so a marked script or stylesheet would be dropped by the browser;
+   *   an ordinary classic script or stylesheet load needs none.
+   */
+  assets: "credentialed" | "plain" = "credentialed",
 ): string {
   const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
@@ -87,7 +131,7 @@ export function injectBridgeIntoAppHtml(
     `<script>${bridgeScript}</script>`,
   ].join("");
 
-  const rewritten = withCredentialedAssets(html);
+  const rewritten = assets === "credentialed" ? withCredentialedAssets(html) : html;
 
   if (/<head[^>]*>/i.test(rewritten)) {
     return rewritten.replace(/<head([^>]*)>/i, `<head$1>${injection}`);

@@ -7,7 +7,11 @@ import { isStoreFindingRemovable, maskSecret, type StoreFindingKind, type StoreS
  * decisions (`applyFileHashes`); the submit guard needs every included file scanned at its current
  * hash and every revealed finding resolved, with blocked secrets removed or left out.
  */
-export interface ScrubFileState { sha256: string; scannedSha: string | null }
+export interface ScrubFileState {
+  sha256: string;
+  scannedSha: string | null;
+  findingStarts?: Record<string, number>;
+}
 export interface ScrubState {
   files: Record<string, ScrubFileState>;
   findings: StoreScrubFinding[];
@@ -21,8 +25,9 @@ export function emptyScrubState(): ScrubState {
   return { files: {}, findings: [], excluded: [], seenGroups: [] };
 }
 
-export function findingId(file: string, hit: Pick<StoreScanHit, "ruleId" | "line" | "match">): string {
-  return createHash("sha256").update(`${file}\0${hit.ruleId}\0${hit.line}\0${hit.match}`).digest("hex").slice(0, 24);
+export function findingId(file: string, hit: Pick<StoreScanHit, "ruleId" | "line" | "match" | "start">): string {
+  const position = hit.start === undefined ? "" : `\0${hit.start}`;
+  return createHash("sha256").update(`${file}\0${hit.ruleId}\0${hit.line}\0${hit.match}${position}`).digest("hex").slice(0, 24);
 }
 
 /** Records the current hash of every file; changed or new files lose their scan and their findings. */
@@ -33,13 +38,15 @@ export function applyFileHashes(state: ScrubState, hashes: Record<string, string
     const previous = state.files[path];
     const same = previous?.sha256 === sha256;
     if (!same) changed.add(path);
-    files[path] = { sha256, scannedSha: same ? previous.scannedSha : null };
+    files[path] = same ? previous : { sha256, scannedSha: null };
   }
   for (const path of Object.keys(state.files)) if (!(path in hashes)) changed.add(path);
   const findings = state.findings.filter(f => !changed.has(f.file));
   // Groups that lost findings to a rebuild must be reviewed again (R-SC-8 applies again).
   const touchedKinds = new Set(state.findings.filter(f => changed.has(f.file)).map(f => f.kind));
-  return { files, findings, excluded: state.excluded.filter(p => p in hashes), seenGroups: state.seenGroups.filter(k => !touchedKinds.has(k)) };
+  // An exclusion applies to the bytes the owner reviewed, just like a scan decision.
+  const excluded = state.excluded.filter(path => Object.hasOwn(files, path) && !changed.has(path));
+  return { files, findings, excluded, seenGroups: state.seenGroups.filter(k => !touchedKinds.has(k)) };
 }
 
 /** Minified or vendored code cannot be rewritten safely, so a secret there blocks publishing (R-SC-9). */
@@ -62,16 +69,19 @@ export function applyScan(state: ScrubState, file: string, sha256: string, hits:
   const current = state.files[file];
   if (!current || current.sha256 !== sha256) return state; // the file changed under the scan: rescan later
   const findings = state.findings.filter(f => f.file !== file);
+  const findingStarts: Record<string, number> = {};
   for (const hit of hits) {
+    const id = findingId(file, hit);
+    if (hit.start !== undefined) findingStarts[id] = hit.start;
     findings.push({
-      id: findingId(file, hit), kind: hit.kind, ruleId: hit.ruleId, file, line: hit.line,
+      id, kind: hit.kind, ruleId: hit.ruleId, file, line: hit.line,
       maskedBefore: maskSecret(hit.match), after: hit.after, confidence: hit.confidence,
       state: initialState(file, hit),
       why: hit.why,
     });
   }
   const seenGroups = hits.length ? state.seenGroups.filter(k => !hits.some(h => h.kind === k)) : state.seenGroups;
-  return { ...state, files: { ...state.files, [file]: { sha256, scannedSha: sha256 } }, findings, seenGroups };
+  return { ...state, files: { ...state.files, [file]: { sha256, scannedSha: sha256, findingStarts } }, findings, seenGroups };
 }
 
 export class ScrubDecisionError extends Error {

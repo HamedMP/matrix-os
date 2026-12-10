@@ -1,11 +1,12 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
-import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
+import { BotIntegrationError, BotIntegrationNotSentError, type BotIntegrationClient } from "../bots/integration-client.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { BotBrokerActionError } from "../bots/broker-actions.js";
 import { RabbitError } from "../rabbits/errors.js";
 import type { EmployeeMailboxes } from "../rabbits/mailboxes.js";
+import { isPublicationPending, PUBLICATION_PENDING } from "../store/publication-settlement.js";
 import { isTrustedFirstPartyApp, appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
 interface Options {
@@ -25,6 +26,8 @@ const failures = {
   unavailable: { error: "App integrations are unavailable" },
   conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
 } as const;
+/** The app's Store install or update is not settled yet (isPublicationPending). */
+const pendingPublication = { error: "This app is still being installed or updated", code: PUBLICATION_PENDING } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
 export function createAppCapabilityRoutes(options: Options): Hono {
@@ -50,6 +53,9 @@ export function createAppCapabilityRoutes(options: Options): Hono {
     if (requests >= 120 || inFlight >= 8) return context.json({ error: "App integrations are busy" }, 429);
     requests++; inFlight++;
     try {
+      // A Store install or update of this app that is not settled may still be taken back: until
+      // then the app acts on nothing, whatever its grant says (the grant is part of what comes back).
+      if (await isPublicationPending(options.homePath, app)) return context.json(pendingPublication, 409);
       const access = await readAppCapabilityAccess(options.homePath, app);
       if (input.kind === "capabilities") return context.json({
         version: 1,
@@ -104,14 +110,23 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         // Authorization may change during discovery or an account lookup.
         const current = await readAppCapabilityAccess(options.homePath, app);
         if (!appCapabilityActionAllowed(current, input.service, input.action)) return context.json(failures.denied, 403);
+        // So may the app itself: an update that began meanwhile has its checkpoint by now, and the
+        // grant just read may be the one that update takes back. Asked last, right before the dispatch,
+        // and once more by the transport at the moment the action leaves: on a customer computer
+        // the action waits its turn in the platform transport's queue, and an update can begin then.
+        if (await isPublicationPending(options.homePath, app)) return context.json(pendingPublication, 409);
         signal.throwIfAborted();
         const result = await client.callAppAction(owner, {
           service: input.service, action: input.action, label: accounts[0].label,
           connectionId: accounts[0].connectionId, params, read: action.risk === "read",
-        }, signal);
+        }, signal, async () => {
+          if (await isPublicationPending(options.homePath, app)) throw new Error(PUBLICATION_PENDING);
+        });
         return context.json({ ...result, service: input.service, action: input.action });
       }
     } catch (error: unknown) {
+      // The only gate this route gives the transport is the publication check: the action was not sent.
+      if (error instanceof BotIntegrationNotSentError) return context.json(pendingPublication, 409);
       console.warn("[app-capabilities] request failed", error instanceof Error ? error.name : "UnknownError");
       if (error instanceof BotBrokerActionError && error.code === "not_granted"
         || error instanceof RabbitError && ["forbidden", "not_found"].includes(error.code)) return context.json(failures.denied, 403);

@@ -44,6 +44,7 @@ import { createSocialApi } from './social.js';
 import { createStoreApi } from './store-api.js';
 import { createStoreAdminRoutes } from './store/routes.js';
 import { mountMatrixStore } from './store/mount.js';
+import { resolveStoreSigner } from './store/signing.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
@@ -840,7 +841,8 @@ export function createApp(deps: {
   }
 
   // Matrix Store (spec 2786): mounted before session routing and its 10 MiB guard (see store/mount.ts).
-  app.shutdownStore = mountMatrixStore(app, { db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore, env: process.env, featureFlags: deps.featureFlags });
+  const storeSigner = resolveStoreSigner(process.env);
+  app.shutdownStore = mountMatrixStore(app, { db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore, env: process.env, signer: storeSigner, featureFlags: deps.featureFlags });
 
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
@@ -1007,7 +1009,7 @@ export function createApp(deps: {
   // --- Store API (public, no auth) ---
 
   app.route('/api/store', createStoreApi(db));
-  app.route('/admin/store', createStoreAdminRoutes({ db }));
+  app.route('/admin/store', createStoreAdminRoutes({ db, signer: storeSigner }));
 
   // --- Social Feed API (public) ---
 

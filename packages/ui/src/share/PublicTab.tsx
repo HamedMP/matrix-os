@@ -31,6 +31,9 @@ export function PublicTab({ share, draft, setDraft, slugState, onPublish, onSave
   return <div className="flex flex-col gap-3.5">
     <SlugField share={share} draft={draft} setDraft={setDraft} slugState={slugState} />
     <MetadataFields draft={draft} setDraft={setDraft} />
+    {share.publishFileCount === null ? null : <p className="m-0 text-xs leading-[17px] text-[var(--share-muted-fg)]">
+      Publishing shares the {share.publishFileCount} {share.publishFileCount === 1 ? "file" : "files"} from this app’s Store release. Files you added later stay on your computer.
+    </p>}
     {share.pendingSwitch ? null : <ShareButton variant="primary" className="-mt-1 font-semibold" disabled={blocked || share.operation !== null || share.loading || share.loadFailed} onClick={onPublish}>
       {publishing ? <Spinner /> : <Globe aria-hidden="true" className="size-[15px]" />}Publish
     </ShareButton>}

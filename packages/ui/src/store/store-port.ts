@@ -1,13 +1,19 @@
 import { z } from "zod/v4";
 import {
+  STORE_CLIENT_SHAPE_CURRENT,
+  STORE_CLIENT_SHAPE_HEADER,
   StoreInstallJobSchema,
   StoreSearchPageSchema,
   StorePublishDraftSchema,
   StoreOrgMembershipSchema,
   StoreOrgStoreSchema,
   type StoreOrgAction,
+  type StoreOrgApprovalBlock,
   type StoreOrgStore,
+  storeOrgApprovalBlock,
   StorePublisherListingSchema,
+  StoreListingAnalyticsSchema,
+  type StoreListingAnalytics,
   type StorePublisherListing,
   StorePublishableAppSchema,
   type StoreDraftPatch,
@@ -15,8 +21,10 @@ import {
   type StorePublishableApp,
   StoreInstalledPageSchema,
   StoreUninstallResultSchema,
+  StoreUpdatesPageSchema,
   type StoreInstalledPage,
   type StoreUninstallResult,
+  type StoreUpdatesPage,
   StoreReviewPageSchema,
   StoreRatingSummarySchema,
   type StoreReviewPage,
@@ -45,6 +53,23 @@ import {
  * each host supplies this transport port (Web: gateway fetch; Electron: the runtime ApiClient), the
  * same way Get Started does. Every response is parsed here; nothing unvalidated reaches UI state.
  */
+export interface StoreDraftCreateOptions { newVersion?: boolean }
+
+/** The draft-create request a host sends: `newVersion` only when asked for. */
+export function storeDraftCreateBody(appSlug: string, options?: StoreDraftCreateOptions): { type: "create"; appSlug: string; newVersion?: true } {
+  return { type: "create", appSlug, ...(options?.newVersion ? { newVersion: true as const } : {}) };
+}
+
+/**
+ * Sent by every host with each Store request to the gateway (`/api/store/*`): the answer shape
+ * this client reads (contracts `shape.ts`). The gateway adds newer fields only for a client that
+ * sends it; everything it adds stays optional here, so an older gateway's answer is read too.
+ */
+export const STORE_CLIENT_HEADERS: Readonly<Record<string, string>> = { [STORE_CLIENT_SHAPE_HEADER]: STORE_CLIENT_SHAPE_CURRENT };
+
+/** Where a host put a newly installed app's icon. */
+export type StoreAppPlacement = "desktop" | "canvas";
+
 export interface StorePort {
   flags(signal: AbortSignal): Promise<unknown>;
   home(signal: AbortSignal): Promise<unknown>;
@@ -53,7 +78,8 @@ export interface StorePort {
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
   installed(signal: AbortSignal): Promise<unknown>;
   publishApps(signal: AbortSignal): Promise<unknown>;
-  draftCreate(appSlug: string): Promise<unknown>;
+  /** `newVersion`: start the next version of a listing whose last draft was submitted (79.22). */
+  draftCreate(appSlug: string, options?: StoreDraftCreateOptions): Promise<unknown>;
   draftGet(id: string, signal: AbortSignal): Promise<unknown>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
   draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit" | "new-version"): Promise<unknown>;
@@ -83,19 +109,45 @@ export interface StorePort {
    * allowlisted failure. Hosts poll for at most 5 minutes.
    */
   connect(service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure>;
+  /**
+   * R-ER-4: opens the host's system update for the computer this port talks to (Settings → System,
+   * where the update is checked, installed and reported). Absent on a host with no such entry
+   * point; the Store then keeps the written directions.
+   */
+  updateSystem?(): void;
+  /**
+   * R-IN-12 (79.9): place a newly installed app's icon and say where it landed. The announcement
+   * names that place; without this method (or when it fails) it only says the app is installed.
+   */
+  placeInstalledApp?(launchPath: string): Promise<StoreAppPlacement>;
+  /**
+   * R-IN-12 Undo: remove only the placement `placeInstalledApp` made (its Desktop or Canvas icon; the
+   * app stays installed). Hosts implement it with WS-9's placement API; without it there is no Undo.
+   */
+  removeInstalledPlacement?(launchPath: string, placement: StoreAppPlacement): Promise<void>;
+  /** Figma 79.11 row menu "Show on Desktop": place or reveal the app's icon. Absent = no menu entry. */
+  showOnDesktop?(launchPath: string): Promise<void>;
+  /** Figma 79.19: a live listing's installs by day, sources and latest ratings, where the host can read them. */
+  listingAnalytics?(listingId: string, signal: AbortSignal): Promise<unknown>;
 }
 
-/** A failed Store request. `code` is only ever an allowlisted Store code. */
+/**
+ * A failed Store request. `code` is only ever an allowlisted Store code. `block` is set on an org
+ * refusal (`approval_required` on install, `org_approval_required` on update) that named the org,
+ * listing and release: with it the member can ask for that release
+ * (`orgAction(block.org.id, { type: "request", listingId, versionId, reason })`).
+ */
 export class StoreRequestError extends Error {
   override readonly name = "StoreRequestError";
-  constructor(readonly code: StoreErrorCode | "unknown" | "offline") {
+  constructor(readonly code: StoreErrorCode | "unknown" | "offline", readonly block?: StoreOrgApprovalBlock) {
     super(code);
   }
 }
 
 export function storeRequestErrorFromBody(status: number, body: unknown): StoreRequestError {
-  const code = typeof body === "object" && body !== null && "error" in body ? (body as { error: unknown }).error : undefined;
-  if (isStoreErrorCode(code)) return new StoreRequestError(code);
+  const fields = typeof body === "object" && body !== null ? body as { error?: unknown; block?: unknown } : {};
+  // A block counts only on an org refusal (423) and only when valid; otherwise the code alone stands.
+  if (isStoreErrorCode(fields.error)) return new StoreRequestError(fields.error, status === 423 ? storeOrgApprovalBlock(fields.error, fields.block) : undefined);
   return new StoreRequestError(status === 0 ? "offline" : "unknown");
 }
 
@@ -111,13 +163,15 @@ export interface StoreClient {
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<StoreReviewPage>;
   installed(signal: AbortSignal): Promise<StoreInstalledPage>;
   publishApps(signal: AbortSignal): Promise<StorePublishableApp[]>;
-  draftCreate(appSlug: string): Promise<StorePublishDraft>;
+  draftCreate(appSlug: string, options?: StoreDraftCreateOptions): Promise<StorePublishDraft>;
   draftGet(id: string, signal: AbortSignal): Promise<StorePublishDraft>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft>;
   draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
-  updates(signal: AbortSignal): Promise<StoreUpdate[]>;
+  /** null when the host has no analytics (the view then shows the listing's own totals only). */
+  listingAnalytics(listingId: string, signal: AbortSignal): Promise<StoreListingAnalytics | null>;
+  updates(signal: AbortSignal): Promise<StoreUpdatesPage>;
   orgs(signal: AbortSignal): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore(orgId: string, signal: AbortSignal): Promise<StoreOrgStore>;
   orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
@@ -138,9 +192,6 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) throw new StoreRequestError("unknown");
   return parsed.data;
 }
-
-const UpdateSchema = z.object({ slug: z.string().max(48), name: z.string().max(80), fromVersion: z.string().max(16), toVersion: z.string().max(16), edited: z.boolean(), newAccess: z.array(z.string().max(130)).max(64) });
-export type StoreUpdate = z.infer<typeof UpdateSchema>;
 
 const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
 
@@ -168,7 +219,7 @@ export function createStoreClient(port: StorePort): StoreClient {
     },
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
     publishApps: async signal => parse(z.object({ items: z.array(StorePublishableAppSchema).max(200) }), await port.publishApps(signal)).items,
-    draftCreate: async slug => parse(StorePublishDraftSchema, await port.draftCreate(slug)),
+    draftCreate: async (slug, options) => parse(StorePublishDraftSchema, await port.draftCreate(slug, options)),
     draftGet: async (id, signal) => parse(StorePublishDraftSchema, await port.draftGet(id, signal)),
     draftPatch: async (id, patch) => parse(StorePublishDraftSchema, await port.draftPatch(id, patch)),
     draftAction: async (id, action) => parse(StorePublishDraftSchema, await port.draftAction(id, action)),
@@ -176,10 +227,21 @@ export function createStoreClient(port: StorePort): StoreClient {
       const page = parse(z.object({ items: z.array(StorePublisherListingSchema).max(50), available: z.boolean() }), await port.publisherListings(signal));
       return page.available ? page.items : null;
     },
+    listingAnalytics: async (listingId, signal) => port.listingAnalytics ? parse(StoreListingAnalyticsSchema, await port.listingAnalytics(listingId, signal)) : null,
     orgs: async signal => parse(z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }), await port.orgs(signal)).items,
     orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
-    orgAction: (orgId, action) => port.orgAction(orgId, action),
-    updates: async signal => parse(z.object({ items: z.array(UpdateSchema).max(50) }), await port.updates(signal)).items,
+    // A gateway from before `baseRevision` refuses it (strict schema). Taking an approval away is
+    // sent once more without it: that can only remove access. Switching one on is not: without the
+    // revision a list that is behind could undo another admin's revocation.
+    orgAction: async (orgId, action) => {
+      try { return await port.orgAction(orgId, action); }
+      catch (error) {
+        if (!(error instanceof StoreRequestError) || error.code !== "invalid_request" || action.type !== "set_approval" || action.enabled || action.baseRevision === undefined) throw error;
+        const { baseRevision: _baseRevision, ...withoutRevision } = action;
+        return port.orgAction(orgId, withoutRevision);
+      }
+    },
+    updates: async signal => parse(StoreUpdatesPageSchema, await port.updates(signal)),
     updateApp: async (slug, allow, version, newAccess) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow, version, newAccess)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
@@ -190,7 +252,15 @@ export function createStoreClient(port: StorePort): StoreClient {
     search: async (query, signal) => parse(StoreSearchPageSchema, await port.search(query, signal)),
     listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
     installPlan: async (listingId, signal) => parse(StoreInstallPlanSchema, await port.installPlan(listingId, signal)),
-    installStart: async body => parse(StoreInstallJobSchema, await port.installStart(body)),
+    // An older gateway refuses the optional `source` (strict schema): the install is retried once without it.
+    installStart: async body => {
+      try { return parse(StoreInstallJobSchema, await port.installStart(body)); }
+      catch (error) {
+        if (!(error instanceof StoreRequestError) || error.code !== "invalid_request" || body.type !== "start" || !("source" in body)) throw error;
+        const { source: _source, ...withoutSource } = body;
+        return parse(StoreInstallJobSchema, await port.installStart(withoutSource));
+      }
+    },
     installJob: async (jobId, signal) => parse(StoreInstallJobSchema, await port.installJob(jobId, signal)),
     async connections(signal) {
       try {

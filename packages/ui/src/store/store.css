@@ -23,6 +23,7 @@
   font-size: 13px;
   /* Layout follows the Store pane, not the viewport (a narrow window or a phone). */
   container-type: inline-size;
+  position: relative;
 }
 
 [data-studio-v2] .matrix-store {
@@ -439,6 +440,36 @@ html:not([data-studio-v2]) .matrix-store {
 .mxst-toast { --matrix-fg: var(--mxs-surface); --matrix-border: color-mix(in srgb, var(--mxs-surface) 45%, transparent); --mxs-focus: var(--mxs-surface); }
 .mxst-toast .mxst-btn--soft { background: color-mix(in srgb, var(--mxs-surface) 20%, transparent); color: inherit; }
 @media (max-width: 640px) { .mxst-installed { grid-template-columns: 36px 1fr; } .mxst-installed__chips, .mxst-installed__actions, .mxst-installed__confirm { grid-column: 1 / -1; justify-content: flex-start; } }
+.mxst-toasts { position: sticky; bottom: 12px; margin-top: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.mxst-toasts .mxst-toast { position: static; margin-top: 0; }
+.mxst-my-apps__summary { display: flex; align-items: center; gap: 10px; }
+.mxst-computer-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--mxs-border); border-radius: 8px; background: var(--mxs-card); font-size: 12.5px; font-weight: 550; }
+.mxst-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mxst-installed-table { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.mxst-installed-table__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mxst-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--mxs-border); border-radius: 12px; overflow: hidden; background: var(--mxs-card); font-size: 12.5px; }
+.mxst-table th, .mxst-table td { padding: 10px 16px; border-bottom: 1px solid var(--mxs-border); text-align: left; vertical-align: middle; font-weight: 400; }
+.mxst-table tbody tr:last-child > * { border-bottom: 0; }
+.mxst-table thead th { background: var(--mxs-sunken); color: var(--mxs-faint); font-size: 11.5px; font-weight: 500; padding-block: 8px; }
+.mxst-table tbody tr:hover > * { background: color-mix(in srgb, var(--mxs-sunken) 55%, transparent); }
+.mxst-table__app { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mxst-table__actions { text-align: right !important; white-space: nowrap; }
+.mxst-table__actions > * + * { margin-left: 4px; }
+.mxst-table__confirm td { background: var(--mxs-sunken); }
+.mxst-table__confirm .mxst-installed__confirm { justify-content: flex-start; }
+.mxst-summary-chip { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 500; white-space: nowrap; background: var(--mxs-sunken); color: var(--mxs-muted); }
+.mxst-summary-chip + .mxst-summary-chip { margin-left: 4px; }
+.mxst-summary-chip[data-tone="ok"] { background: color-mix(in srgb, var(--mxs-success) 14%, var(--mxs-card)); color: var(--mxs-success); }
+.mxst-summary-chip[data-tone="warn"] { background: color-mix(in srgb, var(--mxs-warning) 16%, var(--mxs-card)); color: var(--mxs-warning); }
+.mxst-summary-chip[data-tone="info"] { background: color-mix(in srgb, var(--mxs-focus) 14%, var(--mxs-card)); color: var(--mxs-focus); }
+/* Narrow panes: Shared and Last opened fold away; the app, its integrations and actions stay. */
+@container (max-width: 640px) {
+  .mxst-table .mxst-table__fold { display: none; }
+  .mxst-table th, .mxst-table td { padding-inline: 10px; }
+}
+/* 79.24: every scope a requested release asks for (an approval grants all of them). */
+.mxst-org-request__scopes { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.mxst-org-request__scopes li { padding: 1px 6px; border-radius: 6px; background: var(--mxs-sunken); color: var(--mxs-muted); font-size: 11.5px; }
 
 /* Publishing (79.12-79.17, 79.23) */
 .mxst-publishing { display: flex; flex-direction: column; gap: 16px; }
@@ -513,3 +544,32 @@ html:not([data-studio-v2]) .matrix-store {
 [data-studio-v2] .mxst-category-head .mxst-page-title { font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); }
 [data-studio-v2] .mxst-category-head__blurb { margin-top: 4px !important; font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-muted); }
 [data-studio-v2] .mxst-toolbar--back + .mxst-body .mxst-category-page { margin-top: -6px; }
+/* 79.9 / R-IN-12: the new-app announcement, top right of the Store pane. */
+.mxst-installed-toast { position: absolute; top: 12px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 10px; max-width: min(360px, calc(100% - 32px)); padding: 10px 12px; border: 1px solid var(--mxs-border); border-radius: 12px; background: var(--mxs-card); box-shadow: 0 8px 24px color-mix(in srgb, var(--mxs-text) 12%, transparent); }
+.mxst-installed-toast__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12.5px; }
+.mxst-installed-toast__text strong { font-weight: 550; }
+/* 79.19 listing analytics. */
+.mxst-analytics { display: flex; flex-direction: column; gap: 16px; max-width: 1120px; }
+.mxst-analytics > .matrix-btn { align-self: flex-start; }
+.mxst-analytics__live { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--mxs-hero); }
+.mxst-analytics__live > span { display: flex; flex-direction: column; gap: 2px; }
+.mxst-analytics__live svg { color: var(--mxs-success); flex: none; }
+.mxst-analytics__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mxst-analytics__head > span { display: flex; flex-direction: column; gap: 2px; }
+.mxst-analytics__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.mxst-analytics__stats .mxst-card { display: flex; flex-direction: column; gap: 4px; }
+.mxst-analytics__number { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+.mxst-analytics__up { color: var(--mxs-success); font-size: 12px; }
+.mxst-analytics__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 330px); gap: 12px; align-items: start; }
+@container (max-width: 760px) { .mxst-analytics__body { grid-template-columns: minmax(0, 1fr); } }
+.mxst-analytics__side { display: flex; flex-direction: column; gap: 12px; }
+.mxst-analytics__bars { display: flex; align-items: flex-end; gap: 4px; height: 140px; margin-top: 8px; }
+.mxst-analytics__bars [data-bar] { flex: 1; min-width: 2px; border-radius: 2px; background: var(--mxs-text); }
+.mxst-analytics__axis { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11.5px; }
+.mxst-analytics__sources { display: flex; flex-direction: column; gap: 10px; }
+.mxst-analytics__source-label { display: flex; justify-content: space-between; font-size: 12.5px; }
+.mxst-analytics__meter { display: block; height: 5px; margin-top: 4px; border-radius: 999px; background: var(--mxs-sunken); overflow: hidden; }
+.mxst-analytics__meter > span { display: block; height: 100%; background: var(--mxs-text); }
+.mxst-analytics__ratings { display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.mxst-analytics__ratings li { display: flex; flex-direction: column; gap: 2px; }
+.mxst-analytics__stars { color: var(--mxs-warning); letter-spacing: 1px; }

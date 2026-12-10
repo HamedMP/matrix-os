@@ -41,9 +41,11 @@ function client() {
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "sam" },
     fetchImpl: async url => {
+      // PostHog has installs and publishing on for this owner (the platform's answer).
+      if (new URL(String(url)).pathname.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (String(url).includes("/store/submissions")) { versionId = crypto.randomUUID(); return Response.json({ listingId: "abc:garden", versionId, version: "1.0.0", reviewRequired: true }, { status: 201 }); }
       if (String(url).includes("/store/publisher/listings")) {
-        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "link", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, live: null,
           latest: { versionId, version: "1.0.0", state: "in_review", reviewRequired: true, submittedAt: new Date().toISOString(), decidedAt: null,
             checks: ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"].map(checkId => ({ checkId, status: "passed", detail: "ok" })), review: null } }] : [] });
       }
@@ -96,14 +98,20 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     fireEvent.click(within(personal).getByRole("button", { name: "Mark reviewed" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Looks good · continue" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Looks good · continue" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    // Codex P0-4: org-only and link-only cannot be chosen until others can install such a listing.
+    for (const name of [/Your org only/, /Anyone with the link/]) {
+      const unavailable = await screen.findByRole("radio", { name }) as HTMLInputElement;
+      expect(unavailable.disabled).toBe(true);
+      expect(unavailable.closest("label")?.textContent).toContain("Coming soon");
+    }
+    expect((screen.getByRole("radio", { name: /Public/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
-    expect(screen.getByText("Visibility: Anyone with the link")).toBeTruthy();
+    expect(screen.getByText("Visibility: Public")).toBeTruthy();
     expect(screen.getByText(/Privacy check: 1 removed · 0 kept · \d+ files checked/)).toBeTruthy();
     // Greptile #4111: earlier steps stay reachable from the stepper.
     fireEvent.click(within(screen.getByRole("list", { name: "Publish steps" })).getByRole("button", { name: /Visibility/ }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Public/ }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Submitted" })).toBeNull();
@@ -114,6 +122,54 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(screen.getByText(/Usually within 1 business day/)).toBeTruthy();
     expect(screen.queryByText("Live in the Matrix Store")).toBeNull();
   }, 20_000);
+
+  it("a draft saved as link-only earlier cannot be submitted, and says what to choose instead (Codex P0-4)", async () => {
+    const real = client();
+    const stale = {
+      ...real,
+      draftCreate: async (slug: string) => {
+        const draft = await real.draftCreate(slug);
+        return real.draftPatch(draft.id, { type: "visibility", baseRevision: draft.revision, visibility: "link", autoUpdate: true });
+      },
+    };
+    render(<Publishing client={stale as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
+    expect(screen.getByText("Sharing with your org only or by link is coming soon. Choose Public in Visibility to submit.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Submit for review" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("automatic updates cannot be switched on, and a draft that had them on saves them off (Codex r5 P2)", async () => {
+    const real = client();
+    const patches: unknown[] = [];
+    const old = {
+      ...real,
+      // A draft from before: at the visibility step with automatic updates recorded as on.
+      draftCreate: async (slug: string) => ({ ...(await real.draftCreate(slug)), step: "visibility" as const, autoUpdate: true }),
+      draftPatch: async (id: string, patch: Parameters<typeof real.draftPatch>[1]) => { patches.push(patch); return real.draftPatch(id, patch); },
+    };
+    render(<Publishing client={old as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    const toggle = await screen.findByRole("checkbox", { name: "Send updates automatically" }) as HTMLInputElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    expect(screen.getByText("Not available yet. People who install your app choose when to update it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
+    expect(patches).toEqual([expect.objectContaining({ type: "visibility", visibility: "public", autoUpdate: false })]);
+  });
+
+  it("an app named like a Matrix app cannot be picked, and says to rename it (Codex r5 P1-3)", async () => {
+    // Owner-built, in a folder that carries a bundled starter's name: no computer would install it.
+    const app = join(homePath, "apps/agenda");
+    await mkdir(app, { recursive: true });
+    await writeFile(join(app, "matrix.json"), JSON.stringify({ name: "My Agenda", runtime: "static" }));
+    await writeFile(join(app, "index.html"), "<html>Agenda</html>");
+    render(<Publishing client={client()} />);
+    const row = (await screen.findByText("My Agenda")).closest("li")!;
+    expect(within(row).getByText("Matrix already has an app with this name. Rename this app's folder to publish it.")).toBeTruthy();
+    expect((within(row).getByRole("button", { name: "Publish" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 
   it("the picker explains publishing in Figma 79.12's words, without promising visibilities it can't deliver", async () => {
     render(<Publishing client={client()} />);
@@ -148,6 +204,30 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await screen.findByRole("button", { name: "Publish" })).toBeTruthy();
     expect(await readdir(join(homePath, "data/store-staging/drafts"))).toEqual([]);
   });
+
+  it("Check again keeps the refreshed draft when the check cannot start, so the next choice does not conflict (Greptile #4174)", async () => {
+    const real = client();
+    let failNextScrub = false;
+    const flaky = { ...real, draftAction: (id: string, action: "scrub" | "refresh" | "submit" | "new-version") => {
+      if (action === "scrub" && failNextScrub) { failNextScrub = false; return Promise.reject(new StoreRequestError("busy")); }
+      return real.draftAction(id, action);
+    } };
+    render(<Publishing client={flaky as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("google calendar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 5000 });
+    // The creator removes the key from the built file, then asks for a fresh check that cannot start.
+    await writeFile(join(homePath, "apps/garden/dist/assets/index.js"), "var s=1;");
+    failNextScrub = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByText("Blocks publish.")).toBeNull());
+    const personal = screen.getByRole("region", { name: "Personal data" });
+    fireEvent.click(within(personal).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(within(personal).getByRole("button", { name: "Restore" })).toBeTruthy());
+    expect(screen.queryByText("Changed elsewhere · Review")).toBeNull();
+  }, 20_000);
 
   it("when the check cannot start after a save, the retry uses the saved revision (Greptile #4174)", async () => {
     const real = client();

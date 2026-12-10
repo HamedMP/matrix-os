@@ -7,7 +7,8 @@ import { z } from "zod/v4";
 import { createImageClient, loadIconStyle, buildIconPrompt, generateIconBatch } from "@matrix-os/kernel";
 import { withoutApprovals, type AppRemoval } from "../app-os/grant-store.js";
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
-import { registerStoreRoutes } from "../store/routes.js";
+import { registerStoreRoutes, type StoreRouteOptions } from "../store/routes.js";
+import { storeComputerName } from "../store/computer-name.js";
 import { createAppGalleryService } from "../app-gallery/service.js";
 import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
@@ -25,11 +26,16 @@ function isSafeIconStem(value: unknown): value is string {
   return typeof value === "string" && SAFE_ICON_STEM.test(value);
 }
 
-export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRemoval?: AppRemoval }): void {
+/** Returns the shutdown for what these routes started (the Matrix Store's timers and job runner). */
+export function registerAppManagementRoutes(app: Hono, options: {
+  homePath: string; appRemoval?: AppRemoval; appRegistry?: StoreRouteOptions["appRegistry"]; runningVersion?: string;
+}): { close(): Promise<void> } {
   const { homePath } = options;
   const removal = options.appRemoval ?? withoutApprovals;
   registerAppGalleryRoutes(app, { homePath });
-  registerStoreRoutes(app, { homePath, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
+  const version = options.runningVersion ?? getVersion();
+  const computer = { name: storeComputerName(process.env), version };
+  const store = registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -183,4 +189,5 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
     return c.json({ accepted: true, total: iconTargets.length }, 202);
   });
 
+  return { close: () => store.close() };
 }
