@@ -261,10 +261,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         return {
           overrideId,
           onSelect: (id) => {
-            if (id === overrideId) return;
-            void savePaneTheme(ref, incarnation, revision, id).then((ok) => {
-              if (!ok) toast.error("Couldn't save the pane theme. Try again.");
-            });
+            if (id !== overrideId) void savePaneTheme(ref, incarnation, revision, id);
           },
           onEdit: () => openSettings("appearance"),
         };
