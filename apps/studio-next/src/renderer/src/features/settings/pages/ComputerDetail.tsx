@@ -14,6 +14,7 @@ import { ComputerTile, StateChip } from "@/features/computers/parts";
 import { computeApi, useNodesStore } from "@/features/computers/store";
 import { healthChecks, probeComputer, type HealthProbe } from "../data/computer-health";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref } from "../data/owner-prefs";
 import { Card, Section } from "../parts";
 import { leaveSettings, useSettings } from "../store";
 import { computerLine, useComputerCards } from "./Computers";
@@ -145,7 +146,7 @@ export function ComputerDetail({ cardId }: { cardId: string }) {
             control={<InfoTip label="About roles">The main computer is your Matrix home. Other computers run work where their files and tools are; the sidebar groups everything by computer.</InfoTip>}
           />
           {card.slot ? (
-            <SettingsRow title="New terminals and chats start here" control={<Switch label="New terminals and chats start here" checked={isDefault} disabled={card.state === "offline"} onChange={(value) => prefs.set("defaultComputer", value ? card.slot! : "primary")} />} />
+            <SettingsRow title="New terminals and chats start here" control={<Switch label="New terminals and chats start here" checked={isDefault} disabled={card.state === "offline"} onChange={(value) => void saveOwnerPref("computer-defaults", { defaultComputer: value ? card.slot! : "primary" })} />} />
           ) : null}
         </Card>
       </Section>

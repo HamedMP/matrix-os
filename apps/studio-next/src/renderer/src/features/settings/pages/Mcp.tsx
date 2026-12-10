@@ -4,6 +4,8 @@ import { AgentMark, Button, Icon, IconButton, Input, PageTabs, Pill, Select, Set
 import { fixtureActive } from "@/platform/launch";
 import { notify } from "@/platform/notifications";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref, useOwnerPrefs } from "../data/owner-prefs";
+import { OwnerPrefTip } from "../OwnerPrefTip";
 import { mcpApi, McpUnavailable, nameFromUrl, STATUS_PILL, type McpPreset, type McpServer } from "../data/mcp";
 import { Card, Section, SkeletonRows } from "../parts";
 
@@ -54,6 +56,7 @@ function unavailableNote(load: Load) {
 
 function CoreTab({ load, refresh }: { load: Load; refresh(): Promise<void> }) {
   const prefs = useLocalPrefs();
+  const mode = useOwnerPrefs("mcp-approvals");
   const [url, setUrl] = useState("");
   const [transport, setTransport] = useState<"http" | "sse">("http");
   const [adding, setAdding] = useState(false);
@@ -130,11 +133,11 @@ function CoreTab({ load, refresh }: { load: Load; refresh(): Promise<void> }) {
         </Card>
       </Section>
 
-      <Section title="Approvals" description="Who can call what without asking." className="mt-8">
+      <Section title="Approvals" description="Who can call what without asking." className="mt-8" action={<OwnerPrefTip mode={mode["mcp-approvals"]} />}>
         <Card>
-          <SettingsRow title="Ask before tools that write" description="Creating issues, sending messages, changing data." control={<Switch label="Ask before tools that write" checked={prefs.mcpAskWrites} onChange={(value) => prefs.set("mcpAskWrites", value)} />} />
-          <SettingsRow title="Auto-approve read-only tools" description="Search, list and read tools run without asking." control={<Switch label="Auto-approve read-only tools" checked={prefs.mcpAutoReadOnly} onChange={(value) => prefs.set("mcpAutoReadOnly", value)} />} />
-          <SettingsRow title="Let coordinators approve for their workers" description="Follows orchestration rules · approvals shown." control={<Switch label="Let coordinators approve for their workers" checked={prefs.mcpCoordinators} onChange={(value) => prefs.set("mcpCoordinators", value)} />} />
+          <SettingsRow title="Ask before tools that write" description="Creating issues, sending messages, changing data." control={<Switch label="Ask before tools that write" checked={prefs.mcpAskWrites} onChange={(value) => void saveOwnerPref("mcp-approvals", { mcpAskWrites: value })} />} />
+          <SettingsRow title="Auto-approve read-only tools" description="Search, list and read tools run without asking." control={<Switch label="Auto-approve read-only tools" checked={prefs.mcpAutoReadOnly} onChange={(value) => void saveOwnerPref("mcp-approvals", { mcpAutoReadOnly: value })} />} />
+          <SettingsRow title="Let coordinators approve for their workers" description="Follows orchestration rules · approvals shown." control={<Switch label="Let coordinators approve for their workers" checked={prefs.mcpCoordinators} onChange={(value) => void saveOwnerPref("mcp-approvals", { mcpCoordinators: value })} />} />
         </Card>
       </Section>
     </>

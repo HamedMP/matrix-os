@@ -5,6 +5,8 @@ import { host } from "@/platform/client";
 import { notify } from "@/platform/notifications";
 import { useComputers } from "@/platform/use-computers";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref, useOwnerPrefs } from "../data/owner-prefs";
+import { OwnerPrefTip } from "../OwnerPrefTip";
 import { Card, Section } from "../parts";
 import { useSettings } from "../store";
 
@@ -34,6 +36,7 @@ function useInstalledCli(): string | null | undefined {
 export function CliPage() {
   const installed = useInstalledCli();
   const prefs = useLocalPrefs();
+  const mode = useOwnerPrefs("cli");
   const { computers } = useComputers();
   const open = useSettings((state) => state.open);
   const profile = computers.find((computer) => computer.slot === prefs.defaultComputer)?.label ?? computers[0]?.label ?? "Main computer";
@@ -51,10 +54,10 @@ export function CliPage() {
         {COMMANDS.map((command) => <CommandLine key={command} command={command} />)}
       </Card>
 
-      <Section title="Behaviour" className="mt-9">
+      <Section title="Behaviour" className="mt-9" action={<OwnerPrefTip mode={mode.cli} />}>
         <Card>
-          <SettingsRow title="Open links from the CLI in Studio" control={<Switch label="Open links from the CLI in Studio" checked={prefs.cliOpenLinks} onChange={(value) => prefs.set("cliOpenLinks", value)} />} />
-          <SettingsRow title="Shell integration" description="Status and cwd hooks for zsh/bash." control={<Switch label="Shell integration" checked={prefs.cliShellIntegration} onChange={(value) => prefs.set("cliShellIntegration", value)} />} />
+          <SettingsRow title="Open links from the CLI in Studio" control={<Switch label="Open links from the CLI in Studio" checked={prefs.cliOpenLinks} onChange={(value) => void saveOwnerPref("cli", { cliOpenLinks: value })} />} />
+          <SettingsRow title="Shell integration" description="Status and cwd hooks for zsh/bash." control={<Switch label="Shell integration" checked={prefs.cliShellIntegration} onChange={(value) => void saveOwnerPref("cli", { cliShellIntegration: value })} />} />
           <SettingsRow title="Signed-in profile" value={profile} onOpen={() => open("computers")} />
         </Card>
       </Section>

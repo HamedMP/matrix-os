@@ -4,6 +4,7 @@ import { IS_MAC, matchesKeys } from "@/platform/keys";
 import { shellContext } from "@/platform/shell-context";
 import { allCommands, runCommand } from "@/shell/commands";
 import { useLocalPrefs } from "./data/local-prefs";
+import { useOwnerPrefs } from "./data/owner-prefs";
 import { effectiveKeys } from "./data/shortcuts";
 
 /** True while the Shortcuts page records a new binding: keys go to the recorder only. */
@@ -18,6 +19,7 @@ export const recording = { active: false };
 export function ShortcutOverrides() {
   const client = useClient();
   const overrides = useLocalPrefs((state) => state.shortcuts);
+  useOwnerPrefs("keybindings");
 
   useEffect(() => {
     const ids = Object.keys(overrides);

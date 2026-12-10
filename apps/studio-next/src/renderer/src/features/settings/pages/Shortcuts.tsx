@@ -4,6 +4,8 @@ import { Button, cx, IconButton, Input, Kbd } from "@matrix-os/studio-ui";
 import { IS_MAC } from "@/platform/keys";
 import { allCommands } from "@/shell/commands";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref, useOwnerPrefs } from "../data/owner-prefs";
+import { OwnerPrefTip } from "../OwnerPrefTip";
 import { conflictFor, keysFromEvent, keyTokensFor, shortcutGroups, type ShortcutRow } from "../data/shortcuts";
 import { Card } from "../parts";
 import { recording } from "../ShortcutOverrides";
@@ -11,13 +13,15 @@ import { recording } from "../ShortcutOverrides";
 /**
  * 3g.11 Settings · Shortcuts (`3049:14827`): search, then each group of real bindings with keycaps
  * and a pencil. The pencil records new keys (Esc cancels, Backspace clears); a key another command
- * uses is refused with its name. "Reset to defaults" per group. Saved on this device.
+ * uses is refused with its name. "Reset to defaults" per group. Saved to the owner's keybindings on
+ * Main (`/api/studio/keybindings`), so they follow you; on this device only when Main can't keep them.
  */
 export function ShortcutsPage() {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const overrides = useLocalPrefs((state) => state.shortcuts);
-  const set = useLocalPrefs((state) => state.set);
+  const mode = useOwnerPrefs("keybindings");
+  const saveKeys = (next: Record<string, string>) => void saveOwnerPref("keybindings", { shortcuts: next });
   const commands = useMemo(() => allCommands(), []);
   const groups = shortcutGroups(commands, overrides, query);
 
@@ -27,18 +31,21 @@ export function ShortcutsPage() {
     if (keys === null) delete next[id];
     else if (keys === (command?.keys ?? "")) delete next[id];
     else next[id] = keys;
-    set("shortcuts", next);
+    saveKeys(next);
     setEditing(null);
   };
   const resetGroup = (rows: readonly ShortcutRow[]) => {
     const next = { ...overrides };
     for (const row of rows) delete next[row.id];
-    set("shortcuts", next);
+    saveKeys(next);
   };
 
   return (
     <div className="flex flex-col">
-      <Input type="search" aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }} className="w-full" />
+      <div className="flex items-center gap-2">
+        <Input type="search" aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }} className="w-full" />
+        <OwnerPrefTip mode={mode.keybindings} label="Shortcuts saved on this device" />
+      </div>
       {groups.length === 0 ? <p className="type-small m-0 mt-6 text-text-muted">No shortcut matches “{query.trim()}”.</p> : null}
       {groups.map((group) => (
         <section key={group.title} aria-label={group.title} className="mt-[30px] flex flex-col gap-2">

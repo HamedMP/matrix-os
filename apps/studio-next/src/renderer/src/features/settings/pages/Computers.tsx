@@ -9,6 +9,8 @@ import { openAddComputer, openComputerSettings } from "@/features/computers/open
 import { ComputerTile, StateChip } from "@/features/computers/parts";
 import { useComputeNodes } from "@/features/computers/store";
 import { useLocalPrefs } from "../data/local-prefs";
+import { saveOwnerPref, useOwnerPrefs } from "../data/owner-prefs";
+import { OwnerPrefTip } from "../OwnerPrefTip";
 import { Card, Section, SkeletonRows } from "../parts";
 import { useSettings } from "../store";
 
@@ -40,6 +42,7 @@ export function ComputersPage() {
   const { cards, loading, failed } = useComputerCards();
   const openDetail = useSettings((state) => state.open);
   const prefs = useLocalPrefs();
+  const mode = useOwnerPrefs("computer-defaults");
   const fixture = fixtureActive("figma");
   const options: SelectOption<string>[] = computers.filter((computer) => computer.health !== "offline").map((computer) => ({ value: computer.slot, label: computer.label }));
   const defaultComputer = options.some((option) => option.value === prefs.defaultComputer) ? prefs.defaultComputer : options[0]?.value ?? "primary";
@@ -76,10 +79,10 @@ export function ComputersPage() {
           ))}
         </Card>
       </Section>
-      <Section title="Defaults" className="mt-7">
+      <Section title="Defaults" className="mt-7" action={<OwnerPrefTip mode={mode["computer-defaults"]} />}>
         <Card>
-          <SettingsRow title="New terminals and chats start on" control={options.length ? <Select label="New terminals and chats start on" value={defaultComputer} options={options} onChange={(value) => prefs.set("defaultComputer", value)} /> : <span className="type-small text-text-faint">No computer online</span>} />
-          <SettingsRow title="Keep agents running when Matrix closes" description="Matrix computers and SSH servers only." control={<Switch label="Keep agents running when Matrix closes" checked={prefs.keepAgentsRunning} onChange={(value) => prefs.set("keepAgentsRunning", value)} />} />
+          <SettingsRow title="New terminals and chats start on" control={options.length ? <Select label="New terminals and chats start on" value={defaultComputer} options={options} onChange={(value) => void saveOwnerPref("computer-defaults", { defaultComputer: value })} /> : <span className="type-small text-text-faint">No computer online</span>} />
+          <SettingsRow title="Keep agents running when Matrix closes" description="Matrix computers and SSH servers only." control={<Switch label="Keep agents running when Matrix closes" checked={prefs.keepAgentsRunning} onChange={(value) => void saveOwnerPref("computer-defaults", { keepAgentsRunning: value })} />} />
         </Card>
       </Section>
     </>
