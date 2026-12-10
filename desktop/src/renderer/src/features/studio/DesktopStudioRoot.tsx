@@ -32,7 +32,7 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
 import { presenceBadge, terminalPresence, withLocalPresence } from "./terminal-presence";
-import { useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
+import { useDesktopAgentsInbox, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -299,7 +299,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
   // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
   const agentsOn = isFlagOn(AGENTS_FLAG);
-  const sidebarAgents = useDesktopSidebarAgents(agentsOn);
+  const agentsInbox = useDesktopAgentsInbox(agentsOn);
+  const sidebarAgents = useDesktopSidebarAgents(agentsInbox);
+  // WS-4 inline Approve in the Inbox (every Matrix computer is `computer:<slot>` here).
+  const inboxApprovals = useMemo(() => (agentsInbox ? { inbox: agentsInbox, device: "electron" } : null), [agentsInbox]);
   // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
   // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Electron Studio has
   // no connectors source, so that chip is left out.
@@ -461,8 +464,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
-    openExternal: openDesktopExternal,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
+    openExternal: openDesktopExternal, approvals: inboxApprovals,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.

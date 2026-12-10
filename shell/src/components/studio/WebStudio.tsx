@@ -55,7 +55,7 @@ import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
-import { useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits } from "./use-web-sidebar-sources";
+import { useWebAgentsInbox, useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits, webDocumentSlot } from "./use-web-sidebar-sources";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
 import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
@@ -155,7 +155,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
   const agentsOn = shellFlagLookup(AGENTS_FLAG);
-  const sidebarAgents = useWebSidebarAgents(agentsOn, COMPUTER_ID);
+  const agentsInbox = useWebAgentsInbox(agentsOn);
+  const sidebarAgents = useWebSidebarAgents(agentsInbox, COMPUTER_ID);
+  // WS-4 inline Approve in the Inbox: this document's computer is its own runtime slot, the rest `computer:<slot>`.
+  const inboxApprovals = useMemo(() => (agentsInbox ? {
+    inbox: agentsInbox, device: "web",
+    runtimeSlotOf: (computerId: string) => (computerId === COMPUTER_ID ? webDocumentSlot() : computerId.startsWith("computer:") ? computerId.slice("computer:".length) : null),
+  } : null), [agentsInbox]);
   // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
   // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Web Studio has no
   // connectors source, so that chip is left out.
@@ -468,8 +474,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
-    openExternal: openWebExternal,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers]);
+    openExternal: openWebExternal, approvals: inboxApprovals,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);

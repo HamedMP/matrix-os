@@ -1,4 +1,4 @@
-import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
+import { attentionItemKey, STUDIO_LOCAL_COMPUTER_ID, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 import { relativeAge, terminalExitText } from "./current-computer.js";
 import type { SidebarRow } from "./session-tree.js";
@@ -65,6 +65,31 @@ export interface InboxItem {
   attentionRef?: AttentionItemRef;
   /** Its pull request with a link (PR facts): a Review row offers Open PR. */
   pr?: { state: SidebarPrFact["state"]; url: string };
+  /**
+   * The gateway terminal it runs in (an agent: its own terminal), for row actions (Approve, Open logs, Restart). Absent for
+   * This computer / SSH terminals (native addresses, no incarnation) and for chats.
+   */
+  terminalRef?: InboxTerminalRef;
+}
+
+export interface InboxTerminalRef {
+  workspaceId: string;
+  tabId: string;
+  incarnation?: string;
+  /** The runtime slot whose inventory listed it (agents); otherwise the host maps the item's computer to its slot. */
+  runtimeSlot?: string;
+  exitCode?: number | null;
+}
+
+/** A gateway terminal's `workspaceId:tabId` as a ref; null on This computer and SSH (native addresses). */
+function inboxTerminalRef(computerId: string, terminalId: string | null | undefined, extra: Omit<InboxTerminalRef, "workspaceId" | "tabId">): InboxTerminalRef | null {
+  if (!terminalId || computerId === STUDIO_LOCAL_COMPUTER_ID || computerId.startsWith("ssh:")) return null;
+  const [workspaceId, tabId, rest] = terminalId.split(":");
+  if (!workspaceId || !tabId || rest !== undefined) return null;
+  return {
+    workspaceId, tabId, ...(extra.incarnation ? { incarnation: extra.incarnation } : {}), ...(extra.runtimeSlot ? { runtimeSlot: extra.runtimeSlot } : {}),
+    ...(extra.exitCode !== undefined ? { exitCode: extra.exitCode } : {}),
+  };
 }
 
 const linkedPr = (pr: SidebarPrFact | null | undefined) => (pr?.url ? { pr: { state: pr.state, url: pr.url } } : {});
@@ -214,6 +239,9 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
           // A source's own reason wins; else a terminal's exit code ("Exited with code N").
           const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) ?? terminalExitText(item.terminal?.exitCode) : undefined;
           const space = terminalSpace(computer, item.terminal);
+          const terminalRef = inboxTerminalRef(computer.id, item.terminal?.id ?? item.node?.terminalId, {
+            incarnation: item.terminal?.incarnation ?? item.node?.incarnation ?? undefined, runtimeSlot: item.node?.runtimeSlot, exitCode: item.terminal?.exitCode,
+          });
           out.push({
             key: item.key, kind: item.kind === "agent" ? "agent" : "terminal", title: item.title, status: item.status, failed: placed.failed,
             row: placed.failed ? { ...row, failed: true } : row, inert: row.inert === true, computerId: computer.id,
@@ -223,6 +251,7 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
             ...(parentTitle ? { parent: parentTitle } : {}),
             ...(projectId && projects.has(projectId) ? { project: projects.get(projectId)!, projectKey: `${computer.id}\u0000${projectId}` } : {}),
             ...(lifecycle ? { lifecycle } : {}), ...(lifecycle?.item ? { attentionRef: lifecycle.item } : {}), ...linkedPr(pr),
+            ...(terminalRef ? { terminalRef } : {}),
           });
         }
       }
