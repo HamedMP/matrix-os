@@ -13,5 +13,5 @@ export function WebStudioGallery() {
   useStudioRootAttributes(enabled);
   if (flags.shell === null) return null;
   if (!enabled) return <p style={{ padding: 24 }}>Studio is not enabled for this account.</p>;
-  return <div style={{ position: "fixed", inset: 0, overflow: "auto" }}><StudioGallery showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery /></StudioGallery></div>;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto" }}><StudioGallery showTerminalFixtures={isFlagOn("studio_v2_terminals")} showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery /></StudioGallery></div>;
 }
