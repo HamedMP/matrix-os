@@ -28,6 +28,8 @@ export default function App() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -52,7 +54,7 @@ export default function App() {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || saving) return;
     const amountMinor = parseAmountToMinor(draft.amount);
     if (!draft.name.trim() || amountMinor === null || !isDay(draft.renewsOn)) {
       setFormError("Add a name, an amount like 9.99 and a renewal date.");
@@ -62,11 +64,16 @@ export default function App() {
       name: draft.name.trim().slice(0, 120), amount_minor: amountMinor, currency: draft.currency, cadence: draft.cadence,
       renews_on: draft.renewsOn, remind_days_before: Math.min(60, Math.max(0, Math.round(Number(draft.remind) || 0))), cancel_url: draft.cancelUrl.trim().slice(0, 500),
     };
-    const db = appDb();
+    setSaving(true);
     try {
-      if (db) {
-        if (draft.id) await db.update(TABLE, draft.id, payload);
-        else await db.insert(TABLE, { ...payload, used_on: null });
+      const db = appDb();
+      if (!db) throw new Error("Subscriptions storage unavailable");
+      if (draft.id) {
+        const result = await db.update(TABLE, draft.id, payload);
+        if (!result.ok) throw new Error("Subscription update rejected");
+      } else {
+        const result = await db.insert(TABLE, { ...payload, used_on: null });
+        if (!result.id) throw new Error("Subscription insert rejected");
       }
       setDraft(null);
       setFormError(null);
@@ -74,52 +81,62 @@ export default function App() {
     } catch (error: unknown) {
       console.warn("[subscriptions] save failed:", errorText(error));
       setFormError("Couldn't save. Try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function mutate(id: string, change: Record<string, unknown> | "delete") {
-    const db = appDb();
-    if (!db) return;
     try {
-      if (change === "delete") await db.delete(TABLE, id);
-      else await db.update(TABLE, id, change);
+      const db = appDb();
+      if (!db) throw new Error("Subscriptions storage unavailable");
+      const result = change === "delete" ? await db.delete(TABLE, id) : await db.update(TABLE, id, change);
+      if (!result.ok) throw new Error("Subscription change rejected");
+      setActionError(null);
       await reload();
     } catch (error: unknown) {
       console.warn("[subscriptions] update failed:", errorText(error));
-      setState("error");
+      setActionError("Couldn't update the subscription. Try the action again.");
     }
   }
 
-  const edit = (sub: Subscription) => setDraft({
-    id: sub.id, name: sub.name, amount: (sub.amountMinor / 100).toFixed(2), currency: sub.currency, cadence: sub.cadence,
-    renewsOn: nextRenewal(sub.renewsOn, sub.cadence, today), remind: String(sub.remindDaysBefore), cancelUrl: sub.cancelUrl,
-  });
+  const edit = (sub: Subscription) => {
+    if (saving) return;
+    setFormError(null);
+    setDraft({
+      id: sub.id, name: sub.name, amount: (sub.amountMinor / 100).toFixed(2), currency: sub.currency, cadence: sub.cadence,
+      renewsOn: nextRenewal(sub.renewsOn, sub.cadence, today), remind: String(sub.remindDaysBefore), cancelUrl: sub.cancelUrl,
+    });
+  };
 
   return (
     <div className="bp-app">
       <header className="bp-header">
         <img className="bp-header__icon" src={icon} alt="" />
         <h1>Subscriptions</h1>
-        <span className="bp-header__sub">{subs.length === 0 ? "Nothing tracked yet" : `${subs.length} tracked · added by you`}</span>
+        {(state === "ready" || subs.length > 0) && <span className="bp-header__sub">{subs.length === 0 ? "Nothing tracked yet" : `${subs.length} tracked · added by you`}</span>}
         <span className="bp-header__spacer" />
-        <button type="button" className="bp-btn" onClick={() => { setDraft(emptyDraft(today)); setFormError(null); }}>Add one</button>
+        <button type="button" className="bp-btn" disabled={saving} onClick={() => { setDraft(emptyDraft(today)); setFormError(null); }}>Add one</button>
       </header>
       <div className="bp-body">
         <main className="bp-main">
-          {state === "error" ? <p className="bp-error" role="alert">Couldn't load your subscriptions. Showing what's here.</p> : null}
-          {draft ? <SubscriptionForm draft={draft} error={formError} onChange={setDraft} onSubmit={save} onCancel={() => setDraft(null)} /> : null}
-          {state === "loading" ? <div className="bp-loading">Loading…</div> : subs.length === 0 ? (
+          {state === "error" && <div className="bp-error subs-load-error" role="alert"><span>Couldn't load your subscriptions.</span><button type="button" className="bp-btn" onClick={() => void reload()}>Retry</button></div>}
+          {actionError && <p className="bp-error" role="alert">{actionError}</p>}
+          {draft && <SubscriptionForm draft={draft} error={formError} saving={saving} onChange={setDraft} onSubmit={save} onCancel={() => setDraft(null)} />}
+          {state === "loading" && <div className="bp-loading">Loading…</div>}
+          {state === "ready" && subs.length === 0 && (
             <div className="bp-empty">
               <img src={icon} alt="" />
               <h2>No subscriptions yet</h2>
-              <p>Add what you pay for, and Matrix shows your totals and reminds you before each renewal.</p>
-              <button type="button" className="bp-btn bp-btn--primary" onClick={() => setDraft(emptyDraft(today))}>Add a subscription</button>
+              <p>Add what you pay for to see totals and upcoming renewals.</p>
+              {!draft && <button type="button" className="bp-btn bp-btn--primary" onClick={() => setDraft(emptyDraft(today))}>Add a subscription</button>}
             </div>
-          ) : (
+          )}
+          {subs.length > 0 && (
             <SubscriptionsView subs={subs} today={today} totals={totals} soon={soon} stale={stale} onEdit={edit} onUsed={(id) => void mutate(id, { used_on: today })} onDelete={(id) => void mutate(id, "delete")} />
           )}
         </main>
-        <RenewingSoon today={today} upcoming={upcoming} />
+        {(state === "ready" || subs.length > 0) && <RenewingSoon today={today} upcoming={upcoming} onEdit={edit} />}
       </div>
     </div>
   );

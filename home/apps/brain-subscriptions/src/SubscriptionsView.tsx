@@ -23,12 +23,12 @@ export function SubscriptionsView({ subs, today, totals, soon, stale, onEdit, on
       <section className="subs-kpis" aria-label="Totals">
         <div className="bp-card subs-kpi">
           <span className="bp-muted">Every month</span>
-          {totals.filter((t) => t.monthlyCount > 0).map((t) => <strong key={t.currency} className="bp-num">{formatMoney(t.monthlyMinor, t.currency)}</strong>)}
+          {totals.filter((t) => t.monthlyCount > 0).map((t) => <strong key={t.currency}>{formatMoney(t.monthlyMinor, t.currency)}</strong>)}
           <small className="bp-muted">{totals.reduce((n, t) => n + t.monthlyCount, 0)} monthly</small>
         </div>
         <div className="bp-card subs-kpi">
           <span className="bp-muted">Every year</span>
-          {totals.filter((t) => t.yearlyCount > 0).map((t) => <strong key={t.currency} className="bp-num">{formatMoney(t.yearlyMinor, t.currency)}</strong>)}
+          {totals.filter((t) => t.yearlyCount > 0).map((t) => <strong key={t.currency}>{formatMoney(t.yearlyMinor, t.currency)}</strong>)}
           <small className="bp-muted">{totals.reduce((n, t) => n + t.yearlyCount, 0)} yearly</small>
         </div>
         <div className="bp-card subs-kpi">
@@ -42,7 +42,7 @@ export function SubscriptionsView({ subs, today, totals, soon, stale, onEdit, on
           <small>{stale.length ? stale.map((s) => <span key={s.id} className="bp-chip bp-chip--warn">{s.name}</span>) : <span className="bp-muted">Only counts what you marked as used</span>}</small>
         </div>
       </section>
-      <div className="bp-card">
+      <div className="bp-card subs-table">
         <table className="bp-table">
           <thead><tr><th>Service</th><th>Amount</th><th>Renews</th><th>Last used</th><th>Found in</th><th><span className="subs-sr">Actions</span></th></tr></thead>
           <tbody>
@@ -51,7 +51,7 @@ export function SubscriptionsView({ subs, today, totals, soon, stale, onEdit, on
               const next = shortDate(nextRenewal(sub.renewsOn, sub.cadence, today));
               return (
                 <tr key={sub.id}>
-                  <td><button type="button" className="subs-name" onClick={() => onEdit(sub)}><span className="bp-avatar">{sub.name[0]?.toUpperCase()}</span>{sub.name}</button>
+                  <td><button type="button" className="subs-name" onClick={() => onEdit(sub)}><span className="bp-avatar" aria-hidden="true">{sub.name[0]?.toUpperCase()}</span>{sub.name}</button>
                     {link ? <div className="bp-item__sub">{link.kind === "link" ? <a href={link.href} target="_blank" rel="noreferrer noopener">Cancel page · {link.domain}</a> : <>Cancel at {link.domain}</>}</div> : null}</td>
                   <td className="bp-num">{formatMoney(sub.amountMinor, sub.currency)} /{sub.cadence === "monthly" ? "mo" : "yr"}</td>
                   <td>{next.day} {next.month.charAt(0)}{next.month.slice(1).toLowerCase()}</td>
@@ -71,21 +71,29 @@ export function SubscriptionsView({ subs, today, totals, soon, stale, onEdit, on
   );
 }
 
-/** The side panel: renewals in the next 60 days and the "Matrix never cancels" promise. */
-export function RenewingSoon({ today, upcoming }: { today: string; upcoming: ReadonlyArray<{ month: string; items: ReadonlyArray<{ sub: Subscription; next: string }> }> }) {
+/** Upcoming renewals and the first one with an older usage mark. */
+export function RenewingSoon({ today, upcoming, onEdit }: { today: string; upcoming: ReadonlyArray<{ month: string; items: ReadonlyArray<{ sub: Subscription; next: string }> }>; onEdit(sub: Subscription): void }) {
   const rows = upcoming.flatMap((group) => group.items);
+  const review = rows.find(({ sub }) => notUsedLately(sub, today));
   return (
     <aside className="bp-aside" aria-label="Renewing soon">
       <h2 className="bp-label">Renewing soon</h2>
       {rows.length === 0 ? <p className="bp-muted">Nothing renews in the next 60 days.</p> : rows.map(({ sub, next }) => (
         <div key={sub.id} className="subs-soon">
           <span className="subs-soon__date"><strong>{shortDate(next).day}</strong><small>{shortDate(next).month}</small></span>
-          <span className="subs-soon__name">{sub.name}<small className="bp-muted">{daysBetween(today, next) <= sub.remindDaysBefore ? "Reminder due" : `Reminder ${sub.remindDaysBefore} days before`}</small></span>
+          <span className="subs-soon__name">{sub.name}<small className="bp-muted">{daysBetween(today, next) <= sub.remindDaysBefore ? "In reminder window" : `Reminder setting · ${sub.remindDaysBefore} days before`}</small></span>
           <span className="bp-num bp-muted">{formatMoney(sub.amountMinor, sub.currency)}</span>
         </div>
       ))}
-      <p className="bp-note">Matrix never cancels anything for you. It reminds you and links to the cancel page.</p>
-      <p className="bp-note" aria-disabled="true">Connect Gmail in Brain to find these automatically.</p>
+      {review && (
+        <section className="bp-card subs-review" aria-label="Review before renewal">
+          <h3>Review before renewal</h3>
+          <p>{review.sub.name} renews on {shortDate(review.next).day} {shortDate(review.next).month.toLowerCase()} for {formatMoney(review.sub.amountMinor, review.sub.currency)}.</p>
+          <p className="bp-muted">Last marked used {lastUsedLabel(review.sub, today)}.</p>
+          <button type="button" className="bp-btn bp-btn--primary" onClick={() => onEdit(review.sub)}>Edit reminder</button>
+        </section>
+      )}
+      <p className="bp-note">Open a subscription to edit its renewal date, reminder timing, or cancellation link.</p>
     </aside>
   );
 }

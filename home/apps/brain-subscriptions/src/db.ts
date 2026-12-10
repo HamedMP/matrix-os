@@ -10,7 +10,7 @@ export function appDb() {
 /** Reads every row (bounded at 2,000) in pages. */
 export async function findAll(table: string, orderBy?: Record<string, "asc" | "desc">): Promise<Row[]> {
   const db = appDb();
-  if (!db) return [];
+  if (!db) throw new Error("Subscriptions storage unavailable");
   const rows: Row[] = [];
   for (let offset = 0; offset < MAX_ROWS; offset += PAGE) {
     const page = await db.find(table, { orderBy, limit: PAGE, offset });
