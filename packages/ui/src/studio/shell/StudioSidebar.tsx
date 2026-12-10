@@ -61,7 +61,7 @@ function GroupedSidebar(props: OptionAProps) {
   const list = <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} />;
   const selectedSpace = spaceRows.find((row) => row.type === "space" && row.selected)?.key ?? null;
   return (
-    <div className="st-sidebar" ref={container} data-group-by={groupBy}>
+    <div className="st-sidebar ph-no-capture" ref={container} data-group-by={groupBy}>
       <SidebarSearch value={search} onChange={onSearch} />
       <GroupBySwitcher value={groupBy} onChange={onGroupByChange} />
       {groupBy === "space" ? (
@@ -97,7 +97,7 @@ function GroupedSidebar(props: OptionAProps) {
 
 function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac">) {
   return (
-    <div className="st-sidebar">
+    <div className="st-sidebar ph-no-capture">
       <SidebarSearch value={search} onChange={onSearch} />
       <SectionHeader label="Computers" count={0} />
       <EmptyState
@@ -224,7 +224,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const treeRows = firstSection < 0 ? rows : rows.slice(0, firstSection);
   const dockRows = firstSection < 0 ? [] : rows.slice(firstSection);
   return (
-    <div className="st-sidebar" ref={container}>
+    <div className="st-sidebar ph-no-capture" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={<>

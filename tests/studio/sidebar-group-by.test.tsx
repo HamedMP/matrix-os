@@ -112,4 +112,10 @@ describe("Spaces pane rows", () => {
     fireEvent.click(screen.getByRole("treeitem", { name: /^factory$/ }));
     expect(h.onOpen).toHaveBeenCalledWith(expect.objectContaining({ type: "session", key: "t:computer:main:tws_f:t1" }));
   });
+
+  // ui-review (plan read): terminal names and folders are private; the sidebar is excluded from session replay.
+  it("keeps the sidebar out of session replay", () => {
+    renderSidebar("space");
+    expect(document.querySelector(".st-sidebar")).toHaveClass("ph-no-capture");
+  });
 });
