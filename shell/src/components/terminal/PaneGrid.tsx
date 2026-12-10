@@ -121,7 +121,7 @@ export function PaneGrid({ paneTree, zoomedPaneId = null, theme, focusedPaneId, 
           key={divider.key}
           data-pane-divider=""
           className="hover:opacity-100 opacity-50 transition-opacity"
-          style={{ position: "absolute", ...dividerStyle(divider), cursor: divider.direction === "horizontal" ? "col-resize" : "row-resize", background: "var(--border)" }}
+          style={{ position: "absolute", ...dividerStyle(divider), cursor: divider.direction === "horizontal" ? "col-resize" : "row-resize", background: studioChrome ? "transparent" : "var(--border)" }}
           onMouseDown={(event) => startDividerDrag(event, divider)}
         />
       ))}
