@@ -1,6 +1,6 @@
 # Codex 0.157.0 provider contract qualification
 
-Latest exact qualification is [0.174.0 / ENG-705](evidence/qualification-01740.md). Earlier evidence covers [0.172.0 / ENG-571](evidence/qualification-01720.md), [0.169.1 through 0.171.0](evidence/qualification-01710.md) and [0.169.0](evidence/qualification-01690.md). Historical evidence below remains scoped to its recorded version.
+The [0.175.0 qualification candidate](evidence/qualification-01750.md) has local two-target verification and awaits hosted review. Earlier evidence covers [0.174.0 / ENG-705](evidence/qualification-01740.md), [0.172.0 / ENG-571](evidence/qualification-01720.md), [0.169.1 through 0.171.0](evidence/qualification-01710.md) and [0.169.0](evidence/qualification-01690.md). Historical evidence remains scoped to its recorded version.
 
 Managed pin: [0.171.0 / ENG-541](evidence/promotion-01710.md) is the installed/runtime-selected release. Statements below that the pin stays at an earlier version describe the time of that qualification.
 

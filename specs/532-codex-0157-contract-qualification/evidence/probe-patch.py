@@ -20,8 +20,9 @@ SCRATCH = tempfile.TemporaryDirectory(prefix="eng26-codex-spike-")
 BASE = Path(SCRATCH.name)
 CODEX = Path(os.environ["CODEX_SPIKE_BINARY"])
 VERSION = os.environ.get("CODEX_SPIKE_VERSION", "0.157.1")
-assert VERSION in {"0.157.1", "0.159.0", "0.159.2", "0.159.3", "0.160.0", "0.163.0", "0.164.0", "0.165.0", "0.169.0", "0.171.0", "0.172.0", "0.174.0"}, "Fixture version must be explicitly qualified"
+assert VERSION in {"0.157.1", "0.159.0", "0.159.2", "0.159.3", "0.160.0", "0.163.0", "0.164.0", "0.165.0", "0.169.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0"}, "Fixture version must be explicitly qualified"
 assert subprocess.check_output([str(CODEX), "--version"], text=True).strip() == f"codex-cli {VERSION}"
+APPROVAL_PARAMS = {"approvalsReviewer": "user"} if VERSION == "0.175.0" else {}
 MCP = Path(__file__).parent / "fake_mcp.py"
 CODEX_HOME = BASE / "isolated-codex-home"
 CODEX_HOME.mkdir(exist_ok=True)
@@ -85,7 +86,7 @@ def summary(response):
         return {"error": response["error"]}
     result = response.get("result", {})
     if isinstance(result, dict) and "thread" in result:
-        return {"threadId": result["thread"].get("id"), "sandbox": result.get("sandbox")}
+        return {"threadId": result["thread"].get("id"), "sandbox": result.get("sandbox"), "approvalsReviewer": result.get("approvalsReviewer")}
     return result
 
 
@@ -114,6 +115,8 @@ def checked_turn(server, thread_id, turn_id, expected):
 def assert_sandbox(response):
     sandbox = summary(response)["sandbox"]
     assert sandbox["type"] == "workspaceWrite" and sandbox["networkAccess"] is False
+    if APPROVAL_PARAMS:
+        assert response["result"]["approvalsReviewer"] == "user"
 
 
 def verify_init_failure_cleanup():
@@ -146,7 +149,7 @@ def exercise():
     try:
         started = first.call("thread/start", {
             "cwd": str(BASE), "sandbox": "workspace-write", "approvalPolicy": "on-request",
-            "config": mcp_config("A"),
+            "config": mcp_config("A"), **APPROVAL_PARAMS,
         })
         assert_sandbox(started)
         print("start:", json.dumps(summary(started), separators=(",", ":")))
@@ -154,14 +157,14 @@ def exercise():
         if not thread_id:
             raise RuntimeError("thread/start failed")
         print("status-start:", json.dumps(summary(status(first, thread_id)), separators=(",", ":")))
-        turn = first.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "say mock answer"}]})
+        turn = first.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "say mock answer"}], **APPROVAL_PARAMS})
         print("turn-start:", json.dumps(summary(turn), separators=(",", ":")))
         print("first-turn:", json.dumps(checked_turn(first, thread_id, turn["result"]["turn"]["id"], "A"), separators=(",", ":"))[:3000])
-        loaded = first.call("thread/resume", {"threadId": thread_id, "excludeTurns": True, "config": mcp_config("B")})
+        loaded = first.call("thread/resume", {"threadId": thread_id, "excludeTurns": True, "config": mcp_config("B"), **APPROVAL_PARAMS})
         assert_sandbox(loaded)
         print("resume-loaded:", json.dumps(summary(loaded), separators=(",", ":")))
         print("status-loaded:", json.dumps(summary(status(first, thread_id)), separators=(",", ":")))
-        loaded_turn = first.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "call echo_scope again"}]})
+        loaded_turn = first.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "call echo_scope again"}], **APPROVAL_PARAMS})
         print("loaded-turn-start:", json.dumps(summary(loaded_turn), separators=(",", ":")))
         print("loaded-turn:", json.dumps(checked_turn(first, thread_id, loaded_turn["result"]["turn"]["id"], "A"), separators=(",", ":"))[:3000])
     finally:
@@ -169,11 +172,11 @@ def exercise():
 
     second = Server(CODEX, BASE, CODEX_HOME, MCP_LOG)
     try:
-        cold = second.call("thread/resume", {"threadId": thread_id, "excludeTurns": True, "sandbox": "workspace-write", "approvalPolicy": "on-request", "config": mcp_config("C")})
+        cold = second.call("thread/resume", {"threadId": thread_id, "excludeTurns": True, "sandbox": "workspace-write", "approvalPolicy": "on-request", "config": mcp_config("C"), **APPROVAL_PARAMS})
         assert_sandbox(cold)
         print("resume-cold:", json.dumps(summary(cold), separators=(",", ":")))
         print("status-cold:", json.dumps(summary(status(second, thread_id)), separators=(",", ":")))
-        cold_turn = second.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "call echo_scope on cold resume"}]})
+        cold_turn = second.call("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": "call echo_scope on cold resume"}], **APPROVAL_PARAMS})
         print("cold-turn-start:", json.dumps(summary(cold_turn), separators=(",", ":")))
         print("cold-turn:", json.dumps(checked_turn(second, thread_id, cold_turn["result"]["turn"]["id"], "C"), separators=(",", ":"))[:3000])
     finally:
