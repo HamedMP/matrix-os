@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, opendir,readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
 import { resolveWithinHome } from "../path-security.js";
 import { z } from "zod/v4";
@@ -181,6 +181,40 @@ async function inCheckpointFolder<R>(
   }
 }
 
+/**
+ * When each app's checkpoint last appeared or went, as a count of such changes in this gateway
+ * (the only process that writes checkpoints). A request that reads an app's files asks whether
+ * the app's publication moved while it read: a check of the checkpoint alone, however late,
+ * misses a release that was published and settled (kept or taken back) inside that time.
+ * Bounded: the 256 apps changed last are kept. An app that was dropped counts as changed at the
+ * newest change dropped, which can only refuse a request that then asks again.
+ */
+const MAX_TRACKED_CHECKPOINT_CHANGES = 256;
+const checkpointChanges = new Map<string, number>();
+let checkpointChangeCount = 0;
+let droppedChangesThrough = 0;
+const changeKey = (homePath: string, slug: string) => `${resolve(homePath)}\0${slug}`;
+
+function noteCheckpointChange(homePath: string, slug: string): void {
+  const key = changeKey(homePath, slug);
+  // Re-inserted, so the map stays ordered by change and its first entry is the oldest.
+  checkpointChanges.delete(key);
+  checkpointChanges.set(key, checkpointChangeCount += 1);
+  while (checkpointChanges.size > MAX_TRACKED_CHECKPOINT_CHANGES) {
+    const [oldest, count] = checkpointChanges.entries().next().value!;
+    checkpointChanges.delete(oldest);
+    droppedChangesThrough = count;
+  }
+}
+
+/** A mark to take before reading an app's files; see checkpointChangedSince. */
+export function checkpointChangeMark(): number { return checkpointChangeCount; }
+
+/** Whether the app's checkpoint was written or removed by this gateway after `mark` was taken. */
+export function checkpointChangedSince(homePath: string, slug: string, mark: number): boolean {
+  return (checkpointChanges.get(changeKey(homePath, slug)) ?? droppedChangesThrough) > mark;
+}
+
 async function writeJsonAtomic(homePath: string, folder: CheckpointFolder, slug: string, value: unknown): Promise<void> {
   await inCheckpointFolder(homePath, folder, true, async directory => {
     const path = join(directory.path, `${slug}.json`);
@@ -213,15 +247,21 @@ async function removeCheckpointEntry(homePath: string, folder: CheckpointFolder,
 }
 
 export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
+  // Counted before the file is there (and once it is): a reader that took its mark before this
+  // write finds either the change or the checkpoint, never neither.
+  noteCheckpointChange(homePath, checkpoint.slug);
   const { written, ...frozen } = checkpoint;
   // What was written goes first, so a checkpoint of this build is never on disk without it. One
   // left by an earlier checkpoint of this app is not this one's (and would not match its start time).
   if (written) await writeJsonAtomic(homePath, "checkpoint-writes", checkpoint.slug, { slug: checkpoint.slug, startedAt: checkpoint.startedAt, written });
   else await removeCheckpointEntry(homePath, "checkpoint-writes", `${checkpoint.slug}.json`);
   await writeJsonAtomic(homePath, "checkpoints", checkpoint.slug, frozen);
+  noteCheckpointChange(homePath, checkpoint.slug);
 }
 
 export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
+  // Counted before the file goes, for the same reason as a write.
+  noteCheckpointChange(homePath, slug);
   await removeCheckpointEntry(homePath, "checkpoints", `${slug}.json`);
   await removeCheckpointEntry(homePath, "checkpoint-writes", `${slug}.json`);
 }
