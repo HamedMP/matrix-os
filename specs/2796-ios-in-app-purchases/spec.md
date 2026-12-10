@@ -1,6 +1,6 @@
 # Spec 2796: Apple In-App Purchase on Native Mobile (iOS)
 
-**Status**: Draft for Hamed's review. **Ticket**: [ENG-778](https://linear.app/matrix-os/issue/ENG-778). **Plan**: [`plan.md`](./plan.md). **Design**: Figma Mobile app `DaaEbN79NQHN4HXa5Upgg5`, page `3732:2`, sections "iOS · 6 · Plans and purchase" and "iOS · 7 · Billing and credit", plus edited frames 3.1, 3.4 and 3.7.
+**Status**: Draft for Hamed's review. **Ticket**: [ENG-778](https://linear.app/matrix-os/issue/ENG-778). **Plan**: [`plan.md`](./plan.md). **Design**: Figma Mobile app `DaaEbN79NQHN4HXa5Upgg5`, page `3732:2`, sections "iOS · 6 · Plans and purchase" (`4001:1762`) and "iOS · 7 · Billing and credit" (`4001:1763`), plus edited frames 3.1, 3.4, 3.7, 3.8 and dark 5.5. Node IDs are listed under Journeys and frames.
 
 ## Goal
 
@@ -49,27 +49,54 @@ One subscription group, **Matrix computer**, so an Apple ID has at most one acti
 
 ## Journeys and frames
 
-Frame node IDs are TODO until the Figma sections are final.
+| Frame | Name | Node |
+| --- | --- | --- |
+| Section 6 | iOS · 6 · Plans and purchase | `4001:1762` |
+| 6.1 | Choose your computer | `4002:1762` |
+| 6.2 | App Store purchase sheet | `4004:1788` |
+| 6.3 | Waiting for approval | `4007:1853` |
+| 6.4 | Confirming your purchase | `4007:2066` |
+| 6.5 | Purchase didn't go through | `4007:2094` |
+| 6.6a | Nothing to restore | `4004:1908` |
+| 6.6b | Subscription belongs to another account | `4007:2213` |
+| 6.7a | Plans didn't load | `4007:2332` |
+| 6.7b | Purchases are turned off | `4007:2455` |
+| 6.8 | Already billed on the web (read-only Settings → Billing) | `4009:2545` |
+| 6.9 | iPad (6.1) | `4013:2241` |
+| 6.10a | Dark 6.1 | `4013:2432` |
+| 6.10b | Dark 6.4 | `4013:2530` |
+| Section 7 | iOS · 7 · Billing and credit | `4001:1763` |
+| 7.1 | Billing for an App Store subscriber | `4009:2168` |
+| 7.2 | Change plan | `4011:2111` |
+| 7.3a | Apple couldn't renew | `4009:2285` |
+| 7.3b | Plan has ended | `4009:2403` |
+| 7.4 | Billing for a Free owner | `4009:2508` |
+| 7.5 | Buy AI credit | `4011:2322` |
+| 7.6 | Credit added | `4011:2474` |
+| 7.7 | Delete account with an App Store subscription | `4011:2624` |
+| 3.1, 3.8, dark 5.5 (edited) | Set up your free computer; its account menu (3.8) and dark version (5.5) gain "See paid plans" | `3813:1528`, `3813:2131`, `3818:2213` |
+| 3.4 (edited) | Free computers are at capacity, gains "Choose a paid plan" | `3813:1686` |
+| 3.7 (edited) | Free computers are invite-only for now, gains "Choose a paid plan" | `3813:2051` |
 
 | # | Journey | Entry | Frames | Outcome |
 | --- | --- | --- | --- | --- |
-| J1 | New account picks a paid computer before free setup | 3.1 "Set up your free computer", new "See paid plans" button | 6.1 → 6.2 → 6.4 → provisioning | Paid entitlement and provisioning start; the free computer is never created |
+| J1 | New account picks a paid computer before free setup | 3.1 "Set up your free computer" (also 3.8 and dark 5.5), new "See paid plans" button | 6.1 → 6.2 → 6.4 → provisioning | Paid entitlement and provisioning start; the free computer is never created |
 | J2 | No active plan (`plan_required`) | `PlanRequired` in `JourneyGate.tsx` | 6.1 → 6.2 → 6.4 | Same as J1 |
 | J3 | Free computers at capacity (`busy`) | 3.4, new "Choose a paid plan" | 6.1 → 6.2 → 6.4 | Same as J1 |
 | J4 | Free computers invite-only (`invite_required`) | 3.7, new "Choose a paid plan" | 6.1 → 6.2 → 6.4 | Same as J1 |
 | J5 | Ask to Buy, or a purchase waiting for the bank | 6.2 | 6.3 "Waiting for approval" | The app can be closed. The purchase is fulfilled when Apple approves it, through the listener or the notification |
 | J6 | Purchase fails or is cancelled | 6.2 | 6.5 | Nothing is charged or granted. Cancel returns to 6.1 silently |
-| J7 | Restore | "Restore purchases" on 6.1 and 7.1 | 6.6 | Active subscription linked to this account: Billing refreshes. Linked to another Matrix account: 6.6 says to sign in with that account. Nothing found: "No purchases to restore" |
-| J8 | Billing for an App Store subscriber | Settings → Billing | 7.1, 7.2 | Shows plan, computer, renewal date and "Billed by the App Store". "Change plan" opens 7.2 (StoreKit upgrade or downgrade). "Manage subscription" opens Apple's subscription sheet |
-| J9 | Renewal problem or expiry | Billing, journey | 7.3 | Grace period: "Update your payment in the App Store", access continues. After grace or expiry: `plan_required` (J2) |
+| J7 | Restore | "Restore purchases" on 6.1, 7.1 and 7.4 | 6.6a, 6.6b | Active subscription linked to this account: Billing refreshes. Linked to another Matrix account: 6.6b says to sign in with that account. Nothing found: 6.6a "Nothing to restore" |
+| J8 | Billing for an App Store subscriber | Settings → Billing | 7.1, 7.2 | Shows plan, computer, renewal date and "Billed by the App Store". "Change plan" opens 7.2: an upgrade applies at once, a downgrade at the next renewal. "Manage subscription" opens Apple's subscription sheet |
+| J9 | Renewal problem or expiry | Billing, journey | 7.3a, 7.3b | 7.3a (grace period): "Update your payment in the App Store", access continues. 7.3b (after grace or expiry): the computer is paused and the owner can choose a plan again (J2). How long files are kept is open question 7 |
 | J10 | Buy AI credit (paid owners) | Billing 7.1, the model picker "Buy credit" (page `1:2`, C3 `30:1139`), out-of-credit notice (2794 MB-C7) | 7.5 → 6.2 → 7.6 | Credit added to the ledger and shown on every surface |
-| J11 | Free owner opens Billing | Settings → Billing | 7.4 | "See plans" stays hidden until ENG-606 opens free-to-paid upgrade. No credit purchase |
-| J12 | Already billed on the web | Any purchase entry point | 6.8 | Explains that the plan is billed on the web and is managed from a computer. No purchase, no web link |
-| J13 | Purchases unavailable (flag off, capability off, Apple unreachable) | Any purchase entry point | 6.7 | Calm message with "Check again". Existing access is unchanged |
+| J11 | Free owner opens Billing | Settings → Billing | 7.4 | Restore purchases is offered (J7). "See plans" stays hidden until ENG-606 opens free-to-paid upgrade. No Buy credit. A restored active subscription on a free computer follows the iOS Settings resubscribe row under Double-billing guards |
+| J12 | Already billed on the web | Settings → Billing for a Stripe subscriber, and any purchase entry point that gets `billed_elsewhere` | 6.8 | A read-only Billing page: the plan is billed on the web and is managed from a computer. No purchase button, no web link |
+| J13 | Purchases unavailable | Any purchase entry point | 6.7a, 6.7b | 6.7a "Plans didn't load" (StoreKit or our server unreachable) with Try again. 6.7b "Purchases are turned off" (`canPurchaseInApp` false: flag or capability off). Existing access is unchanged |
 | J14 | Delete account with an active App Store subscription | Settings → Delete account | 7.7 | Before confirming: "Apple keeps billing until you cancel" plus a "Manage subscription" button (5.1.1(v)). Deletion is never blocked by the subscription |
 | J15 | Refund or revoke | Apple notification | — | Subscription: access ends now, like a lapsed plan. Credit: the unspent part of that pack is removed |
 
-iPad uses the same flow (6.9). Dark mode: 6.10. Every frame follows `docs/dev/mobile-shell.md` and the existing onboarding components.
+iPad uses the same flow (6.9). Dark mode: 6.10a (6.1) and 6.10b (6.4). Every frame follows `docs/dev/mobile-shell.md` and the existing onboarding components.
 
 **Paywall disclosure (3.1.2)** on 6.1 and 7.2: plan name, "1 month", the renewal price as the most prominent price, auto-renew terms, Terms of Use (EULA) and Privacy links, and Restore purchases.
 
@@ -153,7 +180,7 @@ Each verified notification is a trigger. Before opening the database transaction
 | `DID_CHANGE_RENEWAL_PREF` | Upgrade: new plan now. Downgrade: recorded, applied at renewal (Q4) |
 | `DID_CHANGE_RENEWAL_STATUS` | Store `autoRenew`; Billing shows "Ends on <date>" |
 | `DID_FAIL_TO_RENEW` | `past_due`; access continues through grace |
-| `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; the existing lapse path suspends the computer and keeps the data |
+| `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; the existing lapse path pauses (suspends) the computer, as 7.3b shows. File retention is open question 7 |
 | `ONE_TIME_CHARGE` | Grant credit if the transactions route has not already |
 | `REFUND`, `REVOKE` | Subscription: end the entitlement now. Credit: an `addon_reversal` removes the unspent part of that pack, by the same rule as the Stripe path (`reverseClaimCredit`) |
 | `REFUND_REVERSED` | Restore what the refund removed |
@@ -172,7 +199,7 @@ Each verified notification is a trigger. Before opening the database transaction
 
 | Direction | Guard |
 | --- | --- |
-| Stripe subscriber opens an iOS paywall | `intents` returns `billed_elsewhere` for an owner with a Stripe subscription that is active, trialing or past due, or with an open Stripe checkout attempt. The app shows 6.8 |
+| Stripe subscriber opens an iOS paywall | `intents` returns `billed_elsewhere` for an owner with a Stripe subscription that is active, trialing or past due, or with an open Stripe checkout attempt. The app opens the read-only Billing page (6.8) |
 | App Store subscriber opens web checkout or the portal | `checkout` and `portal` return `billed_by_app_store`. Web Billing shows the read-only App Store state |
 | Both complete at the same moment | Both fulfillment paths take the same owner lock. The second paid source for the same slot is recorded as a conflict and provisions nothing. The App Store purchase is kept because we cannot cancel or refund it; the Stripe subscription is canceled and refunded through the existing compensation path, and support is alerted |
 | Free owner | `intents` keeps the `ownerOnFreePlan` refusal (`free_upgrade_unavailable`) until ENG-606 ships |
@@ -242,6 +269,7 @@ Each verified notification is a trigger. Before opening the database transaction
 4. **Downgrades and disks**: Apple lets owners downgrade from iOS Settings, and Hetzner disks cannot shrink. Keep the larger computer at the lower price, move data to a new smaller computer, or ask support?
 5. **Trials**: no App Store free trial in v1, in line with spec 2792 removing card trials?
 6. **US storefront**: add a link to web checkout for US users now that link-outs are allowed, or wait for the Supreme Court case (argument 2027-01-11)?
+7. **Files after a plan ends**: 7.3b says the computer is paused. How long are its files kept, and what should 7.3b promise? The same gap exists for lapsed Stripe plans; spec 2792 LC-22 only keeps export available for 30 days after cancellation.
 
 ## Dependencies
 
@@ -268,7 +296,7 @@ This spec merges first as a docs-only PR. The code ships as one GitHub native st
 5. Restore works on a second device signed in to the same account and reports `linked_to_another_account` on a different account.
 6. Grace, expiry, refund and refund-reversed notifications move access as specified, using App Store Connect's sandbox test notifications.
 7. Credit packs add credit visible on Web Desktop, and a refunded pack removes only the unspent part. `verify-funded-ai-ledger` passes.
-8. With the flag off or unreadable, iOS shows 6.7 and renewals still extend access.
+8. With the flag off or unreadable, iOS shows 6.7b and renewals still extend access.
 9. Released app builds (no `entitlementSourceVersion`) still parse the status of an App Store subscriber.
 10. Android shows no price, purchase button or purchase link (Jest on the real screens).
 11. Account deletion with an active subscription shows 7.7 and completes.
