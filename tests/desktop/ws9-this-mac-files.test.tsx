@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 
 /**
- * Electron Desktop: This Mac's Files computer reads through ONE injected transport (WS-3's main-window
+ * Electron Desktop: This computer's Files computer reads through ONE injected transport (WS-3's main-window
  * 'local-files:request', bearer held in main), so it never fetches loopback from the renderer. No transport
  * (launcher not running) = no provider, offline; Start comes from the host's startComputer('local').
  */
@@ -17,14 +17,14 @@ const { bindThisMacFiles, useThisMacFilesComputer } = await import("../../deskto
 let home = "";
 afterEach(() => { cleanup(); if (home) rmSync(home, { recursive: true, force: true }); home = ""; });
 
-describe("This Mac Files computer", () => {
+describe("This computer Files computer", () => {
   it("is listed as not running, with no provider, until a transport is bound", () => {
     const view = renderHook(() => useThisMacFilesComputer());
-    expect(view.result.current.computer).toMatchObject({ id: "local", name: "This Mac", kind: "this_mac", status: "offline", provider: null });
+    expect(view.result.current.computer).toMatchObject({ id: "local", name: "This computer", kind: "this_mac", status: "offline", provider: null });
     expect(view.result.current.start).toBeNull();
   });
 
-  it("lists This Mac's files through the bound transport, and exposes the host's start", async () => {
+  it("lists This computer's files through the bound transport, and exposes the host's start", async () => {
     home = mkdtempSync(join(tmpdir(), "ws9-this-mac-"));
     mkdirSync(join(home, "projects"), { recursive: true });
     writeFileSync(join(home, "notes.md"), "# Notes\n");

@@ -40,7 +40,7 @@ const selectedComputer = () => `computer:${useConnection.getState().runtimeSlot}
 /**
  * Studio Source control on Electron Desktop (program D22): the right-panel Changes tab (Figma 83.7), the Source
  * control tab (3h.1) and ⌘K, behind studio_v2_chat, over the selected computer's real git routes (P1: never the
- * fixture). This Mac (`local`) has no gateway git yet, so it and any other computer get no port. Idempotent.
+ * fixture). This computer (`local`) has no gateway git yet, so it and any other computer get no port. Idempotent.
  */
 export function registerDesktopSourceControlStudio(host: StudioHost): void {
   registerSourceControlStudio(

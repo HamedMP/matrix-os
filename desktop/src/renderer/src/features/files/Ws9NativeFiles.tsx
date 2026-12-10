@@ -189,7 +189,7 @@ function computerId(computer: MatrixComputer): string {
  * through a client bound to its own runtime slot, so browsing another computer
  * never switches the app's active computer.
  */
-// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3. This Mac: this-mac-files (WS-3 binds its transport).
+// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3. This computer: this-mac-files (WS-3 binds its transport).
 export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
@@ -218,7 +218,7 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
       provider: computer.runtimeSlot === activeSlot ? nativeFilesProvider(api.forRuntime(computer.runtimeSlot)) : null,
     }));
   }, [activeSlot, api, runtimeComputers]);
-  // This Mac first (Phase 1, Hamed 14:5x: no sign-up, starts on the computer it runs on), then Matrix computers.
+  // This computer first (Phase 1, Hamed 14:5x: no sign-up, starts on the computer it runs on), then Matrix computers.
   const thisMac = useThisMacFilesComputer();
   const computers = useMemo(() => [thisMac.computer, ...matrixComputers], [thisMac.computer, matrixComputers]);
   const startThisMac = thisMac.start;
