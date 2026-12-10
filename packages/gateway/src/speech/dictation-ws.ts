@@ -27,7 +27,7 @@ export type DictationAdapterConnect = (options: {
   close(): void;
 }>;
 
-interface DictationPeer {
+export interface DictationPeer {
   send(text: string): void;
   close(): void;
   bufferedAmount(): number;
