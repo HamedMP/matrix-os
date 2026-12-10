@@ -1,7 +1,122 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollaborationDiscoveryResponseSchema } from "@matrix-os/contracts";
 import { createCollaborationDirectApi } from "../../packages/ui/src/collaboration/direct-api.js";
-import { CLIENT_ORIGIN, PLATFORM, fakeDirectWorld, runtimeId, scopeId } from "../helpers/collaboration-direct-world.js";
+import { CLIENT_ORIGIN, PLATFORM, fakeDirectWorld, organizationId, otherScopeId, runtimeId, scopeId } from "../helpers/collaboration-direct-world.js";
+
+describe("Studio Team shared discovery", () => {
+  const locator = { scopeId, runtimeId, organizationId, ownerId: "user_owner", kind: "chat", authorityGeneration: 3 };
+  const share = { ...locator, status: "accepted" };
+
+  it("only connects to accepted scopes for the selected organization and keeps its page cursor", async () => {
+    const world = fakeDirectWorld();
+    world.platform.offlineScopes.add(scopeId);
+    const incoming = [share, { ...share, scopeId: otherScopeId, organizationId: "org_other" }, {
+      ...share, scopeId: "10000000-0000-4000-8000-000000000103", status: "organization_pending", grantId: otherScopeId,
+    }];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/collaboration/shared") {
+        expect(url.searchParams.get("cursor")).toBe("page:+/2");
+        return Response.json({ items: incoming, nextCursor: "page:3" });
+      }
+      return world.fetchImpl(input, init);
+    });
+    const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
+    try {
+      const page = await api.getOrganizationShared(organizationId, "page:+/2");
+      expect(page).toEqual({ items: [{ ...locator, state: "offline" }], nextCursor: "page:3" });
+      const requestedScopes = fetchImpl.mock.calls.flatMap(([input, init]) =>
+        new URL(String(input)).pathname === "/api/collaboration/connections" ? [JSON.parse(String(init?.body)).scopeId] : []);
+      expect(requestedScopes).toEqual([scopeId]);
+      expect(world.home.requests).toEqual([]);
+    } finally { api.direct.close(); }
+  });
+
+  it("drops a denied owner scope without turning it into an offline share", async () => {
+    const world = fakeDirectWorld();
+    world.platform.shared = [share];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+      new URL(String(input)).pathname === "/api/collaboration/connections"
+        ? new Response(null, { status: 404 }) : world.fetchImpl(input, init));
+    const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
+    try {
+      expect(await api.getOrganizationShared(organizationId)).toEqual({ items: [] });
+    } finally { api.direct.close(); }
+  });
+
+  it("uses the verified owner response for the role and title and drops it when the owner binding changes", async () => {
+    const world = fakeDirectWorld();
+    world.platform.shared = [share];
+    let owner = share.ownerId;
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const result = await world.fetchImpl(input, init);
+      const url = new URL(String(input));
+      const resource = `/api/collaboration/scopes/${scopeId}`;
+      if (init?.method !== "GET" || !result.ok) return result;
+      if (url.pathname === resource) return Response.json({
+        id: scopeId, organizationId, ownerId: owner, kind: "chat", resourceId: "chat-1",
+        membershipMode: "direct", lifecycle: "shared", revision: "4", authEpoch: "2", authorityGeneration: "3",
+        role: "viewer", capabilities: { read: true, discuss: false, manageMembers: false, requestAi: false },
+      });
+      if (url.pathname === `${resource}/chat`) return Response.json({
+        id: "chat-1", scopeId, title: "Design review", lifecycle: "active", revision: "4", messageCount: "1",
+      });
+      return result;
+    });
+    const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
+    try {
+      expect(await api.getOrganizationShared(organizationId)).toEqual({
+        items: [{ ...locator, state: "available", role: "viewer", title: "Design review" }],
+      });
+      owner = "user_different_owner";
+      expect(await api.getOrganizationShared(organizationId)).toEqual({ items: [] });
+      expect(world.home.requests.filter(({ url }) => url.endsWith(`/scopes/${scopeId}/chat`))).toHaveLength(1);
+    } finally { api.direct.close(); }
+  });
+
+  it("loads a project name without downloading the project's file inventory", async () => {
+    const world = fakeDirectWorld();
+    world.platform.shared = [{ ...share, kind: "project" }];
+    world.home.projectOverview = { scopeId, projectId: "proj-1", name: "Web", status: "active", chats: [] };
+    const resource = `/api/collaboration/scopes/${scopeId}`;
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const result = await world.fetchImpl(input, init);
+      if (init?.method !== "GET" || !result.ok || new URL(String(input)).pathname !== resource) return result;
+      return Response.json({ id: scopeId, organizationId, ownerId: locator.ownerId, kind: "project", resourceId: "proj-1",
+        membershipMode: "direct", lifecycle: "shared", revision: "4", authEpoch: "2", authorityGeneration: "3",
+        role: "editor", capabilities: { read: true, discuss: true, manageMembers: false, requestAi: false } });
+    });
+    const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
+    try {
+      expect(await api.getOrganizationShared(organizationId)).toEqual({
+        items: [{ ...locator, kind: "project", state: "available", role: "editor", title: "Web" }],
+      });
+      expect(world.home.requests.filter(({ url }) => new URL(url).pathname.startsWith(resource)).map(({ url }) => new URL(url).pathname))
+        .toEqual([resource, `${resource}/project/overview`]);
+    } finally { api.direct.close(); }
+  });
+
+  it("keeps an authorized direct folder scope distinct from its enclosing project", async () => {
+    const world = fakeDirectWorld();
+    world.platform.shared = [{ ...share, kind: "folder" }];
+    const resource = `/api/collaboration/scopes/${scopeId}`;
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const result = await world.fetchImpl(input, init);
+      if (init?.method !== "GET" || !result.ok || new URL(String(input)).pathname !== resource) return result;
+      return Response.json({ id: scopeId, organizationId, ownerId: locator.ownerId, kind: "folder", resourceId: "folder-web",
+        membershipMode: "direct", lifecycle: "shared", revision: "4", authEpoch: "2", authorityGeneration: "3",
+        role: "viewer", capabilities: { read: true, discuss: false, manageMembers: false, requestAi: false } });
+    });
+    const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
+    try {
+      expect(await api.getOrganizationShared(organizationId)).toEqual({
+        items: [{ ...locator, kind: "folder", state: "available", role: "viewer" }],
+      });
+      expect(world.home.requests.filter(({ url }) => new URL(url).pathname.startsWith(resource)).map(({ url }) => new URL(url).pathname))
+        .toEqual([resource]);
+    } finally { api.direct.close(); }
+  });
+});
 
 describe("standalone resource discovery", () => {
   afterEach(() => vi.useRealTimers());
