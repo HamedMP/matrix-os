@@ -311,7 +311,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       }),
     ];
   }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts]);
-  // Then by: Folder is session-only until the ui-config contract allows it; an unknown persisted value reads as Status.
+  // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarComputers, sidebarAgents, collapsed, search]);

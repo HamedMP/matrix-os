@@ -169,7 +169,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       ...nodeComputers.map(sidebarComputerFromTree),
     ];
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
-  // Then by: Folder is session-only until the ui-config contract allows it; an unknown persisted value reads as Status.
+  // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarComputers, chats, sidebarAgents, collapsed, search]);
