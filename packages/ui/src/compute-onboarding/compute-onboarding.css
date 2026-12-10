@@ -43,6 +43,9 @@
 .cx-choice[aria-checked="true"][data-variant="os"] { border: 2px solid var(--studio-status-info); background: var(--studio-tint-info); }
 .cx-choice[aria-checked="true"][data-variant="os"] .cx-card-title { color: var(--studio-tint-text-info); }
 .cx-choice[aria-checked="true"][data-variant="mode"] { border: 2px solid var(--studio-text-primary); }
+.cx-mode-choice { position: relative; }
+.cx-mode-choice > .cx-choice { width: 100%; padding-inline-end: calc(var(--studio-space-4) * 2 + 16px); }
+.cx-mode-info { position: absolute; inset-block-start: var(--studio-space-3); inset-inline-end: var(--studio-space-4); display: flex; }
 .cx-choice[aria-checked="true"][data-variant="link"] { border-color: var(--studio-status-done); background: var(--studio-tint-done); }
 .cx-choice[aria-checked="true"][data-variant="link"] .cx-card-title { color: var(--studio-tint-text-done); }
 .cx-radio { width: 9px; height: 9px; border-radius: var(--studio-radius-full); border: 1.5px solid currentColor; flex: none; display: inline-block; }

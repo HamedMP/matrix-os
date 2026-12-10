@@ -192,14 +192,20 @@ export function AddComputerView({ client, crumbs, onPending, onComputers, initia
           <section className="cx-card" aria-label="Install mode">
             <div className="cx-card-head"><h2 className="cx-card-title">1. Install mode</h2><Pill tone="done">Recommended</Pill></div>
             <div className="cx-stack cx-stack-tight" role="radiogroup" aria-label="Install mode">
-              <button type="button" role="radio" aria-checked={request.footprint === "lightweight"} className="cx-choice" data-variant="mode" onClick={() => patch({ footprint: "lightweight" })}>
-                <span className="cx-card-head"><span className="cx-radio" aria-hidden /><span className="cx-card-title">Compute node</span><Pill tone="done">Free</Pill><Pill>No root</Pill><InfoTip label="Installs matrix-node + herdr-core in ~/.local/bin" /></span>
-                <span className="cx-meta">Static Rust binary · 512 MB+ RAM.</span>
-              </button>
-              <button type="button" role="radio" aria-checked={request.footprint === "full"} className="cx-choice" data-variant="mode" onClick={() => patch({ footprint: "full" })}>
-                <span className="cx-card-head"><span className="cx-radio" aria-hidden /><span className="cx-card-title">Full host</span><Pill>4 GB+ · root · 3 free</Pill><InfoTip label="Runs the whole Matrix OS: gateway, shell and Postgres. Counts toward the 3 included full hosts." /></span>
-                <span className="cx-meta">Primary OS with gateway and Postgres.</span>
-              </button>
+              <div className="cx-mode-choice">
+                <button type="button" role="radio" aria-checked={request.footprint === "lightweight"} className="cx-choice" data-variant="mode" onClick={() => patch({ footprint: "lightweight" })}>
+                  <span className="cx-card-head"><span className="cx-radio" aria-hidden /><span className="cx-card-title">Compute node</span><Pill tone="done">Free</Pill><Pill>No root</Pill></span>
+                  <span className="cx-meta">Static Rust binary · 512 MB+ RAM.</span>
+                </button>
+                <div className="cx-mode-info"><InfoTip label="Installs matrix-node + herdr-core in ~/.local/bin" /></div>
+              </div>
+              <div className="cx-mode-choice">
+                <button type="button" role="radio" aria-checked={request.footprint === "full"} className="cx-choice" data-variant="mode" onClick={() => patch({ footprint: "full" })}>
+                  <span className="cx-card-head"><span className="cx-radio" aria-hidden /><span className="cx-card-title">Full host</span><Pill>4 GB+ · root · 3 free</Pill></span>
+                  <span className="cx-meta">Primary OS with gateway and Postgres.</span>
+                </button>
+                <div className="cx-mode-info"><InfoTip label="Runs the whole Matrix OS: gateway, shell and Postgres. Counts toward the 3 included full hosts." /></div>
+              </div>
             </div>
             <div className="cx-actions">
               <label className="cx-check"><input type="checkbox" checked={request.browserSidecar} onChange={(event) => patch({ browserSidecar: event.target.checked })} />Browser sidecar</label>

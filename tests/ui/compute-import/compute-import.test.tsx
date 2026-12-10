@@ -25,6 +25,26 @@ async function pendingFor(client = createComputeNodesFixtureClient({ claimAfterL
 }
 
 describe("87.1 / 87.10 Add a computer", () => {
+  it("lets the owner choose an install mode and inspect its information with separate keyboard stops", async () => {
+    render(<AddComputerView client={createComputeNodesFixtureClient()} onPending={vi.fn()} />);
+    const mode = screen.getByRole("radiogroup", { name: "Install mode" });
+    const full = within(mode).getByRole("radio", { name: /Full host/ });
+    const info = within(mode).getByRole("button", { name: /Runs the whole Matrix OS/ });
+    expect(full.contains(info)).toBe(false);
+    act(() => full.focus());
+    expect(document.activeElement).toBe(full);
+    expect(full.tabIndex).toBe(0);
+    fireEvent.click(full);
+    expect(full.getAttribute("aria-checked")).toBe("true");
+    act(() => info.focus());
+    expect(document.activeElement).toBe(info);
+    expect(info.tabIndex).toBe(0);
+    await waitFor(() => {
+      const tooltip = within(mode).getAllByRole("tooltip").find((tip) => tip.textContent?.startsWith("Runs the whole Matrix OS"));
+      expect(tooltip?.style.opacity).toBe("1");
+    });
+  });
+
   it("rebuilds the one-line command from OS, footprint, sidecar and connection", async () => {
     render(<AddComputerView client={createComputeNodesFixtureClient()} onPending={vi.fn()} />);
     const command = await screen.findByTestId("install-command");
