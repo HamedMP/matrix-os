@@ -26,7 +26,7 @@ function plural(n: number, word: string): string {
 function AccountCard({ account, topAgent, now }: { account: FleetAccount; topAgent: string | null; now: Date }) {
   const flagged = account.level !== "ok";
   const weekly = account.weeklyPct === null ? "no weekly" : `${pct(account.weeklyPct)} · ${untilReset(account.weeklyResetsAt, now)}`;
-  const meta = [plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
+  const meta = [account.agentCount === null ? "Agent count unavailable" : plural(account.agentCount, "agent"), topAgent, account.stale ? `stale ${age(account.observedAt, now)}` : null].filter(Boolean).join(" · ");
   return (
     <li className="mc-account" data-level={account.level} data-dim={account.stale ? "true" : undefined} aria-label={account.label}>
       <div className="mc-row">

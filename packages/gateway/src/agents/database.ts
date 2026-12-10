@@ -84,6 +84,7 @@ export interface AgentNodesTable {
   space_id: string | null;
   name: string;
   labels: ColumnType<unknown, string, string>;
+  pool_member_id: ColumnType<string | null, string | null | undefined, string | null>;
   harness: string | null;
   template: string | null;
   placement: string;
@@ -761,6 +762,12 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
   { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
     await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
+  { version: 20, name: "node_pool_member", async up(trx) {
+    await sql`ALTER TABLE agent_nodes ADD COLUMN pool_member_id text
+      CHECK (pool_member_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')`.execute(trx);
+    await sql`CREATE INDEX agent_nodes_live_pool_member ON agent_nodes (owner_id, computer_id, pool_member_id, harness)
+      WHERE deleted_at IS NULL AND state IN ('starting', 'live')`.execute(trx);
   } },
   { version: 23, name: "board_default_space", up: async (trx) => {
     await sql`ALTER TABLE agent_spaces ADD COLUMN board_default boolean NOT NULL DEFAULT false`.execute(trx);

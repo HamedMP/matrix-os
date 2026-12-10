@@ -335,7 +335,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
     const missionServices = missionServicesFactory({ db: ctx.kysely, runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
-    registerMissionOperations({ services: missionServices, managedCredit: ctx.managedCredit, ownerIds: ctx.ownerIds, env: ctx.env });
+    registerMissionOperations({ services: missionServices, readFleetAccounts: ctx.readFleetAccounts, managedCredit: ctx.managedCredit, ownerIds: ctx.ownerIds, env: ctx.env });
     // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
     const missionGate = async (): Promise<boolean> => {
       const gate = ctx.ports.get(FEATURE_GATE_PORT);

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { createSpawnService } from "../../../packages/gateway/src/agents/spawn-service.js";
 import { bindFleetCredit } from "../../../packages/gateway/src/server/funded-ai-services.js";
 import { MatrixClientError } from "../../../packages/client/src/errors.js";
 import type { Kysely } from "kysely";
@@ -29,12 +31,14 @@ import { createAgentsTestDb, OWNER } from "./support.js";
 describe("agents mission App OS operations", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
   const readCredit = vi.fn();
+  const readFleetAccounts = vi.fn();
   let flags = new Set(["studio_v2_agents", "agents_mission_control"]);
   const call = (operation: string, input: unknown, principal: { userId: string; source: string } = { userId: OWNER, source: "jwt" }) =>
     createOperationHandlerLookup({ isEnabled: async (flag) => flags.has(flag) })(operation as never)!(principal as never, input);
 
   beforeEach(async () => {
     readCredit.mockReset();
+    readFleetAccounts.mockReset().mockResolvedValue(null);
     fixture = await createAgentsTestDb();
     flags = new Set(["studio_v2_agents", "agents_mission_control"]);
     const db = fixture.db as unknown as Kysely<MissionDatabase>;
@@ -48,7 +52,7 @@ describe("agents mission App OS operations", () => {
       pages: createPagesService({ db, decisions, send: vi.fn() }),
     };
     clearOperationHandlers();
-    registerMissionOperations({ services: async () => services, ownerIds: [OWNER], managedCredit: bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "primary" } }, "primary", { getManagedCreditObservation: readCredit }), env: { NODE_ENV: "production" } });
+    registerMissionOperations({ services: async () => services, readFleetAccounts, ownerIds: [OWNER], managedCredit: bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "primary" } }, "primary", { getManagedCreditObservation: readCredit }), env: { NODE_ENV: "production" } });
   });
   afterEach(async () => {
     clearOperationHandlers();
@@ -222,6 +226,44 @@ describe("agents mission App OS operations", () => {
     expect(bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "other" } }, "primary", { getManagedCreditObservation: readCredit })).toBeUndefined();
   });
 
+  it("keeps unavailable account counts out of numeric-only Fleet clients and uses the verified launch member", async () => {
+    const accounts = ["seat-a", "seat-b"].map(accountId => ({ accountId, harness: "claude", label: accountId, level: "ok",
+      fiveHourPct: null, weeklyPct: null, resetsAt: null, weeklyResetsAt: null, agentCount: null,
+      runOutEstimate: null, observedAt: new Date().toISOString(), stale: false }));
+    readFleetAccounts.mockResolvedValue(accounts);
+    const lookup = createOperationHandlerLookup({ isEnabled: async () => true })("agents.fleet.get")!;
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const placement = { runtimeSlot: "primary", label: "Main", availability: "available" as const };
+    const inventory = vi.fn<ReadPermittedPlacements>().mockResolvedValue({ status: "ok", rows: [placement] });
+    const read = (input: Record<string, true>) => lookup(owner, input, undefined, undefined, inventory);
+    const modern = { includeAccountsSource: true, includeNullableAgentCounts: true } as const;
+    const spawn = createSpawnService({ db: fixture.db, homePath: "/home/matrix", computerId: "primary", runner: {
+      async run(input) {
+        const ref = { workspaceId: "ws", tabId: input.name };
+        input.onStarted?.({ ref, tab: { name: input.name, incarnation: "test-1" }, poolMemberId: input.name === "bound" ? "seat-b" : null });
+        return { ref };
+      },
+    } });
+    const launch = (name: string) => spawn.spawn(OWNER, { name, harness: "claude", target: "tab", clientRequestId: randomUUID(),
+      labels: { pool_member_id: "seat-a" }, background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
+    await launch("bound");
+    expect(await read({})).toMatchObject({ ok: true, result: { accounts: [{ agentCount: 0 }, { agentCount: 1 }] } });
+    await launch("unattributed");
+    expect(await read(modern)).toMatchObject({ ok: true, result: { accountsSource: "ok", accounts: [{ agentCount: null }, { agentCount: null }] } });
+    for (const input of [{}, { includeAccountsSource: true }] as const) {
+      expect(await read(input)).toMatchObject({ ok: false, error: { code: "unavailable" } });
+    }
+    await fixture.db.updateTable("agent_nodes").set({ state: "finished" }).where("name", "=", "unattributed").execute();
+    expect(await read(modern)).toMatchObject({ result: { accounts: [{ agentCount: 0 }, { agentCount: 1 }] } });
+    inventory.mockResolvedValue({ status: "ok", rows: [placement, { ...placement, runtimeSlot: "preview" }] });
+    expect(await read(modern)).toMatchObject({ result: { accounts: [{ agentCount: null }, { agentCount: null }] } });
+    readFleetAccounts.mockClear();
+    expect(await lookup({ userId: OWNER, source: "api-token" }, modern, undefined, undefined, inventory)).toMatchObject({
+      result: { accountsSource: "unavailable", accounts: [] },
+    });
+    expect(readFleetAccounts).not.toHaveBeenCalled();
+  });
+
   it("reports a completed owner account read even when the inventory is empty", async () => {
     const row = { accountId: "acct-1", harness: "claude", label: "Personal", level: "warn" as const,
       fiveHourPct: 88, weeklyPct: null, resetsAt: null, weeklyResetsAt: null, agentCount: 1,
@@ -348,11 +390,11 @@ describe("createAgentsMissionClient", () => {
 
   it("requests the account status, retries the read on an older gateway, and propagates denials", async () => {
     const get = vi.fn().mockRejectedValueOnce(new MatrixClientError("invalid_request"))
-      .mockResolvedValueOnce({ computers: [], accounts: [] });
+      .mockRejectedValueOnce(new MatrixClientError("invalid_request")).mockResolvedValueOnce({ computers: [], accounts: [] });
     const adapter = createAgentsMissionClient({ agents: { fleet: { get } } } as never);
     const options = { signal: new AbortController().signal };
     expect(await adapter.fleet.get(options)).toMatchObject({ accountsSource: "unavailable" });
-    expect(get.mock.calls).toEqual([[{ includeAccountsSource: true }, options], [{}, options]]);
+    expect(get.mock.calls).toEqual([[{ includeAccountsSource: true, includeNullableAgentCounts: true }, options], [{ includeAccountsSource: true }, options], [{}, options]]);
     get.mockClear().mockRejectedValueOnce(new MatrixClientError("denied"));
     await expect(adapter.fleet.get(options)).rejects.toMatchObject({ code: "denied" });
     expect(get).toHaveBeenCalledTimes(1);
