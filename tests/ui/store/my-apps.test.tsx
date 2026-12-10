@@ -463,6 +463,25 @@ describe("My apps (79.11)", () => {
       vi.useRealTimers();
     }
   });
+
+  // Outcome: when an update's outcome is unknown, My apps shows what the computer now says (here:
+  // still finishing), not the old row with its Update button.
+  // Fault (Codex r11 P2-3): a single Update that failed only showed an error; neither list was
+  // read again, so the pending state and its checks never started.
+  it("reads both lists again after a single update fails, so an unsettled update shows as finishing", async () => {
+    let unsettled = false;
+    const port = {
+      installed: async () => ({ items: [{ ...folio, ...(unsettled ? { pendingPublication: true as const } : {}) }], nextCursor: null, computer: { name: "Maya's Matrix" } }),
+      iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], ...(unsettled ? { pending: true as const } : {}) }] }),
+      updateApp: async () => { unsettled = true; throw new StoreRequestError("unavailable"); },
+    } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    const row = (await screen.findByText("v1.0.0 → v1.1.0")).closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Update" }));
+    expect(await screen.findByText("Finishing the last install or update")).toBeTruthy();
+    expect(await screen.findByText("Finishing the install · Opens once Maya's Matrix confirms it")).toBeTruthy();
+  });
 });
 
 // Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,

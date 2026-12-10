@@ -40,7 +40,11 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
       else if (code === "org_approval_required" && failure instanceof StoreRequestError && failure.block) setAsking({ slug: update.slug, toVersion: update.toVersion, block: failure.block });
       // The release changed since this list was read: the refreshed row says what it needs.
       else if (code === "incompatible") { setError(storeErrorCopy(code)); onRefresh(); }
-      else setError(code === "conflict" ? `${update.name} was edited on this computer. Update it manually.` : storeErrorCopy(code));
+      else {
+        setError(code === "conflict" ? `${update.name} was edited on this computer. Update it manually.` : storeErrorCopy(code));
+        // The outcome may be unknown (Codex r11 P2-3): read the lists again, so an unsettled update shows as finishing.
+        onRefresh();
+      }
     } finally { setBusy(null); }
   };
   const refreshing = confirming !== null && confirming.staleList === updates;

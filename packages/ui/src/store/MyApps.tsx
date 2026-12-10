@@ -157,7 +157,7 @@ function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inv
             <span className="mxst-computer-chip"><Monitor size={13} aria-hidden="true" />{computer.name}</span>
             <span className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"}{updateSummary(updatePage)}</span>
           </p>
-          <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={onReloadUpdates} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} />
+          <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={() => { onReloadUpdates(); reload(); }} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} />
           <InstalledTable apps={items} computerName={computer.name} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
             removing={removing} onConfirm={onConfirm} onUninstall={uninstall} onOpenListing={onOpenListing} />
         </>
