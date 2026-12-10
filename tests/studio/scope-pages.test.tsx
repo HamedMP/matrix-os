@@ -16,7 +16,7 @@ import { StudioTabRefSchema, type StudioTabRef } from "@matrix-os/contracts/stud
 import {
   buildComputerPageModel, buildSpacePageModel, canOpenStudioScope, DEFAULT_SIDEBAR_CONFIG, openStudioComputerPage, openStudioScope, openStudioSpacePage,
   registerStudioBuiltins, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, StudioComputerPage, StudioComputerPageSurface, StudioScopePageContext,
-  SidebarTree, StudioSpacePage, StudioSpacePageSurface, studioHost, studioScopeToken, tabSurfaces,
+  SidebarTree, StudioSpacePage, StudioSpacePageSurface, studioHost, studioScopeOpener, studioScopeToken, tabSurfaces,
   type SidebarComputerSource, type SidebarModelConfig, type SidebarRow, type SidebarSources, type StudioScopePageHost,
 } from "@matrix-os/ui/studio";
 
@@ -86,7 +86,7 @@ describe("StudioSpacePage", () => {
     expect(linked).toHaveTextContent("2 computers");
     expect(within(linked).queryByRole("button")).toBeNull();
     rerender(<StudioSpacePage model={spaceModel()} onOpen={vi.fn()} onOpenFolder={onOpenFolder} />);
-    fireEvent.click(within(screen.getByRole("region", { name: "Linked project" })).getByRole("button", { name: "Open matrix-os" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Linked project" })).getByRole("button", { name: "Open project matrix-os" }));
     expect(onOpenFolder).toHaveBeenCalledWith({ computerId: "computer:main", path: "code/matrix-os" });
     expect(screen.getByRole("region", { name: "How items get here" })).toHaveTextContent("Repo ruleNew terminals started in ~/code/matrix-os, on any computer");
     const settings = screen.getByRole("region", { name: "Settings" });
@@ -191,6 +191,44 @@ describe("scope page surfaces and openers", () => {
     // A pinned project scope with no page here does nothing when activated.
     fireEvent.click(screen.getByRole("treeitem", { name: "matrix-os, project" }));
     expect(onOpenScope).toHaveBeenCalledTimes(1);
+  });
+
+  // Hosts wire the ↗ through one opener: space and computer pages here, project and folder pages through fid-team's
+  // folder page. Fault: a project/folder ↗ shown with no folder page opener, or with no known folder (a dead button), or
+  // opening the wrong computer's folder.
+  it("studioScopeOpener opens spaces and computers here, and projects and folders through the folder page when known", () => {
+    const openFolder = vi.fn();
+    const openTab = vi.fn();
+    const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
+    try {
+      const withoutFolders = studioScopeOpener(SOURCES);
+      expect(withoutFolders.canOpen({ kind: "project", id: "matrix-os" })).toBe(false);
+      const opener = studioScopeOpener(SOURCES, { openFolder });
+      expect(opener.canOpen({ kind: "space", id: "proj:matrix-os" })).toBe(true);
+      expect(opener.canOpen({ kind: "project", id: "matrix-os" })).toBe(true);
+      expect(opener.canOpen({ kind: "folder", id: "~/code/site" })).toBe(true);
+      expect(opener.canOpen({ kind: "folder", id: "/etc" })).toBe(false);
+      expect(opener.canOpen({ kind: "project", id: "unknown" })).toBe(false);
+      expect(opener.canOpen({ kind: "unsorted", id: "unsorted" })).toBe(false);
+      opener.open({ kind: "project", id: "matrix-os" });
+      opener.open({ kind: "folder", id: "~" });
+      expect(openFolder.mock.calls).toEqual([[{ computerId: "computer:main", path: "code/matrix-os" }], [{ computerId: "computer:main", path: "" }]]);
+      opener.open({ kind: "computer", id: "computer:build" });
+      expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ path: STUDIO_COMPUTER_PAGE_PATH }), { title: "build-server" });
+    } finally {
+      unbind();
+    }
+  });
+
+  it("offer New terminal only where the host can start one", () => {
+    const newTerminal = vi.fn();
+    const { rerender } = render(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(newTerminal).toHaveBeenCalledWith({ computerId: "computer:main", projectId: "matrix-os" });
+    const buildRef: StudioTabRef = { kind: "builtin", computerId: "local", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("computer:build") } };
+    rerender(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioComputerPageSurface tabRef={buildRef} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("heading", { level: 1, name: "build-server" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
   });
 
   it("render the host's pages from its sources, Show more in place, and say where they live without a host", () => {

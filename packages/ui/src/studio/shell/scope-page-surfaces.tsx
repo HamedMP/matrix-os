@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Layers, Monitor } from "lucide-react";
-import { StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarModelConfig } from "../model/sidebar-config.js";
 import { buildComputerPageModel, buildSpacePageModel, studioScopeToken } from "../model/scope-pages.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
@@ -42,6 +42,8 @@ export interface StudioScopePageHost {
   openFolder?: (target: { computerId: string; path: string }) => void;
   /** Starts a terminal on a computer, in a project when given; without it, no New terminal button. */
   newTerminal?: (target: { computerId: string; projectId?: string }) => void;
+  /** Which computers `newTerminal` can start on; all when absent. */
+  canStartTerminal?: (computerId: string) => boolean;
 }
 
 export const StudioScopePageContext = createContext<StudioScopePageHost | null>(null);
@@ -84,7 +86,44 @@ export function openStudioScope(scope: SidebarScope, sources?: SidebarSources): 
   }
 }
 
-const tokenOf = (ref: StudioTabRef | null | undefined, path: string, key: string): string | null => {
+/**
+ * The folder a project or folder scope stands for, for fid-team's folder page (Hamed 14:4x: a project is its folder): a
+ * project's root on the first computer that reports one; a folder group's home-relative folder on the first computer
+ * running something there (else the first computer). Null when unknown or outside home.
+ */
+export function studioScopeFolderTarget(scope: SidebarScope, sources: SidebarSources): { computerId: string; path: string } | null {
+  if (scope.kind === "project") {
+    for (const computer of sources.computers) {
+      const project = computer.projects.find((entry) => entry.id === scope.id);
+      if (project?.folder != null && isHomeRelativeFolderPath(project.folder)) return { computerId: computer.id, path: project.folder };
+    }
+    return null;
+  }
+  if (scope.kind !== "folder") return null;
+  const label = scope.id.trim();
+  const path = label === "~" ? "" : label.startsWith("~/") ? label.slice(2) : null;
+  if (path === null || !isHomeRelativeFolderPath(path)) return null;
+  const here = sources.computers.find((computer) => computer.terminals.some((terminal) => (terminal.currentFolder ?? terminal.cwd) === path)) ?? sources.computers[0];
+  return here ? { computerId: here.id, path } : null;
+}
+
+/**
+ * One ↗ opener for a host's sidebar: space and computer pages here, project and folder pages through `openFolder`
+ * (fid-team's `openFolderPage`) when given and the folder is known. `canOpen` hides the ↗ everywhere else.
+ */
+export function studioScopeOpener(sources: SidebarSources, options: { openFolder?: (target: { computerId: string; path: string }) => void } = {}) {
+  const { openFolder } = options;
+  return {
+    canOpen: (scope: SidebarScope) => canOpenStudioScope(scope) || Boolean(openFolder && studioScopeFolderTarget(scope, sources)),
+    open: (scope: SidebarScope) => {
+      if (canOpenStudioScope(scope)) { openStudioScope(scope, sources); return; }
+      const target = openFolder ? studioScopeFolderTarget(scope, sources) : null;
+      if (target) openFolder?.(target);
+    },
+  };
+}
+
+const tokenOf =(ref: StudioTabRef | null | undefined, path: string, key: string): string | null => {
   if (ref?.kind !== "builtin" || ref.path !== path) return null;
   const value = ref.params?.[key];
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -115,10 +154,11 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const { newTerminal, openFolder } = host;
   const folder = model?.linkedProject?.folder;
   const projectId = model?.linkedProject?.projectId;
+  const canStart = newTerminal && folder && projectId && (host.canStartTerminal?.(folder.computerId) ?? true);
   return (
     <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle}
       {...(openFolder ? { onOpenFolder: openFolder } : {})}
-      {...(newTerminal && folder && projectId ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, projectId }) } : {})} />
+      {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, projectId }) } : {})} />
   );
 }
 
@@ -137,7 +177,7 @@ export function StudioComputerPageSurface({ tabRef }: Partial<TabSurfaceProps>) 
     <StudioComputerPage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle}
       onOpenSpace={(spaceId) => openStudioSpacePage({ spaceId, ...(sources ? { title: sidebarSpaceLabel(sources, spaceId) } : {}) })}
       {...(openFolder ? { onOpenFolder: openFolder } : {})}
-      {...(newTerminal && model ? { onNewTerminal: () => newTerminal({ computerId: model.id }) } : {})} />
+      {...(newTerminal && model && (host.canStartTerminal?.(model.id) ?? true) ? { onNewTerminal: () => newTerminal({ computerId: model.id }) } : {})} />
   );
 }
 

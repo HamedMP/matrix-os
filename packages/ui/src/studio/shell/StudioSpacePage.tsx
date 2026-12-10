@@ -64,7 +64,7 @@ export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions
               <ul className="st-scope-facts">
                 <ScopeFact icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name}
                   detail={[plural(project.computers, "computer"), project.branch].filter(Boolean).join(" · ")}
-                  action={folder && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open ${project.name}`} onClick={() => onOpenFolder(folder)}>Open</Button> : undefined} />
+                  action={folder && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder(folder)}>Open</Button> : undefined} />
               </ul>
             ) : <p className="st-scope-quiet">No project is linked to this space.</p>}
           </ScopeCard>

@@ -101,7 +101,7 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onNewTerm
                   const detail = [folder === null ? "" : sidebarFolderLabel(folder), project.branch, ...project.checkouts.map((checkout) => `worktree ${checkout}`)].filter(Boolean).join(" · ");
                   return (
                     <ScopeFact key={project.id} icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name} detail={detail}
-                      action={folder !== null && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open ${project.name}`} onClick={() => onOpenFolder({ computerId: model.id, path: folder })}>Open project</Button> : undefined} />
+                      action={folder !== null && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder({ computerId: model.id, path: folder })}>Open project</Button> : undefined} />
                   );
                 })}
               </ul>
