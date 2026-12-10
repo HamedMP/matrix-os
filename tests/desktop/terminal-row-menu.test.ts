@@ -3,11 +3,11 @@
 // Copy resume command (when known), Stop agent (while an agent runs) and Delete (asks while a program runs).
 // Faults detected: dead items for features that do not exist, Delete ending a running agent without asking.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildRowMenu, sidebarRowMenus, subscribeSidebarRename } from "@matrix-os/ui/studio";
+import { buildRowMenu, sidebarRowMenus, studioHost, subscribeSidebarRename } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
-import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "@desktop/renderer/src/features/studio/terminal-row-menu";
+import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "@desktop/renderer/src/features/studio/terminal-row-menu";
 import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 
@@ -66,6 +66,21 @@ describe("terminal row menu (L10.2)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     sidebarRowMenus.get("session.copy-id")!.run(ctx);
     expect(writeText).toHaveBeenCalledWith("tt_1");
+  });
+
+  // Launch item: a terminal whose agent hit a usage limit offers "Choose another account" after Rename.
+  it("Choose another account appears only for a limited terminal and opens its harness's pool", () => {
+    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "codex", agentVisualStatus: "waiting" } as never] });
+    setTerminalRowMenuPresence((name) => (name === "tws_a:tt_1" ? { agent: "codex", status: "needs-you", kind: "limit", activity: null } : null));
+    expect(labels()[0]).toEqual(["open", ["Open in new tab", "Open to the side", "Rename", "Choose another account", "Copy ID"]]);
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    sidebarRowMenus.get("session.account-pool")!.run(ctx);
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
+    setTerminalRowMenuPresence(() => ({ agent: "codex", status: "needs-you", kind: "permission", activity: null }));
+    expect(labels().flatMap(([, items]) => items as string[])).not.toContain("Choose another account");
+    setTerminalRowMenuPresence(() => null);
   });
 
   it("Delete asks in the pane while an agent runs, and never ends it directly", () => {

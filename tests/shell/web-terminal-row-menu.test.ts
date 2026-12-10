@@ -3,7 +3,7 @@
 // Delete (idle only, as Web has no in-pane confirm yet). Faults detected: deleting a running agent without asking,
 // items on another computer's rows, dead items.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildRowMenu, sidebarRowMenus, subscribeSidebarRename } from "@matrix-os/ui/studio";
+import { buildRowMenu, sidebarRowMenus, studioHost, subscribeSidebarRename } from "@matrix-os/ui/studio";
 
 const openWebTerminalRef = vi.fn();
 const openWebTerminalBeside = vi.fn();
@@ -86,6 +86,21 @@ describe("Web terminal row menu", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     sidebarRowMenus.get("web.session.delete")!.run(ctx);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1", expect.objectContaining({ method: "DELETE" })));
+  });
+
+  // Launch item: a terminal whose agent hit a usage limit offers "Choose another account" after Rename.
+  it("Choose another account appears only for a limited terminal and opens its harness's pool", () => {
+    const presenceOf = (name: string) => (name === "tws_a:tt_1" ? { agent: "claude", status: "needs-you" as const, kind: "limit" as const, activity: null } : null);
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }], undefined, undefined, presenceOf);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Choose another account", "Copy ID", "Stop agent", "Delete"]);
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    sidebarRowMenus.get("web.session.account-pool")!.run(ctx);
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "claude" }]]);
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }], undefined, undefined, () => ({ agent: "claude", status: "working" as const, activity: null }));
+    expect(labels()).not.toContain("Choose another account");
+    expect(labels({ ...ctx, computerId: "computer:other" })).toEqual([]);
   });
 
   it("another computer's rows get nothing from this menu", () => {

@@ -17,6 +17,7 @@ vi.mock("../../shell/src/components/terminal/TerminalPane.js", () => ({
 }));
 
 import { PaneGrid } from "../../shell/src/components/terminal/PaneGrid.js";
+import { studioHost } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
 
@@ -69,6 +70,18 @@ describe("PaneGrid in Studio", () => {
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
     // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
     expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");
+  });
+
+  // Launch item: a pane whose agent hit a usage limit offers "Choose another account" for that agent's pool.
+  it("offers Choose another account only in the pane at a usage limit, opening that harness's pool", () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "limit" as const, activity: null } : { agent: "claude", status: "working" as const, activity: null });
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(within(screen.getByRole("group", { name: "warm-tide pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
   });
 
   // Herdr F2: only the focused pane starts renaming; Enter renames that pane's terminal.

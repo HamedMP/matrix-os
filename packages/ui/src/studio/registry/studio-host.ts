@@ -12,11 +12,17 @@ export interface StudioHost {
    * `focus: false` opens in the background on every host.
    */
   openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean }): void;
-  openSettings(pageId: string): void;
+  /** `options.pool`: on Agents & providers, preselect that harness's Account pool (Settings owners read it). */
+  openSettings(pageId: string, options?: StudioSettingsOptions): void;
   /** Opens a file on a computer (right panel, search results; program D22). */
   openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
   /** Opens the right panel on a registered right-panel tab (`registerRightPanelTab`), e.g. WS-14's voice dock. */
   openRightPanel?(tabId: string): void;
+}
+
+export interface StudioSettingsOptions {
+  /** A harness id ("claude", "codex"…) whose Account pool Agents & providers opens at. */
+  pool?: string;
 }
 
 export type StudioHostImpl = StudioHost;
@@ -25,8 +31,17 @@ const MAX_PENDING = 20;
 const SETTINGS_PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const RIGHT_PANEL_TAB = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const HARNESS_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string } | { kind: "file"; args: [string, string, { line: number; column?: number }?] }
+/** Only known option keys with valid values pass on; a malformed pool is dropped, the page still opens. */
+function settingsOptions(options: StudioSettingsOptions | undefined): StudioSettingsOptions | undefined {
+  if (options?.pool === undefined) return undefined;
+  if (typeof options.pool === "string" && HARNESS_ID.test(options.pool)) return { pool: options.pool };
+  console.warn("[studio] openSettings ignored an invalid account pool");
+  return undefined;
+}
+
+type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string; options?: StudioSettingsOptions } | { kind: "file"; args: [string, string, { line: number; column?: number }?] }
   | { kind: "right-panel"; tabId: string };
 
 export interface StudioHostHandle {
@@ -55,13 +70,14 @@ export function createStudioHost(): StudioHostHandle {
       if (impl?.openFile) impl.openFile(computerId, path, at);
       else if (!impl) enqueue({ kind: "file", args: [computerId, path, at] });
     },
-    openSettings: (pageId) => {
+    openSettings: (pageId, options) => {
       if (!SETTINGS_PAGE.test(pageId)) {
         console.warn("[studio] openSettings ignored an invalid page id");
         return;
       }
-      if (impl) impl.openSettings(pageId);
-      else enqueue({ kind: "settings", pageId });
+      const safe = settingsOptions(options);
+      if (impl) impl.openSettings(pageId, safe);
+      else enqueue({ kind: "settings", pageId, options: safe });
     },
     openRightPanel: (tabId) => {
       if (!RIGHT_PANEL_TAB.test(tabId)) {
@@ -80,7 +96,7 @@ export function createStudioHost(): StudioHostHandle {
         if (item.kind === "tab") next.openTab(...item.args);
         else if (item.kind === "file") next.openFile?.(...item.args);
         else if (item.kind === "right-panel") next.openRightPanel?.(item.tabId);
-        else next.openSettings(item.pageId);
+        else next.openSettings(item.pageId, item.options);
       }
       return () => {
         if (impl === next) impl = null;
@@ -91,3 +107,11 @@ export function createStudioHost(): StudioHostHandle {
 
 /** The one Studio host per renderer, used by the registration host file and bound by the shell. */
 export const studioHost = createStudioHost();
+
+/**
+ * "Choose another account" (launch item, both hosts): Settings › Agents & providers at `harness`'s Account pool.
+ * Every UI entry point (pane header, terminal row menu) calls this, never openSettings directly.
+ */
+export function openAccountPool(harness: string, host: Pick<StudioHost, "openSettings"> = studioHost.host): void {
+  host.openSettings("agents-providers", { pool: harness });
+}

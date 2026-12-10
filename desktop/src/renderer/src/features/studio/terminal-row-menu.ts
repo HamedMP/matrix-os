@@ -1,6 +1,10 @@
 import { toast } from "sonner";
-import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2, Hash } from "lucide-react";
-import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow, copyTerminalId, requestSidebarRename } from "@matrix-os/ui/studio";
+import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
+import {
+  registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow, copyTerminalId, requestSidebarRename,
+  openAccountPool, presenceLimitAction, type StudioTerminalPresence,
+} from "@matrix-os/ui/studio";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import {
   activeStudioTab, activeStudioTabId, findStudioSession, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
@@ -11,8 +15,15 @@ import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTermina
 let currentComputerId = "computer:primary";
 export function setTerminalRowMenuComputer(id: string): void { currentComputerId = id; }
 
+/** The Studio root's live presence lookup (sessions, herdr-core facts, terminal events), by session name. */
+let livePresenceOf: (sessionName: string) => StudioTerminalPresence | null = () => null;
+export function setTerminalRowMenuPresence(presenceOf: (sessionName: string) => StudioTerminalPresence | null): void { livePresenceOf = presenceOf; }
+
 const sessionOf = (ctx: RowMenuContext): ShellSessionSummary | undefined =>
   ctx.computerId === currentComputerId ? findStudioSession(ctx.id) : undefined;
+/** This computer's terminals and This Mac / SSH ones (session names are unique there) at a usage limit. */
+const limitOf = (ctx: RowMenuContext) =>
+  (ctx.computerId === currentComputerId || ctx.id.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? presenceLimitAction(livePresenceOf(ctx.id)) : null);
 
 /** Opens the row's terminal as the active Studio tab and returns that tab's id. */
 function openRow(ctx: RowMenuContext): string | null {
@@ -40,6 +51,9 @@ export function registerTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
     run: (ctx) => { requestSidebarRename(ctx.id); } });
+  // Launch item: an agent at a usage limit offers its harness's Account pool (Settings › Agents & providers).
+  registerSidebarRowMenu({ id: "session.account-pool", rowKinds: ["session"], group: "open", order: 40, label: "Choose another account", icon: UserRoundCog, when: (ctx) => Boolean(limitOf(ctx)),
+    run: (ctx) => { const limit = limitOf(ctx); if (limit) openAccountPool(limit.harness); } });
   registerTerminalPinMenu("session", ctx => studioApi() ? sessionOf(ctx) : undefined, (ctx, pinned) => {
     if (studioApi()) void patchStudioSessionUiState(ctx.id, { pinned }).then(ok => {
       if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");
