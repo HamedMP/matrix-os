@@ -59,7 +59,7 @@ export const NAV: readonly NavGroup[] = [
   ] },
   { id: "interface", label: "Interface", pages: [
     { id: "appearance", label: "Appearance", icon: Brush, figma: "3050:12976", built: true },
-    { id: "views-plugins", label: "Views & plugins", icon: PanelsTopLeft, tag: "NEW", figma: "3115:64000" },
+    { id: "views-plugins", label: "Views & plugins", icon: PanelsTopLeft, tag: "NEW", figma: "3115:64000", built: true },
     { id: "notifications", label: "Notifications", icon: Bell, figma: "3084:33005", built: true },
     { id: "identity", label: "Identity & personality", icon: UserRound, figma: "3050:13691", built: true },
   ] },
@@ -67,12 +67,12 @@ export const NAV: readonly NavGroup[] = [
     { id: "account", label: "Account", icon: CircleUser, figma: "3050:14426", built: true },
     { id: "billing", label: "Billing", icon: CreditCard, figma: "3050:15183", built: true },
     { id: "organization", label: "Organization", icon: Building2, figma: "3050:15940", built: true },
-    { id: "credentials", label: "Credentials vault", icon: Lock, figma: "3135:77928" },
+    { id: "credentials", label: "Credentials vault", icon: Lock, figma: "3135:77928", built: true },
   ] },
   { id: "advanced", label: "Advanced", pages: [
     { id: "system", label: "System", icon: Bot, figma: "3050:16681", built: true },
-    { id: "plugins-hooks", label: "Plugins & hooks", icon: Puzzle, figma: "3086:34247" },
-    { id: "autonomy", label: "Autonomy & policy", icon: ShieldCheck, figma: "3135:76947" },
+    { id: "plugins-hooks", label: "Plugins & hooks", icon: Puzzle, figma: "3086:34247", built: true },
+    { id: "autonomy", label: "Autonomy & policy", icon: ShieldCheck, figma: "3135:76947", built: true },
   ] },
 ];
 

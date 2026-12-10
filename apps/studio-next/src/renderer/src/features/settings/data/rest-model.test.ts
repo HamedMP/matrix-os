@@ -1,6 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { BillingStatusSchema } from "./rest-api";
-import { cardLine, computerVersion, invoiceViews, planView, renameSoul, soulName, soulPreview } from "./rest-model";
+import { BillingStatusSchema, PluginSchema } from "./rest-api";
+import { cardLine, computerVersion, invoiceViews, planView, pluginLine, renameSoul, soulName, soulPreview, viewLine, viewTag } from "./rest-model";
+
+describe("views (21.2)", () => {
+  const view = (over: Partial<Parameters<typeof viewLine>[0]> = {}) => ({ tier: "sandboxed" as const, publisher: "nima-dev", publisherVerified: false, version: "1.1", permissions: [1, 2, 3, 4, 5], state: "ready", ...over });
+  it("labels tiers as Figma does", () => {
+    expect(viewTag(view({ tier: "builtin" })).label).toBe("Built-in");
+    expect(viewTag(view({ tier: "first_party" })).label).toBe("First-party");
+    expect(viewTag(view()).label).toBe("Sandboxed");
+    expect(viewTag(view({ state: "killed" })).tone).toBe("failed");
+  });
+  it("lines: publisher, version and permission count", () => {
+    expect(viewLine(view())).toBe("nima-dev · v1.1 · 5 permissions");
+    expect(viewLine(view({ tier: "first_party", publisher: "Matrix", publisherVerified: true, version: "1.2", permissions: [] }))).toBe("Matrix · v1.2 · up to date");
+    expect(viewLine(view({ tier: "builtin" }))).toBe("Built-in");
+  });
+});
+
+describe("plugins (17.6)", () => {
+  it("reads a real /api/plugins row: origin, version and what it adds", () => {
+    const plugin = PluginSchema.parse({
+      id: "example-channel", name: "Example Channel", version: "0.1.0", description: "Skeleton", origin: "workspace", status: "loaded",
+      contributions: { tools: 0, hooks: 0, channels: 1, routes: 0, services: 0, skills: 2 },
+    });
+    expect(pluginLine(plugin)).toBe("Workspace · v0.1.0 · 1 channel, 2 skills");
+    expect(pluginLine(PluginSchema.parse({ id: "x", name: "X", version: "1", origin: "bundled", status: "loaded", description: "Does X", contributions: {} }))).toBe("Bundled · v1 · Does X");
+  });
+});
 
 describe("system versions (3g.18)", () => {
   it("offers an update only when the check names a newer release", () => {

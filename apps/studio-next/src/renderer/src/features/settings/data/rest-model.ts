@@ -1,5 +1,5 @@
 import type { BillingDetails } from "@matrix-os/contracts/lifecycle";
-import type { BillingStatus, SystemInfo, UpdateCheck, UpdateChannel } from "./rest-api";
+import type { BillingStatus, Plugin, SystemInfo, UpdateCheck, UpdateChannel } from "./rest-api";
 
 /** Pure derivations for the settings-rest pages; the pages only render these. */
 
@@ -146,4 +146,42 @@ export function invoiceViews(details: BillingDetails | null): InvoiceView[] {
     status: INVOICE_STATUS[invoice.status] ?? { label: invoice.status, tone: "neutral" },
     pdfUrl: invoice.pdfUrl,
   }));
+}
+
+// ---- Views & plugins (21.2) -------------------------------------------------------------------
+
+export interface ViewRowInput { tier: "builtin" | "first_party" | "sandboxed"; publisher: string; publisherVerified: boolean; version: string; permissions: readonly unknown[]; state: string; killReason?: string | undefined }
+
+/** Figma 21.2 tags: Built-in, First-party, Sandboxed; a verified third party with no sandbox is "Trusted · full access". */
+export function viewTag(view: ViewRowInput): { label: string; tone: "neutral" | "info" | "needs-you" | "failed" } {
+  if (view.state === "killed") return { label: "Stopped by Matrix", tone: "failed" };
+  if (view.state === "crashed") return { label: "Crashed", tone: "failed" };
+  if (view.tier === "builtin") return { label: "Built-in", tone: "neutral" };
+  if (view.tier === "first_party") return { label: "First-party", tone: "info" };
+  return { label: "Sandboxed", tone: "neutral" };
+}
+
+export function viewLine(view: ViewRowInput): string {
+  if (view.tier === "builtin") return "Built-in";
+  const parts = [`${view.publisher}${view.publisherVerified && view.tier !== "first_party" ? " (verified)" : ""}`, `v${view.version}`];
+  if (view.state === "update_available") parts.push("update available");
+  else if (view.tier === "first_party") parts.push("up to date");
+  if (view.tier === "sandboxed") parts.push(`${view.permissions.length} ${view.permissions.length === 1 ? "permission" : "permissions"}`);
+  return parts.join(" · ");
+}
+
+// ---- Plugins (17.6) --------------------------------------------------------------------------
+
+const CONTRIBUTION_NAMES: Record<string, [string, string]> = {
+  channels: ["channel", "channels"], tools: ["tool", "tools"], hooks: ["hook", "hooks"],
+  skills: ["skill", "skills"], routes: ["route", "routes"], services: ["service", "services"],
+};
+
+/** "Workspace · v0.1.0 · 1 channel": where it came from, its version and what it adds. */
+export function pluginLine(plugin: Plugin): string {
+  const origin = plugin.origin ? plugin.origin[0]!.toUpperCase() + plugin.origin.slice(1) : "Plugin";
+  const adds = Object.entries(plugin.contributions ?? {})
+    .filter(([, count]) => typeof count === "number" && count > 0)
+    .map(([kind, count]) => `${count} ${CONTRIBUTION_NAMES[kind]?.[count === 1 ? 0 : 1] ?? kind}`);
+  return [origin, `v${plugin.version}`, ...(adds.length ? [adds.join(", ")] : plugin.description ? [plugin.description] : [])].join(" · ");
 }

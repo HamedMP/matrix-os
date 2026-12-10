@@ -192,6 +192,24 @@ export async function openBillingPortal(): Promise<string> {
   return (await getJson("/billing/portal", PortalSchema, { method: "POST", body: {}, timeoutMs: 15_000 })).url;
 }
 
+// ---- Plugins (17.6): GET /api/plugins (read-only list of loaded plugins) -------------------------
+
+const Count = z.number().int().nonnegative().catch(0);
+export const PluginSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().max(120).catch(""),
+  version: z.string().max(40).catch("0.0.0"),
+  description: z.string().max(400).optional().catch(undefined),
+  origin: z.string().max(40).catch("workspace"),
+  status: z.string().max(40).catch("unknown"),
+  contributions: z.object({ tools: Count, hooks: Count, channels: Count, routes: Count, services: Count, skills: Count }).partial().catch({}),
+}).passthrough();
+export type Plugin = z.infer<typeof PluginSchema>;
+
+export function fetchPlugins(): Promise<Plugin[]> {
+  return getJson("/api/plugins", z.array(PluginSchema).max(200));
+}
+
 // ---- Organization (3g.17): platform organization management (admins only) -------------------
 
 const ORG_ID = /^[A-Za-z0-9_-]{1,128}$/;
