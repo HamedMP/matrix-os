@@ -38,9 +38,9 @@ interface EventTabLike { ref: { workspaceId: string; tabId: string }; currentFol
  * field keeps the listed fact. Returns the same array when nothing changes.
  */
 export function withEventFolders<T extends { name: string; currentFolder?: SidebarLiveFolderFact | null }>(
-  sessions: readonly T[],
+  sessions: T[],
   tabs: Readonly<Record<string, EventTabLike>>,
-): readonly T[] {
+): T[] {
   const folders = new Map<string, SidebarLiveFolderFact | null>();
   for (const tab of Object.values(tabs)) {
     if (tab.currentFolder === undefined) continue;

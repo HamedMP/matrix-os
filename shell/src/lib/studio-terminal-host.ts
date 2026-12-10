@@ -19,9 +19,12 @@ function tabUrl(workspaceId: string, tabId: string, suffix = ""): string {
   return `${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`;
 }
 
-/** `GET /api/terminal/workspaces`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed request. */
+/**
+ * `GET /api/terminal/workspaces?cwd=live`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed
+ * request. `cwd=live` (WS-1) adds each owner tab's incarnation-bound `currentFolder`; a gateway without it ignores it.
+ */
 export function readStudioTerminalWorkspaces(): Promise<unknown> {
-  return readGatewayJson("/api/terminal/workspaces");
+  return readGatewayJson("/api/terminal/workspaces?cwd=live");
 }
 
 /** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */

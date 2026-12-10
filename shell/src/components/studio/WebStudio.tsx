@@ -15,6 +15,7 @@ import {
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
+  useSidebarThenBy, withEventFolders,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -124,7 +125,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const retainEvents = useTerminalAgentEvents((state) => state.retain);
   useEffect(() => retainEvents(), [retainEvents]);
-  const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
+  // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
+  const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
   // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
   // (no re-render), so an effect would leave the first open with an empty menu.
@@ -166,8 +168,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       ...nodeComputers.map(sidebarComputerFromTree),
     ];
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
-  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
-    [sidebarConfig, sidebarComputers, chats, sidebarAgents, collapsed, search]);
+  // Then by: Folder is session-only until the ui-config contract allows it; an unknown persisted value reads as Status.
+  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, sidebarComputers, chats, sidebarAgents, collapsed, search]);
   const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -493,7 +497,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
-            thenBy={sidebarConfig.thenBy} onThenByChange={(thenBy) => patchSidebarConfig({ thenBy })}
+            thenBy={sidebarThenBy} onThenByChange={setSidebarThenBy}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.

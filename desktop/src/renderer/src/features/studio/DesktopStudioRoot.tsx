@@ -8,6 +8,7 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
+  useSidebarThenBy, withNativeFolders,
 } from "@matrix-os/ui/studio";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -299,7 +300,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return [
       { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
       ...computers.slice(1).map((tree) => {
-        const source = sidebarComputerFromTree(tree);
+        // This Computer's terminals: their current folder from the native facts, by address (never an SSH machine's).
+        const source = withNativeFolders(sidebarComputerFromTree(tree), localFacts);
         // This Mac / SSH rows: the live process from herdr-core's facts.
         return { ...source, terminals: source.terminals.map((terminal) => {
           const presence = presenceOf(terminal.id);
@@ -307,9 +309,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         }) };
       }),
     ];
-  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr]);
-  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
-    [sidebarConfig, sidebarComputers, sidebarAgents, collapsed, search]);
+  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts]);
+  // Then by: Folder is session-only until the ui-config contract allows it; an unknown persisted value reads as Status.
+  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, sidebarComputers, sidebarAgents, collapsed, search]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -508,8 +512,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             rows={rows}
             groupBy={sidebarConfig.groupBy}
             onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
-            thenBy={sidebarConfig.thenBy}
-            onThenByChange={(thenBy) => patchSidebarConfig({ thenBy })}
+            thenBy={sidebarThenBy}
+            onThenByChange={setSidebarThenBy}
             selection={selection}
             onSelect={setSelection}
             signedIn={status === "signed-in"}

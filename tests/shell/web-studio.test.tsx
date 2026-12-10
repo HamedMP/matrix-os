@@ -751,6 +751,20 @@ describe("Web Studio", () => {
     expect(within(dialog).getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
   });
 
+  // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).
+  it("Then by: Folder stays chosen for the session", async () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const open = async () => {
+      const trigger = screen.getByRole("button", { name: /^Group by:/ });
+      await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      return within(screen.getByRole("menu")).getByRole("group", { name: "Then by" });
+    };
+    await act(async () => { fireEvent.click(within(await open()).getByRole("menuitemradio", { name: "Folder" })); });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(within(await open()).getByRole("menuitemradio", { name: "Folder" })).toHaveAttribute("aria-checked", "true");
+  });
+
   it("finds and opens Studio from the command palette", async () => {
     const list = HTMLElement.prototype;
     const previousScrollTo = list.scrollTo;
