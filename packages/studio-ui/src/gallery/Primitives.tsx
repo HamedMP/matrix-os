@@ -123,6 +123,10 @@ export function Primitives({ notify }: { notify(message: string): void }) {
             options={[{ value: "terminal", label: "Terminal", icon: SquareTerminal }, { value: "agent", label: "Agent", icon: SwarmIcon }, { value: "chat", label: "Chat", icon: MessageSquare }]}
           />
         </Row>
+        {/* `fill`: equal segments across the width (3a.2 SSH sign-in, 3040:6070). */}
+        <div className="w-[510px]">
+          <SegmentedControl label="Sign in with" size="lg" fill value={effort} onChange={(next) => setEffort(next as typeof effort)} options={[{ value: "low", label: "SSH agent" }, { value: "medium", label: "Key file" }, { value: "high", label: "Password" }]} />
+        </div>
       </Board>
       <Board title="Agent mark" node="3030:251" note="16px identity tile for harnesses. Letter tiles for anything without a mark.">
         <Row>

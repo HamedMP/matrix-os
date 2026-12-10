@@ -218,8 +218,10 @@ export function Select<T extends string>({ value, options, onChange, label, widt
  * Segmented control (Model menu effort): secondary track, selected segment raised with the card shadow.
  * `lg` is the launch picker's kind switch (3b.16 `3090:46104`): 28px segments with a 14px icon, full width.
  */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm", className }: {
+export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm", fill = false, className }: {
   value: T;
+  /** Segments share the full width equally (3a.2 SSH "Sign in with" `3040:6070`). */
+  fill?: boolean;
   options: ReadonlyArray<{ value: T; label: string; icon?: Glyph }>;
   onChange(next: T): void;
   label: string;
@@ -234,7 +236,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
     if (next) onChange(next.value);
   };
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx("inline-flex shrink-0 gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx(fill ? "flex w-full" : "inline-flex shrink-0", "gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -247,7 +249,8 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             onClick={() => onChange(option.value)}
             className={cx(
               // Labels never wrap: in a narrow window the text beside the control truncates instead.
-              "type-small-medium flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5",
+              "type-small-medium flex items-center gap-1.5 whitespace-nowrap px-2.5",
+              fill ? "min-w-0 flex-1 justify-center" : "shrink-0",
               size === "sm" ? "h-[22px] rounded-sm" : size === "md" ? "h-6 rounded-sm" : "h-7 rounded-md",
               selected ? "bg-surface-raised text-text-primary shadow-[var(--shadow-card)]" : "text-text-muted hover:text-text-primary",
             )}
