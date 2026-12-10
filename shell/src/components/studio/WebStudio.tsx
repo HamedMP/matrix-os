@@ -11,6 +11,7 @@ import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useSidebarConfig, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -62,6 +63,8 @@ import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
 const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
+/** Section 89: the account client for computer identities. Web has no This Mac, so no device key. */
+const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIdentityClient;
 
 const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
@@ -105,6 +108,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   // Dev builds and the local-auth-bypass doors (QA, stable evidence) have no Clerk owner: a session-only rail there.
   // Each NEXT_PUBLIC_ variable is read literally so Next inlines it into the client bundle.
+  useComputerIdentitySync(startup.cacheScope?.userId ?? null, webIdentityClient);
   const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, {
     sessionFallback: webRailSessionFallback({ NODE_ENV: process.env.NODE_ENV, NEXT_PUBLIC_E2E_TEST_BYPASS: process.env.NEXT_PUBLIC_E2E_TEST_BYPASS }),
   });

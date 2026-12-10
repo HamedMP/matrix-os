@@ -1,5 +1,7 @@
+import { Palette } from "lucide-react";
 import { STUDIO_RAIL_ICONS } from "../icon-map.js";
-import { railItems, registerRailItem } from "./registries.js";
+import { computerIdentityStore } from "../computers/computer-identity-store.js";
+import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
 
 /**
  * WS-3's own rail items (Studio, Apps, Files, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
@@ -15,4 +17,12 @@ export function registerStudioBuiltins(): void {
     { id: "settings", label: "Settings", icon: STUDIO_RAIL_ICONS.settings, shortcut: "Mod+," },
   ];
   for (const item of builtins) if (!railItems.get(item.id)) registerRailItem(item);
+  // Figma section 89: a computer row's menu opens its Icon and color picker (both hosts; This Mac needs a device key).
+  if (!sidebarRowMenus.get("computer.identity")) {
+    registerSidebarRowMenu({
+      id: "computer.identity", rowKinds: ["computer"], group: "edit", label: "Icon and color…", icon: Palette,
+      when: (ctx) => computerIdentityStore.editable(ctx.id),
+      run: (ctx) => computerIdentityStore.open(ctx.id),
+    });
+  }
 }

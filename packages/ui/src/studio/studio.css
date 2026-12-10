@@ -325,6 +325,32 @@
 .st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
 /* Figma Studio/Computer row: an offline computer's mark is dimmed */
 [data-dim="true"] > .st-computer-mark { opacity: 0.5; }
+/* Icon and color picker `3433:237374`: 296 px panel, 22 px swatches, 29 px cells */
+.st-identity-dialog { padding: 0; width: auto; }
+.st-identity-picker { display: flex; flex-direction: column; gap: 12px; width: 296px; box-sizing: border-box; padding: 14px; }
+.st-identity-picker-head, .st-identity-picker-preview, .st-identity-picker-foot { display: flex; align-items: center; gap: 8px; }
+.st-identity-picker-preview { gap: 10px; }
+.st-identity-picker-title { font-size: 12px; color: var(--studio-text-primary); }
+.st-identity-picker-label { font-size: 12px; color: var(--studio-text-muted); }
+.st-identity-picker-name {
+  display: inline-flex; align-items: center; height: 28px; width: 200px; box-sizing: border-box; padding: 0 8px; overflow: hidden;
+  border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-base);
+  font-size: 12px; color: var(--studio-text-primary); white-space: nowrap; text-overflow: ellipsis;
+}
+.st-identity-swatches { display: flex; gap: 8px; }
+.st-identity-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--st-computer-accent); cursor: pointer; }
+.st-identity-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--studio-surface-raised), 0 0 0 4px var(--st-computer-accent); }
+.st-identity-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--studio-surface-sunken); }
+.st-identity-tab { flex: 1; padding: 3px 0; border: 0; border-radius: 5px; background: transparent; font-size: 12px; color: var(--studio-text-muted); cursor: pointer; }
+.st-identity-tab[aria-selected="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.st-identity-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.st-identity-cell {
+  display: inline-flex; align-items: center; justify-content: center; width: 29px; height: 29px; padding: 0; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: 17px; line-height: normal; color: var(--studio-text-primary); cursor: pointer;
+}
+.st-identity-cell:hover { background: var(--studio-surface-hover); }
+.st-identity-cell[aria-checked="true"] { background: var(--st-computer-tint); border-color: var(--st-computer-accent); color: var(--st-computer-accent); }
+.st-identity-picker-error { margin: 0; font-size: 12px; color: var(--studio-status-failed, var(--studio-text-muted)); }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
 /* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
 .st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }
