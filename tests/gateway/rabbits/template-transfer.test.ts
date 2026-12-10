@@ -52,7 +52,12 @@ describe("portable RabbitTemplateV1 (34.8)", () => {
     expect(() => exportRabbitTemplate({ ...profile, purpose: "Use the supplied sk-fixturetokennotreal" }, [], homePath)).toThrow("invalid_request");
   });
 
-  it.each(["xoxb-fixture-token-not-real", "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----"])(
+  it.each([
+    "xoxb-fixture-token-not-real",
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----",
+    "gho_fixtureOAuthTokenNotReal000000000",
+    "https://hooks.slack.com/services/T_FIXTURE/B_FIXTURE/webhook-secret-fixture",
+  ])(
     "refuses credential material inside otherwise portable text (%s)", (credential) => {
       expect(() => exportRabbitTemplate({ ...profile, purpose: `Use ${credential} to check CI` }, [], homePath)).toThrow("invalid_request");
       const { template } = exportRabbitTemplate(profile, [], homePath);

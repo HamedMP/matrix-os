@@ -15,11 +15,16 @@ function templateHash(template: RabbitTemplateV1): string {
 
 type TriggerInput<T> = T extends RabbitTemplateTrigger ? Omit<T, "enabled"> : never;
 
-const PORTABLE_CREDENTIAL_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|\b(?:github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16})\b|(?:set-)?cookie\s*:|(?:client[_-]?secret|session[_-]?token|token)\s*[:=]/i;
+const PORTABLE_CREDENTIAL_TEXT = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/i,
+  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{12,}|(?:xox[baprs]|xapp)-[A-Za-z0-9-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b/i,
+  /\b(?:hooks\.slack(?:-gov)?\.com\/services\/|discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)|https?:\/\/[^/\s@]+:[^/\s@]+@/i,
+  /(?:set-)?cookie\s*:|(?:client[_-]?secret|session[_-]?token|token)\s*[:=]/i,
+];
 
 function portableText(value: string, homePath: string): string {
   const redacted = redactSharedAssistantText(value);
-  if (PORTABLE_CREDENTIAL_TEXT.test(redacted)) throw new RabbitError("invalid_request");
+  if (PORTABLE_CREDENTIAL_TEXT.some((pattern) => pattern.test(redacted))) throw new RabbitError("invalid_request");
   const published = safePublishedText(redacted, { homePath });
   if (!published) throw new RabbitError("invalid_request");
   return published;
