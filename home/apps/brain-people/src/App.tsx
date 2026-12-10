@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import icon from "../../../system/icons/brain-people.png";
 import { appDb, day, errorText, findAll, num, str, type Row } from "./db";
-import { initials, isOverdue, lastContactLabel, mergePeople, nudges, rhythmLabel, todayLocal, type Person } from "./model";
+import { initials, isOverdue, lastContactLabel, nudges, rhythmLabel, todayLocal, type Person } from "./model";
 import { birthdayLabel, PersonDetail, PersonForm, type PersonDraft } from "./PersonPanels";
 
 const TABLE = "people";
@@ -29,7 +29,6 @@ export default function App() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PersonDraft | null>(null);
-  const [mergeWith, setMergeWith] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -69,19 +68,6 @@ export default function App() {
       if (id) await db.update(TABLE, id, toRow(person));
       else setSelectedId((await db.insert(TABLE, toRow(person))).id);
       setDraft(null);
-    });
-  }
-
-  function merge() {
-    const other = people.find((p) => p.id === mergeWith);
-    const db = appDb();
-    if (!selected || !other || !db) return;
-    const merged = mergePeople(selected, other);
-    void run(async () => {
-      // Update first, then remove the duplicate: a failure in between keeps both, never loses either.
-      await db.update(TABLE, selected.id, toRow(merged));
-      await db.delete(TABLE, other.id);
-      setMergeWith("");
     });
   }
 
@@ -142,7 +128,7 @@ export default function App() {
         </main>
         <aside className="bp-aside" aria-label="Person details">
           {selected ? (
-            <PersonDetail person={selected} people={people} today={today} mergeWith={mergeWith} onMergeWith={setMergeWith} onMerge={merge}
+            <PersonDetail person={selected} hasOtherPeople={people.length > 1} today={today}
               onEdit={() => setDraft({ ...selected })} onDelete={() => void run(async () => { await appDb()?.delete(TABLE, selected.id); setSelectedId(null); })} />
           ) : <p className="bp-muted">Choose someone to see when you last talked, their birthday and your notes.</p>}
         </aside>
