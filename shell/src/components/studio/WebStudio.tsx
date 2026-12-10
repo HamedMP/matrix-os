@@ -48,6 +48,7 @@ import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
+import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
@@ -441,6 +442,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const openRow = (row: SidebarRow) => {
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
+    // WS-4/D63: another computer's agent row opens on that computer; this computer's rows open by ref.
+    if (openWebStudioAgentRow(row, COMPUTER_ID)) return;
     if (row.type === "session") { setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") openChatRow(row.chat.id);
   };

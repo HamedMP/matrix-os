@@ -98,6 +98,18 @@ export interface SidebarNodeDecoration {
   name: string;
   project?: string;
   harness?: string | null;
+  /** The runtime slot whose inventory listed it, so a host opens its terminal on the agent's own computer (D63). */
+  runtimeSlot?: string;
+}
+
+/**
+ * Where an agent row's terminal lives (WS-4 node: `workspaceId:tabId` on its runtime slot), for hosts that open it on
+ * another computer through D63. Null for any other row, or an agent with no runtime slot or no canonical terminal ref.
+ */
+export function agentRowTerminalTarget(row: SidebarRow): { workspaceId: string; tabId: string; runtimeSlot: string } | null {
+  if (row.type !== "session" || row.inert || !row.node?.runtimeSlot) return null;
+  const [workspaceId, tabId, extra] = row.session.id.split(":");
+  return workspaceId && tabId && extra === undefined ? { workspaceId, tabId, runtimeSlot: row.node.runtimeSlot } : null;
 }
 
 /** A pane of a split terminal ("gateway · 3 panes"); a pane that is an agent's terminal links to it. */

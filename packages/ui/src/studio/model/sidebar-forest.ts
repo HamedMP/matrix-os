@@ -138,6 +138,8 @@ export interface ForestItem {
   panes?: number;
   paneId?: string;
   herdr?: SidebarHerdrDiscovered & { session: string };
+  /** An agent whose terminal id the computer lists for another program or agent: opening it would show something else. */
+  staleTerminal?: boolean;
   children: ForestItem[];
 }
 
@@ -243,6 +245,7 @@ export function computerForest(computer: ForestComputer, agents: readonly Sideba
       kind: "agent", key: sidebarAgentKey(computer.id, node.nodeId), computerId: computer.id,
       title: terminal?.title ?? node.title, status: terminal?.status ?? node.status, updatedAt: terminal?.updatedAt ?? node.updatedAt,
       ...(terminal ? { terminal } : {}), anchor: terminal ?? null, node, role: parentOf.get(node) ? "subagent" : "agent", children,
+      ...(!terminal && node.terminalId && byId.has(node.terminalId) ? { staleTerminal: true } : {}),
     };
   };
   const splitItem = (split: Split): ForestItem => {
@@ -348,8 +351,22 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
     case "agent": {
       const node = item.node!;
       const project = item.role === "agent" ? nodeProject(item, ctx.projects) : undefined;
-      const decoration = { nodeId: node.nodeId, role: item.role ?? "agent", name: item.title, ...(project ? { project } : {}), harness: node.harness ?? null };
+      const decoration = {
+        nodeId: node.nodeId, role: item.role ?? "agent", name: item.title, ...(project ? { project } : {}), harness: node.harness ?? null,
+        ...(node.runtimeSlot ? { runtimeSlot: node.runtimeSlot } : {}),
+      };
       if (t) return { ...base, session: { ...session(t, "agent"), agent: t.agent ?? node.harness ?? null }, terminalKey: sidebarTerminalKey(item.computerId, t.id), node: decoration };
+      // WS-4: a terminal the (possibly partial) list does not hold still opens by its ref on the agent's computer; the
+      // host's lookup reports a stale or missing pane. A tab listed for another program stays inert (it is not this one).
+      if (node.terminalId && !item.staleTerminal) {
+        return {
+          ...base, terminalKey: sidebarTerminalKey(item.computerId, node.terminalId), node: decoration,
+          session: {
+            id: node.terminalId, title: node.title, kind: "agent", status: node.status, agent: node.harness ?? null,
+            ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}),
+          },
+        };
+      }
       return {
         ...base, inert: true, node: decoration,
         session: { id: node.nodeId, title: node.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
