@@ -36,8 +36,18 @@ export const panelDivider: CSSProperties = { ...panelRow, borderTop: "1px solid 
 const alertStyle: CSSProperties = { ...panelMuted, padding: "0 14px 12px", color: "var(--matrix-danger-fg, #b42318)" };
 
 /** Unlink waits 5 s for Undo before the request; the row changes only after the server confirms. */
+export function useLinkedApprovalRefresh(linked: boolean, refresh: () => Promise<void>) {
+  useEffect(() => {
+    if (!linked) return;
+    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
+    const timer = setInterval(visible, 60_000);
+    document.addEventListener("visibilitychange", visible);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+  }, [linked, refresh]);
+}
+
 export function LinkedRow({ channel, label, maskedHandle, approvalNoticeUndelivered, connectionId, client, onConnectionChanged }: {
-  channel: RabbitChannel; label: string; approvalNoticeUndelivered?: boolean; maskedHandle: string | null; connectionId: string | null;
+  channel: RabbitChannel; label: string; approvalNoticeUndelivered?: boolean | null; maskedHandle: string | null; connectionId: string | null;
   client: MessagingClient; onConnectionChanged: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "undo" | "sending">("idle");
@@ -87,6 +97,7 @@ export function LinkedRow({ channel, label, maskedHandle, approvalNoticeUndelive
         <div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{label}</p>
           <p style={panelMuted}>{maskedHandle ?? "Linked"}</p>
+          {approvalNoticeUndelivered === null && <p role="status" style={panelMuted}>Approval delivery status is unavailable.</p>}
           {approvalNoticeUndelivered && <p role="status" style={panelMuted}>The approval notice could not be delivered. Open your Matrix Chat to review the request.</p>}
         </div>
         {phase === "undo" ? (
@@ -151,17 +162,22 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
   const [link, setLink] = useState<RabbitLinkStart | null>(null);
   const [clock, setClock] = useState(() => Date.now());
 
+  const latestRead = useRef(0);
   const refresh = useCallback(async () => {
+    const revision = ++latestRead.current;
     try {
       const next = await client.rabbit.status("whatsapp", "approval-delivery");
+      if (latestRead.current !== revision) return;
       setStatus(next); setFailed(false);
       if (next.state === "linked") setLink(null);
     } catch (refreshError: unknown) {
+      if (latestRead.current !== revision) return;
       console.warn("[messaging] WhatsApp status unavailable", refreshError instanceof Error ? refreshError.name : "UnknownError");
       setFailed(true);
     }
   }, [client]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useLinkedApprovalRefresh(status?.state === "linked", refresh);
   const waiting = link !== null || status?.state === "linking";
   useEffect(() => {
     if (!waiting) return;

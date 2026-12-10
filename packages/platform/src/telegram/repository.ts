@@ -113,7 +113,7 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
     });
   }
 
-  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean> {
+  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean | null> {
     await platform.ready;
     // The active queue admits at most 100 jobs per sender. Join to the live owner before reading any ciphertext.
     const jobs = await db.selectFrom("telegram_jobs as j")
@@ -121,7 +121,14 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       .select(["j.payload", "j.key_id"]).where("c.owner", "=", owner).where("c.id", "=", connectionId)
       .where("j.state", "in", ACTIVE).where("j.expires_at", ">", now()).where("j.payload", "is not", null)
       .limit(100).execute();
-    return jobs.some(job => job.payload && hasRejectedApprovalNotice(open(job.payload, job.key_id), owner, connectionId));
+    let readable = true;
+    for (const job of jobs) {
+      if (!job.payload) continue;
+      const payload = open(job.payload, job.key_id);
+      if (!payload) readable = false;
+      else if (hasRejectedApprovalNotice(payload, owner, connectionId)) return true;
+    }
+    return readable ? false : null;
   }
 
   async function getConnection(owner: string): Promise<TelegramConnection | null> {

@@ -424,6 +424,10 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
       expect(send).toHaveBeenCalledTimes(7);
       expect(send).toHaveBeenLastCalledWith(sender, 'Final answer');
       expect(await durable.hasUndeliveredApproval(owner, connection.id)).toBe(false);
+      await durable.enqueue({id:"unreadable-status", sender, payload:run(), expiresAt:now + 60_000});
+      await sql`UPDATE whatsapp_jobs SET payload='unreadable' WHERE id='unreadable-status'`.execute(db.kysely);
+      expect(await durable.hasUndeliveredApproval(owner, connection.id)).toBeNull();
+      expect(await durable.disconnect(owner, connection.id)).toBe(true);
     } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
   });
 

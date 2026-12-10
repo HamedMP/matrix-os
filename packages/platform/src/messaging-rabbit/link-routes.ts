@@ -12,7 +12,7 @@ export interface RabbitLinkRouteOptions {
   publicOrigin: string;
   whatsapp?: {
     codes: WhatsAppMatrixCodeLinks;
-    hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean>;
+    hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean | null>;
     getConnection(owner: string): Promise<{ id: string; sender: string } | null>;
     disconnect(owner: string, connectionId: string): Promise<boolean>;
     /** The Matrix WhatsApp business number, digits only; null hides the wa.me link. */

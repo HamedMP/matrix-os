@@ -144,7 +144,7 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     }).onConflict((oc) => oc.column('id').doNothing()).returning('id').executeTakeFirst();
     return !!row;
   }
-  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean> {
+  async function hasUndeliveredApproval(owner: string, connectionId: string): Promise<boolean | null> {
     await platform.ready;
     // The active queue admits at most 100 jobs per sender. Join to the live owner before reading any ciphertext.
     const jobs = await db.selectFrom("whatsapp_jobs as j")
@@ -152,7 +152,17 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       .select("j.payload").where("c.owner", "=", owner).where("c.id", "=", connectionId)
       .where("j.worker_state", "in", ACTIVE).where("j.expires_at", ">", now()).where("j.payload", "is not", null)
       .limit(100).execute();
-    return jobs.some(job => job.payload && hasRejectedApprovalNotice(decodeJobPayload(job.payload, key), owner, connectionId));
+    let readable = true;
+    for (const job of jobs) {
+      if (!job.payload) continue;
+      try {
+        if (hasRejectedApprovalNotice(decodeJobPayload(job.payload, key), owner, connectionId)) return true;
+      } catch (error) {
+        if (!(error instanceof WhatsAppPayloadDecryptionError)) throw error;
+        readable = false;
+      }
+    }
+    return readable ? false : null;
   }
 
   async function getConnection(owner: string): Promise<WhatsAppConnection | null> {

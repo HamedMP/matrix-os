@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RabbitConnectionStatus, RabbitLinkStart } from "@matrix-os/contracts";
 import type { MessagingClient } from "./messaging-client.js";
-import { LinkedRow, panelBox, panelDivider, panelMuted, panelRow, remainingLabel } from "./RabbitChannelPanel.js";
+import { useLinkedApprovalRefresh, LinkedRow, panelBox, panelDivider, panelMuted, panelRow, remainingLabel } from "./RabbitChannelPanel.js";
 import { Button } from "../Button.js";
 
 /**
@@ -16,19 +16,24 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
 
+  const latestRead = useRef(0);
   const refresh = useCallback(async () => {
+    const revision = ++latestRead.current;
     try {
       const next = await client.rabbit.status("telegram", "approval-delivery");
+      if (latestRead.current !== revision) return;
       setStatus(next); setFailed(false);
-      // Linked or unavailable: the pending link is done, so polling stops.
+      // The enrollment countdown ends once the link is settled.
       if (next.state === "linked" || next.state === "unavailable") setLink(null);
     }
     catch (refreshError: unknown) {
+      if (latestRead.current !== revision) return;
       console.warn("[messaging] Telegram status unavailable", refreshError instanceof Error ? refreshError.name : "UnknownError");
       setFailed(true);
     }
   }, [client]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useLinkedApprovalRefresh(status?.state === "linked", refresh);
   const waiting = link !== null || status?.state === "linking";
   useEffect(() => {
     if (!waiting) return;
