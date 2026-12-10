@@ -262,9 +262,9 @@ export function BrowserSurface({ tab, active }: SurfaceProps) {
                   <div key={line.id} className="type-mono flex gap-6 whitespace-pre text-text-muted">
                     <span className="w-[36px]">{line.method}</span>
                     <span className="w-[200px] truncate">{line.path || "/"}</span>
-                    <span className="w-[36px]">{line.status}</span>
+                    <span className="w-[96px] truncate">{line.status}</span>
                     <span className="w-[56px]">{line.time}</span>
-                    <span>{line.via}</span>
+                    <span className="truncate">{computers.find((candidate) => candidate.slot === line.via)?.label ?? line.via}</span>
                   </div>
                 ))
               ) : native ? (

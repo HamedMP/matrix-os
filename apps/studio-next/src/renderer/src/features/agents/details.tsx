@@ -73,14 +73,12 @@ export function DeadlockDetail({ entry, edges, cycle, computerLabel, busy, onAct
               <span className="type-small text-text-muted">{edge.reason.replace("_", "-")}{note(edge) ? ` · ${note(edge)!.what}` : ""}</span>
               <span className="flex-1" />
               <span className="type-mono text-text-faint">lease {leaseSeconds(edge, now)}s</span>
-              <Button size="sm" variant="outline" onClick={() => onAct(entry, "cancel_wait", "Cancel wait")}>Cancel wait</Button>
             </div>
           ))}
         </div>
       ) : null}
-      <Footer note="Cancelling one wait breaks the cycle." tip="Cancel the newest wait first; the other agent carries on.">
-        <Button size="sm" variant="primary" loading={loading("cancel_wait")} onClick={() => onAct(entry, "cancel_wait", "Cancel wait")}>{`Cancel ${short(back?.waiter.name ?? null)}'s wait`}</Button>
-        <Button size="sm" loading={loading("stop")} onClick={() => onAct(entry, "stop", "Stop agent")}>{`Stop ${forward?.waiter.name ?? "agent"}`}</Button>
+      <Footer note="Stopping one agent breaks the cycle." tip={`The other agent carries on.${back ? ` ${short(back.waiter.name)} stops waiting when its lease ends.` : ""}`}>
+        <Button size="sm" variant="primary" loading={loading("stop")} onClick={() => onAct(entry, "stop", "Stop agent")}>{`Stop ${forward?.waiter.name ?? "agent"}`}</Button>
         <Button size="sm" variant="ghost" onClick={() => onAct(entry, "open", "Space tree")}>Space tree</Button>
       </Footer>
     </Panel>

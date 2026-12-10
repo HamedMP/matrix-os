@@ -124,14 +124,19 @@ export function runCommand(command: CommandDefinition, ctx: ShellContext, input?
   }
 }
 
-/** Runs a command by id; says so calmly when no feature owns it yet (every button stays clickable). */
+/**
+ * Runs a command by id. Every id a control names is registered (src/main/command-ids.test.ts checks the
+ * sources); gate optional ones with `hasCommand`. An unknown id is a bug: it is logged and the
+ * person is told plainly that nothing happened.
+ */
 export function useRunCommand(): (id: string) => void {
   const client = useClient();
   return useCallback((id: string) => {
     const ctx = shellContext(client);
     const command = allCommands().find((candidate) => candidate.id === id);
-    if (command) runCommand(command, ctx);
-    else ctx.notify({ id: `missing-${id}`, tone: "info", title: "Not built yet", body: `Nothing handles "${id}" yet.` });
+    if (command) { runCommand(command, ctx); return; }
+    console.error(`[studio] no command "${id}"`);
+    ctx.notify({ id: `missing-${id}`, tone: "warning", title: "That didn’t work", body: "This control isn’t connected to anything." });
   }, [client]);
 }
 

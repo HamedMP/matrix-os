@@ -6,7 +6,7 @@ import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { Button, Dot, FilterChip, Icon, InboxRow, InfoTip, Mascot3D, StatusGlyph } from "@matrix-os/studio-ui";
-import { cardFor, chipCounts, chipLabel, findCycle, matchesChip, partialSummary, short, type ActivityChip, type ComputerReach } from "./activity-model";
+import { cardFor, chipCounts, chipLabel, findCycle, matchesChip, partialSummary, type ActivityChip, type ComputerReach } from "./activity-model";
 import { agentsFixture, type ActivityEntry, type AgentsActivity } from "./data";
 import { FIXTURE_SPACE } from "./fixtures";
 import { DeadlockDetail, GenericDetail, StalledDetail } from "./details";
@@ -106,8 +106,8 @@ function RowActions({ entry, cycleWaiter, cycleStop, busy, onAct, onShow }: {
   if (entry.item.kind === "deadlock") {
     return (
       <>
-        <Button size="sm" variant="primary" loading={loading("cancel_wait")} onClick={() => onAct(entry, "cancel_wait", `Cancel ${cycleWaiter ?? "the"}'s wait`)}>{`Cancel ${short(cycleWaiter)}'s wait`}</Button>
-        <Button size="sm" loading={loading("stop")} onClick={() => onAct(entry, "stop", `Stop ${cycleStop ?? "agent"}`)}>{`Stop ${cycleStop ?? "agent"}`}</Button>
+        {/* Cancelling one wait needs a route the gateway lacks (studio-next-gaps.md); stopping an agent breaks the cycle today. */}
+        <Button size="sm" variant="primary" loading={loading("stop")} onClick={() => onAct(entry, "stop", `Stop ${cycleStop ?? "agent"}`)} title={cycleWaiter ? `${cycleWaiter} keeps waiting until its lease ends` : undefined}>{`Stop ${cycleStop ?? "agent"}`}</Button>
         <Button size="sm" variant="ghost" onClick={onShow}>Show cycle</Button>
       </>
     );
@@ -156,9 +156,6 @@ export async function runAction(ctx: ShellContext, entry: ActivityEntry, type: s
       ctx.notify({ tone: "success", title: "Stopped", body: "The cycle breaks when its wait lease ends." });
       return;
     }
-    case "cancel_wait":
-      ctx.notify({ id: "agents-cancel-wait", tone: "info", title: "Cancelling a wait isn't here yet", body: "Stop one agent for now; the wait-cancel route is missing." });
-      return;
     default:
       openTarget(ctx, entry);
   }

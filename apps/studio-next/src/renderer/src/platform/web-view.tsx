@@ -123,7 +123,9 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     else element.setAttribute("src", src);
   }, [src]);
 
-  return <div ref={box} className={`relative ${props.className ?? ""}`} />;
+  // The webview fills this box; the box is positioned either way (absolute from the caller, else relative).
+  const className = props.className ?? "";
+  return <div ref={box} className={/\babsolute\b/.test(className) ? className : `relative ${className}`} />;
 });
 
 /**

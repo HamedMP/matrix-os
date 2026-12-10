@@ -11,8 +11,7 @@ src/preload/       window.studioHost (bearer, window controls)
 src/shared/        code both sides use (dev sign-in)
 src/renderer/src/
   shell/           the frame: titlebar, rail, tab bar, status bar, palette, notifications (shared, scaffold-owned)
-  platform/        feature contract, registry, client, stores, theme, launch params (shared)
-  ui/              scaffold placeholder only (FeaturePlaceholder)
+  platform/        feature contract, registry, client, stores, theme, launch params, <WebView> (shared)
   styles/          index.css (Tailwind + fonts + the design system)
   features/<id>/   one folder per feature (yours)
   gallery-main.tsx the design-system gallery page (/gallery.html)
@@ -56,9 +55,9 @@ export default defineFeature({
 
 The shell finds every `features/*/index.ts` with `import.meta.glob`. Never edit `shell/`, `platform/` or another feature's folder. If you need a shared change, ask the scaffold owner. Duplicate ids, surface kinds or key bindings are skipped and logged (`[studio] feature registration: ...`).
 
-The folders `agents`, `team`, `rabbits`, `brain`, `schedules`, `apps`, `more`, `settings`, `terminals` and `chat` hold **scaffold placeholders** (marked in the UI). Replace your folder's `index.ts`. Keep the ids `terminal` / `terminal.new` and `chat` / `chat.new`: the empty state, sidebar and ⌘T / ⌘N call them.
+Keep the ids `terminal` / `terminal.new` and `chat` / `chat.new`: the empty state, sidebar and ⌘T / ⌘N call them.
 
-Commands by id from anywhere: `useRunCommand()("chat.new")`. A missing id shows a calm "Not built yet" notification, so every button stays clickable. Notifications: `ctx.notify({ tone, title, body })` (one stack, top right). Confirms: give your surface `confirmClose(tab)` and ⌘W asks in-app.
+Commands by id from anywhere: `useRunCommand()("chat.new")`. Every id a control names must be registered, or the control must check `hasCommand(id)` first and hide itself: `src/main/command-ids.test.ts` fails on a dead id (no "Not built yet" buttons). Native menu items name command ids too (`src/main/menu.ts`); the shell runs them through `studioHost.onCommand`. Notifications: `ctx.notify({ tone, title, body })` (one stack, top right). Confirms: give your surface `confirmClose(tab)` and ⌘W asks in-app.
 
 ## Styling
 
@@ -70,7 +69,11 @@ Commands by id from anywhere: `useRunCommand()("chat.new")`. A missing id shows 
 
 ## Data
 
-`useClient()` is the one `MatrixClient` (bearer from Electron main, or a dev-only sign-in at the dev door for the web page). `useComputers()` gives the platform inventory as `StudioComputer`s with identity (emoji + color, section 89). The renderer always calls its own origin; the dev server forwards `/api /vm /ws /files /apps` to the dev door `:4781`.
+`useClient()` is the one `MatrixClient` (bearer from Electron main, or a dev-only sign-in at the dev door for the web page). `useComputers()` gives the platform inventory as `StudioComputer`s with identity (emoji + color, section 89). The renderer always calls its own origin; the dev server forwards `/api /vm /ws /files /apps /icons` to the dev door `:4781` (app files and icons keep the browser's Origin, see `src/shared/dev-proxy.ts`).
+
+Pages and apps in the desktop app: render `<WebView partition src>` from `@/platform/web-view`. Browser-like surfaces get their partition from `useBrowserPartition(computer)` (every request goes through that computer); gateway apps get `useAppFrame(app, computer, query)` (their `window.MatrixOS` bridge is answered by Electron main). Both return null on the web page, so keep an iframe fallback there.
+
+Right panel tabs: `rightPanels: [{ id, title, component, icon, order, width?, useCount? }]`. With an icon and order the panel sits in the 3b.14 strip (Files 10, Changes 20, Search 30, Preview 40, Agent browser 45, Tests & CI 300); without, it opens alone with its title. `useWorkspace.getState().showRightPanel(id)` selects a tab; ⌘J returns to the last one, Files first.
 
 Where the backend is missing, build the UI on a fixture in your folder, mark it `DESIGN FIXTURE` or `FIXTURE`, and list the missing route in your report. `?fixture=figma` (dev builds only) renders the Figma sample data; check `fixtureActive("figma")`.
 
