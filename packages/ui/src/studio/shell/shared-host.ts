@@ -15,7 +15,7 @@ const pendingUntilAborted = (signal: AbortSignal) => new Promise<StudioSharedAcc
  * The host value both hosts memoize: `readScope` is the adapter's exact owner read (null until the host's collaboration
  * client exists; checks then wait until it does), `organizationId` the live selected organization.
  */
-export function useStudioSharedHost({ readScope, organizationId, organizationReady = true, close, bindTerminalIncarnation, renderShared, renderInvitation, subscribe }: {
+export function useStudioSharedHost({ readScope, organizationId, organizationReady = true, close, bindTerminalIncarnation, renderShared, renderInvitation, offlinePresentation, subscribe }: {
   readScope: ((scopeId: string, signal: AbortSignal) => Promise<unknown>) | null;
   organizationId: string | null;
   /** False while the host's membership is loading. */
@@ -23,7 +23,7 @@ export function useStudioSharedHost({ readScope, organizationId, organizationRea
   close?: (tabId: string) => void;
   /** ENG-570: writes a terminal tab's bound incarnation into its ref. */
   bindTerminalIncarnation?: (tabId: string, incarnation: string) => void;
-} & Pick<StudioSharedHost, "renderShared" | "renderInvitation" | "subscribe">): StudioSharedHost {
+} & Pick<StudioSharedHost, "renderShared" | "renderInvitation" | "offlinePresentation" | "subscribe">): StudioSharedHost {
   const closeRef = useRef(close);
   useEffect(() => { closeRef.current = close; }, [close]);
   const bindRef = useRef(bindTerminalIncarnation);
@@ -41,6 +41,7 @@ export function useStudioSharedHost({ readScope, organizationId, organizationRea
     ...(canBind ? { bindTerminalIncarnation: (tabId: string, incarnation: string) => bindRef.current?.(tabId, incarnation) } : {}),
     ...(renderShared ? { renderShared } : {}),
     ...(renderInvitation ? { renderInvitation } : {}),
+    ...(offlinePresentation ? { offlinePresentation } : {}),
     ...(subscribe ? { subscribe } : {}),
-  }), [reauthorize, organizationId, organizationReady, canBind, renderShared, renderInvitation, subscribe]);
+  }), [reauthorize, organizationId, organizationReady, canBind, renderShared, renderInvitation, offlinePresentation, subscribe]);
 }
