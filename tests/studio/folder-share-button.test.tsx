@@ -10,6 +10,8 @@ afterEach(cleanup);
 const PREFLIGHT = "/api/collaboration/runtimes/rt_1/scopes/preflight";
 const MEMBERS = "/api/organizations/org_team/members";
 const ORG = { id: "org_team", name: "Team" };
+/** The picker's confirmation after picking one person: "Share", or "Share with 1 person" after WS-11's 100.1 label change. */
+const PICKER_SHARE = /^Share( with 1 person)?$/;
 
 function member(id: string, name: string) {
   return { actorId: `user_${id}`, displayName: name, role: "org:member", joinedAt: "2026-12-01T00:00:00.000Z" };
@@ -142,7 +144,7 @@ describe("FolderShareButton", () => {
     renderButton(registered, { folderAuthority });
     await openPicker();
     fireEvent.click(screen.getByRole("checkbox", { name: "Ana" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: PICKER_SHARE }));
     expect(await screen.findByRole("heading", { name: "Review before sharing" })).toBeInTheDocument();
     expect(folderAuthority.preflight).toHaveBeenCalledWith(
       { folderProjectId: "proj_web", organizationId: "org_team", audience: { kind: "members", members: [{ actorId: "user_ana", preset: "viewer" }] } },
@@ -165,7 +167,7 @@ describe("FolderShareButton", () => {
     renderButton(registered, { folderAuthority });
     await openPicker();
     fireEvent.click(screen.getByRole("checkbox", { name: "Ana" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: PICKER_SHARE }));
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Review before sharing" })).toBeNull());
     expect(screen.getByRole("heading", { name: "Share web" })).toBeVisible();
