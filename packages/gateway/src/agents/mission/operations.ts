@@ -1,3 +1,4 @@
+import { createGoalWorkerTarget } from "./goal-workers.js";
 import os from "node:os";
 import type { Kysely } from "kysely";
 import { appOsFailure, type AppOsCallReply } from "@matrix-os/contracts/app-os";
@@ -22,6 +23,7 @@ const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "
 export interface MissionServices {
   ownerId: string;
   board: BoardService;
+  readVerifiedGoalWorkers?: ReturnType<typeof createGoalWorkerTarget>;
   rules: RulesService;
   pages: PagesService;
 }
@@ -65,6 +67,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId,
+        readVerifiedGoalWorkers: createGoalWorkerTarget(db, { ownerId: agents.ownerId, computerId: agents.computerId, runtimeSlot: deps.runtimeSlot ?? "primary" }),
         board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId, undefined, deps.runtimeSlot), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
@@ -123,8 +126,14 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
     }
   }
 
-  registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
-  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, s => s.board.listGoals(s.ownerId, input,
+    () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"), ctx.readMissionGoalWorkers ? { read: ctx.readMissionGoalWorkers, signal: ctx.signal } : undefined)));
+  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, async s => {
+    const result = await s.board.getGoal(s.ownerId, input.goalId, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"),
+      ctx.readMissionGoalWorkers ? { read: ctx.readMissionGoalWorkers, signal: ctx.signal } : undefined);
+    if (input.includeWorkerSlots) return result;
+    return { ...result, children: result.children.map(({ runtimeSlot: _slot, ...child }) => child) };
+  }));
   registerOperationHandler("agents.programs.create", (p, input, ctx) => run(p, ctx, false, s => s.board.createProgram(s.ownerId, input)));
   registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, async (s) =>
     s.board.createGoal(s.ownerId, input, await readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));

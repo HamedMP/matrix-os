@@ -1,3 +1,4 @@
+import type { ReadMissionGoalWorkers } from "@matrix-os/contracts/mission-goal-workers";
 import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import type { AppOsCallName, AppOsCallReply, AppOsInput } from "@matrix-os/contracts/app-os";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
@@ -15,6 +16,7 @@ export interface OperationContext {
   isEnabled(flag: StudioV2Flag): Promise<boolean>;
   caller: OperationCaller;
   readPermittedPlacements?: ReadPermittedPlacements;
+  readMissionGoalWorkers?: ReadMissionGoalWorkers;
   /** Aborted when the public API request disconnects or reaches its deadline. */
   signal?: AbortSignal;
 }

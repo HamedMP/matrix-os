@@ -23,7 +23,7 @@ const Rev = z.number().int().nonnegative();
 
 export const OPERATIONS = {
   "agents.goals.list": { ...call, scope: "agents.read", input: GoalsListRequestSchema, output: GoalsListResponseSchema },
-  "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId }), output: GoalDetailSchema },
+  "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId, includeWorkerSlots: z.literal(true).optional() }), output: GoalDetailSchema },
   "agents.programs.create": { ...call, scope: "agents.write", input: BoardProgramCreateRequestSchema, output: BoardProgramSchema },
   "agents.goals.create": { ...call, scope: "agents.write", input: BoardGoalCreateRequestSchema, output: GoalSummarySchema },
   "agents.fleet.get": { ...call, scope: "agents.read", input: z.strictObject({ includeAccountsSource: z.literal(true).optional() }), output: FleetSnapshotSchema },

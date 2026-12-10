@@ -140,7 +140,14 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
     programs: { create: (input, o) => a.programs.create(input, o) },
     goals: {
       list: (input, o) => a.goals.list(input ?? {}, o),
-      get: (input, o) => a.goals.get(input, o),
+      async get(input, o) {
+        try {
+          return await a.goals.get({ ...input, includeWorkerSlots: true }, o);
+        } catch (error) {
+          if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
+          return a.goals.get(input, o);
+        }
+      },
       create: (input, o) => a.goals.create(input, o),
     },
     fleet: {

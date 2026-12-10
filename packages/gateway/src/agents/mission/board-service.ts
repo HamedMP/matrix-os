@@ -1,4 +1,5 @@
 import { createJobComputerService } from "./job-computers.js";
+import { distributedGoalCounts, distributedGoalDetail, withinWorkerDeadline, type ActiveWorkerReads, type BoardWorkerReads } from "./distributed-goal-workers.js";
 import { goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
 import { createBoardProgram, listBoardPrograms, programGoalSpec, resolveBoardProgram } from "./board-program.js";
 import { boardComputers, type BoardPlacements } from "./placement-inventory.js";
@@ -157,6 +158,12 @@ export function createBoardService(deps: BoardServiceDeps) {
     }
   }
 
+  async function workerPlacements(read?: () => Promise<BoardPlacements>) {
+    const result = await read?.();
+    if (!result || result === "local") throw new AgentsError("unavailable");
+    return result;
+  }
+
   async function goalRow(ownerId: string, goalId: string) {
     const row = await db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("id", "=", goalId).where("archived_at", "is", null).executeTakeFirst();
     if (!row) throw new AgentsError("not_found");
@@ -173,6 +180,77 @@ export function createBoardService(deps: BoardServiceDeps) {
       positions.set(row.computer_id, position);
       return toQueueItem(row, position);
     });
+  }
+
+  async function listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>, workerReads?: ActiveWorkerReads): Promise<GoalsListResponse> {
+    const permitted = workerReads ? await workerPlacements(readPlacements) : undefined;
+    const computers = permitted ? await boardComputers(ownerId, deps.fleet, permitted) : await goalComputers(ownerId, readPlacements);
+    const local = localWorkerComputer(deps.fleet, computers, Boolean(readPlacements));
+    const programs = await listBoardPrograms(db, ownerId, local, input.programId);
+    const programId = input.programId ?? programs[0]?.program_id;
+    if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
+    const limit = Math.min(input.limit ?? 50, 100);
+    const after = input.cursor ? decodeGoalCursor(input.cursor) : null;
+    let page = db.selectFrom("mission_goals").leftJoin(goalWorkerCounts(ownerId, local).as("workers"), "workers.goal_key", "mission_goals.id")
+      .selectAll("mission_goals").select(goalWorkerCount.as("observed_count")).where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
+    // Keyset paging on (updated_at, id), newest first, so no goal is skipped or repeated between pages.
+    if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
+    const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
+    const at = now();
+    const visible = rows.slice(0, limit);
+
+    const last = rows.length > limit ? rows[limit - 1]! : null;
+    // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
+    const all = await db.selectFrom("mission_goals").select(["id", "create_plan", "agent_count", "program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
+      .where("owner_id", "=", ownerId).where("archived_at", "is", null)
+      .where("program_id", "in", Array.from(new Set([...programs.map(p => p.program_id), programId])))
+      .limit(PROGRAM_TOTALS_MAX + 1).execute();
+    if (workerReads && all.length > PROGRAM_TOTALS_MAX) throw new AgentsError("unavailable");
+    const counts = workerReads && permitted ? await distributedGoalCounts(all, permitted, workerReads) : null;
+    const goals = visible.map(row => {
+      const observed = counts ? counts.goalCounts.get(row.id) : row.observed_count;
+      if (observed === undefined) throw new AgentsError("unavailable");
+      return toSummary({ ...row, agent_count: observed }, at, computers);
+    });
+    const countsByProgram = counts?.programCounts;
+    const toProgram = (entry: (typeof programs)[number]) => {
+      const mine = all.filter((row) => row.program_id === entry.program_id);
+      if (countsByProgram && (mine.length !== entry.goals || !countsByProgram.has(entry.program_id))) throw new AgentsError("unavailable");
+      const counts = Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, 0])) as Record<GoalRowState, number>;
+      for (const row of mine) counts[deriveGoalState(row)] += 1;
+      return {
+        id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: countsByProgram?.get(entry.program_id) ?? entry.agents ?? 0, computerCount: entry.computers, counts,
+        githubConnected: mine.length === 0 || mine.some((row) => row.github_observed_at !== null),
+      };
+    };
+    return {
+      programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals,
+      nextCursor: last ? encodeGoalCursor({ updatedAt: new Date(last.updated_at).toISOString(), id: last.id }) : null,
+    };
+  }
+
+  async function getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>, workerReads?: ActiveWorkerReads): Promise<GoalDetail> {
+    const row = await goalRow(ownerId, goalId);
+    // A reported subtitle needs inventory only if the drawer has a worker to identify.
+    const needsComputer = row.create_plan && (!row.subtitle || await db.selectFrom("agent_nodes").select("id")
+      .where("owner_id", "=", ownerId).where("archived_at", "is", null).where("deleted_at", "is", null)
+      .where("state", "!=", "removed").where(sql<boolean>`labels->>'goal' = ${goalId}`).limit(1).executeTakeFirst());
+    const permitted = row.create_plan && workerReads ? await workerPlacements(readPlacements) : undefined;
+    const computers = permitted ? await boardComputers(ownerId, deps.fleet, permitted)
+      : needsComputer ? await goalComputers(ownerId, readPlacements) : [];
+    const workers = permitted && workerReads ? await distributedGoalDetail(goalId, row.create_plan, permitted, workerReads)
+      : row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, Boolean(readPlacements))) : null;
+    const goal = toSummary({ ...row, agent_count: workers?.count ?? row.agent_count }, now(), computers);
+    const stall = row.stall as GoalDetail["stall"];
+    return {
+      goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
+      context: [row.program_name, goal.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
+      // MC-1.6: a stale GitHub read never shows a layer as passing.
+      layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
+      children: workers?.children ?? (row.children as GoalDetail["children"]).slice(0, 50),
+      sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: workers ? workers.observedAt : iso(row.updated_at) },
+      archive: await jobs.archive(ownerId, goalId),
+    };
   }
 
   return {
@@ -219,60 +297,12 @@ export function createBoardService(deps: BoardServiceDeps) {
       });
     },
 
-    async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalsListResponse> {
-      const computers = await goalComputers(ownerId, readPlacements);
-      const local = localWorkerComputer(deps.fleet, computers, Boolean(readPlacements));
-      const programs = await listBoardPrograms(db, ownerId, local, input.programId);
-      const programId = input.programId ?? programs[0]?.program_id;
-      if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
-      const limit = Math.min(input.limit ?? 50, 100);
-      const after = input.cursor ? decodeGoalCursor(input.cursor) : null;
-      let page = db.selectFrom("mission_goals").leftJoin(goalWorkerCounts(ownerId, local).as("workers"), "workers.goal_key", "mission_goals.id")
-        .selectAll("mission_goals").select(goalWorkerCount.as("observed_count")).where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
-      // Keyset paging on (updated_at, id), newest first, so no goal is skipped or repeated between pages.
-      if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
-      const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
-      const at = now();
-      const visible = rows.slice(0, limit);
-      const goals = visible.map(row => toSummary({ ...row, agent_count: row.observed_count }, at, computers));
-      const last = rows.length > limit ? rows[limit - 1]! : null;
-      // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
-      const all = await db.selectFrom("mission_goals").select(["program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
-        .where("owner_id", "=", ownerId).where("archived_at", "is", null).limit(PROGRAM_TOTALS_MAX).execute();
-      const toProgram = (entry: (typeof programs)[number]) => {
-        const mine = all.filter((row) => row.program_id === entry.program_id);
-        const counts = Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, 0])) as Record<GoalRowState, number>;
-        for (const row of mine) counts[deriveGoalState(row)] += 1;
-        return {
-          id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers, counts,
-          githubConnected: mine.some((row) => row.github_observed_at !== null),
-        };
-      };
-      return {
-        programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals,
-        nextCursor: last ? encodeGoalCursor({ updatedAt: new Date(last.updated_at).toISOString(), id: last.id }) : null,
-      };
+    async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>, workerReads?: BoardWorkerReads): Promise<GoalsListResponse> {
+      return withinWorkerDeadline(workerReads, active => listGoals(ownerId, input, readPlacements, active));
     },
 
-    async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalDetail> {
-      const row = await goalRow(ownerId, goalId);
-      // A reported subtitle needs inventory only if the drawer has a worker to identify.
-      const needsComputer = row.create_plan && (!row.subtitle || await db.selectFrom("agent_nodes").select("id")
-        .where("owner_id", "=", ownerId).where("archived_at", "is", null).where("deleted_at", "is", null)
-        .where("state", "!=", "removed").where(sql<boolean>`labels->>'goal' = ${goalId}`).limit(1).executeTakeFirst());
-      const computers = needsComputer ? await goalComputers(ownerId, readPlacements) : [];
-      const workers = row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, Boolean(readPlacements))) : null;
-      const goal = toSummary({ ...row, agent_count: workers?.count ?? row.agent_count }, now(), computers);
-      const stall = row.stall as GoalDetail["stall"];
-      return {
-        goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
-        context: [row.program_name, goal.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
-        // MC-1.6: a stale GitHub read never shows a layer as passing.
-        layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
-        children: workers?.children ?? (row.children as GoalDetail["children"]).slice(0, 50),
-        sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: workers ? workers.observedAt : iso(row.updated_at) },
-        archive: await jobs.archive(ownerId, goalId),
-      };
+    async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>, workerReads?: BoardWorkerReads): Promise<GoalDetail> {
+      return withinWorkerDeadline(workerReads, active => getGoal(ownerId, goalId, readPlacements, active));
     },
 
     async fleet(ownerId: string, placements?: BoardPlacements): Promise<FleetSnapshot> {
