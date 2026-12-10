@@ -682,8 +682,9 @@ export function primaryAction(item: InboxItem): "Review" | "Allow" | "Answer" | 
   return "Open";
 }
 
+/** Every row the Needs you list shows (waiting, stalled and failed), so the badge, header and section agree. */
 export function needsYouCount(merged: MergedInbox): number {
-  return merged.needsYou.filter((item) => item.state === "needs_you").length;
+  return merged.needsYou.length;
 }
 
 /** Whether Approve/Deny can still apply: before expiry and with a structured approval (APR-4). */
