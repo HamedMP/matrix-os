@@ -28,7 +28,9 @@ describe("reviewing an imported chat history", () => {
     const source = client();
     const onContinue = vi.fn();
     render(<ImportInsightsStep jobId="job-a" client={source} onContinue={onContinue} />);
-    expect(await screen.findByRole("heading", { name: /1,240 chats/ })).toBeVisible();
+    const heading = await screen.findByRole("heading", { name: /1,240 chats/ });
+    expect(heading).toBeVisible();
+    expect(heading.closest(".ph-no-capture")).toContainElement(screen.getByText("Asked for help 31 times"));
     const newsletter = screen.getByText("You run a newsletter every Friday").closest("li")!;
     expect(within(newsletter).getByText("Asked for help 31 times")).toBeVisible();
     fireEvent.click(within(newsletter).getByRole("button", { name: /Forget/ }));
@@ -54,6 +56,7 @@ describe("reviewing an imported chat history", () => {
     vi.mocked(source.load).mockRejectedValueOnce(new Error("synthetic private detail"));
     render(<ImportInsightsStep jobId="job-a" client={source} onContinue={vi.fn()} />);
     const alert = await screen.findByRole("alert");
+    expect(alert.closest(".ph-no-capture")).toContainElement(alert);
     expect(alert).toHaveTextContent(/chats/i);
     expect(alert).not.toHaveTextContent("synthetic private detail");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -85,7 +88,9 @@ describe("reviewing an imported chat history", () => {
     vi.mocked(source.load).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     view.rerender(<ImportInsightsStep jobId="job-b" client={source} onContinue={onContinue} />);
     expect(screen.queryByText("You work in TypeScript")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent(/loading/i);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/loading/i);
+    expect(status.closest(".ph-no-capture")).toContainElement(status);
     await act(async () => finish({ chatCount: 3, facts: [], suggestions: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(onContinue).toHaveBeenCalledOnce();
