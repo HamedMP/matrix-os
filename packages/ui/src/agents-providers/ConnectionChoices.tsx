@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ProviderAccessSource, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
 import type { ProviderSettingsMutationIntent } from "./types.js";
-import { ownAccountTargets, preferredOwnAccountTarget } from "./own-account-targets.js";
+import { isUncheckedSavedKeyTarget, ownAccountTargets, preferredOwnAccountTarget } from "./own-account-targets.js";
 
 /** Connection is a funding choice, never a synthetic model provider. */
 export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySelected, onUseGateway, canSetRoute, disabled, onMutate, onConnectSettings, onRefreshForConnection }: {
@@ -97,7 +97,9 @@ export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySel
       </button>
       <button type="button" className="matrix-ap-connection-choice" aria-pressed={ownSelected}
         disabled={disabled || pending || needsUpdate || !(ownTarget && canSetRoute) && !(staleNative && canSetRoute && onRefreshForConnection) && !(savedSourceId !== null && canSetRoute) && !onConnectSettings} onClick={() => { void selectOwn(); }}>
-        <strong>Own account</strong><span>{ownSelected ? "Selected" : `Connect through ${harness.displayName}`}</span>
+        <strong>Own account</strong><span>{ownSelected ? "Selected"
+          : isUncheckedSavedKeyTarget(ownTarget, harness) ? "Saved key on this computer · not checked yet"
+          : `Connect through ${harness.displayName}`}</span>
       </button>
     </div>
     {catalogRecovery ? <p className="matrix-ap-help" role="status">Saved connection unavailable. Try Own account to refresh this connection.</p> : null}

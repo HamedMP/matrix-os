@@ -143,3 +143,44 @@ describe("native own-account connection", () => {
     expect(onMutate).not.toHaveBeenCalled();
   });
 });
+
+// WS-15 562623de74 (#24e): Pi can use the owner's Anthropic API key saved on this computer. A fresh local
+// 'present_unverified' observation is permission to try, not readiness: Own account offers it as 'Saved key on this
+// computer · not checked yet' and saves through the one atomic set_route (enableHarness, exact source + account).
+// Faults: Pi has no way to enable on a saved key; the hint shown as Ready; a stale observation still offered.
+describe("Pi on a locally saved owner key", () => {
+  function piOwnerKey(staleAfterMs = 60_000) {
+    const { harness, snapshot } = fixture("pi");
+    const now = Date.now();
+    const key: ProviderAccessSource = {
+      id: "owner_anthropic_key", kind: "provider_account", fundingKind: "owner_api_key", providerId: "anthropic",
+      accountId: "owner_anthropic", displayName: "Anthropic API key", eligibleModelIds: ["claude-fable-5"],
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "present_unverified", checkedAt: new Date(now - 1_000).toISOString(), staleAfter: new Date(now + staleAfterMs).toISOString() },
+      usage: { kind: "unavailable", authority: "unavailable", state: "not_applicable", scope: "access_source", reason: "provider_does_not_report", asOf: null },
+    } as ProviderAccessSource;
+    // WS-15: the disabled V3 Pi instance has no saved source yet (configured null, not a legacy undefined binding).
+    const pi = { ...harness, configuredAccessSourceId: null, accessSourceId: null } as ProviderHarnessInstance;
+    return { harness: pi, snapshot: { ...snapshot, harnesses: [pi], accessSources: [key] } };
+  }
+
+  it("enables Pi on the saved key through one atomic set_route, without claiming Ready", async () => {
+    const value = piOwnerKey();
+    const onMutate = vi.fn().mockResolvedValue(true);
+    render(<ConnectionChoices {...value} gatewaySource={null} gatewaySelected={false} canSetRoute disabled={false} onMutate={onMutate} />);
+    const own = screen.getByRole("button", { name: /Own account/ });
+    expect(own).toHaveTextContent("Saved key on this computer · not checked yet");
+    expect(screen.queryByText(/Ready/)).toBeNull();
+    fireEvent.click(own);
+    await waitFor(() => expect(onMutate).toHaveBeenCalledWith({
+      type: "set_route", harnessInstanceId: "pi", route: { kind: "configurable", providerId: "anthropic", modelId: "claude-fable-5" },
+      accessSourceId: "owner_anthropic_key", accountId: "owner_anthropic", enableHarness: true,
+    }));
+  });
+
+  it("does not offer a saved key whose observation went stale", () => {
+    const value = piOwnerKey(-1);
+    render(<ConnectionChoices {...value} gatewaySource={null} gatewaySelected={false} canSetRoute disabled={false} onMutate={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /Own account/ })).toBeDisabled();
+  });
+});
