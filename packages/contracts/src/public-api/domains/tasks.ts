@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
-import { AssignedTasksPageSchema, AssignedTasksQuerySchema, TaskSourceListSchema } from "../../tasks.js";
+import { AssignedTasksPageSchema, AssignedTasksQuerySchema, TaskSourceListSchema } from "@matrix-os/contracts/tasks";
 
 /**
  * Studio Tasks (spec 2797, Figma 3e.5): what is assigned to the owner on their project boards and in their
