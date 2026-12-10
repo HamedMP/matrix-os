@@ -21,9 +21,9 @@ export const STORE_SHAPE_CURRENT = "2";
  * each Store request to the gateway: `x-matrix-store-client-shape: 2`. Without the header, or with
  * any other value, the gateway answers in the first shape, exactly.
  *
- * Shape 2 adds: `pendingPublication` on installed apps (My apps) and `org.versionId` on a blocked
- * install plan. A client on shape 2 still reads them as optional: a gateway from before the header
- * ignores it and answers in the first shape.
+ * Shape 2 adds: `pendingPublication` on installed apps (My apps), `pending` on update rows and
+ * `org.versionId` on a blocked install plan. A client on shape 2 still reads them as optional: a
+ * gateway from before the header ignores it and answers in the first shape.
  *
  * Requests go the other way: a gateway from before a request field refuses it (`invalid_request`).
  * A client may then send the request again without the field only where leaving it out cannot

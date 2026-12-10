@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { z } from "zod/v4";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdateSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { installCommunityApp, reconcileInterruptedInstalls, replaceWithTrash, StoreCommitPendingError, type StoreAppRegistry } from "../../../packages/gateway/src/store/community-installer.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
@@ -277,7 +278,9 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
     expect(await checkpoints()).toEqual([]);
   });
 
-  const updates = async (app: Hono) => StoreUpdatesPageSchema.parse(await (await app.request("/api/store/updates")).json());
+  const updates = async (app: Hono) => StoreUpdatesPageSchema.parse(await (await app.request("/api/store/updates", { headers: { "x-matrix-store-client-shape": "2" } })).json());
+  /** The update list as a client from before the mark reads it (strict, no `pending`). */
+  const FirstUpdatesPageSchema = StoreUpdatesPageSchema.extend({ items: z.array(StoreUpdateSchema.omit({ pending: true }).strict()) });
 
   // Outcome: after My apps is reloaded, the owner still sees that an update is waiting, with the
   // row that carries its retry, until the computer knows how the update ended.
@@ -287,6 +290,9 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
   it("stays in the list of updates, marked as waiting, until it is decided", async () => {
     const app = await updatedWithoutAnAnswer();
     expect(await updates(app)).toEqual({ items: [{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], pending: true }] });
+    // A client from before the mark (r10 P1-2 skew) gets the row as it read rows then.
+    const first = await (await app.request("/api/store/updates")).json();
+    expect(FirstUpdatesPageSchema.parse(first)).toEqual({ items: [{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }] });
 
     answer.committed = true;
     expect((await update(app)).status).toBe(200);

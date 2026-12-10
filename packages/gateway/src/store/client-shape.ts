@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { STORE_CLIENT_SHAPE_CURRENT, STORE_CLIENT_SHAPE_HEADER, type StoreInstallPlan, type StoreInstalledPage } from "@matrix-os/contracts/store";
+import { STORE_CLIENT_SHAPE_CURRENT, STORE_CLIENT_SHAPE_HEADER, type StoreInstallPlan, type StoreInstalledPage, type StoreUpdatesPage } from "@matrix-os/contracts/store";
 
 /**
  * The answer shape the Store client reads (contracts `shape.ts`): 2 only when it says exactly
@@ -24,4 +24,16 @@ export function installPlanForClient(plan: StoreInstallPlan, shape: StoreClientS
 export function installedPageForClient(page: StoreInstalledPage, shape: StoreClientShape): StoreInstalledPage {
   if (shape === 2) return page;
   return { ...page, items: page.items.map(({ pendingPublication: _pendingPublication, ...app }) => app) };
+}
+
+/**
+ * Shape 1 has no `pending` on an update row. Such a client gets the row as it read rows before
+ * the mark, except one kept only for the mark (same version on both sides): it shows no update.
+ */
+export function updatesPageForClient(page: StoreUpdatesPage, shape: StoreClientShape): StoreUpdatesPage {
+  if (shape === 2) return page;
+  const items = page.items
+    .filter(row => !(row.pending && row.fromVersion === row.toVersion))
+    .map(({ pending: _pending, ...row }) => row);
+  return { ...page, items };
 }

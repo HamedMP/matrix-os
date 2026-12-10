@@ -22,7 +22,7 @@ import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterrupt
 import { createStoreStagingSweeper } from "./staging.js";
 import { starterRelease } from "./scope-digest.js";
 import { storeComputerName } from "./computer-name.js";
-import { installPlanForClient, installedPageForClient, storeClientShape } from "./client-shape.js";
+import { installPlanForClient, installedPageForClient, storeClientShape, updatesPageForClient } from "./client-shape.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -378,7 +378,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const updateBody = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
 
   app.get("/api/store/updates", async c => {
-    try { return c.json(await updates.list()); }
+    try { return c.json(updatesPageForClient(await updates.list(), storeClientShape(c))); }
     catch (error) { return mapStoreError(c, error); }
   });
 
