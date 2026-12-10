@@ -2,11 +2,11 @@
 
 /* Brain personal apps: a header, a main column and a quiet side panel. OS bridge tokens win. */
 :root {
+  color-scheme: var(--matrix-color-scheme, light);
   --app-bg: var(--matrix-bg, #ffffff); --app-fg: var(--matrix-fg, #1c2737); --app-card: var(--matrix-card, #ffffff);
   --app-muted: var(--matrix-muted, #f3f5f8); --app-muted-fg: var(--matrix-muted-fg, #6b7686); --app-border: var(--matrix-border, #e3e7ee);
   --app-accent: var(--matrix-accent, #2f6fdf); --app-primary: var(--matrix-primary, #17202c); --app-primary-fg: var(--matrix-primary-fg, #ffffff);
-  --app-warn-bg: color-mix(in srgb, #f26b1d 14%, transparent); --app-warn-fg: #c2410c;
-  --app-good: #5d8a3a;
+  --app-warn-bg: color-mix(in srgb, #f26b1d 14%, transparent); --app-warn-fg: light-dark(#c2410c, #fdba74);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--app-bg); color: var(--app-fg); font: 14px/1.45 var(--matrix-font-sans, "Matrix App Geist", system-ui, sans-serif); }
@@ -60,10 +60,15 @@ button { font: inherit; color: inherit; }
 .bp-item__sub { color: var(--app-muted-fg); font-size: 13px; }
 .bp-loading { padding: 24px; color: var(--app-muted-fg); }
 @media (max-width: 760px) { .bp-body { flex-direction: column; } .bp-aside { width: auto; border-left: 0; border-top: 1px solid var(--app-border); } .bp-main { padding: 16px; } }
-@media (prefers-color-scheme: dark) { :root { --app-warn-fg: #fdba74; --app-good: #9cc27a; } }
-
 /* Events (Figma D3). */
 .events-group { margin-bottom: 20px; }
+.events-view { display: flex; gap: 4px; }
+.events-aside { background: color-mix(in srgb, var(--app-muted) 50%, var(--app-bg)); }
+.events-aside section + section { margin-top: 16px; }
+.events-mail-card { padding: 12px; font-size: 13px; }
+.events-mail-card > p, .events-today > p { margin: 4px 0; }
+.events-mail-card .bp-btn { min-height: 26px; padding-inline: 8px; }
+.events-editor-fields { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; min-width: 0; }
 .events-item { width: 100%; text-align: left; cursor: pointer; }
 .events-item:hover { background: var(--app-muted); }
 .events-today { padding: 8px 10px; margin-bottom: 8px; border-radius: 8px; background: color-mix(in srgb, var(--app-accent) 10%, transparent); color: var(--app-accent); }

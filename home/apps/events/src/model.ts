@@ -23,7 +23,7 @@ export function weekStart(day: string): string {
 }
 
 /** Upcoming events (today onwards) in "This week", "Next week" and "Later"; empty groups are left out. */
-export function groupEvents(events: readonly EventItem[], today: string): Array<{ label: string; items: EventItem[] }> {
+export function groupEvents<T extends EventItem>(events: readonly T[], today: string): Array<{ label: string; items: T[] }> {
   const thisWeek = weekStart(today);
   const nextWeek = fromUtc(toUtc(thisWeek) + 7 * DAY_MS);
   const afterNext = fromUtc(toUtc(thisWeek) + 14 * DAY_MS);
