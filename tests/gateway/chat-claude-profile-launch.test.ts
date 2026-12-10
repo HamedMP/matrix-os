@@ -151,6 +151,59 @@ describe("per-account Claude launch", () => {
   });
 });
 
+describe("native session identity", () => {
+  const sessionFor = (profile?: { instanceId: string; generation: number }) => ({ sessionId: "session_source", model: "claude-opus-5",
+    ...(profile ? { profile } : {}) });
+
+  it.each([
+    ["the source account's instance", sessionFor({ instanceId: "claude_code_max", generation: 1 })],
+    ["an earlier generation of this profile", sessionFor({ instanceId: member.instanceId, generation: 0 })],
+    ["the shared login", sessionFor()],
+  ])("starts a fresh session instead of resuming %s", async (_case, resumeState) => {
+    const spawnFn = fakeClaudeDriver();
+    const events = await collect(createClaudeChatProviderAdapter({ homePath: home, spawnFn, claudeProfiles: consumer() })
+      .resume!({ ...input(), resumeState }));
+    const [, args] = spawnFn.mock.calls[0]!;
+    expect(args).not.toContain("--resume");
+    expect(args).not.toContain("session_source");
+    // The new native session is recorded under this run's instance and generation.
+    expect(events.find(event => event.type === "state.updated")).toEqual({ type: "state.updated",
+      state: { sessionId: "session_fresh", model: "claude-opus-5", profile: { instanceId: member.instanceId, generation: 1 } } });
+  });
+
+  it("resumes its own native session for the same instance and generation", async () => {
+    const spawnFn = fakeClaudeDriver();
+    await collect(createClaudeChatProviderAdapter({ homePath: home, spawnFn, claudeProfiles: consumer() })
+      .resume!({ ...input(), resumeState: sessionFor({ instanceId: member.instanceId, generation: 1 }) }));
+    const [, args] = spawnFn.mock.calls[0]!;
+    expect(args[args.indexOf("--resume") + 1]).toBe("session_source");
+  });
+
+  it("passes the run's instance and generation to the native session pool", async () => {
+    const runTurn = vi.fn(async (turn: any) => {
+      turn.onStart?.(async () => {}, vi.fn(), { pause() {}, resume() {} }, { ready() {} });
+      turn.onStdout(Buffer.from(`${JSON.stringify({ type: "result", subtype: "success", result: "done", session_id: "session_fresh" })}\n`));
+      turn.onSettled?.();
+    });
+    const nativeSessions = { runTurn, retainedVersion: vi.fn(), hasProtectedSession: vi.fn(() => false), setScheduledHandler: vi.fn(),
+      retireIdle: vi.fn(async () => {}), cancel: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+    await collect(createClaudeChatProviderAdapter({ homePath: home, spawnFn: fakeClaudeDriver(), claudeProfiles: consumer(),
+      nativeSessions: nativeSessions as never, resolveNativeProtocol: async () => ({ command: "/qualified/claude", qualified: true }) })
+      .start(input()));
+    expect(runTurn).toHaveBeenCalledOnce();
+    expect(runTurn.mock.calls[0]![0]).toMatchObject({ profile: { instanceId: member.instanceId, generation: 1 }, schedulingAllowed: false,
+      env: { HOME: world.directories[member.instanceId], CLAUDE_CONFIG_DIR: world.directories[member.instanceId] } });
+  });
+
+  it("does not change a shared-login session's state", async () => {
+    const spawnFn = fakeClaudeDriver();
+    const events = await collect(createClaudeChatProviderAdapter({ homePath: home, spawnFn, resolveCredentialLaunch: ownerCredential })
+      .resume!({ ...input("claude_code_default"), resumeState: sessionFor() }));
+    expect(spawnFn.mock.calls[0]![1]).toContain("--resume");
+    expect(events.find(event => event.type === "state.updated")?.state).toEqual({ sessionId: "session_fresh", model: "claude-opus-5" });
+  });
+});
+
 describe("recovery and Gmail use the resolved profile or refuse", () => {
   it("refuses a protected recovery launch for a pool instance", async () => {
     const resolveCredentialLaunch = vi.fn(ownerCredential);

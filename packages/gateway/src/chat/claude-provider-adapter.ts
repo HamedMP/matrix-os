@@ -31,7 +31,7 @@ import {
 import type { MatrixMcpCapabilityIssuer } from "./matrix-mcp-launch.js";
 import {
   CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused, SHARED_CLAUDE_INSTANCES, applyClaudeProfileEnvironment,
-  claudeProfileHostEnvironment, confirmBeforeClaudeSpawn, type ClaudeProfileConsumer, type ClaudeProfileLaunch,
+  claudeProfileHostEnvironment, confirmBeforeClaudeSpawn, sameClaudeProfile, type ClaudeProfileConsumer, type ClaudeProfileLaunch,
 } from "./claude-profile-launch.js";
 import {
   buildKernelCredentialLaunch,
@@ -154,16 +154,20 @@ export function createClaudeChatProviderAdapter(options: {
     blockIds = { text: 0, reasoning: 0 },
     approvalReady = true,
   ): AsyncGenerator<CanonicalProviderRunEvent> {
-    const input = parseCanonicalProviderRunInput(inputValue);
+    const parsedInput = parseCanonicalProviderRunInput(inputValue);
     let profile: ClaudeProfileLaunch | null;
     try {
-      profile = await options.claudeProfiles?.admitLaunch({ owner: input.owner, chatId: input.chatId, runId: input.runId,
-        instanceId: input.selection.instanceId }) ?? null;
+      profile = await options.claudeProfiles?.admitLaunch({ owner: parsedInput.owner, chatId: parsedInput.chatId, runId: parsedInput.runId,
+        instanceId: parsedInput.selection.instanceId }) ?? null;
     } catch (error: unknown) {
       if (!(error instanceof ClaudeProfileLaunchRefused)) throw error;
       yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE);
       return;
     }
+    // A native session belongs to one instance and generation: any other one starts a fresh session.
+    const ownSession = !resumeState || sameClaudeProfile(resumeState.profile, profile?.identity);
+    if (!ownSession) resumeState = undefined;
+    const input = ownSession ? parsedInput : { ...parsedInput, resumeState: undefined };
     const processController = new AbortController();
     let browserRun: NativeSharedBrowserRun | undefined;
     let browserCleanupUnconfirmed = false;
@@ -372,7 +376,8 @@ export function createClaudeChatProviderAdapter(options: {
         // a turn that will replace the child runs the probed executable.
         const source = await resolveNativeSource(protocol.command);
         return options.nativeSessions.retainedVersion({ input, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
-          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint) }) ?? protocol.version;
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint), ...(profile ? { profile: profile.identity } : {}) })
+          ?? protocol.version;
       } catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
     };
     if (await gmail.admitContinuation(runEnv, resumeState, continuationVersion) === "denied") {
@@ -622,7 +627,7 @@ export function createClaudeChatProviderAdapter(options: {
       flushPendingDelta();
       const state = ClaudeChatStateSchema.parse({
         sessionId, ...(currentModel ? { model: currentModel } : {}),
-        ...(canonicalHistoryRequired ? { canonicalHistoryRequired } : {}),
+        ...(canonicalHistoryRequired ? { canonicalHistoryRequired } : {}), ...(profile ? { profile: profile.identity } : {}),
       });
       emittedState = state;
       queue.push(CanonicalProviderRunEventSchema.parse({ type: "state.updated", state }));
@@ -765,7 +770,7 @@ export function createClaudeChatProviderAdapter(options: {
         const source = await resolveNativeSource(protocol.command);
         return await options.nativeSessions!.runTurn({ ...transport, command: protocol.command, ...remainingLifetime(),
           input, creationPolicy, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
-          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint),
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint), ...(profile ? { profile: profile.identity } : {}),
           requireProtectedSession: resumeState?.canonicalHistoryRequired,
           onProtectedSession(sessionId) { protectedSessionId = sessionId; observeSessionState(sessionId); },
         });

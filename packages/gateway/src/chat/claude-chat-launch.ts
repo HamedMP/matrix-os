@@ -22,6 +22,11 @@ export const ClaudeChatStateSchema = z.object({
   model: z.string().min(1).max(160).optional(),
   /** A protected process never writes its newer turns to the native transcript. */
   canonicalHistoryRequired: z.literal(true).optional(),
+  /** A per-account profile's session: only the same Claude instance and profile generation may resume it. */
+  profile: z.object({
+    instanceId: z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+    generation: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  }).strict().optional(),
 }).strict();
 export type ClaudeChatState = z.infer<typeof ClaudeChatStateSchema>;
 export type ResolveClaudeCredentialLaunch = (context: { runId: string; instanceId: string }) => Promise<KernelCredentialLaunch>;
