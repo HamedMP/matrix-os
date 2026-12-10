@@ -157,6 +157,37 @@ describe('run share gateway routes', () => {
     }
   });
 
+  it('binds SDK publish to the exact reviewed snapshot on this computer', async () => {
+    const hono = await app();
+    const { api } = mountPublicApi(hono);
+    const runRef = 'main_tab-1-t1';
+    const call = (action: 'preview' | 'publish', body: unknown) => hono.request('/api/v1/growth.runShares.' + action, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
+    });
+    try {
+      const oldPreview = await call('preview', { runRef });
+      expect(oldPreview.status).toBe(200);
+      const { result: oldReview } = await oldPreview.json();
+
+      history = '● Changed the checkout message\n✓ Done in 4 min · 1 file changed';
+      const currentPreview = await call('preview', { runRef });
+      expect(currentPreview.status).toBe(200);
+      const { result: currentReview } = await currentPreview.json();
+      expect(currentReview.snapshot.steps).not.toEqual(oldReview.snapshot.steps);
+      expect(currentReview.reviewId).not.toBe(oldReview.reviewId);
+
+      const choices = { runRef, removeSteps: [0], showName: false };
+      expect((await call('publish', { ...choices, reviewId: oldReview.reviewId })).status).toBe(409);
+      expect(storeRunShare).not.toHaveBeenCalled();
+      expect((await call('publish', { ...choices, reviewId: currentReview.reviewId })).status).toBe(200);
+      expect(stored.map(item => item.snapshot.steps)).toEqual([currentReview.snapshot.steps.slice(1)]);
+      expect((await call('publish', { ...choices, reviewId: currentReview.reviewId })).status).toBe(404);
+      expect(storeRunShare).toHaveBeenCalledTimes(1);
+    } finally {
+      api.closeStreams();
+    }
+  });
+
   it('refuses to publish without a preview and refuses Gmail material', async () => {
     const hono = await app();
     expect((await hono.request('/api/agent-runs/main_tab-1-t1/share/publish', {
