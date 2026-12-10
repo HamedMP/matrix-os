@@ -377,6 +377,19 @@ describe("smart default names", () => {
     expect(new Set(names).size).toBe(2);
   });
 
+  it("give each computer its default ignoring its own name, equal to nameOf while it isn't renamed (fid-shell)", async () => {
+    const { client } = fakeClient([{ computerId: "ssh:b", identity: null, name: "Bench", revision: 1 }]);
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    computerIdentityStore.setKnown([{ id: "ssh:a", name: "kiki" }, { id: "ssh:b", name: "kiki" }, { id: "ssh:c", name: "localhost" }]);
+    for (const id of ["ssh:a", "ssh:c"]) expect(computerIdentityStore.defaultNameOf(id, "x")).toBe(computerIdentityStore.nameOf(id, "x"));
+    expect(computerIdentityStore.nameOf("ssh:b", "kiki")).toBe("Bench");
+    const bDefault = computerIdentityStore.defaultNameOf("ssh:b", "kiki");
+    expect(bDefault).not.toBe("Bench");
+    expect(bDefault).not.toBe(computerIdentityStore.nameOf("ssh:a", "kiki"));
+    expect(bDefault).not.toBe(computerIdentityStore.nameOf("ssh:c", "localhost"));
+  });
+
   it("follow the owner's theme, which saves against the revision read", async () => {
     const { client } = fakeClient();
     computerIdentityStore.bind(() => client, {});
