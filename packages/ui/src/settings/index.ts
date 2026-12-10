@@ -25,3 +25,5 @@ export * from "./studio-preferences-client.js";
 export { OrganizationCard, OrganizationSharingCard } from "./organization/OrganizationCards.js";
 export { OrganizationEmptyState, IncompleteOrganizationDirectory } from "./organization/OrganizationEmptyState.js";
 export { organizationInitials } from "./organization/initials.js";
+export { StudioAppearancePage, type StudioAppearancePageProps } from "./appearance/StudioAppearancePage.js";
+export { wallpaperTiles, type WallpaperTile } from "./appearance/AppearanceWallpaper.js";

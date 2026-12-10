@@ -583,3 +583,8 @@
 .mx-appearance__select { min-width: 120px; }
 .mx-appearance__sources { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 0 12px; border-top: 1px solid var(--studio-border-default); }
 .mx-appearance__card-note { padding: 12px 0; }
+.mx-appearance__preview { padding: 10px; overflow: hidden; }
+.mx-appearance__more { border-top: 1px solid var(--studio-border-default); padding-top: 12px; }
+.mx-appearance__more summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--studio-text-muted); }
+.mx-appearance__more summary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 2px; border-radius: 2px; }
+.mx-appearance__more-body { display: flex; flex-direction: column; gap: 24px; margin-top: 16px; }
