@@ -10,9 +10,9 @@ import { MessagingSelect } from "../MessagingSelect.js";
  * percentage as its accessible label) and the Caps group. Members see only their own row.
  */
 const CAP_CHOICES = [5_000_000, 10_000_000, 20_000_000, 50_000_000, 100_000_000];
-const muted: CSSProperties = { fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))" };
-const box: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden", marginBottom: 24 };
-const rowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "1.4fr 0.9fr 0.7fr 1.6fr 0.8fr", gap: 12, alignItems: "center", padding: "10px 14px", fontSize: 13 };
+const muted: CSSProperties = { fontSize: 12, color: "var(--studio-text-muted, var(--muted-foreground))" };
+const box: CSSProperties = { border: "1px solid var(--studio-border-default, var(--border))", borderRadius: 14, overflow: "auto", marginBottom: 24 };
+const rowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "1.4fr 0.9fr 0.7fr 1.6fr 0.8fr", gap: 12, alignItems: "center", padding: "6px 14px", fontSize: 13 };
 
 export function usageTone(share: number): "green" | "amber" | "red" {
   return share >= 0.9 ? "red" : share >= 0.5 ? "amber" : "green";
@@ -29,7 +29,7 @@ function UsageBar({ row }: { row: SlackSpendRow }) {
   const percent = Math.round(share * 100);
   return (
     <div style={{ position: "relative" }}>
-      <div aria-hidden="true" style={{ height: 6, borderRadius: 999, background: "var(--matrix-muted, #eee)", overflow: "hidden" }}>
+      <div aria-hidden="true" style={{ height: 6, borderRadius: 999, background: "var(--studio-surface-chrome, var(--muted))", overflow: "hidden" }}>
         <div style={{ width: `${percent}%`, height: "100%", background: TONE[usageTone(share)] }} />
       </div>
       {/* The accessible value; the coloured bar above is decorative. */}
@@ -90,10 +90,10 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
     <section aria-label="Slack spend">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
         <div>
-          <h4 style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>Spend by requester</h4>
+          <h4 className="ms-slack-settings-heading" style={{ marginBottom: 0 }}>Spend by requester</h4>
           <p style={{ ...muted, margin: "2px 0 0" }}>Every Slack request is billed to the person who asked, with a monthly cap.</p>
         </div>
-        <MessagingSelect label="Month" value={page.month} options={page.months.map((month) => ({ value: month, label: monthLabel(month) }))}
+        <MessagingSelect tone="studio" label="Month" value={page.month} options={page.months.map((month) => ({ value: month, label: monthLabel(month) }))}
           onChange={(month) => void load(month)} />
       </div>
       {notice ? <p role="alert" style={{ fontSize: 12 }}>{notice}</p> : null}
@@ -103,13 +103,14 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
       ) : (
         <div style={box}>
           {page.rows.map((row, index) => (
-            <div key={row.actorId} style={{ ...rowStyle, borderTop: index ? "1px solid var(--matrix-border, var(--border))" : undefined }}>
+            <div key={row.actorId} style={{ ...rowStyle, borderTop: index ? "1px solid var(--studio-border-default, var(--border))" : undefined }}>
               <span style={{ fontWeight: 500 }}>{row.name ?? "Member"}</span>
               <span style={muted}>{row.requests === 1 ? "1 request" : `${row.requests} requests`}</span>
               <span>{formatMicrousd(row.spendMicrousd)}{row.reservedMicrousd > 0 ? <span style={muted}> · billing…</span> : null}</span>
               <UsageBar row={row} />
               {page.canEdit ? (
-                <MessagingSelect label={`Monthly cap for ${row.name ?? "this member"}`} value={row.customCap ? String(row.capMicrousd) : "default"}
+                <MessagingSelect tone="studio" label={`Monthly cap for ${row.name ?? "this member"}`} value={row.customCap ? String(row.capMicrousd) : "default"}
+                  displayValue={`cap ${formatMicrousd(row.capMicrousd).replace(/\.00$/, "")}`}
                   options={[{ value: "default", label: `Default (${formatMicrousd(page.policy.defaultCapMicrousd).replace(/\.00$/, "")})` },
                     ...CAP_CHOICES.map((cap) => ({ value: String(cap), label: `cap ${formatMicrousd(cap).replace(/\.00$/, "")}` }))]}
                   onChange={(value) => void save(() => client.slack.spend.setCap(teamId, row.actorId, value === "default" ? null : Number(value), row.revision))} />
@@ -119,17 +120,17 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
         </div>
       )}
       {page.nextCursor ? <Button size="sm" variant="secondary" type="button" onClick={() => void more()} style={{ marginBottom: 16 }}>Load more people</Button> : null}
-      <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Caps</h4>
+      <h4 className="ms-slack-settings-heading">Caps</h4>
       <div style={box}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13 }}>
           <span>Default monthly cap per person</span>
           {page.canEdit ? (
-            <MessagingSelect label="Default monthly cap per person" value={String(page.policy.defaultCapMicrousd)}
+            <MessagingSelect tone="studio" label="Default monthly cap per person" value={String(page.policy.defaultCapMicrousd)}
               options={[...new Set([...CAP_CHOICES, page.policy.defaultCapMicrousd])].sort((a, b) => a - b).map((cap) => ({ value: String(cap), label: formatMicrousd(cap).replace(/\.00$/, "") }))}
               onChange={(value) => void save(() => client.slack.spend.setDefaultCap(teamId, Number(value), page.policy.revision))} />
           ) : <span>{formatMicrousd(page.policy.defaultCapMicrousd).replace(/\.00$/, "")}</span>}
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13, borderTop: "1px solid var(--matrix-border, var(--border))" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13, borderTop: "1px solid var(--studio-border-default, var(--border))" }}>
           <span>When a cap is reached</span>
           <span style={muted}>Refuse and suggest asking an admin</span>
         </div>

@@ -30,6 +30,7 @@ describe("SlackSpendTable (42.4)", () => {
     expect(screen.getByText("Theo Kim")).toBeTruthy();
     expect(screen.getByText("41 requests")).toBeTruthy();
     expect(screen.getByText("$12.40")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Monthly cap for Theo Kim" }).textContent).toBe("cap $20");
     expect(screen.getByRole("meter", { name: "62% of cap used" })).toBeTruthy();
     expect(screen.getByRole("meter", { name: "95% of cap used" })).toBeTruthy();
     expect(screen.getByText("· billing…")).toBeTruthy();

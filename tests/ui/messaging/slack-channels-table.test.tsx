@@ -45,6 +45,23 @@ describe("SlackChannelsTable (42.3)", () => {
     expect(screen.queryByRole("option", { name: /Org agent computer/ })).toBeNull();
   });
 
+  it("keeps a saved org agent route visible and explains why it cannot be selected", async () => {
+    const t = transport(() => page());
+    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
+
+    const trigger = await screen.findByRole("combobox", { name: "Runs on for #sales" });
+    expect(trigger.textContent).toBe("Org agent computer");
+    const info = screen.getByRole("button", { name: "About the org agent computer for #sales" });
+    fireEvent.focus(info);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("The org agent computer route is not available yet.");
+    fireEvent.blur(info);
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    const savedRoute = await screen.findByRole("option", { name: "Org agent computer" });
+    expect(savedRoute.getAttribute("aria-disabled")).toBe("true");
+    expect(t.put).not.toHaveBeenCalled();
+  });
+
   it("changes a route at once and offers keep mine / use theirs on a conflict", async () => {
     const t = transport(() => page(), () => { throw new MessagingRequestError(409); });
     render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);

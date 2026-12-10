@@ -1,0 +1,66 @@
+.ms-slack-settings {
+  color: var(--studio-text-primary, var(--foreground));
+}
+
+.ms-slack-settings[data-view="workspace"] {
+  max-inline-size: 720px;
+}
+
+.ms-slack-settings-tabs {
+  margin-block-end: 24px;
+}
+
+/* Chromium keeps :focus-visible when the pointer reactivates an already-focused tab. */
+.ms-slack-settings-tabs[data-pointer-focus] .st-page-tab:focus {
+  outline: none;
+}
+
+.ms-slack-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-end: 28px;
+}
+
+.ms-slack-settings-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: var(--studio-text-title, 600 18px/24px var(--matrix-font-sans, system-ui));
+}
+
+.ms-slack-settings-mark {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  background: url("./slack-settings-mark.svg") center no-repeat;
+}
+
+:is([data-studio-theme="dark"], [data-theme="dark"]) .ms-slack-settings-mark {
+  filter: brightness(0) invert(1);
+}
+
+.ms-slack-settings-heading {
+  margin: 0 0 8px;
+  font: var(--studio-text-heading, 600 15px/20px var(--matrix-font-sans, system-ui));
+}
+
+.ms-slack-channels-table {
+  overflow: auto;
+  border: 1px solid var(--studio-border-default, var(--border));
+  border-radius: var(--studio-radius-xl, 14px);
+  background: var(--studio-surface-base, var(--card));
+}
+
+.ms-slack-channels-table thead {
+  background: var(--studio-surface-sunken, var(--muted));
+}
+
+.ms-slack-channel-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

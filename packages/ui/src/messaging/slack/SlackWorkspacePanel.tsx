@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { SlackRoute, SlackRouteSettings, SlackWorkspaceSummary } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "../messaging-client.js";
-import { Switch } from "./MessagingSwitch.js";
 import { SlackChannelsTable } from "./SlackChannelsTable.js";
 import { SlackSpendTable } from "./SlackSpendTable.js";
 import { Button } from "../../Button.js";
+import { PageTabs } from "../../studio/primitives/PageTab.js";
+import { Pill } from "../../studio/primitives/Pill.js";
+import { Switch } from "../../studio/primitives/Switch.js";
+import "./slack-settings.css";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -21,6 +24,11 @@ export const SLACK_ROUTE_COPY: Record<SlackRoute, { title: string; detail: strin
 };
 /** Routes 3 and 4 have no runtime yet (B4/B5); their switches stay off and disabled. */
 const AVAILABLE_ROUTES: readonly SlackRoute[] = ["dm", "bound"];
+const SLACK_SETTINGS_TABS = [
+  { id: "workspace", label: "Workspace" },
+  { id: "channels", label: "Channels" },
+  { id: "spend", label: "Spend" },
+] as const;
 
 type Load =
   | { state: "loading" }
@@ -29,15 +37,15 @@ type Load =
   | { state: "empty" }
   | { state: "ready"; workspace: SlackWorkspaceSummary; workspaces: SlackWorkspaceSummary[]; settings: SlackRouteSettings };
 
-const group: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden", marginBottom: 24 };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "12px 14px" };
-const muted: CSSProperties = { fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "2px 0 0" };
+const group: CSSProperties = { border: "1px solid var(--studio-border-default, var(--border))", borderRadius: 14, overflow: "hidden", marginBottom: 24 };
+const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "12px 16px" };
+const muted: CSSProperties = { fontSize: 12, lineHeight: "16px", color: "var(--studio-text-muted, var(--muted-foreground))", margin: "2px 0 0" };
 
 function Row({ title, detail, children, divider }: { title: string; detail: string; children?: ReactNode; divider: boolean }) {
   return (
-    <div style={{ ...rowStyle, borderTop: divider ? "1px solid var(--matrix-border, var(--border))" : undefined }}>
+    <div style={{ ...rowStyle, borderTop: divider ? "1px solid var(--studio-border-default, var(--border))" : undefined }}>
       <div style={{ minWidth: 0 }}>
-        <p style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>{title}</p>
+        <p style={{ fontSize: 13, fontWeight: 500, lineHeight: "18px", margin: 0 }}>{title}</p>
         <p style={muted}>{detail}</p>
       </div>
       {children}
@@ -63,7 +71,8 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const [conflict, setConflict] = useState<SlackRouteSettings | null>(null);
   const [saveError, setSaveError] = useState(false);
   const pending = useRef<SlackRouteSettings | null>(null);
-  const [tab, setTab] = useState<"workspace" | "channels" | "spend">("workspace");
+  const [tab, setTab] = useState("workspace");
+  const [tabFocusedByPointer, setTabFocusedByPointer] = useState(false);
 
   // The selected workspace survives refreshes; a removed one falls back to the first.
   const selected = useRef<string | null>(null);
@@ -121,13 +130,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const choose = (teamId: string) => { if (teamId === workspace.teamId) return; selected.current = teamId; pending.current = null; setConflict(null); setSaveError(false); void refresh(); };
   const readOnly = !settings.canEdit;
   return (
-    <section aria-label="Slack">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-        <h3 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>Slack</h3>
-        <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 6, background: "var(--matrix-success-bg, #e7f6ec)", color: "var(--matrix-success-fg, #11713c)" }}>
-          {`Installed · ${workspace.teamName ?? workspace.teamId}`}
-        </span>
-      </div>
+    <section aria-label="Slack" className="ms-slack-settings" data-view={tab}>
       {workspaces.length > 1 ? (
         <div role="group" aria-label="Slack workspaces" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
           {workspaces.map((candidate) => (
@@ -138,15 +141,19 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           ))}
         </div>
       ) : null}
-      <div role="tablist" aria-label="Slack settings" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
-        {(["workspace", "channels", "spend"] as const).map((id) => (
-          <Button size="sm" variant="secondary" key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-            style={{ fontSize: 13, fontWeight: tab === id ? 600 : 400, borderBottom: tab === id ? "2px solid currentColor" : "2px solid transparent", background: "none" }}>
-            {id === "workspace" ? "Workspace" : id === "channels" ? "Channels" : "Spend"}
-          </Button>
-        ))}
+      <div className="ms-slack-settings-tabs" data-pointer-focus={tabFocusedByPointer || undefined}
+        onPointerDownCapture={() => setTabFocusedByPointer(true)}
+        onKeyDownCapture={() => setTabFocusedByPointer(false)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setTabFocusedByPointer(false);
+        }}>
+        <PageTabs items={SLACK_SETTINGS_TABS} value={tab} onChange={setTab} label="Slack settings" />
       </div>
       {tab === "spend" ? <SlackSpendTable client={client} teamId={workspace.teamId} /> : tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
+      <div className="ms-slack-settings-header">
+        <h3><span className="ms-slack-settings-mark" aria-hidden="true" />Slack</h3>
+        <Pill tone="done">{`Installed · ${workspace.teamName ?? workspace.teamId}`}</Pill>
+      </div>
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
@@ -173,7 +180,7 @@ type Change = (patch: Partial<Pick<SlackRouteSettings, "connectDm">> & { route?:
 function WorkspaceGroups({ workspace, settings, readOnly, change }: { workspace: SlackWorkspaceSummary; settings: SlackRouteSettings; readOnly: boolean; change: Change }) {
   return (
     <>
-        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Workspace</h4>
+        <h4 className="ms-slack-settings-heading">Workspace</h4>
         <div style={group}>
           <Row title="Workspace" detail={installedLine(workspace)} divider={false} />
           <Row title="Linked people" detail={linkedPeopleLine(workspace.linkedPeople)} divider />
@@ -185,7 +192,7 @@ function WorkspaceGroups({ workspace, settings, readOnly, change }: { workspace:
             <span style={{ fontSize: 13 }}>Denied</span>
           </Row>
         </div>
-        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Routes</h4>
+        <h4 className="ms-slack-settings-heading">Routes</h4>
         <div style={group}>
           {(Object.keys(SLACK_ROUTE_COPY) as SlackRoute[]).map((route, index) => {
             const available = AVAILABLE_ROUTES.includes(route);
