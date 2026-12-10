@@ -43,6 +43,14 @@ describe("PaneGrid in Studio", () => {
     expect(within(card("warm-tide pane")).queryByRole("alertdialog")).toBeNull();
   });
 
+  // Lead (QA 746e014ef4): the header path follows the terminal's real start folder, not the pane tree's default.
+  it("shows the terminal's start folder from the host over the pane's own cwd", () => {
+    const cwdOf = (id: string | undefined) => (id === "tws_a:tt_1" ? "projects/fid-team-wt2/repo" : null);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, cwdOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(screen.getByRole("group", { name: "warm-tide pane" })).toHaveTextContent("~/projects/fid-team-wt2/repo");
+    expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("/srv/app");
+  });
+
   it("gives each pane the Studio header and portals its controls into that header", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
