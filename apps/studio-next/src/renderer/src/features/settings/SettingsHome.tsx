@@ -8,6 +8,7 @@ import { ComputerDetail } from "./pages/ComputerDetail";
 import { ShortcutsPage } from "./pages/Shortcuts";
 import { CliPage } from "./pages/Cli";
 import { McpPage } from "./pages/Mcp";
+import { TerminalPage } from "./pages/Terminal";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -84,6 +85,8 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <CliPage />;
     case "mcp":
       return <McpPage />;
+    case "terminal":
+      return <TerminalPage />;
     case "schedules":
       return <Elsewhere page={page} body="Schedules have their own page: what runs when, the last runs and what fires next." open="Open Schedules" rail="schedules" />;
     case "installed-apps":
