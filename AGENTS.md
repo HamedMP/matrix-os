@@ -495,20 +495,20 @@ four PRs became unrecoverable-closed, requiring reland PRs). Preserve these merg
 - **Every PR links a verified Linear ticket** before creation, merge, or auto-merge. See **Linear Ticket Check** above.
 - **Keep native PR stacks bounded** -- plan for about 5-6 PRs per stack; 10 is the hard maximum, including setup, docs, and rollout layers. Count before planning or adding layers. Consolidate closely related work within per-PR size limits or use sequential follow-on stacks after the previous stack merges. See `docs/dev/stacked-prs.md`.
 - **Greptile is an advisory, best-effort reviewer, not a gate.** Neither its confidence score nor a missing review (for example when Greptile is out of credits) blocks merge or ready-for-review. Treat each Greptile finding like any other review comment: fix it in the diff or defer it in the PR body with a linked follow-up issue. Unresolved findings are review blockers. See `docs/dev/review-pipeline.md`.
-- **Merge needs one approval.** `main`'s "require approval" ruleset needs one approving review. Greptile's own `APPROVED` review on the current head (its auto-approve covers Low/Medium risk) or a repository writer's approval satisfies it. Without either, report "needs human approval" and wait. Agents never self-approve, never use admin bypass to skip approval, and never treat a merge request as approval. Risk definitions and settings: `docs/dev/review-pipeline.md#merge-approval`.
+- **Every merge needs a human approval.** `main`'s "require approval" ruleset only checks for one approving review and also accepts a Greptile approval, so agents enforce this themselves: merge only with an `APPROVED` review from a repository writer (a person, not the Greptile app or another bot) on the current head (`gh pr view <n> --json reviews`). A Greptile approval never counts. Without a human approval, report "needs human approval" and wait. Agents never self-approve, never use admin bypass to skip approval, and never treat a merge request as approval. Details: `docs/dev/review-pipeline.md#merge-approval`.
 - **Request Greptile explicitly for each published head with `@greptileai please review`.** Automatic creation reviews may be disabled, and pushes do not guarantee a new review. Check for an existing review in flight first; request once when no review names the new head, including initial PR creation. After a push, older findings and approval describe a superseded commit until the new head is reviewed.
 - **Read `Last reviewed commit` from the summary body, not the timestamp.** Greptile edits that comment in place, so `created_at` stays at the first review while `updated_at` moves, and neither says which commit was read. Compare the reviewed SHA to the PR's `headRefOid` and act on this table:
 
   | Reviewed SHA | What it means | Do this |
   | --- | --- | --- |
-  | Names the current head | Answered, current | Address its findings; check its approval |
+  | Names the current head | Answered, current | Address its findings |
   | Names an older head | **Answered**, about a superseded commit | **Request once for the new head, now** |
   | No review names the head, under 15 min | Probably still working | Wait |
-  | No review names the head, over 15 min | Lost or unavailable | Continue without it: note "no Greptile review" in the PR; merge then needs a human approval |
+  | No review names the head, over 15 min | Lost or unavailable | Continue without it: note "no Greptile review" in the PR |
 
   Row 2 is the one that traps people: a stale answer is a **completed** answer, not a review still in flight, and the two call for opposite actions. A readiness check has to separate *not yet* from *done, about something else* -- they look identical to any check that only asks whether the answer matches what you expected.
 
-  The 15-minute line is a heuristic, not proof: a slow review and a dropped one look the same from outside. Waiting longer can block a PR permanently, for example when Greptile is out of credits, so move on and let a human approval cover the missing review. Observed turnaround is about three minutes.
+  The 15-minute line is a heuristic, not proof: a slow review and a dropped one look the same from outside. Waiting longer can block a PR permanently, for example when Greptile is out of credits, so move on; the required human approval covers it. Observed turnaround is about three minutes.
 - **Mandatory Code Patterns** and **PR Size Limits** above are hard rules too, as is the react-doctor audit in the Pre-PR Checklist.
 
 ### Shell App Data Contract (default apps under `home/apps/**`)

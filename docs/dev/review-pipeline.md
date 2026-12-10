@@ -311,32 +311,27 @@ Limits:
 Greptile is an advisory, best-effort reviewer. Neither its confidence score
 nor a missing review blocks merge or ready-for-review. When Greptile does not
 review a head within 15 minutes, or is unavailable (for example out of
-credits), continue without it; the PR then needs a human approval. Its findings are review comments: fix each one in the diff
+credits), continue without it. Its findings are review comments: fix each one in the diff
 or defer it in the PR body with a linked follow-up issue. Unresolved findings
 are review blockers like any other.
 
-`main` requires one approving review. Greptile's auto-approve supplies that
-approval for routine work; people approve the rest.
+Every merge needs a human approval: an `APPROVED` review from a repository
+writer (a person, not the Greptile app or another bot) on the current head
+(`gh pr view <n> --json reviews`). This holds for every risk tier. A Greptile
+approval never counts.
 
-| Greptile risk | Approval needed to merge |
-| --- | --- |
-| Low or Medium | Greptile's own approval is enough |
-| High or Critical | A human approval from a repository writer |
-
-The signal agents check is the approval itself, not a parsed risk label or
-score: an `APPROVED` review from the Greptile app on the current head
-(`gh pr view <n> --json reviews`) means Greptile judged the risk at or below
-the cap. An approval on any other commit does not count. Without it, the PR
-needs a person; report "needs human approval" and stop. Agents never approve
+GitHub's `require approval` ruleset only checks for one approving review, and
+it also accepts a Greptile approval. Agents therefore check the reviewer
+themselves; GitHub does not enforce this. Without a human approval on the
+current head, report "needs human approval" and stop. Agents never approve
 their own PRs, never use admin bypass to skip this rule, and never treat a
-merge request as a human approval of a High/Critical PR.
+merge request as a human approval.
 
-Stacks merge atomically, so one High/Critical layer holds the whole stack
-until a person approves that layer.
+Stacks merge atomically, so every layer needs its own human approval.
 
-Approvals are not dismissed on push, but agents only trust a Greptile approval
-on the current head. After a restack, retarget, base merge, or new work,
-request a fresh Greptile review, which also re-decides the approval.
+Approvals are not dismissed on push, but agents only trust a human approval
+on the current head. After a restack, retarget, base merge, or new work, ask
+for the approval again.
 
 ### Risk definitions
 
@@ -353,13 +348,13 @@ spans tiers, the highest tier wins.
 
 ### Settings
 
-- Greptile Auto-approve: on; Cap risk level: `Medium`; Risk definitions: the
-  table above.
+- Greptile Auto-approve: turn it off while human approval is required, so a
+  Greptile approval cannot satisfy the ruleset on its own. The risk
+  definitions above stay for reference.
 - GitHub ruleset `require approval`: 1 approving review; stale approvals are
-  kept. The risk definitions in Greptile cover follow-up pushes, and agents
-  only trust a Greptile approval on the current head.
-  Known gap: GitHub itself still counts an older Greptile approval after a
-  later push, so a manual UI merge is not blocked yet. A required check that
+  kept. Agents only trust a human approval on the current head.
+  Known gap: GitHub itself counts any approval, a Greptile one or an older one
+  after a later push, so a manual UI merge is not blocked yet. A required check that
   enforces the same rule is tracked in
   [ENG-498](https://linear.app/matrix-os/issue/ENG-498/cireview-required-check-that-greptile-approval-matches-the-merged-head).
 - Admin bypass on that ruleset is break-glass only, never a routine merge

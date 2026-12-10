@@ -27,13 +27,12 @@ final human review.
   or unauthenticated, stop and report the blocker instead of treating GitHub
   command failures as PR state.
 - Never merge PRs unless the requester explicitly asks.
-- Approval is risk-tiered (`docs/dev/review-pipeline.md#merge-approval`).
-  `main` needs one approving review: Greptile's own `APPROVED` review on the
-  current head (its auto-approve covers Low/Medium risk) or a repository
-  writer's approval. Record per PR which one it has
-  (`gh pr view <n> --json reviews,reviewDecision`). Without either, report it
-  as "needs human approval" and never self-approve or use admin bypass, even
-  when asked to merge.
+- Every merge needs a human approval (`docs/dev/review-pipeline.md#merge-approval`):
+  an `APPROVED` review from a repository writer (a person, not the Greptile app
+  or another bot) on the current head. A Greptile approval never counts, even
+  though GitHub's ruleset accepts it. Without a human approval, report "needs
+  human approval" even when asked to merge; never self-approve or use admin bypass.
+  Record per PR whether it has one (`gh pr view <n> --json reviews`).
 - Do not create worktrees, create implementation branches, or open new feature
   PRs. This skill is for monitoring and fixing an existing PR/stack. Use `/worktree-pr-monitor` for the implementation stage.
 - Full PR CI runs on every non-draft head. Do not mark a PR ready for review
@@ -43,9 +42,8 @@ final human review.
   or wait on a particular score.
 - Greptile is best-effort. When no review names the current head within 15
   minutes of the request, or Greptile is unavailable (for example out of
-  credits), continue without it, record "no Greptile review" for that PR, and
-  treat merge as "needs human approval".
-- Trust only a Greptile review and `APPROVED` review on the current head; an
+  credits), continue without it and record "no Greptile review" for that PR.
+- Trust only a Greptile review and a human approval on the current head; an
   earlier head's review or approval does not carry over. After a restack,
   retarget, or new work, request a fresh Greptile review for the new head.
 - Never force-push over remote work outside the requested native stack branches
@@ -92,7 +90,7 @@ final human review.
    - Inspect PR review threads with a thread-aware GitHub workflow, not only
      flat issue comments.
    - Inspect Greptile comments/status. Record per PR the commit the latest
-     Greptile review names, its open findings, and whether Greptile approved.
+     Greptile review names, its open findings, and whether a human approved.
    - Audit ready-for-review state before any fixes. For each monitored PR,
      compare it with the latest Greptile review and current `headRefOid`; also
      inspect unresolved human review threads, unresolved Codex review comments,
@@ -192,7 +190,7 @@ final human review.
      PR. If no Greptile comment for that head appears within 15 minutes after
      that PR's review-wait start time, stop waiting, record
      `no Greptile review for <pr> @ <sha>`, and continue; it is not a blocker,
-     but that PR then needs a human approval to merge.
+     like every PR, it still needs a human approval to merge.
    - Treat a Greptile review as current only when its reviewed commit matches
      the PR's current `headRefOid`; otherwise treat it as stale and request a
      fresh review.
@@ -214,8 +212,8 @@ final human review.
      the new commit has no unresolved review blockers and its Greptile
      review has landed or its wait has passed.
    - Completion requires every monitored PR to be either:
-     - current-head Greptile review or "no Greptile review", approval state reported (Greptile-approved,
-       human-approved, or needs human approval), with no unresolved human review threads,
+     - current-head Greptile review or "no Greptile review", approval state reported (human-approved or
+       needs human approval), with no unresolved human review threads,
        unresolved Codex review comments, or unresolved actionable issue
        comments, or
      - explicitly deferred with the reason and follow-up.

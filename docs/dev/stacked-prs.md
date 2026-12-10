@@ -126,8 +126,8 @@ Merge only with requester authorization and all included PR gates satisfied:
 
 - Native stack base is `main`; membership is the intended bottom-to-top order.
 - Every included head is unchanged from its CI-tested SHA and reviewed SHA.
-- Each PR has one approval (Greptile's on the current head, or a repository
-  writer's; see `docs/dev/review-pipeline.md#merge-approval`), zero unresolved blockers,
+- Each PR has a human approval from a repository writer on the current head (a
+  Greptile approval does not count; see `docs/dev/review-pipeline.md#merge-approval`), zero unresolved blockers,
   ready for review (not a draft), and passing applicable CI, with task/spec/evidence linked.
 
 ```bash

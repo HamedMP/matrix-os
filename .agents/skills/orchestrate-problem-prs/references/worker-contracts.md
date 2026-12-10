@@ -154,7 +154,7 @@ this single assigned PR, including its review and CI gates. Do not merge.
 - Root cause: <one-sentence cause>
 - Focused checks: <commands and results>
 - Broad checks: <commands and results>
-- Greptile: <open/deferred findings and approval state> for <current SHA>
+- Greptile: <open/deferred findings>; human approval: <yes/needs human approval> for <current SHA>
 - Ready for review: <marked/verified>
 - Current-head CI: <passing checks>
 - Dependencies: <order or `None`>

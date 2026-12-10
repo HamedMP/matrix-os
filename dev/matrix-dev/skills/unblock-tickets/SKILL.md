@@ -38,7 +38,7 @@ waiting on them that a one-line answer could have unblocked.
 - An answer authorizes exactly the action named in the chosen option, for that
   ticket, once. It does not carry over to other tickets or later steps.
 - Every repo gate in `AGENTS.md` still applies to what you do after an answer:
-  verified Linear ticket, an approving review (Greptile's or a human's),
+  verified Linear ticket, a human approval on the current head (a Greptile approval does not count),
   resolved or deferred review findings, native stack merges, live visual
   evidence. Greptile's score is advisory and is not a gate.
 - Never offer an option that skips the required approval, the verified Linear
@@ -105,8 +105,9 @@ waiting on them that a one-line answer could have unblocked.
      also posts status notes). The reviewed commit is the SHA in that line's
      commit link. Compare that SHA to `headRefOid`. When they differ, follow
      the stale-review table in `AGENTS.md`; a review of an older head is not a
-     review of this one. Report the score as information only, and whether
-     Greptile approved (`gh pr view <n> --json reviews`).
+     review of this one. Report the score as information only. Approval: whether a
+     repository writer (a person, not a bot) approved the current head
+     (`gh pr view <n> --json reviews`).
    - Unresolved review threads: GraphQL `reviewThreads { isResolved }`.
    - Stack membership: note the base when it is not `main`.
 

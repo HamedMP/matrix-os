@@ -30,19 +30,18 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
   leave unrelated changes alone.
 - Do not merge unless asked. A merge request authorizes only that merge; every
   gate below still applies.
-- Approval is risk-tiered (`docs/dev/review-pipeline.md#merge-approval`):
-  `main` needs one approving review. Greptile's own `APPROVED` review on the
-  current head (its auto-approve covers Low/Medium risk) or a repository
-  writer's approval satisfies it; without either, report "needs human
-  approval" and wait. Never self-approve or use admin bypass.
+- Every merge needs a human approval (`docs/dev/review-pipeline.md#merge-approval`):
+  an `APPROVED` review from a repository writer (a person, not the Greptile app
+  or another bot) on the current head. A Greptile approval never counts, even
+  though GitHub's ruleset accepts it. Without a human approval, report "needs
+  human approval" and wait; never self-approve or use admin bypass.
 - Greptile's confidence score is advisory, not a merge or readiness gate. Do
   not block, loop, or wait on a particular score.
 - Greptile reviews only when asked. After every push, post
   `@greptileai please review` once, unless a review already names the new head.
 - Greptile is best-effort. When no review names the current head within 15
   minutes, or Greptile is unavailable (for example out of credits), continue
-  without it, report "no Greptile review", and treat merge as "needs human
-  approval".
+  without it and report "no Greptile review".
 - Read the findings and `Last reviewed commit` from the comment that contains
   `greptile_summary`, and compare that SHA with the PR's `headRefOid`. A review
   of an older head, and an approval of an older head, does not count for
@@ -113,7 +112,7 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
    - PR URL, branch, worktree path, and head SHA.
    - Checks run and their result, including anything skipped.
    - Greptile findings (open or deferred) and the commit it reviewed.
-   - Approval state: Greptile-approved, human-approved, or needs human approval.
+   - Approval state: human-approved or needs human approval.
    - If blocked: the exact blocker and the next action.
 
 10. **After the merge.** Stop here. Do not remove the worktree, delete

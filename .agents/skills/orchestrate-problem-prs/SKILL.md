@@ -137,14 +137,14 @@ problem owner is personally responsible for invoking and completing
 1. request a Greptile review of the current head and fix or defer any findings (Greptile is best-effort);
 2. mark the PR ready for review only at the point required by that skill;
 3. wait for the current-head CI to pass; and
-4. return the PR URL, worktree, branch, SHA, checks, Greptile findings/approval state, and risks.
+4. return the PR URL, worktree, branch, SHA, checks, Greptile findings, human approval state, and risks.
 
 Do not accept stale reviews or checks from an earlier commit.
 
 ## Final Handoff
 
 Return one aggregate table containing problem ID, owner, root cause, PR URL,
-branch, current SHA, CI result, Greptile findings/approval state, dependency order, and residual
+branch, current SHA, CI result, Greptile findings, human approval state, dependency order, and residual
 risk. Present PRs for requester review only when every non-blocked workstream is
 ready. List blocked workstreams separately with the exact evidence or authority
 needed to continue.

@@ -2,7 +2,7 @@
 Sync Impact Report
 - Version change: 2.6.0 → 3.0.0
 - Modified principles:
-  - X. Worktree, PR, and Review: Greptile's 5/5 score is no longer a merge gate; Greptile stays an advisory reviewer and one approval is required.
+  - X. Worktree, PR, and Review: Greptile's 5/5 score is no longer a merge gate; Greptile stays an advisory reviewer and every merge needs a human approval.
 - Added sections: none.
 - Removed sections: none.
 - Templates reviewed: no change needed.
@@ -189,7 +189,7 @@ Every change to Matrix OS — code, docs, specs, configuration — ships via pul
 
 - **Manual worktree, always**: start with `git worktree add -b <kebab-branch> ../<dir-name> origin/main`. Do all work in the worktree. This is distinct from the banned Agent-tool `isolation: "worktree"` parameter, which discards uncommitted changes; manual worktrees are persistent and safe.
 - **PR required**: open via `gh pr create` with a Conventional Commit title and the mandatory invariants section (source of truth, lock/transaction scope, acceptable orphan states, auth source of truth, deferred scope).
-- **Review before merge**: every review finding, Greptile's included, is fixed in the diff or explicitly deferred in the PR body with a linked follow-up issue. Greptile is advisory and best-effort: neither its score nor a missing review blocks merge. Merge needs one approval: Greptile's own approval (Low/Medium risk) or a repository writer's. Agents never self-approve.
+- **Review before merge**: every review finding, Greptile's included, is fixed in the diff or explicitly deferred in the PR body with a linked follow-up issue. Greptile is advisory and best-effort: neither its score nor a missing review blocks merge. Every merge needs a human approval from a repository writer; a Greptile approval does not count. Agents never self-approve.
 - **Constitution re-read every session**: re-read this file at the start of every session and after compaction. The CLAUDE.md / AGENTS.md files point here as the source of truth; do not rely on memory.
 
 This principle exists because PR review discipline plus an automated reviewer (Greptile) is the only scalable way to keep ~317-PR-review-comment defect classes from re-entering the codebase as the team scales. It also makes the same workflow available to every external developer using Matrix OS once we expose it.
@@ -210,7 +210,7 @@ This constitution supersedes all other development practices for Matrix OS. Amen
 
 ### Amendment Log
 
-- **3.0.0** (2026-12-10): Redefined Principle X — Worktree, PR, and Review. Removed the Greptile 5/5 merge gate. Greptile stays an advisory reviewer whose findings must be fixed or deferred, and merge needs one approval (Greptile's Low/Medium-risk approval or a repository writer's).
+- **3.0.0** (2026-12-10): Redefined Principle X — Worktree, PR, and Review. Removed the Greptile 5/5 merge gate. Greptile stays an advisory reviewer whose findings must be fixed or deferred, and every merge needs a human approval (a Greptile approval does not count).
 - **2.6.0** (2026-12-02): Self-built apps keep full access but need one owner approval per app for each risky power (Principles VI and VIII). The App OS API lets apps use shell capabilities such as terminal control, so the owner confirms each such power once and can revoke it. Ordinary declared powers stay automatic. Spec: `specs/2732-app-os-api/spec.md`.
 
 - **2.5.0** (2026-11-05): Added explicit owner-retained delegated access for creator-hosted live apps. Personal app data remains in the owner's PostgreSQL database and never becomes organization-owned or platform-owned. Any current organization member, including a guest, may share an app they own with the organization; every current member receives full app functionality through existing organization membership, with no per-app roles, grants, invitations, acceptance flow, or second permission system. Sharing never delegates owner credentials, connected providers, AI spending authority, export rights, or deletion rights.
