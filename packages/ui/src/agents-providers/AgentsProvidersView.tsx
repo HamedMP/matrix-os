@@ -81,6 +81,7 @@ function VerifiedAgentsProvidersView({
   onLoadUsageHistory,
   speechClient,
   onSetHarnessPath,
+  onHarnessesOpen,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
   const poolRequest = useContext(AccountPoolNavigationContext);
@@ -116,8 +117,10 @@ function VerifiedAgentsProvidersView({
       }
     : undefined;
   useEffect(() => {
-    if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); return; }
-    if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); }
+    // The host turns harness discovery (CLI probes) on only while All harnesses is open (lead #24e).
+    if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); onHarnessesOpen?.(true); return; }
+    if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); onHarnessesOpen?.(false); }
+    // react-doctor-disable-next-line react-hooks/exhaustive-deps -- fires on the page toggle only; the host callback may change identity every render.
   }, [harnessesPage]);
   useEffect(() => {
     if (!accountNavigation) {

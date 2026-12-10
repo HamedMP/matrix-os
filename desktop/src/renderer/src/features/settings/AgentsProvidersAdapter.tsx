@@ -12,7 +12,7 @@ import {
 import "@matrix-os/ui/agents-providers.css";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
-import { createBoundProviderSettingsTransport, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
+import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useStudioTarget } from "../studio/studio-actions";
@@ -112,7 +112,10 @@ function ConnectedAgentsProvidersAdapter({
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
   const privateNetwork = useMemo(() => desktopPrivateNetworkClient(runtimeApi), [runtimeApi]);
   const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
-  const transport = useMemo(() => boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
+  // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
+  const harnessDiscovery = useRef(false);
+  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
+    : createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
@@ -226,6 +229,7 @@ function ConnectedAgentsProvidersAdapter({
       busy={controller.busy}
       error={controller.error ?? actionError}
       onSelectHarness={controller.onSelectHarness}
+      onHarnessesOpen={(open) => { harnessDiscovery.current = open; if (open) void controller.refresh(); }}
       onRefresh={() => {
         setActionError(null);
         void controller.refresh();
