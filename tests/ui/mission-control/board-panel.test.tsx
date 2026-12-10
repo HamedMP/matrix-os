@@ -45,4 +45,25 @@ describe("Agents › Board tab (Figma 90.1): the Board without its own page chro
     render(<Count />);
     await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("none"));
   });
+
+  // Fault: the badge and the "<n> goals across" subtitle counted the default program while the panel showed the picked one.
+  it("counts the program picked on the Board, and keeps the pick when the Board remounts", async () => {
+    const client = createMissionFixtureClient({ now });
+    const computerId = (await client.fleet.get()).computers[0]!.computerId;
+    await client.goals.create({
+      title: "Verify launch", clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596166", computerIds: [computerId],
+      agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 },
+    });
+    undo = setMissionClientResolver(() => client);
+    const { rerender } = render(<><Count /><MissionBoardPanel /></>);
+    await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("1"));
+    const picker = await screen.findByRole("combobox", { name: "Program" });
+    fireEvent.pointerDown(picker, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("option", { name: "Studio v2 launch" }));
+    await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("17"));
+    rerender(<Count />);
+    rerender(<><Count /><MissionBoardPanel /></>);
+    expect(await screen.findByText("WS-9 Desktop, files, browser")).toBeTruthy();
+    expect(screen.getByTestId("count").textContent).toBe("17");
+  });
 });

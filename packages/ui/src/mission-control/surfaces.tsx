@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { SettingsPageProps } from "../settings/registry.js";
 import type { TabSurfaceProps } from "../studio/registry/registries.js";
@@ -20,6 +21,30 @@ function keyOf(client: AgentsMissionClient): number {
   return key;
 }
 
+/** The program picked on each computer's Agents › Board, shared by the panel and its tab badge; one entry per client, capped. */
+const MAX_PICKED = 16;
+const pickedPrograms = new Map<number, string>();
+const pickListeners = new Set<() => void>();
+
+function pickProgram(key: number, programId: string) {
+  pickedPrograms.delete(key);
+  pickedPrograms.set(key, programId);
+  for (const oldest of pickedPrograms.keys()) {
+    if (pickedPrograms.size <= MAX_PICKED) break;
+    pickedPrograms.delete(oldest);
+  }
+  for (const listener of pickListeners) listener();
+}
+
+function subscribePicked(listener: () => void) {
+  pickListeners.add(listener);
+  return () => { pickListeners.delete(listener); };
+}
+
+function usePickedProgram(key: number): string | undefined {
+  return useSyncExternalStore(subscribePicked, () => pickedPrograms.get(key), () => undefined);
+}
+
 /** The `__mission-control__` surface on every host, bound to the tab's computer (the local one in Web Desktop/Canvas windows). */
 export function MissionControlSurface(props: Partial<TabSurfaceProps>) {
   const client = useMissionClient(props.tabRef?.computerId);
@@ -33,13 +58,18 @@ export function MissionControlSurface(props: Partial<TabSurfaceProps>) {
 /** Agents › Board; hosts pass New chat / New terminal for the empty Board (85.13). */
 export function MissionBoardPanel({ computerId, onNewChat, onNewTerminal }: { computerId?: string; onNewChat?: () => void; onNewTerminal?: () => void }) {
   const client = useMissionClient(computerId);
-  return <MissionControlApp key={keyOf(client)} client={client} chrome="board" onNewChat={onNewChat} onNewTerminal={onNewTerminal} />;
+  const key = keyOf(client);
+  const programId = usePickedProgram(key);
+  return <MissionControlApp key={key} client={client} chrome="board" onNewChat={onNewChat} onNewTerminal={onNewTerminal}
+    programId={programId} onProgram={(id) => pickProgram(key, id)} />;
 }
 
-/** The Board tab badge: the current program's goal count, or null when there is no program or the Board is unavailable. */
+/** The Board tab badge: the goal count of the program the Board shows, or null when there is no program or the Board is unavailable. */
 export function useMissionBoardCount(computerId?: string): number | null {
   const client = useMissionClient(computerId);
-  const board = useSectionResource((signal) => client.goals.list({}, { signal }), `board-count:${keyOf(client)}`);
+  const key = keyOf(client);
+  const programId = usePickedProgram(key);
+  const board = useSectionResource((signal) => client.goals.list({ programId }, { signal }), `board-count:${key}:${programId ?? ""}`);
   return board.data?.program?.goalCount ?? null;
 }
 
