@@ -39,7 +39,7 @@ export function BrainSettingsPanel({ client }: BrainSettingsPanelProps) {
   const loadFacts = useMemo(() => () => client.privacy(), [client]);
 
   return (
-    <div className="mxb-root mxb-settings" aria-label="Brain settings">
+    <div className="mxb-root mxb-settings ph-no-capture" aria-label="Brain settings">
       <header className="mxb-header">
         <span className="mxb-header__title">Brain</span>
         <span className="mxb-note__spacer" />

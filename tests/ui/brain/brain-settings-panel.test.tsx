@@ -23,7 +23,8 @@ describe("BrainSettingsPanel", () => {
   afterEach(cleanup);
   it("lists the vault source with true counts, the index mode, Pause and the privacy facts", async () => {
     render(<BrainSettingsPanel client={client()} />);
-    expect(await screen.findByText("Vault · ~/brain on Main computer")).toBeInTheDocument();
+    const source = await screen.findByText("Vault · ~/brain on Main computer");
+    expect(source.closest(".ph-no-capture")).not.toBeNull();
     expect(screen.getByText(/312 notes · 310 indexed · checking for changes every 5 s/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
     expect(await screen.findByText("Ask isn't connected to an AI route.")).toBeInTheDocument();
