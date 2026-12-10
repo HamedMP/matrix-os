@@ -1,3 +1,4 @@
+import { createSlackMentionSummaries, type SlackMentionSummaries } from "../slack/mention-summary.js";
 import { bootstrapCollaborationDatabase } from "../collaboration/database.js";
 import { createHarnessTranscriptSessions } from '../google-data/provenance/harness-transcript-sessions.js';
 import { CLAUDE_GMAIL_HARNESS_ID } from '../chat/claude-gmail-route.js';
@@ -178,6 +179,7 @@ export interface BotServices extends RoutineOriginStartup {
   adapter?: CanonicalChatProviderAdapter<BotChatState>;
   managedAdapter?: CanonicalChatProviderAdapter;
   slackThreadContext?: PrivateSlackThreadContext;
+  slackMentionSummaries?: SlackMentionSummaries;
   close(): Promise<void>;
 }
 
@@ -468,12 +470,19 @@ export async function startBots(options: {
   let forgetRun: (runId: string) => void = () => undefined;
   const inputHistory = createBotInputHistoryReader(options.repository);
   let slackThreadContext: PrivateSlackThreadContext | undefined;
+  let slackMentionSummaries: SlackMentionSummaries | undefined;
   const platform = options.routineActionPlatform;
   if (platform && options.runtimeOwnerId && /^pr-[1-9][0-9]{0,8}$/.test(platform.runtimeSlot) && platform.handle === platform.runtimeSlot) {
     try {
       const slackClient = createSlackOwnerClient(platform);
+      const botAvailable = async (target: {ownerId:string;botId:string;chatId:string}) => {
+        const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
+        return Boolean(bot?.recipeRef && !bot.archived);
+      };
+      slackMentionSummaries = await createSlackMentionSummaries({ db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess, readThread: slackClient.readSummaryThread, botAvailable });
       slackThreadContext = await createPrivateSlackThreadContext({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess,
+        onReceive: slackMentionSummaries.receive,
         botAvailable: async target => {
           const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
           return Boolean(bot?.recipeRef && !bot.archived);
@@ -488,6 +497,7 @@ export async function startBots(options: {
     ...(chatgptPlanPeers ? { resolveRoutineProposalRoute: (ownerId: string, model: string) => chatgptPlanPeers.resolveRoutineProposal(ownerId, model) } : {}),
     inputHistory,
     slackThreadContext: slackThreadContext?.prompt,
+    slackSummaries: slackMentionSummaries,
     homePath: options.homePath, expectedOwnerId: options.runtimeOwnerId, assertSource: revalidateSource,
     ...(isolatedChat ? { isolatedChat } : {}),
     personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId },
@@ -567,8 +577,16 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
-    inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
-      isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
+    inference: {
+      ...createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
+        isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, managedAdmission, managed,
+        revalidateSource: async binding => {
+          if (binding.readonlySummary && !await slackMentionSummaries?.assertAuthorized(binding))
+            throw new Error("Slack summary authority unavailable");
+          await revalidateSource(binding);
+        } }),
+      consumeReadonlyInference: async binding => !isManagedPiBinding(binding) && Boolean(await slackMentionSummaries?.consumeInference(binding)),
+    },
   });
   brokerTool = actions.callTool;
   forgetRun = (runId) => { githubDeveloper.closeRun(runId); actions.forgetRun(runId); };
@@ -578,7 +596,7 @@ export async function startBots(options: {
   copyLifecycle?.start();
   purgeDelivery?.start();
   const adapter = createMatrixBotChatProviderAdapter({
-    orchestrator, routines, proposals: routineCli?.proposals,
+    orchestrator, routines, summaries: slackMentionSummaries, proposals: routineCli?.proposals,
     stopRuntime: (runtimeHandle) => admission.release(runtimeHandle),
   });
   startupCleanup.push(async () => { await routineOriginRuntime.routineOrigin?.close(); });
@@ -603,10 +621,11 @@ export async function startBots(options: {
     managedAdapter: managed.adapter,
     cancelOpenAiInference: () => registry.cancelOpenAiInference(),
     slackThreadContext,
+    slackMentionSummaries,
     cancelAnthropicInference: () => registry.cancelAnthropicInference(),
     close: createBotServicesCloser({ lifetime, purgeDelivery, copyLifecycle, chatgptPlanPeers, unregister, registry, jevTools,
       checkpointTimer, saveSweepTimer, reconciling: () => reconciling, sweepingSaves: () => sweepingSaves,
-      stopConnections, stopSweep, reconciler, nativeTasks, managed, googleData, qualifiedCredentials, chatAnalytics: options.chatAnalytics, additionalServices: [{ close: () => routineOriginRuntime.routineOrigin?.close() }, { close: () => routines.stop() }, { close: () => routineCli?.close() }, githubDeveloperService] }),
+      stopConnections, stopSweep, reconciler, nativeTasks, managed, googleData, qualifiedCredentials, chatAnalytics: options.chatAnalytics, additionalServices: [{ close: () => slackMentionSummaries?.close() }, { close: () => routineOriginRuntime.routineOrigin?.close() }, { close: () => routines.stop() }, { close: () => routineCli?.close() }, githubDeveloperService] }),
   };
   } catch (error: unknown) {
     lifetime.abort();

@@ -640,7 +640,7 @@ async function startPlatformServerWithCleanup(
     resolveActor: resolveSessionActor });
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
-    clerkAuth, collaboration, customerVpsProxyDispatcher,
+    clerkAuth, collaboration, customerVpsProxyDispatcher, featureFlags: serverFlags,
     startCleanup: backgroundWorkersEnabled,
   });
 

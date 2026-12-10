@@ -21,6 +21,8 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 export const PLATFORM_FEATURE_FLAGS = {
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
+  /** Gates creating and accepting preview Slack owner-mention summary proofs. */
+  slackMentionSummary: 'slack-mention-summary',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
   freeTierEnabled: 'free-tier-enabled',
   /** Gates the idle sleeper's suspends; scheduled wakes keep running (ENG-520 P6). */

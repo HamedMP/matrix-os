@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import postgresOnlyFiles from "./scripts/ci/remaining-postgres-only-files.json";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
 
 export default defineConfig({
@@ -179,6 +180,8 @@ export default defineConfig({
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
     exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // The funded PostgreSQL lane runs every assertion in these suites via remaining-postgres.mjs.
+      ...(!process.env.MATRIX_TEST_POSTGRES_URL ? postgresOnlyFiles : []),
       // Mandatory Collaboration PostgreSQL lane owns the archive-delete lock race.
       ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/chat-archive-delete-postgres.test.ts"] : []),
       // These real-driver suites run in the mandatory disposable PostgreSQL lane.
