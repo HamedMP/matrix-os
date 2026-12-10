@@ -1,13 +1,13 @@
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
-import { capabilityRowStatus, resolvedWorkflowRowStatus } from "./workflow-row-status.js";
+import { capabilityRowStatus } from "./workflow-row-status.js";
 import { AgentRow } from "./AgentRow.js";
 import { StudioRoutesTable, type HarnessRow } from "./StudioRoutesTable.js";
 import { HarnessCatalogTable } from "./HarnessCatalogTable.js";
 import { harnessCatalogFacts, harnessCatalogRows, type HarnessCatalogFacts } from "./harness-catalog-rows.js";
-import { studioCatalogStatus, studioRoutePresentation } from "./studio-route-presentation.js";
+import { studioCatalogStatus } from "./studio-route-presentation.js";
 import { gatewayCreditStaleAfter } from "./utils.js";
-import { resolveHarnessConnection } from "./harness-connection.js";
-import {nativeClaudeConnection, nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
+import { harnessRowStatus } from "./harness-row-status.js";
+import {nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
 import type { ReactNode } from "react";
 import type {
@@ -75,19 +75,13 @@ export function HarnessRail({
   const facts = new Map<string, HarnessCatalogFacts>();
   const rows: HarnessRow[] = harnesses.map(harness => {
     facts.set(harness.id, harnessCatalogFacts(harness, studioSnapshot));
-    const source = resolveHarnessConnection(harness, accounts, sources).source;
-    const native = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
-    const connection = resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]);
-    const setup = studioSnapshot?.harnessCatalog?.find(entry => entry.harness === harness.harness && entry.available && entry.setupAction === "open_terminal");
-    const route = studioSnapshot && studioRoutePresentation(harness, sources, studioSnapshot,
-      statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now());
+    // The shared rule (harness-row-status) so Web Mobile and Native Mobile show the same status (ws17).
+    const presentation = harnessRowStatus(harness, { sources, accounts, studioSnapshot,
+      statusOverride: statusOverride?.[harness.id], nativeObservation: nativeObservationTime }, now ?? Date.now());
     return {
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
-      status: native ? "Connected" : connection,
-      ...route,
-      ...(setup ? {status: studioCatalogStatus(setup, connection), disabledRoute: harness.configuredEnabled === false,
-        unavailable: route?.unavailable || route?.status === "Route unavailable"} : {}),
+      ...presentation,
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),
