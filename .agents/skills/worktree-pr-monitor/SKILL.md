@@ -1,6 +1,6 @@
 ---
 name: worktree-pr-monitor
-description: Take one Matrix OS change from a manual git worktree to a merge-ready PR - verify the Linear ticket, implement and validate, open a draft PR, get a Greptile review of the current head and resolve its findings, mark it ready, and watch CI until it passes. Use when asked to ship a change as a PR, run the worktree to PR to monitor workflow, or get a PR through Greptile review plus green CI.
+description: Take one Matrix OS change from a manual git worktree to a merge-ready PR - verify the Linear ticket, implement and validate, open a draft PR, request a Greptile review of the current head and resolve any findings, mark it ready, and watch CI until it passes. Use when asked to ship a change as a PR, run the worktree to PR to monitor workflow, or get a PR through Greptile review plus green CI.
 ---
 
 # Worktree PR Monitor
@@ -39,6 +39,10 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
   not block, loop, or wait on a particular score.
 - Greptile reviews only when asked. After every push, post
   `@greptileai please review` once, unless a review already names the new head.
+- Greptile is best-effort. When no review names the current head within 15
+  minutes, or Greptile is unavailable (for example out of credits), continue
+  without it, report "no Greptile review", and treat merge as "needs human
+  approval".
 - Read the findings and `Last reviewed commit` from the comment that contains
   `greptile_summary`, and compare that SHA with the PR's `headRefOid`. A review
   of an older head, and an approval of an older head, does not count for
@@ -90,13 +94,13 @@ this file and `AGENTS.md` disagree, follow `AGENTS.md` and say so.
    - A user-visible change needs the surface matrix and live evidence gate from
      `AGENTS.md`. Missing evidence is a readiness blocker; report it.
 
-7. **Get a Greptile review of the current head.**
-   - Request the review (see Rules) and wait; a review usually lands within a
-     few minutes.
+7. **Request a Greptile review of the current head.**
+   - Request the review (see Rules) and wait up to 15 minutes; a review
+     usually lands within a few minutes. If none lands, continue to step 8.
    - Read findings from the summary comment and from the inline review
      comments. Fix valid ones test-first, push, and request again.
-   - Repeat until the current head has been reviewed and every finding is
-     fixed or deferred. The score itself does not gate this step.
+   - Repeat until every finding on the current head is fixed or deferred, or
+     no review arrived. The score itself does not gate this step.
 
 8. **Mark ready and watch CI.**
    - `gh pr ready` starts full PR CI. Watch it with `gh pr checks --watch`.

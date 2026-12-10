@@ -134,7 +134,7 @@ After implementation and local validation, keep the PR as a draft. The same
 problem owner is personally responsible for invoking and completing
 `$worktree-pr-monitor` for its single assigned PR. The owner must:
 
-1. get a Greptile review of the current head and fix or defer every finding;
+1. request a Greptile review of the current head and fix or defer any findings (Greptile is best-effort);
 2. mark the PR ready for review only at the point required by that skill;
 3. wait for the current-head CI to pass; and
 4. return the PR URL, worktree, branch, SHA, checks, Greptile findings/approval state, and risks.

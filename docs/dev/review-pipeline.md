@@ -308,8 +308,10 @@ Limits:
 
 ## Merge Approval
 
-Greptile is an advisory reviewer. Its confidence score never blocks merge or
-ready-for-review. Its findings are review comments: fix each one in the diff
+Greptile is an advisory, best-effort reviewer. Neither its confidence score
+nor a missing review blocks merge or ready-for-review. When Greptile does not
+review a head within 15 minutes, or is unavailable (for example out of
+credits), continue without it; the PR then needs a human approval. Its findings are review comments: fix each one in the diff
 or defer it in the PR body with a linked follow-up issue. Unresolved findings
 are review blockers like any other.
 

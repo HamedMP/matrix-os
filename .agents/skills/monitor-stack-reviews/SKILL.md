@@ -1,6 +1,6 @@
 ---
 name: monitor-stack-reviews
-description: Monitor an existing GitHub native PR stack - read Greptile feedback on every layer, fix actionable findings, mark each PR ready once its current head has a Greptile review and no unresolved review blockers, and watch CI until every layer is ready for final human review. Use when asked to monitor a stack, fix stack review comments, or run monitor-stack-reviews.
+description: Monitor an existing GitHub native PR stack - read Greptile feedback on every layer, fix actionable findings, mark each PR ready once it has no unresolved review blockers (Greptile reviews are best-effort), and watch CI until every layer is ready for final human review. Use when asked to monitor a stack, fix stack review comments, or run monitor-stack-reviews.
 ---
 
 
@@ -14,7 +14,7 @@ stack by a PR number, a range, or a branch.
 
 Monitor every PR in an existing GitHub native stack, inspect Greptile feedback, fix
 actionable review findings, mark each PR ready for review (which starts full CI)
-once Greptile has reviewed its current head and no review blocker is open, and
+once no review blocker is open (Greptile reviews are best-effort), and
 keep monitoring CI until every non-deferred stack PR is ready for
 final human review.
 
@@ -37,9 +37,14 @@ final human review.
 - Do not create worktrees, create implementation branches, or open new feature
   PRs. This skill is for monitoring and fixing an existing PR/stack. Use `/worktree-pr-monitor` for the implementation stage.
 - Full PR CI runs on every non-draft head. Do not mark a PR ready for review
-  (`gh pr ready <number>`) while Greptile has not yet reviewed its current
-  head or any review blocker is unresolved. Greptile's confidence score is
-  advisory: never block, loop, or wait on a particular score.
+  (`gh pr ready <number>`) while any review blocker is unresolved or a
+  requested Greptile review for the current head is still within its
+  15-minute wait. Greptile's confidence score is advisory: never block, loop,
+  or wait on a particular score.
+- Greptile is best-effort. When no review names the current head within 15
+  minutes of the request, or Greptile is unavailable (for example out of
+  credits), continue without it, record "no Greptile review" for that PR, and
+  treat merge as "needs human approval".
 - Trust only a Greptile review and `APPROVED` review on the current head; an
   earlier head's review or approval does not carry over. After a restack,
   retarget, or new work, request a fresh Greptile review for the new head.
@@ -92,8 +97,7 @@ final human review.
      compare it with the latest Greptile review and current `headRefOid`; also
      inspect unresolved human review threads, unresolved Codex review comments,
      and unresolved actionable issue comments. Convert a ready PR back to draft
-     immediately if Greptile has not reviewed its current head, or if any
-     unresolved review blocker is present:
+     immediately if any unresolved review blocker is present:
      `gh pr ready <number> --undo`.
    - Do not treat CI as the primary gate until the PR's review blockers are
      resolved. If CI is already running, record status but keep reviews first.
@@ -118,8 +122,8 @@ final human review.
      review, convert that PR and every descendant PR whose head will be
      rewritten by the next stack rebase/submit back to draft:
      `gh pr ready <number> --undo`. Mark them ready again only after each
-     rewritten PR's new head has a Greptile review and no unresolved review
-     blockers.
+     rewritten PR's new head has no unresolved review blockers and its
+     Greptile review has landed or its 15-minute wait has passed.
    - Run the narrow relevant tests after the fix. Before staging or committing,
      also run `git diff --check`, `bun run typecheck`,
      `bun run check:patterns`, and `bun run test`. If an external outage or
@@ -165,8 +169,7 @@ final human review.
      next iteration's conflict baseline.
    - After every successful rebase or submit, re-run the Step 3 readiness
      audit for the edited PR and all descendants, converting back to draft any
-     PR whose current head lacks a Greptile review or has an unresolved
-     review blocker.
+     PR whose current head has an unresolved review blocker.
    - If a finding is ambiguous or conflicts with the product intent, draft a
      concise response and ask before changing behavior.
 
@@ -186,14 +189,14 @@ final human review.
      Greptile. Initialize the timer at command start for any PR whose current
      head lacks a trusted Greptile review before this skill makes changes, and
      reset it to the push time after every successful submit that rewrites that
-     PR. If no Greptile comment for that head appears within 30 minutes after
-     that PR's review-wait start time, stop and report
-     `Greptile review not received for <pr> @ <sha>` as a blocker instead of
-     polling indefinitely.
+     PR. If no Greptile comment for that head appears within 15 minutes after
+     that PR's review-wait start time, stop waiting, record
+     `no Greptile review for <pr> @ <sha>`, and continue; it is not a blocker,
+     but that PR then needs a human approval to merge.
    - Treat a Greptile review as current only when its reviewed commit matches
      the PR's current `headRefOid`; otherwise treat it as stale and request a
      fresh review.
-   - When Greptile has reviewed the current head and there are no
+   - When the Greptile review has landed or its wait has passed, and there are no
      unresolved human review threads, unresolved Codex review comments, or
      unresolved actionable issue comments, mark the PR ready for review if it
      is still a draft: `gh pr ready <number>`. If any review thread or
@@ -208,9 +211,10 @@ final human review.
    - If any fix requires a new push after the PR was marked ready, convert it
      back to draft before editing: `gh pr ready <number> --undo`. Mark it ready
      again only after
-     the new commit has a Greptile review and no unresolved review blockers.
+     the new commit has no unresolved review blockers and its Greptile
+     review has landed or its wait has passed.
    - Completion requires every monitored PR to be either:
-     - current-head Greptile review, approval state reported (Greptile-approved,
+     - current-head Greptile review or "no Greptile review", approval state reported (Greptile-approved,
        human-approved, or needs human approval), with no unresolved human review threads,
        unresolved Codex review comments, or unresolved actionable issue
        comments, or

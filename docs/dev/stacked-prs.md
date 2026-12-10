@@ -109,7 +109,8 @@ is needed. Inspect the result rather than assuming a command succeeded.
    force push. Publish with `gh stack submit`; refresh the remote head baseline.
 8. Request Greptile once for each new head with `@greptileai please review`.
    Match the summary's **Last reviewed commit** to `headRefOid`; findings and
-   approval on an older head are stale. The score is advisory, not a gate.
+   approval on an older head are stale. The score is advisory, and a review
+   that never arrives within 15 minutes is skipped, not waited on.
    Follow the bounded retry rules in `AGENTS.md` rather than repeated pings.
 9. Mark layers ready again (`gh pr ready <n>`) only after zero unresolved review
    blockers, Greptile findings included. Verify all applicable CI jobs pass for that head.
