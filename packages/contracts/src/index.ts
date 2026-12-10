@@ -286,6 +286,13 @@ export const TerminalWorkspaceSchema = z.discriminatedUnion("scope", [
     scope: z.literal("project"),
     projectId: ProjectIdSchema,
   }).strict(),
+  // Herdr import (spec 2772): terminals adopted in place from one of the owner's own Herdr
+  // sessions, one workspace per Herdr space. Only clients that ask (`scopes=herdr`) get these.
+  TerminalWorkspaceBaseSchema.extend({
+    scope: z.literal("herdr"),
+    herdrSession: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    herdrSpace: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict(),
+  }).strict(),
 ]).superRefine((workspace, context) => {
   workspace.tabs.forEach((tab, index) => {
     if (tab.workspaceId !== workspace.id) {
