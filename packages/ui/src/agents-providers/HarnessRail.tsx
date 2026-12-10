@@ -6,7 +6,7 @@ import { HarnessCatalogTable } from "./HarnessCatalogTable.js";
 import { harnessCatalogFacts, harnessCatalogRows, type HarnessCatalogFacts } from "./harness-catalog-rows.js";
 import { studioCatalogStatus } from "./studio-route-presentation.js";
 import { gatewayCreditStaleAfter } from "./utils.js";
-import { harnessRowStatus } from "./harness-row-status.js";
+import { harnessRowStatus, settledHarnessStatus } from "./harness-row-status.js";
 import {nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
 import type { ReactNode } from "react";
@@ -110,16 +110,8 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  // Lead qa14 + dc44611355: a row the loaded snapshot still has as checking settles, from local discovery when All
-  // harnesses asked for it, else as 'Not installed' (never a spinner waiting on a page the owner didn't open).
-  const discovered = studioSnapshot?.harnessDiscovery?.state === "ready" ? studioSnapshot.harnessDiscovery.harnesses : [];
-  for (const row of studioSnapshot ? rows : []) {
-    if (row.status !== "Checking installation") continue;
-    const binary = discovered.find((entry) => entry.id === row.harness)?.binary;
-    if (binary?.state === "blocked") row.status = "Not used";
-    else if (binary?.state === "found") row.status = "Installed";
-    else row.status = "Not installed";
-  }
+  // Inventory and catalog rows settle by the same rule harnessRowStatus applies to configured harnesses.
+  if (studioSnapshot) for (const row of rows) row.status = settledHarnessStatus(row.status, row.harness, studioSnapshot);
   if (studioSnapshot && catalogView) {
     return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery, { checking: catalogRefreshing })}
       onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;

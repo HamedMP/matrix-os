@@ -4,6 +4,20 @@ import { nativeClaudeConnection } from "./legacy-claude-connection.js";
 import { studioCatalogStatus, studioRoutePresentation } from "./studio-route-presentation.js";
 import { resolvedWorkflowRowStatus } from "./workflow-row-status.js";
 
+/**
+ * Lead qa14 + dc44611355 (fid-settings 179638d5f5): on a loaded Studio snapshot a row still checking its installation
+ * settles, from local discovery when All harnesses asked for it, else as 'Not installed' (never a spinner waiting on
+ * a page the owner didn't open). Other statuses pass through. Shared by every row kind and surface.
+ */
+export function settledHarnessStatus(status: string, harness: string, snapshot: ProviderSettingsSnapshot): string {
+  if (status !== "Checking installation") return status;
+  const discovered = snapshot.harnessDiscovery?.state === "ready" ? snapshot.harnessDiscovery.harnesses : [];
+  const binary = discovered.find((entry) => entry.id === harness)?.binary;
+  if (binary?.state === "blocked") return "Not used";
+  if (binary?.state === "found") return "Installed";
+  return "Not installed";
+}
+
 /** Statuses that mean the harness can run a chat or terminal now. */
 const READY_STATUSES = new Set(["Ready", "Connected"]);
 
@@ -46,7 +60,8 @@ export function harnessRowStatus(harness: ProviderHarnessInstance, input: Harnes
     ...(setup ? { status: studioCatalogStatus(setup, connection), disabledRoute: harness.configuredEnabled === false,
       unavailable: route?.unavailable || route?.status === "Route unavailable" } : {}),
   };
-  return { ...row, ready: READY_STATUSES.has(row.status) };
+  const status = snapshot ? settledHarnessStatus(row.status, harness.harness, snapshot) : row.status;
+  return { ...row, status, ready: READY_STATUSES.has(status) };
 }
 
 /** The Studio row status straight from a provider settings snapshot (its sources and accounts). */

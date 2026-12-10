@@ -9,7 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderSettingsSnapshot, ProviderUsage } from "@matrix-os/contracts";
-import { harnessRowStatus, harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
+import { harnessRowStatus, harnessRowStatusFromSnapshot, settledHarnessStatus } from "@matrix-os/ui/provider-harness-status";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
 
 const NOW = Date.parse("2026-01-01T00:00:02Z");
@@ -47,6 +47,18 @@ describe("harnessRowStatus", () => {
     const row = harnessRowStatus(data.harnesses[0]!, { sources: data.accessSources, accounts: data.accounts }, NOW);
     expect(row.status).toBe("Configured");
     expect(row.ready).toBe(false);
+  });
+
+  // fid-settings (179638d5f5): on a loaded snapshot a row still checking its installation settles from local discovery,
+  // else to Not installed, so no surface waits on a spinner (mobile would otherwise show Checking installation forever).
+  it("settles a row still checking its installation from discovery, else as Not installed", () => {
+    const data = freeOpenCode();
+    const checking = { ...data, harnesses: [{ ...data.harnesses[0]!, installState: "unknown" }] } as unknown as ProviderSettingsSnapshot;
+    expect(harnessRowStatusFromSnapshot(checking.harnesses[0]!, checking, NOW)).toMatchObject({ status: "Not installed", ready: false });
+    const discovery = (state: string) => ({ ...checking, harnessDiscovery: { state: "ready", harnesses: [{ id: "opencode", binary: { state } }] } }) as unknown as ProviderSettingsSnapshot;
+    expect(harnessRowStatusFromSnapshot(checking.harnesses[0]!, discovery("found"), NOW).status).toBe("Installed");
+    expect(harnessRowStatusFromSnapshot(checking.harnesses[0]!, discovery("blocked"), NOW).status).toBe("Not used");
+    expect(settledHarnessStatus("Ready", "opencode", discovery("found"))).toBe("Ready");
   });
 
   it("is what the desktop Studio row shows", () => {
