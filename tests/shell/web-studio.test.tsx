@@ -614,6 +614,15 @@ describe("Web Studio", () => {
 
   // Fault (WS-3 receipt ws3-51 on stable c9de78e566): the sidebar listed Main and a paired machine, the status bar
   // said "1 computer". The status bar counts the computers the sidebar lists.
+  // Figma section 89 (3435:237907, t1jb): with one computer the status bar names it, not "1 computer".
+  it("with one computer the status bar names it", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const bar = screen.getByRole("contentinfo", { name: "Status" });
+    expect(bar).toHaveTextContent("Main computer");
+    expect(bar).not.toHaveTextContent("1 computer");
+  });
+
   it("the status bar counts the paired machines the sidebar lists", () => {
     pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
     try {

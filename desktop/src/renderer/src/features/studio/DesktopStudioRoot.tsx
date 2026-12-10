@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useSidebarConfig, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  activeTabBranch, StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
   useSidebarCollapsed,
   scopeNewMenu,
@@ -299,8 +299,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   );
   // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
   const activeProject = panelContext.project ?? null;
+  // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
+  const activeSessionName = activeTabEntry?.sessionName ?? null;
+  const activeSession = activeSessionName ? data.namedSessions.find((session) => session.name === activeSessionName) : undefined;
+  const activeBranch = activeTabBranch({ session: activeSession, project: activeProject, projects: data.projects });
   useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
-  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
+  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
     if (row.type === "computer") setSelection(row.computer.id);
@@ -483,7 +487,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
+        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} branch={activeBranch} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
           <ComputersPopover
             open={popoverOpen}
             onOpenChange={setPopoverOpen}
