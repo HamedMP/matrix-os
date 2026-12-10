@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioSourceControlGatewayError } from "@matrix-os/client";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
+import type { SourceControlPort } from "../../packages/ui/src/source-control/source-control-port";
 import {
   FOLDER_PAGE_PATH, FolderPageSurface, isFolderPageRef, openFolderPage, StudioFolderPageContext, type StudioFolderPageHost,
 } from "../../packages/ui/src/studio/folder-page/folder-page-surface";
@@ -103,6 +104,47 @@ const shareOn = { useFlagLookup: () => (flag: string) => flag === "studio_v2_fol
 const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
 
 describe("FolderPageSurface", () => {
+  it("keeps folder diff content visible in Studio and outside session replay", async () => {
+    const path = "fixtures/synthetic-replay-check.ts";
+    const oldLine = "export const example = 'before'";
+    const newLine = "export const example = 'after'";
+    const port: SourceControlPort = {
+      getStatus: async () => ({ branch: "main", base: null, ahead: 0, behind: 0, files: [{ path, status: "M", additions: 1, deletions: 1 }] }),
+      getDiff: async () => ({ path, hunks: [{ header: "@@ -1 +1 @@", lines: [
+        { kind: "del", oldLine: 1, newLine: null, text: oldLine },
+        { kind: "add", oldLine: null, newLine: 1, text: newLine },
+      ] }] }),
+      commit: vi.fn(),
+    };
+    const h = host({ openSourceControl: async () => port, useFlagLookup: () => (flag) => flag === "studio_v2_chat" });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    fireEvent.click(await screen.findByRole("tab", { name: "Source control" }));
+
+    const expandedDiff = await screen.findByText(newLine);
+    expect(expandedDiff).toBeVisible();
+    expect(expandedDiff.closest(".ph-no-capture")).not.toBeNull();
+    const file = screen.getByRole("button", { name: `Collapse ${path}` });
+    expect(file).toBeVisible();
+    expect(file.closest(".ph-no-capture")).not.toBeNull();
+    const message = screen.getByRole("textbox", { name: "Commit message" });
+    fireEvent.change(message, { target: { value: "Synthetic commit message" } });
+    expect(message).toHaveValue("Synthetic commit message");
+    expect(message.closest(".ph-no-capture")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
+    for (const line of [oldLine, newLine]) {
+      const splitLine = screen.getByText(line);
+      expect(splitLine).toBeVisible();
+      expect(splitLine.closest(".ph-no-capture")).not.toBeNull();
+    }
+
+    fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${path}` }), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    expect(screen.getByRole("menuitem", { name: "Collapse" })).toBeVisible();
+    expect(menu).not.toHaveAttribute("aria-label", expect.stringContaining(path));
+    expect(menu).not.toHaveTextContent(path);
+  });
+
   it("opens Source control only on explicit selection and reuses the folder's port on return", async () => {
     const port = {
       getStatus: vi.fn(async () => ({ branch: "folder-branch", base: null, ahead: 0, behind: 0, files: [] })),
