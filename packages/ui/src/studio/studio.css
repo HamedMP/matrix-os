@@ -343,6 +343,10 @@ dialog.st-dialog-host::backdrop { background: var(--studio-overlay-scrim); }
 .st-gallery-board p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-/* Right panel strip (Figma 83.7): the count after a tab label, and the close X at the far right. */
+/* Right panel strip (Figma 3b.14 icon row; 83.7's count as a badge), with the collapse button at the far right. */
 .st-page-tab-count { margin-left: 4px; font: var(--studio-text-caption-medium); color: inherit; font-variant-numeric: tabular-nums; }
+.st-page-tabs[data-variant="icon"] { gap: 4px; border-bottom: 0; min-width: 0; overflow: hidden; }
+.st-page-tabs[data-variant="icon"] .st-page-tab { border-bottom: 0; }
+.st-page-tabs[data-variant="icon"] .st-page-tab:has(.st-page-tab-count) { width: auto; padding: 0 6px; }
+.st-page-tabs[data-variant="icon"] .st-page-tab-count { margin-left: 2px; }
 .st-right-panel-tabs .st-right-panel-close { margin-left: auto; }

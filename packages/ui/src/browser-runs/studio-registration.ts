@@ -1,4 +1,4 @@
-import { Globe } from "lucide-react";
+import { Globe, MousePointerClick } from "lucide-react";
 import { registerSettingsPage, settingsPages } from "../settings/registry.js";
 import { registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
@@ -13,7 +13,9 @@ import { AgentBrowserTab, BrowserRunsSurface, BrowserSettingsPage } from "./surf
 export function registerBrowserRunsStudio(host: StudioHost): () => void {
   const undo: Array<() => void> = [];
   if (!rightPanelTabs.get("agent-browser")) {
-    undo.push(registerRightPanelTab({ id: "agent-browser", label: "Agent browser", icon: Globe, order: 40, flag: BROWSER_RUNS_FLAG, component: AgentBrowserTab }));
+    // After Preview (40) in the right-panel icon strip, before Tests & CI (300). Preview owns 3b.14's globe, so the
+    // agent acting in a browser gets its own icon.
+    undo.push(registerRightPanelTab({ id: "agent-browser", label: "Agent browser", icon: MousePointerClick, order: 45, flag: BROWSER_RUNS_FLAG, component: AgentBrowserTab }));
   }
   if (!tabSurfaces.get(`builtin:${BROWSER_RUNS_BUILTIN_PATH}`)) {
     undo.push(registerTabSurface({ id: `builtin:${BROWSER_RUNS_BUILTIN_PATH}`, kind: "builtin", path: BROWSER_RUNS_BUILTIN_PATH, title: BROWSER_RUNS_TITLE, icon: Globe, flag: BROWSER_RUNS_FLAG, component: BrowserRunsSurface }));

@@ -70,7 +70,8 @@ export function createWs9RightPanelTabs(deps: Ws9RightPanelDeps): readonly Ws9Ri
     return preview ? <BrowserPreviewTab context={context} source={preview} /> : null;
   }
   return [
-    { id: "files", label: "Files", icon: FolderTree, component: FilesTab, order: 20, flag: "studio_v2_ws9" },
+    // Figma 3b.14 order: Files 10, Changes 20, Search 30, Preview 40 (a tie with Changes opened the panel on Changes).
+    { id: "files", label: "Files", icon: FolderTree, component: FilesTab, order: 10, flag: "studio_v2_ws9" },
     { id: "search", label: "Search", icon: Search, component: SearchTab, order: 30, flag: "studio_v2_ws9" },
     ...(preview ? [{ id: "browser-preview" as const, label: "Preview", icon: Globe2, component: PreviewTab, order: 40, flag: "studio_v2_ws9" }] : []),
   ];
