@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Hono } from "hono";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { createFilesRootPolicy, registerFilesRootPolicy } from "../../packages/gateway/src/files-root.js";
+
+/**
+ * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
+ * by the local-profile launcher), minus ~/.ssh, keychains, MATRIX_HOME and matrix-node's state, plus matrix-node's
+ * recommended secrets folders (t1jb: safe side). Enforced in the gateway's path checks, not hidden in the UI:
+ * listings omit them, reads and writes refuse them (also through case variants and symlinks), and nothing can be
+ * moved or copied into them. Unset, the root stays MATRIX_HOME and nothing changes (cloud).
+ */
+let home: string;
+let matrixHome: string;
+let release: () => void = () => undefined;
+
+function seed(): void {
+  home = realpathSync(mkdtempSync(join(tmpdir(), "ws9-files-root-")));
+  matrixHome = join(home, "Library/Application Support/Matrix");
+  for (const dir of [".ssh", ".aws", ".config/matrix-node", ".config/editor", ".local/share/matrix-node", "projects/site", matrixHome]) {
+    mkdirSync(join(home, dir.startsWith("/") ? dir.slice(home.length) : dir), { recursive: true });
+  }
+  writeFileSync(join(home, ".ssh/id_ed25519"), "PRIVATE");
+  writeFileSync(join(home, ".aws/credentials"), "KEY");
+  writeFileSync(join(home, ".config/editor/settings.json"), "{}");
+  writeFileSync(join(home, "notes.md"), "# Notes\n");
+  writeFileSync(join(matrixHome, "owner.json"), "{}");
+  symlinkSync(join(home, ".ssh"), join(home, "keys"));
+}
+
+function routes(): Hono {
+  const app = new Hono();
+  registerFileRoutes(app, { homePath: home });
+  return app;
+}
+const get = (app: Hono, route: string, params: Record<string, string>) => app.request(`${route}?${new URLSearchParams(params)}`);
+const post = (app: Hono, route: string, body: unknown) => app.request(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const names = async (response: Response) => ((await response.json()) as { entries: Array<{ name: string }> }).entries.map((entry) => entry.name).sort();
+
+beforeEach(seed);
+afterEach(() => {
+  release();
+  release = () => undefined;
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("Files root policy", () => {
+  it("keeps MATRIX_HOME as the root with no exclusions when MATRIX_FILES_ROOT is unset (cloud)", () => {
+    const policy = createFilesRootPolicy({ matrixHome, env: {}, platform: "linux" });
+    expect(policy).toMatchObject({ root: matrixHome, stateHome: matrixHome, separate: false });
+    expect(policy.excluded).toEqual([]);
+  });
+
+  it("uses the configured home and computes the exclusions itself; the environment may only add", () => {
+    const policy = createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home, MATRIX_FILES_EXCLUDE: join(home, "projects/private") }, platform: "darwin" });
+    expect(policy).toMatchObject({ root: home, stateHome: matrixHome, separate: true });
+    for (const path of [".ssh", ".gnupg", ".aws", ".config/matrix-node", ".local/state/matrix-node", ".local/share/matrix-node", "Library", "projects/private"]) {
+      expect(policy.excluded).toContain(join(home, path));
+    }
+    expect(policy.excluded).toContain(matrixHome);
+  });
+
+  it("refuses a relative or missing MATRIX_FILES_ROOT and keeps MATRIX_HOME", () => {
+    expect(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: "relative/home" }, platform: "linux" }).root).toBe(matrixHome);
+    expect(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: join(home, "missing") }, platform: "linux" }).root).toBe(matrixHome);
+  });
+});
+
+describe("Files routes on This computer's home", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("lists the home without the excluded folders", async () => {
+    const app = routes();
+    const listed = await names(await get(app, "/api/files/list", { path: "" }));
+    expect(listed).toEqual(expect.arrayContaining(["notes.md", "projects"]));
+    for (const hidden of [".ssh", ".aws", "Library"]) expect(listed).not.toContain(hidden);
+    expect(await names(await get(app, "/api/files/list", { path: ".config" }))).toEqual(["editor"]);
+  });
+
+  it("refuses to read excluded files, by any spelling or link", async () => {
+    const app = routes();
+    for (const path of [".ssh/id_ed25519", ".SSH/id_ed25519", "keys/id_ed25519", ".aws/credentials", "Library/Application Support/Matrix/owner.json"]) {
+      const response = await get(app, "/api/files/stat", { path });
+      expect(response.status, path).toBeGreaterThanOrEqual(400);
+    }
+    expect((await get(app, "/api/files/list", { path: ".ssh" })).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("never moves or copies anything into an excluded folder, and never moves or deletes one", async () => {
+    const app = routes();
+    expect((await post(app, "/api/files/rename", { from: "notes.md", to: ".ssh/notes.md" })).status).toBeGreaterThanOrEqual(400);
+    expect((await post(app, "/api/files/copy", { from: "notes.md", to: ".aws/notes.md" })).status).toBeGreaterThanOrEqual(400);
+    expect((await post(app, "/api/files/rename", { from: ".config", to: "config-moved" })).status).toBeGreaterThanOrEqual(400);
+    expect((await post(app, "/api/files/delete", { path: ".config" })).status).toBeGreaterThanOrEqual(400);
+    expect(existsSync(join(home, ".ssh/notes.md"))).toBe(false);
+    expect(existsSync(join(home, ".aws/notes.md"))).toBe(false);
+    expect(existsSync(join(home, ".config/matrix-node"))).toBe(true);
+    // Ordinary files still move.
+    expect((await post(app, "/api/files/rename", { from: "notes.md", to: "projects/notes.md" })).status).toBeLessThan(300);
+  });
+});
