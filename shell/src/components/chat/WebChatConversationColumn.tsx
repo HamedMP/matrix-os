@@ -253,7 +253,7 @@ function WebChatComposerArea(props: WebChatConversationColumnProps) {
     onDraftConsumed, projectSetup, setupView, setupAnswer, submit } = props;
   const waitingTool = waitingToolApproval(grouped);
   return (
-    <div className={composerAreaClass(setupView, mobile)}>
+    <div data-chat-composer-area={composerProps.studio && !setupView ? "" : undefined} className={composerAreaClass(setupView, mobile)}>
       <WebChatComposerNotices show={mobile && !setupAnswer && !busy} messages={messages} waitingTool={waitingTool} submit={submit} />
       <ChatApprovalDock />
       <ChatInput

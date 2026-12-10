@@ -86,10 +86,14 @@
 [data-studio-active] .st-approval-context { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); }
 [data-studio-active] .st-approval-settled { font: var(--studio-text-small-medium); color: var(--studio-text-muted); }
 
-/* Web Studio thread (WebChatConversationColumn [data-chat-thread]), Figma 3b.3: top-aligned 720 px column,
-   14 px between turns. The WS-5 hover toolbar (Fork · Rewind · Reply · Copy) floats like Figma 34.12
-   instead of reserving a 32 px row under every message. */
-[data-studio-active] [data-chat-thread] { justify-content: flex-start; gap: 14px; }
+/* Figma 3b.3 shares a 720 px content column between the composer and top-aligned transcript on both hosts. */
+[data-studio-active] :is([data-chat-thread], .st-chat-thread, [data-chat-composer-area]) {
+  max-width: 752px;
+  padding-inline: var(--studio-space-4);
+}
+[data-studio-active] :is([data-chat-thread], .st-chat-thread) { justify-content: flex-start; gap: 14px; padding-top: var(--studio-space-5); }
+
+/* The Web hover toolbar floats under the turn (Figma 34.12). */
 [data-studio-active] [data-chat-thread] .group\/ws5msg { position: relative; }
 [data-studio-active] [data-chat-thread] .group\/ws5msg > div:has(> [data-testid="message-action-bar"]) {
   position: absolute; top: calc(100% + 2px); left: 0; z-index: 5; margin: 0; padding: 2px;
