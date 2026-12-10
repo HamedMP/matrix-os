@@ -353,6 +353,24 @@ describe("StudioSharedSurface", () => {
     expect(screen.queryByTestId("resource")).toBeNull();
   });
 
+  // WS-5 (ENG-767): a per-kind view that learns its access ended (stream says so, first load denied) calls
+  // view.onUnavailable; the gate hides the view at once, re-authorizes, and a revoked answer is final.
+  // Fault: a view reporting its end left on screen, or re-authorization never asked.
+  it("a view's onUnavailable hides it, re-authorizes, and a revoked answer clears the tab for good", async () => {
+    let report = () => undefined as void;
+    const gate = deferred<StudioSharedAccess>();
+    const reauthorize = vi.fn(async () => okAccess());
+    const host = makeHost({ reauthorize, renderShared: (_access, _locator, view) => { report = () => view?.onUnavailable(); return <div data-testid="resource" />; } });
+    mount(host);
+    await screen.findByTestId("resource");
+    reauthorize.mockImplementationOnce(() => gate.promise);
+    act(() => { report(); });
+    expect(screen.queryByTestId("resource")).toBeNull();
+    expect(reauthorize).toHaveBeenCalledTimes(2);
+    await act(async () => { gate.resolve({ status: "unavailable", reason: "revoked" }); });
+    expect(await screen.findByRole("region", { name: "You no longer have access" })).toBeInTheDocument();
+  });
+
   it("revocation clears the view, offers Close, and never re-authorizes again", async () => {
     let invalidate = () => undefined as void;
     const reauthorize = vi.fn(async () => okAccess());
