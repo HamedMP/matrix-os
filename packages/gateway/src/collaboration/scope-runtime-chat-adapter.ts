@@ -67,6 +67,7 @@ export function createScopeRuntimeChatProviderAdapter(options: {
   const sandbox = options.sandbox?.scopeHandle === scopeHandle ? options.sandbox : undefined;
   let stoppedRuntimeHandle: string | undefined;
   let stopInFlight: Promise<void> | undefined;
+  let launchInFlight: { runId: string; state: Promise<State> } | undefined;
   const stop = async (state: State | undefined): Promise<void> => {
     if (!state || stoppedRuntimeHandle === state.runtimeHandle) {
       await stopInFlight;
@@ -122,37 +123,42 @@ export function createScopeRuntimeChatProviderAdapter(options: {
         yield failure("Shared AI is temporarily unavailable.");
         return;
       }
+      if (input.signal.aborted) {
+        yield CanonicalProviderRunEventSchema.parse({ type: "run.completed", outcome: "aborted" });
+        return;
+      }
       let state: State | undefined;
       let stage: "create" | "state" | "inference" | "projection" = "create";
+      const launch = async (): Promise<State> => {
+        const created = await options.client.createRuntime({
+          scopeHandle, workload: "chat_ai", adapterId: options.adapterId,
+          harnessVersion: options.harnessVersion, sandbox,
+        });
+        const createdState = StateSchema.parse({
+          runtimeHandle: created.runtimeHandle,
+          executionGeneration: created.executionGeneration,
+        });
+        options.runtimes.bind({ scopeId: options.scopeId, actorId: sandbox.actorId, runtimeHandle: createdState.runtimeHandle });
+        return createdState;
+      };
+      const pending = { runId: input.runId, state: launch() };
+      launchInFlight = pending;
       const abort = () => {
-        void stop(state).catch((error: unknown) => {
+        void pending.state.then(stop).catch((error: unknown) => {
+          input.onCleanupUnconfirmed?.();
           console.warn("[collaboration] scope runtime cancellation failed",
             error instanceof Error ? error.name : "UnknownError");
         });
       };
       input.signal.addEventListener("abort", abort, { once: true });
       try {
-        const created = await options.client.createRuntime({
-          scopeHandle,
-          workload: "chat_ai",
-          adapterId: options.adapterId,
-          harnessVersion: options.harnessVersion,
-          sandbox,
-        });
-        options.runtimes.bind({ scopeId: options.scopeId, actorId: sandbox.actorId, runtimeHandle: created.runtimeHandle });
-        if (created.executionGeneration !== options.executionGeneration) {
-          await stop(StateSchema.parse({
-            runtimeHandle: created.runtimeHandle,
-            executionGeneration: created.executionGeneration,
-          }));
+        state = await pending.state;
+        if (state.executionGeneration !== options.executionGeneration) {
+          await stop(state);
           yield failure("Shared AI is temporarily unavailable.");
           return;
         }
         stage = "state";
-        state = StateSchema.parse({
-          runtimeHandle: created.runtimeHandle,
-          executionGeneration: created.executionGeneration,
-        });
         yield CanonicalProviderRunEventSchema.parse({ type: "state.updated", state });
         if (input.signal.aborted) {
           await stop(state);
@@ -200,13 +206,15 @@ export function createScopeRuntimeChatProviderAdapter(options: {
           input.onCleanupUnconfirmed?.();
           console.warn("[collaboration] isolated Chat cleanup unconfirmed",
             error instanceof Error ? error.name : "UnknownError");
+        } finally {
+          if (launchInFlight === pending) launchInFlight = undefined;
         }
       }
     },
     async cancel(input) {
-      if (!input.state) return;
-      const state = StateSchema.parse(input.state);
-      await stop(state);
+      const pending = launchInFlight;
+      if (input.state) await stop(StateSchema.parse(input.state));
+      else if (pending?.runId === input.runId) await stop(await pending.state);
     },
   };
 }

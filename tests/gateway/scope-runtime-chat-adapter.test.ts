@@ -165,6 +165,39 @@ describe("scope runtime canonical Chat adapter", () => {
     await iterator.return?.(undefined);
     expect(client.stopRuntime).toHaveBeenCalledTimes(1);
   });
+  it("holds cancellation until a pending launch finishes and its runtime stops", async () => {
+    const controller = new AbortController();
+    const launch = Promise.withResolvers<{ runtimeHandle: string; executionGeneration: string; state: "running" }>();
+    const stop = Promise.withResolvers<void>();
+    const client = {
+      capability: () => ({ available: true as const, profileId: "scope-runtime-chat-v1", executionGeneration: "7",
+        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai" as const] }] }),
+      createRuntime: vi.fn(() => launch.promise), runChat: vi.fn(), stopRuntime: vi.fn(() => stop.promise),
+    };
+    const adapter = createScopeRuntimeChatProviderAdapter({ client, scopeId, executionGeneration: "7", adapterId: "claude-code",
+      harnessVersion: "2.1.301", sandbox, runtimes: noRuntimes, onLoss: noLoss });
+    const input = runInput();
+    const iterator = adapter.start({ ...input, signal: controller.signal });
+    const first = iterator.next();
+    expect(client.createRuntime).toHaveBeenCalledOnce();
+    controller.abort();
+    let settled = false;
+    const cancel = adapter.cancel!({ owner: input.owner, chatId: input.chatId, runId: input.runId })
+      .then(() => { settled = true; });
+    try {
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      launch.resolve({ runtimeHandle, executionGeneration: "7", state: "running" });
+      await vi.waitFor(() => expect(client.stopRuntime).toHaveBeenCalledExactlyOnceWith({ runtimeHandle }));
+      expect(settled).toBe(false);
+    } finally {
+      launch.resolve({ runtimeHandle, executionGeneration: "7", state: "running" });
+      stop.resolve();
+      await Promise.all([cancel, first]);
+      await iterator.return?.(undefined);
+    }
+    expect(client.runChat).not.toHaveBeenCalled();
+  });
   it("treats a runtime already stopped by revocation as confirmed cancellation", async () => {
     const release = vi.fn();
     const client = {

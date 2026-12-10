@@ -613,8 +613,13 @@ async function hasActiveWork(
   const [run, queued, steer] = await Promise.all([
     db.selectFrom("chat_runs").select("id").where("chat_id", "=", chatId)
       .where("status", "in", [...ACTIVE_RUN_STATES]).limit(1).executeTakeFirst(),
-    db.selectFrom("chat_queued_turns").select("id").where("chat_id", "=", chatId)
-      .where("status", "in", ["queued", "claimed"]).limit(1).executeTakeFirst(),
+    db.selectFrom("chat_queued_turns as queued")
+      .leftJoin("chat_runs as claimed", join => join.onRef("claimed.id", "=", "queued.claimed_run_id")
+        .onRef("claimed.chat_id", "=", "queued.chat_id"))
+      .select("queued.id").where("queued.chat_id", "=", chatId)
+      .where(eb => eb.or([eb("queued.status", "=", "queued"), eb.and([eb("queued.status", "=", "claimed"),
+        eb.or([eb("claimed.id", "is", null), eb("claimed.status", "in", [...ACTIVE_RUN_STATES])])])]))
+      .limit(1).executeTakeFirst(),
     db.selectFrom("chat_run_steers").select("id").where("chat_id", "=", chatId)
       .where("status", "=", "pending").limit(1).executeTakeFirst(),
   ]);

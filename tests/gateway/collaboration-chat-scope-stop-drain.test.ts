@@ -13,8 +13,10 @@ import {
   chatId,
   createStopHarness,
   now,
+  organizationId,
   queuedTurn,
   request,
+  runtimeId,
   scopeId,
   seedSharedChat,
   stopPath,
@@ -67,7 +69,7 @@ describe("Stop sharing drains shared work that was already running", () => {
       seed: seedRunningSharedRun,
       routeOptions: ({ fixture }) => {
         drain = new ChatScopeStopDrain({ db: fixture.db, now: () => now, startTimer: false, ...deps });
-        return { chatScopeStopDrain: drain };
+        return { chatScopeStopDrain: drain, teamChatSharesEnabled: async () => true };
       },
     });
   }
@@ -77,6 +79,55 @@ describe("Stop sharing drains shared work that was already running", () => {
     body: { clientRequestId: request(index), expectedRevision: "1" },
   });
   const owner: ChatOwner = { type: "personal", ownerId: actors.owner };
+
+  it("re-shares the kept Chat after a claimed shared turn has completed", async () => {
+    const cancelSharedRun = vi.fn(async () => undefined);
+    await setUp({ cancelSharedRun });
+    // This case has no pending private work. Stop intentionally leaves private queue rows alone.
+    await harness.fixture.db.updateTable("chat_queued_turns").set({ status: "cancelled", cancelled_at: now })
+      .where("id", "=", "qturn_owner_private").execute();
+    await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "completed", completedAt: now.toISOString() });
+    const claimed = await harness.fixture.db.selectFrom("chat_queued_turns").select("status")
+      .where("claimed_run_id", "=", runId).executeTakeFirstOrThrow();
+    expect(claimed.status).toBe("claimed");
+    expect((await stop()).status).toBe(200);
+    expect(cancelSharedRun).not.toHaveBeenCalled();
+
+    const scopePath = `/api/collaboration/runtimes/${runtimeId}/scopes`;
+    const preflight = await harness.signedJson({ actorId: actors.owner, method: "POST", path: `${scopePath}/preflight`,
+      body: { kind: "chat", resourceId: chatId, organizationId } });
+    expect(preflight.status).toBe(200);
+    const reply = await preflight.json() as { eligible: boolean; resourceRevision: string; confirmationToken?: string };
+    expect(reply).toMatchObject({ eligible: true });
+    const reshared = await harness.signedJson({ actorId: actors.owner, method: "POST", path: scopePath,
+      body: { kind: "chat", resourceId: chatId, organizationId, clientRequestId: request(101),
+        expectedRevision: reply.resourceRevision, confirmationToken: reply.confirmationToken } });
+    expect(reshared.status).toBe(201);
+    expect(await reshared.json()).toMatchObject({ id: scopeId, authorityGeneration: "3" });
+  });
+
+  it("keeps a past collaborator turn out of private Retry after Stop", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => undefined) });
+    const turnId = "cturn_shared_running";
+    await harness.fixture.db.updateTable("chat_queued_turns").set({ claimed_turn_id: turnId })
+      .where("claimed_run_id", "=", runId).execute();
+    await harness.fixture.db.updateTable("chats").set({ bound_driver_kind: "claude_code", bound_instance_id: "claude_shared" })
+      .where("id", "=", chatId).execute();
+    await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "failed", completedAt: now.toISOString() });
+    expect((await stop()).status).toBe(200);
+    const record = (await harness.chatRepository.get(owner, chatId))!;
+    const original = (await harness.chatRepository.getTurnRunContext(owner, chatId, turnId))!;
+    expect(original.message.actorId).toBe(actors.editor);
+    await expect(harness.chatRepository.admitRetry(owner, {
+      chatId, turnId, clientRequestId: "req_retry_shared_privately", baseRevision: record.chat.revision,
+      run: {
+        ...original.latestRun, id: "run_retry_shared_privately", attempt: 2, status: "accepted",
+        outcome: undefined, startedAt: undefined, completedAt: undefined,
+      },
+    })).rejects.toMatchObject({ name: "ChatConflictError" });
+    expect(await harness.fixture.db.selectFrom("chat_runs").select("id").where("turn_id", "=", turnId).execute())
+      .toEqual([{ id: runId }]);
+  });
 
   it("cancels the running shared run by scope and run after the commit, then lifts the fence", async () => {
     const observed: Array<{ lifecycle: string; marker: string; ownerFenced: boolean }> = [];

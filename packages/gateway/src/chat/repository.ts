@@ -1422,6 +1422,12 @@ export class ChatRepository {
       const turnRow = await trx.selectFrom("chat_turns").selectAll()
         .where("id", "=", turnId).where("chat_id", "=", chatId).forUpdate().executeTakeFirst();
       if (!turnRow) throw new ChatNotFoundError(chatId);
+      const collaboratorTurn = await trx.selectFrom("chat_queued_turns").select("id")
+        .where("chat_id", "=", chatId)
+        .where("claimed_turn_id", "=", turnId)
+        .where("collaboration_scope_id", "is not", null)
+        .executeTakeFirst();
+      if (collaboratorTurn) throw new ChatConflictError(chatId, Number(current.revision));
       // A rewound Turn cannot run again: its input stays hidden until Undo. Rewind takes this same Chat lock.
       if (!await trx.selectFrom("chat_messages").select("id").where("id", "=", turnRow.input_message_id)
         .where(notRewoundChatMessage()).executeTakeFirst()) throw new ChatConflictError(chatId, Number(current.revision));
