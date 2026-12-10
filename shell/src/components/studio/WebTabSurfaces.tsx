@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useMemo, useState } from "react";
 import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
+import { Button } from "@matrix-os/ui";
 import { EmptyState, isMacPlatform, PaneErrorBoundary, parseStudioSharedPath, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
@@ -31,7 +32,8 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
   const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
   if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
-    return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
+    return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version."
+      actions={surface?.page && back ? <Button tone="studio" variant="secondary" size="sm" onClick={back}>Back to app</Button> : undefined} />;
   }
   const Surface = surface.component;
   return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? back ?? undefined : undefined} /></PaneErrorBoundary>;

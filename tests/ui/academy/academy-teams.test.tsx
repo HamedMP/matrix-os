@@ -57,8 +57,10 @@ describe("Team overview (86.9)", () => {
 
 describe("Assign a track (86.10)", () => {
   it("preselects the role from its card, adds a team and assigns to the combined count", async () => {
-    const org = team();
+    const org = createAcademyOrgFixtureClient({ now });
     const create = vi.spyOn(org.assignments, "create");
+    const overview = vi.spyOn(org, "overview");
+    team({ org });
     await screen.findByTestId("academy-team");
     fireEvent.click(screen.getByRole("button", { name: "Assign Agentic coding to Engineers" }));
     const dialog = await screen.findByTestId("assign-dialog");
@@ -73,6 +75,7 @@ describe("Assign a track (86.10)", () => {
       orgId: "org-1", trackId: "agentic-coding", targets: [{ kind: "role", role: "engineers" }, { kind: "group", groupId: "data" }], note: "",
     })));
     expect(await screen.findByText("Assigned to 75 people.")).toBeTruthy();
+    await waitFor(() => expect(overview).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -97,6 +100,7 @@ describe("Teams not enabled (86.12)", () => {
   it("explains Academy for teams with Contact us", async () => {
     team({ enabled: false });
     const off = await screen.findByTestId("academy-team-off");
+    expect(within(off).getByText("Academy for teams is off for this organization.")).toBeTruthy();
     expect(within(off).getByText("Pricing: Contact us")).toBeTruthy();
     expect(within(off).getByRole("link", { name: "Contact us" }).getAttribute("href")).toBe("https://matrix-os.com/academy/teams#contact");
     expect(within(off).getByText("Visible to org admins only.")).toBeTruthy();

@@ -87,7 +87,7 @@ export function TrackDetailBody({ detail, onBack, onStart }: TrackDetailBodyProp
               <span className="sx-card-title ac-grow">Practice project</span>
               <Select value={project} onValueChange={setProject}>
                 <SelectTrigger tone="studio" aria-label="Practice project"><SelectValue /></SelectTrigger>
-                <SelectContent>
+                <SelectContent className="ph-no-capture">
                   {detail.projects.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.name} · {entry.computerName}</SelectItem>)}
                   <SelectItem value="sample">Sample repo</SelectItem>
                 </SelectContent>
