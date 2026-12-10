@@ -30,7 +30,8 @@ FROM base AS deps
 # must stay off inside image builds: node_modules would symlink into the build
 # stage's home directory, which breaks webpack module resolution and does not
 # survive COPY into later stages.
-RUN pnpm install --frozen-lockfile --ignore-scripts --config.enableGlobalVirtualStore=false --filter '@matrix-os/platform...' --filter '@matrix-os/gateway...' --filter './shell...'
+# Select shell by package name so pnpm also installs its workspace dependencies.
+RUN pnpm install --frozen-lockfile --ignore-scripts --config.enableGlobalVirtualStore=false --filter '@matrix-os/platform...' --filter '@matrix-os/gateway...' --filter 'shell...'
 
 FROM deps AS builder
 
@@ -67,7 +68,7 @@ RUN pnpm --dir shell exec next build --webpack
 
 FROM base AS prod-deps
 
-RUN pnpm install --frozen-lockfile --ignore-scripts --prod --config.enableGlobalVirtualStore=false --filter '@matrix-os/platform...' --filter '@matrix-os/gateway...' --filter './shell...'
+RUN pnpm install --frozen-lockfile --ignore-scripts --prod --config.enableGlobalVirtualStore=false --filter '@matrix-os/platform...' --filter '@matrix-os/gateway...' --filter 'shell...'
 
 FROM node:24-alpine AS runtime
 
