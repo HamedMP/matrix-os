@@ -60,11 +60,17 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
     return () => clearInterval(timer);
   }, [waiting]);
 
+  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
+  const selectedRecipients = agents.filter((agent) => chosenSet.has(agent.nodeId)).map((agent) => agent.nodeId);
+
   async function send() {
-    if (!batch || chosen.length === 0) return;
+    if (!batch || sending || selectedRecipients.length === 0) return;
     setSending(true);
     try {
-      setBatch(await client.reviewBatches.send(batch.id, chosen));
+      const sent = await client.reviewBatches.send(batch.id, selectedRecipients);
+      const failedIds = sent.recipients.filter((recipient) => recipient.state === "failed").map((recipient) => recipient.nodeId);
+      setBatch(sent);
+      setChosen(selectedRecipients.filter((nodeId) => failedIds.includes(nodeId)));
       setError(null);
     } catch (failure: unknown) {
       console.warn("[agents] review batch send failed:", failure instanceof Error ? failure.name : "unknown_error");
@@ -75,8 +81,8 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
   }
 
   const toggle = (nodeId: string) => setChosen((current) => (current.includes(nodeId) ? current.filter((id) => id !== nodeId) : [...current, nodeId]));
-  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const delivered = batch?.recipients.filter((r) => r.state === "delivered").map((r) => r.name) ?? [];
+  const failed = batch?.recipients.filter((r) => r.state === "failed").map((r) => r.name) ?? [];
   return <section aria-label="Review batch" className="agents-review">
     <header className="agents-review-head">
       <h3>Review batch</h3>
@@ -88,14 +94,15 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
       <ul className="agents-review-comments">{batch.comments.map((comment) => <CommentRow key={comment.id} comment={comment} />)}</ul>
       <div className="agents-review-send">
         <span className="agents-review-label">Send to</span>
-        {agents.map((agent) => <button key={agent.nodeId} type="button" aria-pressed={chosenSet.has(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
+        {agents.map((agent) => <button key={agent.nodeId} type="button" disabled={sending} aria-pressed={chosenSet.has(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
           aria-label={agent.name} className="agents-review-agent">
           {agent.harness && isAgentMarkKind(agent.harness) ? <span aria-hidden><AgentMark agent={agent.harness} /></span> : null}{agent.name}
         </button>)}
-        <Button tone="studio" size="sm" className="agents-review-submit" disabled={sending || chosen.length === 0} onClick={() => { void send(); }}>Send batch</Button>
+        <Button tone="studio" size="sm" className="agents-review-submit" disabled={sending || selectedRecipients.length === 0} onClick={() => { void send(); }}>Send batch</Button>
       </div>
       {delivered.length ? <p role="status" className="agents-review-note">Sent to {delivered.join(", ")}</p> : null}
       <p className="agents-review-footer" data-addressed={batch.counts.addressed > 0 ? "true" : undefined}>{reviewFooter(batch)}</p>
+      {failed.length ? <p role="alert" className="agents-review-error">Couldn’t send to {failed.join(", ")}</p> : null}
       {error ? <p role="alert" className="agents-review-error">{error}</p> : null}
     </> : null}
   </section>;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReviewBatch } from "@matrix-os/contracts/agents-orchestration";
 import { ReviewBatchPanel } from "../../../packages/ui/src/agents/ReviewBatchPanel";
@@ -46,6 +46,42 @@ describe("review batch panel (3h.4)", () => {
     expect(await screen.findByText("Sent to ux-pass")).toBeInTheDocument();
     expect(send).toHaveBeenCalledWith(BATCH.id, ["main:w1:ux-pass:1"]);
     expect(screen.getByText("1 of 3 addressed by fix-ci in 3e1f2a9")).toBeInTheDocument();
+  });
+
+  it("reports partial delivery and lets the user retry just the failed recipient", async () => {
+    const agents = [{ nodeId: "main:w1:fix-ci:1", name: "fix-ci" }, { nodeId: "main:w1:ux-pass:1", name: "ux-pass" }];
+    const sent: ReviewBatch = { ...BATCH, state: "sent", recipients: [
+      { ...agents[0]!, state: "delivered" }, { ...agents[1]!, state: "failed" },
+    ] };
+    const send = vi.fn<AgentsClient["reviewBatches"]["send"]>()
+      .mockResolvedValueOnce(sent)
+      .mockResolvedValue({ ...sent, recipients: agents.map((agent) => ({ ...agent, state: "delivered" })) });
+    const client = { reviewBatches: { get: vi.fn(async () => BATCH), send } } as unknown as AgentsClient;
+    render(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={agents} onClose={() => undefined} />);
+    await screen.findByText("3 comments");
+    fireEvent.click(screen.getByRole("button", { name: "fix-ci" }));
+    fireEvent.click(screen.getByRole("button", { name: "ux-pass" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Sent to fix-ci");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t send to ux-pass");
+    fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
+    expect(send).toHaveBeenLastCalledWith(BATCH.id, [agents[1]!.nodeId]);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("status")).toHaveTextContent("Sent to fix-ci, ux-pass");
+  });
+
+  it("disables sending when the only selected agent is no longer available", async () => {
+    const agent = { nodeId: "main:w1:ux-pass:1", name: "ux-pass" };
+    const send = vi.fn();
+    const client = { reviewBatches: { get: vi.fn(async () => BATCH), send } } as unknown as AgentsClient;
+    const { rerender } = render(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={[agent]} onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "ux-pass" }));
+    expect(screen.getByRole("button", { name: "Send batch" })).toBeEnabled();
+    rerender(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={[]} onClose={() => undefined} />);
+    const sendButton = screen.getByRole("button", { name: "Send batch" });
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    expect(send).not.toHaveBeenCalled();
   });
 
   // Fault detected: a comment added from the diff after the panel opened never showed, and remounting to
