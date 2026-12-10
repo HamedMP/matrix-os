@@ -122,6 +122,9 @@ describe.skipIf(process.platform !== "linux")("install source reaches the platfo
   });
 
   it("the Store's source ids are exactly the ones the platform records", () => {
-    expect(StoreInstallSourceSchema.options).toEqual(StoreInstallRecordSchema.shape.source.options);
+    for (const source of StoreInstallSourceSchema.options) {
+      expect(StoreInstallRecordSchema.parse({ listingId: LISTING_ID, source }).source).toBe(source);
+    }
+    expect(StoreInstallRecordSchema.parse({ listingId: LISTING_ID, source: "organization" }).source).toBe("other");
   });
 });
