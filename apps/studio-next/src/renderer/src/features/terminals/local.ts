@@ -1,9 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { StudioComputer } from "@/platform/computers";
 import type { HarnessState } from "./agents";
 import { HARNESSES } from "./agents";
 import { factsKey, type TerminalFacts } from "./model";
-import { useTerminals } from "./store";
+import { useTerminals, type ComputerLink } from "./store";
 
 /**
  * This Mac's terminals: the app's private herdr-core, reached through Electron main
@@ -59,9 +59,23 @@ export function localBridge(): LocalBridge | null {
 /** In the desktop app This Mac is always a computer (its own herdr-core), even before the inventory lists it. */
 export const LOCAL_THIS_MAC: StudioComputer = { slot: THIS_MAC, label: "This Mac", kind: "this-mac", health: "online", meta: "", identity: { emoji: "🦊", color: "yellow" } };
 
-export function withThisMac(computers: readonly StudioComputer[], desktop: boolean = localBridge() !== null): readonly StudioComputer[] {
+/**
+ * The desktop app's This Mac, offline (no green dot) when Electron main reports its terminal runtime
+ * missing or unreachable (`local-terminal:watch` → not-installed / unavailable).
+ */
+export function thisMacFor(link: ComputerLink | undefined): StudioComputer {
+  return link === "error" || link === "offline" ? { ...LOCAL_THIS_MAC, health: "offline", meta: "not set up" } : LOCAL_THIS_MAC;
+}
+
+export function withThisMac(computers: readonly StudioComputer[], desktop: boolean = localBridge() !== null, link?: ComputerLink): readonly StudioComputer[] {
   if (!desktop || computers.some((computer) => computer.kind === "this-mac")) return computers;
-  return [...computers, LOCAL_THIS_MAC];
+  return [...computers, thisMacFor(link)];
+}
+
+/** `withThisMac` that follows This Mac's runtime link, for the sidebar, status bar and pickers. */
+export function useWithThisMac(computers: readonly StudioComputer[], desktop: boolean = localBridge() !== null): readonly StudioComputer[] {
+  const link = useTerminals((state) => state.links[THIS_MAC]);
+  return useMemo(() => withThisMac(computers, desktop, link), [computers, desktop, link]);
 }
 
 export const isLocal = (target: { workspaceId: string }): boolean => target.workspaceId === LOCAL_WORKSPACE;

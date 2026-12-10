@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLocal, factsFromLocal, type LocalFact } from "./local";
+import { applyLocal, factsFromLocal, withThisMac, type LocalFact } from "./local";
 import { statusOf } from "./model";
 import { rowTarget } from "./row-actions";
 
@@ -30,5 +30,15 @@ describe("This Mac terminal facts", () => {
 
   it("lets the sidebar menu act on This Mac rows by address", () => {
     expect(rowTarget("this-mac|local:vps/t7")).toEqual({ computer: "this-mac", workspaceId: "local", tabId: "vps/t7" });
+  });
+});
+
+// Fault caught: a green "online" This Mac while Electron main says its terminal runtime is missing.
+describe("This Mac in the computer list", () => {
+  it("is online while its runtime answers and offline when the runtime is missing", () => {
+    expect(withThisMac([], true, "live")[0]).toMatchObject({ slot: "this-mac", health: "online" });
+    expect(withThisMac([], true, undefined)[0]).toMatchObject({ health: "online" });
+    expect(withThisMac([], true, "error")[0]).toMatchObject({ health: "offline", meta: "not set up" });
+    expect(withThisMac([], false, "error")).toEqual([]);
   });
 });

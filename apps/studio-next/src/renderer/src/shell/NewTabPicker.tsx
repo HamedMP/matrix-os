@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, type RefObject } from "react";
+import { Fragment, useEffect, useState, type RefObject } from "react";
 import type { NewTabAction } from "@/platform/feature";
-import { withThisMac } from "@/features/terminals/local";
+import { useWithThisMac } from "@/features/terminals/local";
 import { useClient } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
@@ -28,7 +28,7 @@ export function NewTabPicker({ anchor, open, onClose, computer: preset, place, r
   const client = useClient();
   const { computers: inventory } = useComputers();
   // The same computers the sidebar lists (This Mac in the desktop app).
-  const computers = useMemo(() => withThisMac(inventory), [inventory]);
+  const computers = useWithThisMac(inventory);
   const filter = useComputerFilter((state) => state.slot);
   const activeComputer = useWorkspace((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.computer ?? null);
   const single = computers.length === 1 ? computers[0]!.slot : undefined;

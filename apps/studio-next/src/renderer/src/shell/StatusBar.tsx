@@ -1,6 +1,6 @@
 import { Command, Server } from "lucide-react";
-import { forwardRef, useMemo, useRef, useState, type ReactNode } from "react";
-import { withThisMac } from "@/features/terminals/local";
+import { forwardRef, useRef, useState, type ReactNode } from "react";
+import { useWithThisMac } from "@/features/terminals/local";
 import { ComputersPopover } from "./ComputersPopover";
 import type { StatusItem, StatusItemDefinition } from "@/platform/feature";
 import { useClient } from "@/platform/client";
@@ -18,7 +18,7 @@ import { Icon, Spinner } from "@matrix-os/studio-ui";
 export function StatusBar() {
   const { computers: inventory } = useComputers();
   // The same list the sidebar shows: the desktop app adds This Mac when the inventory lacks it.
-  const computers = useMemo(() => withThisMac(inventory), [inventory]);
+  const computers = useWithThisMac(inventory);
   const openPalette = useWorkspace((state) => state.setPaletteOpen);
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
