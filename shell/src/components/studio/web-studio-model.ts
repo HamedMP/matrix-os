@@ -2,27 +2,38 @@ import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
+import { useMemo } from "react";
+import { createStore, useStore } from "zustand";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
-const builtinRefs = new Map<string, Extract<StudioTabRef, { kind: "builtin" }>>();
+type BuiltinRef = Extract<StudioTabRef, { kind: "builtin" }>;
+const builtinRefs = createStore<readonly BuiltinRef[]>(() => []);
 
 export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   if (ref.kind !== "builtin") return;
-  builtinRefs.delete(ref.path);
-  builtinRefs.set(ref.path, ref);
-  if (builtinRefs.size > MAX_REMEMBERED_REFS) builtinRefs.delete(builtinRefs.keys().next().value!);
+  builtinRefs.setState((current) => [...current.filter((entry) => entry.path !== ref.path).slice(1 - MAX_REMEMBERED_REFS), ref], true);
 }
 
 /**
  * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
  * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
  */
-export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+function resolveWebWindowRef(path: string, computerId: string, builtin?: BuiltinRef): StudioTabRef | null {
   const shared = parseStudioSharedPath(path);
   if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;
-  return builtinRefs.get(path) ?? { kind: "builtin", computerId, path };
+  return builtin ?? { kind: "builtin", computerId, path };
+}
+
+export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+  return resolveWebWindowRef(path, computerId, builtinRefs.getState().find((entry) => entry.path === path));
+}
+
+/** A reused window can change its ref even when its path and display title stay the same. */
+export function useWebWindowRef(path: string | undefined, computerId: string): StudioTabRef | null {
+  const builtin = useStore(builtinRefs, (refs) => refs.find((entry) => entry.path === path));
+  return useMemo(() => path ? resolveWebWindowRef(path, computerId, builtin) : null, [path, computerId, builtin]);
 }
 
 export function windowTabKind(path: string): StudioTabKind {

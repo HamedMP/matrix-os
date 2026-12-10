@@ -19,19 +19,21 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
 const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
-vi.mock("@/components/studio/WebTabSurfaces", async () => {
+vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
+  const { WebTabSurface: RealWebTabSurface } = await load<typeof import("@/components/studio/WebTabSurfaces")>();
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
+  function WebTabSurface({ win, active }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
+    if (win.path === "__folder__") return <RealWebTabSurface win={win} active={active} />;
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
@@ -45,8 +47,6 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {/* The real status queue page (97.6), so the host's StudioInboxContext reaches it. */}
         {win.path === "__queue__" ? <StudioQueuePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
-        {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
-        {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
         {/* The real shared-item surface (spec 2789 §19), with the window's ref, so the host's StudioSharedContext is exercised. */}
         {parseStudioSharedPath(win.path) ? <StudioSharedSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
       </div>
@@ -884,12 +884,52 @@ describe("Web Studio", () => {
   // Figma 99.1 (fid-team): Web Studio provides the folder page's host, so a __folder__ tab shows the page, not the
   // "Open this folder in Studio" fallback that Web Desktop/Canvas get.
   it("a folder page tab renders the folder page from Web Studio's host", async () => {
-    useWindowManager.setState({ windows: [{ id: "f1", title: "kiki-tools", path: "__folder__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "f1" });
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
+    act(() => openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools" }));
     expect(await screen.findByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Open this folder in Studio" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open terminal here" })).toBeInTheDocument();
+  });
+
+  it("opening another project's same-named folder updates its path and files and resets to Files", async () => {
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
+    const first = "projects/fid-j5/repo";
+    const second = "projects/kiki/repo";
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.searchParams.get("path");
+      if (url.pathname === "/api/files/list" && (path === first || path === second)) {
+        return Response.json({ path, entries: [{ name: path === first ? "fid-j5-only.txt" : "kiki-only.txt", type: "file", gitStatus: null }], nextCursor: null });
+      }
+      if (url.pathname === "/api/projects/folder-metadata") return Response.json({ hasMetadata: true, tabs: [] });
+      return new Response(null, { status: 404 });
+    }));
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      act(() => openFolderPage({ computerId: "computer:primary", path: first }));
+      expect(useWindowManager.getState().windows.map(({ path, title }) => [path, title])).toEqual([["__folder__", "repo"]]);
+      expect(await screen.findByRole("navigation", { name: "Folder path" })).toHaveTextContent("fid-j5");
+      expect(await screen.findByText("fid-j5-only.txt")).toBeInTheDocument();
+      const folderWindow = useWindowManager.getState().windows.find(({ path }) => path === "__folder__");
+      expect(folderWindow?.title).toBe("repo");
+      const folderTabs = within(screen.getByRole("tablist", { name: "Folder" }));
+      fireEvent.click(folderTabs.getByRole("tab", { name: /^Work/ }));
+      expect(folderTabs.getByRole("tab", { name: /^Work/ })).toHaveAttribute("aria-selected", "true");
+
+      act(() => openFolderPage({ computerId: "computer:primary", path: second }));
+      expect(screen.getByRole("navigation", { name: "Folder path" })).toHaveTextContent("kiki");
+      expect(within(screen.getByRole("tablist", { name: "Folder" })).getByRole("tab", { name: /^Files/ })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByText("kiki-only.txt")).toBeInTheDocument();
+      expect(screen.queryByText("fid-j5-only.txt")).toBeNull();
+      expect(useWindowManager.getState().windows.filter(({ path }) => path === "__folder__").map(({ id, title }) => ({ id, title })))
+        .toEqual([{ id: folderWindow?.id, title: "repo" }]);
+    } finally {
+      vi.stubGlobal("fetch", previousFetch);
+    }
   });
 
   // Hamed 14:4x (projects are folders, no modal): the New project dialog is retired; folders come from the sidebar's
