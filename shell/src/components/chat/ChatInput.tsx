@@ -18,6 +18,7 @@ import {
   CHAT_QUEUE_PLACEHOLDER,
   CHAT_STEER_SEND_LABEL,
   useChatFollowUpMode,
+  useChatComposerFocusRequest,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -245,6 +246,14 @@ export function ChatInput({
     // react-doctor-disable-next-line react-doctor/no-event-handler -- focusing a DOM ref when the composer mounts or autoFocus turns on is a legitimate effect, not a user-event side effect that belongs in a parent handler
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
+
+  // Inbox Reply (openTab(chat, { composerFocus: true })): the host passes `focusChatId` only once this chat is the
+  // visible tab with its transcript mounted; each request taken focuses the composer once.
+  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId));
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-event-handler -- the request comes from another surface (the Inbox), so focusing after commit is the only place it can happen
+    if (replyFocus > 0) textareaRef.current?.focus();
+  }, [replyFocus]);
 
   useEffect(() => {
     if (!draftRequest || consumedDraftRequest.current === draftRequest.id) return;

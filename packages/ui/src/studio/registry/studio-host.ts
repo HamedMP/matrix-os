@@ -1,6 +1,7 @@
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { PoolHarnessSchema, type PoolHarness } from "@matrix-os/contracts/ai-accounts";
 import type { TabPlacement } from "../model/tabs-model.js";
+import { requestChatComposerFocus } from "../../chat/chat-composer-focus.js";
 
 export interface StudioSettingsOptions {
   /** The harness whose account pool Agents & providers should open. */
@@ -16,8 +17,10 @@ export interface StudioHost {
   /**
    * `placement` is a hint: a host without split view (Electron today) opens split placements as a tab.
    * `focus: false` opens in the background on every host.
+   * `composerFocus` (chat refs only, e.g. Inbox Reply): the chat's composer takes keyboard focus once that chat is the
+   * active tab and its transcript is mounted. Hosts need not read it; the shared host records the request.
    */
-  openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean }): void;
+  openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean; composerFocus?: boolean }): void;
   openSettings(pageId: string, options?: StudioSettingsOptions): void;
   /** Opens a file on a computer (right panel, search results; program D22). */
   openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
@@ -50,6 +53,9 @@ export function createStudioHost(): StudioHostHandle {
   };
   const host: StudioHost = {
     openTab: (...args) => {
+      const [ref, options] = args;
+      // A background open never takes focus, so it never focuses the composer either.
+      if (ref.kind === "chat" && options?.composerFocus && options.focus !== false) requestChatComposerFocus(ref.computerId, ref.chatId);
       if (impl) impl.openTab(...args);
       else enqueue({ kind: "tab", args });
     },

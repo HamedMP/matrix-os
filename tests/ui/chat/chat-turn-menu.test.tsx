@@ -42,7 +42,7 @@ it("offers Revert to this turn, Fork side chat and Copy with their keys as displ
 it("runs each item's action from the menu", async () => {
   const actions = renderTurn();
   fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Revert to this turn/ }));
-  expect(actions.onRevert).toHaveBeenCalledOnce();
+  expect(actions.onRevert).toHaveBeenCalledExactlyOnceWith("menu");
   fireEvent.click(within(openMenu()).getByRole("menuitem", { name: /Fork side chat/ }));
   expect(actions.onForkSide).toHaveBeenCalledOnce();
   const copy = within(openMenu()).getByRole("menuitem", { name: /Copy/ });
@@ -56,7 +56,8 @@ it("handles the keys while the turn has focus or its menu is open", async () => 
   const rewind = screen.getByRole("button", { name: "Rewind" });
   rewind.focus();
   fireEvent.keyDown(rewind, { key: "Backspace", ctrlKey: true });
-  expect(actions.onRevert).toHaveBeenCalledOnce();
+  // The host tells a keyboard revert (it toasts with Undo) from a menu pick (it keeps today's marker only).
+  expect(actions.onRevert).toHaveBeenCalledExactlyOnceWith("keyboard");
   fireEvent.keyDown(rewind, { key: "F", ctrlKey: true, shiftKey: true });
   expect(actions.onForkSide).toHaveBeenCalledOnce();
   await act(async () => { fireEvent.keyDown(rewind, { key: "c", ctrlKey: true }); });
