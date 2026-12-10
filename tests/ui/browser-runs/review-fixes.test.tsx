@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentAccessSettings, AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, CHANGED_REQUEST_COPY,
-  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, bindBrowserRunNavigation, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
+  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, bindBrowserRunNavigation, consumeRequestedBrowserUrl, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRequestedBrowserUrl, useRunActions,
 } from "../../../packages/ui/src/browser-runs/index.js";
+import { BrowserApp } from "../../../packages/ui/src/browser-app/BrowserApp.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { useRefreshHealth } from "../../../packages/ui/src/browser-runs/use-live-refresh.js";
 
@@ -59,6 +60,20 @@ describe("P1 · Take control opens the run's window, or says where to go", () =>
     fireEvent.click(within(await screen.findByTestId("browser-run-card")).getByRole("button", { name: "Take control" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-2fa" })));
     expect((await client.get({ runId: "run-2fa" })).state).toBe("owner_control");
+    // Fault: once the owner has control and closes the Browser tab, there is no way back to the run window (84.4).
+    open.mockClear();
+    const takeControlSpy = vi.spyOn(client, "takeControl");
+    const openWindowBtn = await within(screen.getByTestId("browser-run-card")).findByRole("button", { name: "Open window" });
+    fireEvent.click(openWindowBtn);
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-2fa" }));
+    expect(takeControlSpy).not.toHaveBeenCalled();
+    cleanup();
+
+    // Without a run window route (canTakeControl: false), Open window is hidden too.
+    render(<ChatBrowserRuns client={client} chatId="chat-repo-audit" refreshMs={0} />);
+    const card = await screen.findByTestId("browser-run-card");
+    expect(within(card).queryByRole("button", { name: "Open window" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Hand back" })).toBeTruthy();
   });
 
   it("says the live view is unavailable instead of showing tiles that look live", async () => {
@@ -154,15 +169,41 @@ describe("Greptile on b22e9f6f2a", () => {
     act(() => studioBrowserRunNavigation.openRunWindow!(run));
     expect(result.current).toBe(run.runId);
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__", params: { runId: run.runId } }, { title: "Browser" });
-    // Fault: 84.6 finished card in Studio Chat hides "Open in Browser" because Studio navigation omits openInBrowser.
+    // Fault: 84.6 finished card in Studio Chat hides "Open in Browser" or drops the URL when opening the Browser tab.
     expect(studioBrowserRunNavigation.openInBrowser).toBeDefined();
+    const urlHook = renderHook(() => useRequestedBrowserUrl());
     openTab.mockClear();
-    studioBrowserRunNavigation.openInBrowser!("https://example.com/booking/confirmed", run);
+    act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/booking/confirmed", run));
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__" }, { title: "Browser" });
+    expect(urlHook.result.current).toMatchObject({ url: "https://example.com/booking/confirmed", computerId: "computer:primary" });
+    const seq = urlHook.result.current!.seq;
+    act(() => consumeRequestedBrowserUrl(seq));
+    expect(urlHook.result.current).toBeNull();
     openTab.mockClear();
-    studioBrowserRunNavigation.openInBrowser!("javascript:alert(1)", run);
+    act(() => studioBrowserRunNavigation.openInBrowser!("javascript:alert(1)", run));
     expect(openTab).not.toHaveBeenCalled();
+    expect(urlHook.result.current).toBeNull();
+    urlHook.unmount();
     openTab.mockRestore();
+  });
+
+  // Fault: BrowserApp ignores the URL request published by Open in Browser (84.6), opening a blank tab instead.
+  it("opens and consumes the published Open in Browser URL in BrowserApp", async () => {
+    const run = { runId: "run_3f2a9c1e-0000-4000-8000-000000000001", computerId: "computer:primary" } as BrowserRun;
+    const openTab = vi.spyOn(studioHost.host, "openTab");
+    act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/booking/confirmed", run));
+    openTab.mockRestore();
+    render(
+      <BrowserApp
+        platform="electron"
+        computers={[{ id: "computer:primary", name: "Main computer", kind: "cloud", status: "online", streamed: false }]}
+        renderPage={(tab) => <div data-testid="page-url">{tab.url}</div>}
+      />,
+    );
+    expect((await screen.findByTestId("page-url")).textContent).toBe("https://example.com/booking/confirmed");
+    const after = renderHook(() => useRequestedBrowserUrl());
+    expect(after.result.current).toBeNull();
+    after.unmount();
   });
 
   // Fault: Take control opens a Browser that can't show the agent's window yet (WS-9 not wired), a dead end.

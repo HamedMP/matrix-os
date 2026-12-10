@@ -5,7 +5,7 @@ import type { PillTone } from "../studio/primitives/primitive-model.js";
 import { formatMoney } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
-export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
+export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "open_window" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
 
 /** Figma `Browser/Run card` button weights: one dark primary, one outlined, the rest quiet. */
 export type RunActionWeight = "primary" | "outline" | "ghost";
@@ -24,7 +24,7 @@ export interface RunCardCopy {
 }
 
 export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
-  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", stop: "Stop", review: "Review", hand_back: "Hand back",
+  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", open_window: "Open window", stop: "Stop", review: "Review", hand_back: "Hand back",
   open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake", skip: "Skip this site",
 };
 
@@ -135,7 +135,14 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       return { pill, tone: "needs-you", line: run.lastStep ?? `${noun} required · hidden from agent`, actions: ["take_control", "stop"], attention: true, live: true };
     }
     case "owner_control":
-      return { pill: "You have control", tone: "info", line: `${run.actorLabel} waits until you hand back`, actions: ["hand_back", "stop"], attention: false, live: true };
+      return {
+        pill: "You have control",
+        tone: "info",
+        line: `${run.actorLabel} waits until you hand back`,
+        actions: control ? ["hand_back", "open_window", "stop"] : ["hand_back", "stop"],
+        attention: false,
+        live: true,
+      };
     case "done": {
       const time = runDuration(run);
       return {

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { BROWSER_RUNS_TITLE, browserRunsTabRef } from "./default-client.js";
-import { focusBrowserRun } from "./run-focus.js";
+import { focusBrowserRun, requestBrowserUrl } from "./run-focus.js";
 
 /** Where the Browser (WS-9) lives as a built-in: Studio tab or Web Desktop window. */
 export const BROWSER_BUILTIN_PATH = "__browser__";
@@ -45,6 +45,7 @@ export const studioBrowserRunNavigation: BrowserRunNavigation = {
   },
   openInBrowser: (url, run) => {
     if (!isHttpUrl(url)) return;
+    requestBrowserUrl(url, run.computerId);
     studioHost.host.openTab({ kind: "builtin", computerId: run.computerId, path: BROWSER_BUILTIN_PATH }, { title: "Browser" });
   },
   openSettings: () => studioHost.host.openSettings("browser"),
