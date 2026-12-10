@@ -123,9 +123,7 @@ import {
 import { ConversationRunRegistry } from "./conversation-run-registry.js";
 import { saveSummary, summarizeConversation } from "./conversation-summary.js";
 import { createConversationStore, type ConversationStore } from "./conversations.js";
-import { createCronChannelTrigger } from "./cron/channel-trigger.js";
-import { createCronService, type CronService } from "./cron/service.js";
-import { createCronStore } from "./cron/store.js";
+import { startGatewayCron } from "./startup/cron.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
 import { bindFleetCredit, createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
@@ -1093,13 +1091,10 @@ export async function createGateway(config: GatewayConfig) {
     pushTokens: ownerDatabaseServices?.pushTokens ?? null, notificationServices: ownerDatabaseServices,
   });
 
-  // Cron service -- scheduled tasks from ~/system/cron.json
-  const cronStore = createCronStore(join(homePath, "system", "cron.json"));
-  const cronService: CronService = createCronService({
-    store: cronStore, catchUpAfter: channelsReady,
-    onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure }),
-  });
-  cronService.start();
+  // Cron: ~/system/cron.json jobs; agent jobs run through the dispatcher with run history in owner Postgres.
+  const { cronService, cronRuns, stopCron } = await startGatewayCron({ homePath, ownerDatabase: kyselyInstance, dispatcher,
+    channelManager, conversations, finalize: finalizeWithSummary, catchUpAfter: channelsReady, logBestEffortFailure,
+    routines: () => botServices?.routines });
 
   // Heartbeat runner -- periodic kernel invocation
   const heartbeatConfig = readHeartbeatConfig(configPath, logBestEffortFailure);
@@ -1351,7 +1346,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerHomeUtilityRoutes({
-    app, homePath, conversations, canvasService, dispatcher, cronService,
+    app, homePath, conversations, canvasService, dispatcher, cronService, cronRuns,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
@@ -1908,7 +1903,7 @@ export async function createGateway(config: GatewayConfig) {
       heartbeat.stop();
       watchdog.stop();
       proactiveHeartbeat.stop();
-      cronService.stop();
+      stopCron();
       await localChatImportLifecycle.close();
       await closeAppAiCapabilities(appAiRuntime, (error) => {
         logBestEffortFailure("App AI adapter shutdown failed", error);
