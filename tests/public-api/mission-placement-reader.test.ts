@@ -1,4 +1,6 @@
 import { appOsFailure } from "@matrix-os/contracts/app-os";
+import { PLACEMENT_TICKET_HEADER } from "@matrix-os/contracts/mission-placements";
+import { attachPlacementTicket, verifyPlacementTicket } from "../../packages/platform/src/public-api/placement-ticket.js";
 import { bindPlacementReader } from '../../packages/gateway/src/public-api/placement-reader.js';
 import type { PublicApiCaller } from '../../packages/gateway/src/public-api/routes.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,6 +39,32 @@ describe('Mission placement inventory at gateway ingress', () => {
       await app.request('/api/v1/agents.fleet.get', {method:'POST', headers:{'content-type':'application/json','x-matrix-placement-ticket':'test-ticket'}, body:'{}'});
       expect(received).toEqual({ status:'ok', rows });
     } finally { await api.close(); clearOperationHandlers(); }
+  });
+
+  it.each(["agents.goals.list", "agents.goals.get"])("passes the exact owner placement grant to %s", async (operation) => {
+    const owner = "fixture_owner";
+    const handle = "fixture";
+    const slot = "primary";
+    const secret = "placement-test-only";
+    const headers = new Headers();
+    attachPlacementTicket(headers, "POST", `/api/v1/${operation}`, { handle, userId: owner, source: "auth" },
+      { handle, runtimeSlot: slot, clerkUserId: owner }, secret);
+    const ticket = headers.get(PLACEMENT_TICKET_HEADER);
+    expect(ticket).toBeTruthy();
+    const lookup = vi.fn<typeof fetch>(async (_url, init) => {
+      const forwarded = new Headers(init?.headers);
+      expect(forwarded.get(PLACEMENT_TICKET_HEADER)).toBe(ticket);
+      expect(forwarded.get("x-matrix-placement-operation")).toBe(operation);
+      expect(verifyPlacementTicket(ticket!, secret, owner, handle, slot, operation)).toBe(true);
+      const other = operation === "agents.goals.list" ? "agents.goals.get" : "agents.goals.list";
+      expect(verifyPlacementTicket(ticket!, secret, owner, handle, slot, other)).toBe(false);
+      return Response.json({ ownerId: owner, rows: [] });
+    });
+    const read = bindPlacementReader({ MATRIX_HANDLE: handle, PLATFORM_INTERNAL_URL: "https://platform.example" },
+      new Request("https://gateway.example", { headers }), { kind: "owner", principal: { userId: owner, source: "platform-verified" } },
+      operation, lookup);
+    expect(await read?.(new AbortController().signal)).toEqual({ status: "ok", rows: [] });
+    expect(lookup).toHaveBeenCalledOnce();
   });
 
   it('distinguishes authoritative empty, incomplete inventory, and refused scope', async () => {
