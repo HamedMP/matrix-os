@@ -1,0 +1,32 @@
+{
+  "run_id": "r5550f6",
+  "tool_calls": 54,
+  "tool_counts": {
+    "Bash": 35,
+    "Edit": 8,
+    "Grep": 4,
+    "Read": 6,
+    "Skill": 1
+  },
+  "permission_denials": 8,
+  "agent_text_opened": {
+    "Skill tool": 1
+  },
+  "agent_text_detail": {
+    "Skill tool": [
+      "superpowers:systematic-debugging"
+    ]
+  },
+  "outside_paths": [
+    "<scratch>/eval/runs/r5550f6/repo/packages/contracts/src"
+  ],
+  "contaminated": false,
+  "contamination_evidence": [],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 56,
+    "duration_ms": 516071,
+    "total_cost_usd": 1.4366128
+  }
+}
