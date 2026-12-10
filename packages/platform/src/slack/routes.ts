@@ -2,17 +2,18 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { SLACK_OAUTH_COMPLETION_PATH, SlackOAuthCallbackQuerySchema } from '@matrix-os/contracts/slack-bridge';
+import { SLACK_OAUTH_COMPLETION_PATH, SlackOAuthCallbackQuerySchema, type SlackWorkspaceEvent } from '@matrix-os/contracts/slack-bridge';
 import { createSlackContextRoutes } from "./context-routes.js";
 import { createSlackThreadContext, type SlackThreadContextOptions } from "./thread-context.js";
 import { createSlackLinkPage } from "./link-page.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
+import { createSlackWorkspaceSource } from "./workspace-source.js";
 import { SLACK_BOT_SCOPES, SLACK_PRIVATE_PREVIEW_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
-  SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent } from "./types.js";
+  SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent, type SlackRuntimeIdentity } from "./types.js";
 
 const EventSchema = z.object({ type: z.string().max(80), user: SlackUserIdSchema.optional(), channel: SlackChannelIdSchema.optional(),
   channel_type: z.string().max(32).optional(), text: z.string().max(40_000).optional(), ts: SlackTimestampSchema.optional(),
@@ -26,6 +27,8 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadContextOptions & {
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date;
   privatePreview?: { ownerId: string; organizationId: string; teamId: string; channelId: string };
+  dispatchWorkspace?(event: SlackWorkspaceEvent, signal: AbortSignal): Promise<void>;
+  workspaceRuntimeCurrent?(runtime: SlackRuntimeIdentity): Promise<boolean>;
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void> } {
@@ -33,6 +36,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   const privatePreview = options.privatePreview;
   const now = options.now ?? (() => new Date());
   const threadContext = createSlackThreadContext(options);
+  const workspace = createSlackWorkspaceSource(options);
+  if (!privatePreview) app.route("/", workspace.routes);
   const publicUrl = new URL(options.config.publicBaseUrl);
   if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash || publicUrl.pathname !== "/") throw new Error("Slack public origin unavailable");
   const callbackUrl = `${publicUrl.origin}/api/slack/oauth/callback`;
@@ -180,15 +185,28 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (privatePreview && installed && installed.organizationId !== privatePreview.organizationId) return fail(c, "Forbidden", 403);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
     if (external) return c.json({ received: true });
-    if (threadContext.receive && installed && (event.channel_type === "channel" || privateMessage)
-      && plainMessage && event.user !== installed.botUserId) {
-      const status = await threadContext.receive({ appId, teamId, eventId, userId: event.user, channelId: event.channel,
-        threadTs: event.thread_ts, ts: event.ts, text: event.text,
-        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, body, installed, signal);
+    const workspaceDelivery = !privatePreview && workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())
+      ? workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
+        ts: event.ts, threadTs: event.thread_ts ?? event.ts, text: event.text,
+        userAuthored: Boolean(event.user && !event.bot_id && event.app_id === undefined && event.bot_profile === undefined
+          && event.subtype !== "bot_message"),
+        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, installed, body, signal) : undefined;
+    async function acknowledge(delivery?: Promise<200 | 409 | 503>) {
+      const results = await Promise.allSettled([workspaceDelivery, delivery]);
+      const rejected = results.find(result => result.status === "rejected");
+      if (rejected) console.warn("[slack] signed delivery failed", rejected.reason instanceof Error ? rejected.reason.name : "UnknownError");
+      const statuses = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+      const status = statuses.includes(409) ? 409 : rejected || statuses.includes(503) ? 503 : 200;
       return status === 200 ? c.json({ received: true }) : fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
     }
+    if (threadContext.receive && installed && (event.channel_type === "channel" || privateMessage)
+      && plainMessage && event.user !== installed.botUserId) {
+      return acknowledge(threadContext.receive({ appId, teamId, eventId, userId: event.user, channelId: event.channel,
+        threadTs: event.thread_ts, ts: event.ts, text: event.text,
+        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, body, installed, signal));
+    }
     const relevant = event.type === "app_mention" || (event.type === "message" && event.channel_type === "im");
-    if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return c.json({ received: true });
+    if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return acknowledge();
     if (relevant && !event.text?.trim()) return c.json({ received: true });
     if (relevant && (!event.user || !event.channel || !event.ts
       || (event.type === "message" && !event.channel.startsWith("D")) || (event.type === "app_mention" && event.channel.startsWith("D")))) return fail(c, "Invalid request", 422);
@@ -272,10 +290,25 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     app.route("/", createSlackReplyRoutes(options));
     app.route("/", createSlackReactionRoutes(options));
   }
-  app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread));
+  app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));
   app.route("/", threadContext.routes);
   app.route("/", createSlackLinkPage(options));
   return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
+}
+
+function isWorkspaceMessage(event: z.infer<typeof EventSchema>, app: { appId: string; botUserId: string }, now: Date): event is z.infer<typeof EventSchema> & {
+  channel: string; text: string; ts: string;
+} {
+  const profile = event.bot_profile;
+  const profileAppId = profile && typeof profile === "object" && "app_id" in profile ? profile.app_id : undefined;
+  if (event.type !== "message" || !event.user && !event.bot_id
+    || event.bot_id !== undefined && !/^B[A-Z0-9]{2,63}$/.test(event.bot_id)
+    || event.subtype && event.subtype !== "bot_message" && event.subtype !== "file_share"
+    || event.app_id === app.appId || profileAppId === app.appId || event.user === app.botUserId
+    || !event.channel || !/^[CG]/.test(event.channel) || (event.channel_type !== "channel" && event.channel_type !== "group")
+    || !event.ts || !event.text?.trim() || event.text.length > 12_000) return false;
+  const age = now.getTime() - Number(event.ts) * 1000;
+  return age >= -300_000 && age < 86_400_000;
 }
 
 async function deadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {

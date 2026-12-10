@@ -275,14 +275,35 @@ describe("Slack migration revision ownership", () => {
       expect(end).toBeGreaterThan(0);
       const fingerprint = createHash("sha256").update(parts[1]!.slice(0, end)).digest("hex");
       expect((await sql`SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`.execute(db)).rows)
-        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 1, fingerprint }]);
+        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 2, fingerprint }]);
       const initialDdl = slackDdl;
       expect(initialDdl).toBeGreaterThan(0);
-      await sql`UPDATE platform_schema_revisions SET generation = 2, fingerprint = 'retained-newer-slack' WHERE scope = 'slack'`.execute(db);
+      await sql`UPDATE platform_schema_revisions SET generation = 3, fingerprint = 'retained-newer-slack' WHERE scope = 'slack'`.execute(db);
       await bootstrapSlackDatabase(db);
       expect(slackDdl).toBe(initialDdl);
       expect((await sql`SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`.execute(db)).rows)
-        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 2, fingerprint: "retained-newer-slack" }]);
+        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 3, fingerprint: "retained-newer-slack" }]);
+    } finally { await db.destroy(); }
+  });
+
+  it("adds the workspace directory to Slack generation 1 without replacing the existing installation", async () => {
+    const instance = await KyselyPGlite.create();
+    const db = new Kysely<SlackDatabase>({ dialect: instance.dialect });
+    try {
+      await bootstrapSlackDatabase(db);
+      await db.insertInto("slack_installations").values({
+        app_id: "A123", team_id: "T123", organization_id: "org_fixture", installed_by: "user_fixture", bot_user_id: "UBOT",
+        encrypted_bot_token: "encrypted-fixture", generation: 4, state: "active", updated_at: new Date("2026-10-01T00:00:00Z"),
+      }).execute();
+      await sql`DROP TABLE slack_workspace_subscriptions`.execute(db);
+      await sql`UPDATE platform_schema_revisions SET generation=1,
+        fingerprint='b0fcbe527a51a82caf122afb7cde80d6bb006d30592c534f6f1ce4d39e9ecc95' WHERE scope='slack'`.execute(db);
+      await bootstrapSlackDatabase(db);
+      expect((await sql`SELECT generation FROM platform_schema_revisions WHERE scope='slack'`.execute(db)).rows)
+        .toEqual([{ generation: 2 }]);
+      expect(await db.selectFrom("slack_workspace_subscriptions").selectAll().execute()).toEqual([]);
+      expect(await db.selectFrom("slack_installations").select(["generation", "encrypted_bot_token"]).executeTakeFirstOrThrow())
+        .toEqual({ generation: 4, encrypted_bot_token: "encrypted-fixture" });
     } finally { await db.destroy(); }
   });
 
