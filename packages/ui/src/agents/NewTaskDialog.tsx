@@ -56,6 +56,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   const [computerId, setComputerId] = useState(openingComputerId);
   const [wasOpen, setWasOpen] = useState(open);
   const [projectList, setProjectList] = useState<{ computerId: string; ids: string[]; selected: string | null; failed: boolean } | null>(null);
+  const [projectLabels, setProjectLabels] = useState<{ computerId: string; client: AgentsClient; labels: ReadonlyMap<string, string> } | null>(null);
   const [projectAttempt, setProjectAttempt] = useState(0);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [agent, setAgent] = useState<SpawnHarness>("claude");
@@ -74,9 +75,12 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
     if (open) setComputerId(openingComputerId);
   }
   const loadFrom = computer?.computerId ?? null;
+  const projectClient = computer?.client ?? null;
   const scopedProjects = projectList?.computerId === loadFrom ? projectList : null;
   const projects = scopedProjects?.ids ?? [];
   const projectId = scopedProjects?.selected ?? null;
+  const labels = projectLabels?.computerId === loadFrom && projectLabels.client === projectClient ? projectLabels.labels : null;
+  const projectName = projectId ? labels?.get(projectId) ?? projectId : null;
   const loading = projectsLoading || !scopedProjects;
   const projectsUnavailable = !loading && scopedProjects?.failed;
   function chooseProject(selected: string | null) {
@@ -86,7 +90,19 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
     if (!open || !loadFrom) return;
     const controller = new AbortController();
     setProjectsLoading(true);
-    loadProjects(loadFrom, controller.signal).then((ids) => {
+    const workspaceProjects = loadProjects(loadFrom, controller.signal);
+    if (projectClient?.projectChoices) {
+      Promise.all([workspaceProjects, projectClient.projectChoices(controller.signal)]).then(([ids, choices]) => {
+        if (controller.signal.aborted) return;
+        const workspaceIds = new Set(ids);
+        const labels = new Map(choices.filter(({ id }) => workspaceIds.has(id)).map(({ id, name }) => [id, name]));
+        setProjectLabels({ computerId: loadFrom, client: projectClient, labels });
+      }, (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[agents] project names unavailable:", failure instanceof Error ? failure.name : "unknown_error");
+      });
+    }
+    workspaceProjects.then((ids) => {
       if (controller.signal.aborted) return;
       setProjectsLoading(false);
       const valid = ids.filter((id) => SpawnRequestSchema.shape.projectId.safeParse(id).success);
@@ -99,7 +115,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
       setProjectList({ computerId: loadFrom, ids: [], selected: null, failed: true });
     });
     return () => controller.abort();
-  }, [open, loadFrom, loadProjects, projectAttempt]);
+  }, [open, loadFrom, loadProjects, projectAttempt, projectClient]);
 
   async function submit() {
     if (!computer?.client || loading || projectsUnavailable || busy) return;
@@ -134,7 +150,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   }
 
   const steps = [
-    computer ? `Starts ${agentLabel} on ${computer.name}${projectId ? ` in ${projectId}` : ""}` : "Choose the computer that will run this task",
+    computer ? `Starts ${agentLabel} on ${computer.name}${projectName ? ` in ${projectName}` : ""}` : "Choose the computer that will run this task",
     openTab ? "Opens in a new tab" : "Runs in the background · status in Agents",
     "Pings you when it needs a decision",
   ];
@@ -150,7 +166,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
           <div className="agents-new-task-prompt">
             <textarea aria-label="Describe the task" autoFocus rows={3} maxLength={8000} value={task} placeholder="Describe the task. The agent starts on it right away."
               onChange={(event) => { setTask(event.target.value); setError(null); }} />
-            {projectId ? <div className="agents-new-task-chips"><Pill tone="info">@{projectId}</Pill></div> : null}
+            {projectName ? <div className="agents-new-task-chips"><Pill tone="info">@{projectName}</Pill></div> : null}
           </div>
           <div className="agents-new-task-row">
             <span className="agents-new-task-label">Project</span>
@@ -158,11 +174,11 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
               <span role="status">Projects unavailable</span>
               <Button tone="studio" variant="ghost" aria-label="Retry projects" onClick={() => setProjectAttempt(attempt => attempt + 1)}>Retry</Button>
             </> : <Menu label="Project" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={!computer || loading}>
-              <Folder aria-hidden size={16} /><span>{projectId ?? "No project"}</span>
+              <Folder aria-hidden size={16} /><span>{projectName ?? "No project"}</span>
               <small>{!computer ? "" : loading ? "Loading projects…" : projectId ? "" : projects.length ? `${projects.length} on this computer` : "home folder"}</small><ChevronDown aria-hidden size={16} />
             </button>} sections={[{ id: "projects", items: [
               { id: "none", label: "No project", onSelect: () => chooseProject(null) },
-              ...projects.map((id) => ({ id: `project:${id}`, label: id, onSelect: () => chooseProject(id) })),
+              ...projects.map((id) => ({ id: `project:${id}`, label: labels?.get(id) ?? id, onSelect: () => chooseProject(id) })),
             ] }]} />}
           </div>
           <div className="agents-new-task-row">
