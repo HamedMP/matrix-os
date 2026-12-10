@@ -121,6 +121,10 @@ export interface ContextMenuProps {
 }
 
 /** Figma Menu `3032:269` as a right-click menu (also exported as `ContextMenu`). */
+function isTextEntry(element: Element | null): boolean {
+  return Boolean(element && (element.matches("input, textarea") || (element as HTMLElement).isContentEditable));
+}
+
 export function ContextMenu({ sections, children, label }: ContextMenuProps) {
   if (sections.length === 0) return children;
   const child = isValidElement(children)
@@ -135,7 +139,9 @@ export function ContextMenu({ sections, children, label }: ContextMenuProps) {
     <ContextMenuPrimitive.Root modal={false}>
       <ContextMenuPrimitive.Trigger asChild>{child}</ContextMenuPrimitive.Trigger>
       <ContextMenuPrimitive.Portal>
-        <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}>
+        <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}
+          // An item that opened a text field (the sidebar's inline Rename) keeps focus there; closing must not steal it.
+          onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={CONTEXT_KIT} />
         </ContextMenuPrimitive.Content>
       </ContextMenuPrimitive.Portal>

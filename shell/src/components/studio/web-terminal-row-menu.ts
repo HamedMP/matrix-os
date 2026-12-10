@@ -40,7 +40,7 @@ export function registerWebTerminalRowMenu(): void {
     // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
     run: (ctx) => { requestSidebarRename(ctx.id); } });
   registerSidebarRowMenu({ id: "web.session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
-    run: (ctx) => { copyTerminalId(ctx.id); } });
+    run: (ctx) => { void copyTerminalId(ctx.id).then((ok) => { if (ok) toast.success("ID copied"); else toast.error("Couldn't copy the ID."); }); } });
   registerTerminalPinMenu("web.session", sessionOf, (ctx, pinned, baseRevision) => {
     void tabRequest(ctx.id, "/ui-state", "PATCH", { pinned, baseRevision }).then(ok => {
       if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");

@@ -11,18 +11,41 @@ import type { MenuSection } from "./Menu.js";
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
 
-const SIDEBAR_RENAME_EVENT = "matrix:studio-sidebar-rename";
+/** Trees listening for the row menu's Rename (a module emitter, not a window event). */
+const renameListeners = new Set<(sessionId: string) => void>();
+
+/**
+ * The row menu's Rename: the sidebar row of terminal `sessionId` turns into its inline name field. Deferred a frame
+ * so the menu has closed and returned focus to the row before the field takes it (ui-review P2).
+ */
+export function subscribeSidebarRename(listener: (sessionId: string) => void): () => void {
+  renameListeners.add(listener);
+  return () => { renameListeners.delete(listener); };
+}
+
+export function requestSidebarRename(sessionId: string): void {
+  requestAnimationFrame(() => { for (const listener of [...renameListeners]) listener(sessionId); });
+}
 
 /** The row menu's Copy ID: the terminal's tab ID (`tt_…`, what `matrix shell connect --tab` takes), as the row tooltip shows. */
-export function copyTerminalId(sessionId: string): void {
-  const id = sessionId.split(":").pop() ?? sessionId;
-  void navigator.clipboard?.writeText(id).catch((error: unknown) => console.warn("[studio] copy ID failed:", error instanceof Error ? error.name : "UnknownError"));
+/** After an inline rename, keyboard focus returns to the row. */
+function focusRow(key: string): void {
+  requestAnimationFrame(() => document.getElementById(`st-row-${key}`)?.focus());
 }
 
-/** The row menu's Rename: the sidebar row of terminal `sessionId` turns into its inline name field. */
-export function requestSidebarRename(sessionId: string): void {
-  window.dispatchEvent(new CustomEvent(SIDEBAR_RENAME_EVENT, { detail: { sessionId } }));
+export async function copyTerminalId(sessionId: string): Promise<boolean> {
+  const id = sessionId.split(":").pop() ?? sessionId;
+  if (!navigator.clipboard) return false;
+  try {
+    await navigator.clipboard.writeText(id);
+    return true;
+  } catch (error: unknown) {
+    console.warn("[studio] copy ID failed:", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
 }
+
+
 
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
@@ -77,13 +100,11 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
   // The row menu's Rename asks by terminal id; only this tree's row for it starts editing.
   useEffect(() => {
     if (!onRenameSession) return;
-    const onRequest = (event: Event) => {
-      const sessionId = (event as CustomEvent<{ sessionId?: unknown }>).detail?.sessionId;
+    const onRequest = (sessionId: string) => {
       const target = rows.find((row) => row.type === "session" && row.session.id === sessionId);
       if (target) setEditingKey(target.key);
     };
-    window.addEventListener(SIDEBAR_RENAME_EVENT, onRequest);
-    return () => window.removeEventListener(SIDEBAR_RENAME_EVENT, onRequest);
+    return subscribeSidebarRename(onRequest);
   }, [rows, onRenameSession]);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
@@ -164,8 +185,8 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={`ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           editing={editing}
-          onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); }}
-          onRenameCancel={() => setEditingKey(null)}
+          onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); focusRow(sessionRow.key); }}
+          onRenameCancel={() => { setEditingKey(null); focusRow(sessionRow.key); }}
           onDoubleClick={onRenameSession ? () => setEditingKey(row.key) : undefined}
         />;
         break;

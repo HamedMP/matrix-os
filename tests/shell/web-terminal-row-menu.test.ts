@@ -3,7 +3,7 @@
 // Delete (idle only, as Web has no in-pane confirm yet). Faults detected: deleting a running agent without asking,
 // items on another computer's rows, dead items.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+import { buildRowMenu, sidebarRowMenus, subscribeSidebarRename } from "@matrix-os/ui/studio";
 
 const openWebTerminalRef = vi.fn();
 const openWebTerminalBeside = vi.fn();
@@ -66,13 +66,13 @@ describe("Web terminal row menu", () => {
   // Hamed 2026-12-10: Rename edits the sidebar row in place; Copy ID copies the terminal's tab ID.
   it("Rename starts the sidebar's inline edit and Copy ID copies the tab ID", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
-    const renames: unknown[] = [];
-    const onRename = (event: Event) => renames.push((event as CustomEvent).detail);
-    window.addEventListener("matrix:studio-sidebar-rename", onRename);
+    const renames: string[] = [];
+    const stop = subscribeSidebarRename((id) => renames.push(id));
     openWebTerminalRef.mockClear();
     sidebarRowMenus.get("web.session.rename")!.run(ctx);
-    window.removeEventListener("matrix:studio-sidebar-rename", onRename);
-    expect(renames).toEqual([{ sessionId: "tws_a:tt_1" }]);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    stop();
+    expect(renames).toEqual(["tws_a:tt_1"]);
     expect(openWebTerminalRef).not.toHaveBeenCalled();
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

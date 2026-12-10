@@ -4,14 +4,18 @@
 // saving, Escape or a click away renaming anyway, an empty name saved, the row menu's Rename not starting the edit.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildSessionTree, requestSidebarRename, SidebarTree, type TreeComputer } from "@matrix-os/ui/studio";
+import { buildSessionTree, registerSidebarRowMenu, RegistryRowMenu, requestSidebarRename, sidebarRowMenus, SidebarTree, type TreeComputer } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => undefined;
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => undefined;
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); sidebarRowMenus.clear(); });
 
 const computers: TreeComputer[] = [{
   id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected",
@@ -61,13 +65,13 @@ describe("sidebar inline rename", () => {
     expect(onRename).not.toHaveBeenCalled();
   });
 
-  it("F2 on the focused row and the row menu's request both start the edit", () => {
+  it("F2 on the focused row and the row menu's request both start the edit", async () => {
     const { row } = setup();
     fireEvent.keyDown(row("kiki"), { key: "F2" });
     expect(screen.getByRole("textbox", { name: "Rename kiki" })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     act(() => requestSidebarRename("tws_a:tt_one"));
-    expect(screen.getByRole("textbox", { name: "Rename matrix-os" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Rename matrix-os" })).toBeInTheDocument();
   });
 
   it("shows the terminal ID on hover", () => {
@@ -80,5 +84,26 @@ describe("sidebar inline rename", () => {
     render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
     fireEvent.doubleClick(screen.getAllByRole("treeitem").find((el) => el.getAttribute("aria-label")?.startsWith("kiki"))!);
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  // ui-review P2: Radix restores focus to the row when the context menu closes; a Rename started synchronously
+  // lost focus to it, blurred and cancelled. Through the real menu, the field stays focused and editable.
+  it("the row menu's Rename leaves a focused field after the menu closes", async () => {
+    registerSidebarRowMenu({ id: "test.rename", rowKinds: ["session"], group: "open", label: "Rename", run: (ctx) => requestSidebarRename(ctx.id) });
+    const rows = buildSessionTree({ computers, selection: "all" });
+    const onRename = vi.fn();
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} onRenameSession={onRename} initialHeight={900}
+      wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={() => true}>{element}</RegistryRowMenu>} />);
+    const row = screen.getAllByRole("treeitem").find((el) => el.getAttribute("aria-label")?.startsWith("kiki"))!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Rename kiki" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole("textbox", { name: "Rename kiki" })).toBe(field);
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "kiki-2" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ key: expect.any(String) }), "kiki-2");
   });
 });

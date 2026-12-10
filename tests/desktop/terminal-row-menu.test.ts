@@ -3,7 +3,7 @@
 // Copy resume command (when known), Stop agent (while an agent runs) and Delete (asks while a program runs).
 // Faults detected: dead items for features that do not exist, Delete ending a running agent without asking.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+import { buildRowMenu, sidebarRowMenus, subscribeSidebarRename } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
@@ -54,14 +54,14 @@ describe("terminal row menu (L10.2)", () => {
   });
 
   // Hamed 2026-12-10: Rename edits the sidebar row in place; Copy ID copies the terminal's tab ID.
-  it("Rename starts the sidebar's inline edit and Copy ID copies the tab ID", () => {
+  it("Rename starts the sidebar's inline edit and Copy ID copies the tab ID", async () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
-    const renames: unknown[] = [];
-    const onRename = (event: Event) => renames.push((event as CustomEvent).detail);
-    window.addEventListener("matrix:studio-sidebar-rename", onRename);
+    const renames: string[] = [];
+    const stop = subscribeSidebarRename((id) => renames.push(id));
     sidebarRowMenus.get("session.rename")!.run(ctx);
-    window.removeEventListener("matrix:studio-sidebar-rename", onRename);
-    expect(renames).toEqual([{ sessionId: "tws_a:tt_1" }]);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    stop();
+    expect(renames).toEqual(["tws_a:tt_1"]);
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     sidebarRowMenus.get("session.copy-id")!.run(ctx);
