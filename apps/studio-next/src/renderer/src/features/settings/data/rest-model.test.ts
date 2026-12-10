@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BillingStatusSchema, PluginSchema } from "./rest-api";
-import { cardLine, computerVersion, invoiceViews, planView, pluginLine, renameSoul, soulName, soulPreview, viewLine, viewTag } from "./rest-model";
+import { cardLine, computerVersion, invoiceViews, planView, pluginLine, renameSoul, skinsFromViews, soulName, soulPreview, viewLine, viewTag } from "./rest-model";
 
 describe("views (21.2)", () => {
   const view = (over: Partial<Parameters<typeof viewLine>[0]> = {}) => ({ tier: "sandboxed" as const, publisher: "nima-dev", publisherVerified: false, version: "1.1", permissions: [1, 2, 3, 4, 5], state: "ready", ...over });
@@ -14,6 +14,20 @@ describe("views (21.2)", () => {
     expect(viewLine(view())).toBe("nima-dev · v1.1 · 5 permissions");
     expect(viewLine(view({ tier: "first_party", publisher: "Matrix", publisherVerified: true, version: "1.2", permissions: [] }))).toBe("Matrix · v1.2 · up to date");
     expect(viewLine(view({ tier: "builtin" }))).toBe("Built-in");
+  });
+});
+
+describe("appearance skins (3g.13)", () => {
+  it("takes skins and sandboxed layouts from views.list, never built-ins or killed views", () => {
+    const base = { description: "d", enabled: true, state: "ready" };
+    const skins = skinsFromViews([
+      { ...base, id: "studio", title: "Studio", tier: "builtin", skin: false },
+      { ...base, id: "view:matrix.xp-classic", title: "XP Classic", tier: "first_party", skin: true },
+      { ...base, id: "view:matrix.win11", title: "Win11", tier: "first_party", skin: true },
+      { ...base, id: "view:nima.agents", title: "Agents-first", tier: "sandboxed", skin: false },
+      { ...base, id: "view:x.bad", title: "Bad", tier: "sandboxed", skin: true, state: "killed" },
+    ]);
+    expect(skins.map((skin) => [skin.name, skin.kind, skin.sandboxed])).toEqual([["XP Classic", "xp", false], ["Win11", "win11", false], ["Agents-first", "agents-first", true]]);
   });
 });
 

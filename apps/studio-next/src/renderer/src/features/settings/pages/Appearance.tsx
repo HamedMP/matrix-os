@@ -1,6 +1,11 @@
 import { ACCENT_SWATCHES, BUILTIN_THEMES, type ThemeActive, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
 import { FileUp, FolderOpen, LayoutGrid, Plus } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTerminalAppearance } from "@/features/terminals/appearance";
+import { resolveTerminalTheme, terminalThemeCatalog } from "@/features/terminals/terminal-themes";
+import { resolvedTheme } from "@/platform/theme";
+import { skinsFromViews, type Skin, type SkinKind } from "../data/rest-model";
 import { Button, ChoiceTile, GlyphIcon, Icon, Pill, Select, SettingsRow, Swatch, Switch, cx, type SelectOption } from "@matrix-os/studio-ui";
 import { useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
@@ -19,10 +24,15 @@ export function AppearancePage() {
   const client = useClient();
   const preference = useAppearance((state) => state.preference);
   const setPreference = useAppearance((state) => state.setPreference);
+  const appMode = useAppearance(resolvedTheme);
   const [themes, setThemes] = useState<readonly ThemeSummary[]>([]);
   const [active, setActive] = useState<ThemeActive | null>(null);
+  const [skins, setSkins] = useState<Skin[]>(FIGMA_SKINS);
   const prefs = useLocalPrefs();
   const fixture = fixtureActive("figma");
+  const terminalDoc = useTerminalAppearance((state) => state.doc);
+  const terminalThemes = useTerminalAppearance((state) => state.themes);
+  const patchTerminal = useTerminalAppearance((state) => state.patch);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,8 +46,22 @@ export function AppearancePage() {
       }
     };
     void load();
+    void useTerminalAppearance.getState().load();
+    if (!fixture) {
+      client.views.list({}).then(
+        (list) => { if (!cancelled) setSkins(skinsFromViews(list.items)); },
+        (error: unknown) => console.warn("[settings] views unavailable; showing the shipped skins", error instanceof Error ? error.message : typeof error),
+      );
+    }
     return () => { cancelled = true; };
-  }, [client]);
+  }, [client, fixture]);
+
+  const terminalCatalog = useMemo(() => [...terminalThemeCatalog(terminalThemes).values()], [terminalThemes]);
+  const terminalLook = terminalDoc?.appearance ?? null;
+  const changeTerminal = async (patch: Parameters<typeof patchTerminal>[0], label: string) => {
+    if (fixture) { notify({ tone: "info", title: label, body: "Design fixture: nothing changed." }); return; }
+    if (!(await patchTerminal(patch))) notify({ id: "terminal-look", tone: "error", title: "Couldn't change the terminal look", body: "It may have changed in another window. Try again." });
+  };
 
   const apply = async (change: { themeId?: string; accent?: string | null }, done: string) => {
     if (fixture) { notify({ tone: "info", title: done, body: "Design fixture: nothing changed." }); return; }
@@ -99,11 +123,13 @@ export function AppearancePage() {
 
       <Section title="Skins" description="Full UI skins built on Matrix API." action={<Button size="sm" variant="ghost" icon={LayoutGrid} onClick={() => useSettings.getState().open("views-plugins")}>Manage views</Button>}>
         <div className="grid grid-cols-3 gap-2.5">
-          {SKINS.map((skin) => (
+          {skins.map((skin) => (
             <ChoiceTile key={skin.id} label={skin.name} selected={false} onSelect={() => useSettings.getState().open("views-plugins")}
               tag={<Pill tone={skin.sandboxed ? "neutral" : "info"}>{skin.sandboxed ? "View · sandboxed" : "View · first-party"}</Pill>}
-              preview={<SkinPreview kind={skin.id} />} />
+              description={skin.description}
+              preview={<SkinPreview kind={skin.kind} />} />
           ))}
+          {skins.length === 0 ? <p className="type-small col-span-3 m-0 text-text-muted">No skins on this computer. Install one in Views & plugins.</p> : null}
         </div>
       </Section>
 
@@ -130,8 +156,19 @@ export function AppearancePage() {
 
       <Section title="Terminal" description="Palette editor lives in Settings · Terminal.">
         <Card>
-          <SettingsRow title="Terminal theme" description="Matches app light and dark mode." control={<Select label="Terminal theme" value={prefs.terminalTheme} options={TERMINAL_THEMES} onChange={(value) => prefs.set("terminalTheme", value)} />} />
-          <SettingsRow title="Pin a terminal theme" description="Keep one theme in both modes." control={<Select label="Pin a terminal theme" value={prefs.pinnedTerminalTheme} options={PINNED} onChange={(value) => prefs.set("pinnedTerminalTheme", value)} />} />
+          <SettingsRow
+            title="Terminal theme"
+            description={terminalLook?.themeSource === "pinned" ? "One look in Light and Dark." : "Matches app light and dark mode."}
+            control={<Select label="Terminal theme" value={terminalLook?.themeSource ?? "follow"} options={TERMINAL_SOURCES} disabled={!terminalLook && !fixture}
+              onChange={(value) => void changeTerminal({ themeSource: value }, "Terminal theme")} />}
+          />
+          <SettingsRow
+            title="Pin a terminal theme"
+            description="Keep one theme in both modes."
+            control={<Select label="Pin a terminal theme" value={terminalLook?.themeSource === "pinned" ? terminalLook.pinnedThemeId : "none"} disabled={!terminalLook && !fixture}
+              options={[{ value: "none", label: "Not pinned" }, ...terminalCatalog.map((theme) => ({ value: theme.id, label: theme.name }))]}
+              onChange={(value) => void changeTerminal(value === "none" ? { themeSource: "follow" } : { themeSource: "pinned", pinnedThemeId: value }, "Pinned terminal theme")} />}
+          />
           <SettingsRow title="Import a terminal theme" description="Import from Ghostty, iTerm2, or file." control={<Button size="sm" variant="outline" onClick={() => useSettings.getState().open("terminal")}>Import…</Button>} />
           <div className="flex h-11 items-center gap-4 px-4">
             {["Ghostty", "iTerm2", "Terminal (macOS)"].map((app) => (
@@ -157,6 +194,47 @@ export function AppearancePage() {
           <SettingsRow title="Reduce motion" description="Panels open instantly; dialogs skip the fade." control={<Switch label="Reduce motion" checked={prefs.reduceMotion} onChange={(value) => prefs.set("reduceMotion", value)} />} />
         </Card>
       </Section>
+
+      <Card label="Live preview" className="p-3">
+        <div className="flex items-center gap-2 pb-2.5">
+          <span className="type-small-medium text-text-primary">Live preview</span>
+          <span className="min-w-px flex-1" />
+          <span className="type-caption text-text-faint">Studio view · {shown.find((theme) => theme.id === themeId)?.name ?? "Matrix"} theme</span>
+        </div>
+        <StudioPreview terminal={terminalLook ? resolveTerminalTheme({ appearance: terminalLook, mode: appMode, themes: terminalThemes }) : null} />
+      </Card>
+    </div>
+  );
+}
+
+/**
+ * A miniature Studio window drawn with the live tokens, so mode, theme and accent changes show at
+ * once; the terminal pane uses the chosen terminal look (or the design tokens by default).
+ */
+function StudioPreview({ terminal }: { terminal: TerminalTheme | null }) {
+  const line = (width: string, tone = "bg-sidebar-hover") => <span className={cx("block h-1.5 rounded-full", tone)} style={{ width }} />;
+  return (
+    <div aria-hidden className="flex h-[188px] overflow-hidden rounded-md border border-border-default bg-surface-chrome">
+      <div className="flex w-5 flex-col items-center gap-1.5 pt-2">{[0, 1, 2, 3].map((index) => <span key={index} className="size-2 rounded-[3px] bg-sidebar-hover" />)}</div>
+      <div className="flex w-[22%] flex-col gap-1.5 px-1.5 pt-2">
+        {line("70%", "bg-border-strong")}
+        {["80%", "60%", "72%", "55%", "66%"].map((width, index) => <span key={width} className={cx("flex items-center gap-1 rounded-[3px] px-1 py-0.5", index === 1 && "bg-sidebar-selected")}><span className="size-1.5 rounded-full bg-status-working" />{line(width)}</span>)}
+      </div>
+      <div className="my-1 mr-1 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[6px] border border-border-default bg-surface-base">
+        <div className="flex h-4 items-center gap-1 border-b border-border-default px-1.5">{["18%", "14%", "16%"].map((width, index) => <span key={width} className={cx("h-2 rounded-[3px]", index === 0 ? "bg-sidebar-selected" : "bg-surface-sunken")} style={{ width }} />)}</div>
+        <div className="flex min-h-0 flex-1">
+          <div className="flex flex-1 flex-col gap-1.5 p-2">
+            <span className="self-end rounded-md bg-chat-user-bubble px-2 py-1">{line("64px", "bg-border-strong")}</span>
+            {line("88%")}{line("74%")}{line("80%")}
+            <span className="mt-auto flex items-center gap-1 rounded-md border border-border-default px-1.5 py-1">{line("40%")}<span className="ml-auto h-2.5 w-5 rounded-[3px] bg-brand-accent" /></span>
+          </div>
+          <div className="type-mono flex w-[42%] flex-col gap-0.5 overflow-hidden whitespace-pre p-1.5 text-[7px] leading-[10px]" style={terminal ? { background: terminal.background, color: terminal.foreground } : undefined}>
+            <span className={terminal ? undefined : "text-text-primary"}>~/matrix-os $ bun run test</span>
+            <span style={terminal ? { color: terminal.palette.green } : undefined} className={terminal ? undefined : "text-status-done"}>✓ studio/tab-bar (12)</span>
+            <span style={terminal ? { color: terminal.palette.red } : undefined} className={terminal ? undefined : "text-status-failed"}>✗ studio/status-bar</span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -197,13 +275,14 @@ function CustomAccent({ current, onPick }: { current: string | null; onPick(hex:
   );
 }
 
-const SKINS = [
-  { id: "xp", name: "XP Classic", sandboxed: false },
-  { id: "win11", name: "Win11", sandboxed: false },
-  { id: "agents-first", name: "Agents-first", sandboxed: true },
-] as const;
+/** DESIGN FIXTURE (`?fixture=figma`) and the fallback when `views.list` can't be read. */
+const FIGMA_SKINS: Skin[] = [
+  { id: "view:matrix.xp-classic", name: "XP Classic", description: "Taskbar, Start menu and classic windows", sandboxed: false, kind: "xp" },
+  { id: "view:matrix.win11", name: "Win11", description: "Centered taskbar, rounded windows", sandboxed: false, kind: "win11" },
+  { id: "agents-first", name: "Agents-first", description: "Agents across computers as columns", sandboxed: true, kind: "agents-first" },
+];
 
-function SkinPreview({ kind }: { kind: (typeof SKINS)[number]["id"] }): ReactNode {
+function SkinPreview({ kind }: { kind: SkinKind }): ReactNode {
   if (kind === "agents-first") {
     return (
       <span className="grid h-[74px] grid-cols-3 gap-1 bg-surface-sunken p-1.5">
@@ -231,5 +310,4 @@ const WALLPAPERS = [
 const VIEWS: SelectOption<string>[] = [{ value: "studio", label: "Studio" }, { value: "desktop", label: "Desktop" }, { value: "canvas", label: "Canvas" }];
 const DENSITY: SelectOption<string>[] = [{ value: "compact", label: "Compact" }, { value: "comfortable", label: "Comfortable" }];
 const TEXT_SIZES: SelectOption<string>[] = ["12", "13", "14", "15"].map((size) => ({ value: size, label: `${size} px` }));
-const TERMINAL_THEMES: SelectOption<string>[] = [{ value: "follow", label: "Follow app" }, { value: "light", label: "Always light" }, { value: "dark", label: "Always dark" }];
-const PINNED: SelectOption<string>[] = [{ value: "none", label: "Not pinned" }, ...BUILTIN_THEMES.filter((theme) => theme.base === "dark").slice(0, 6).map((theme) => ({ value: theme.id, label: theme.name }))];
+const TERMINAL_SOURCES: SelectOption<"follow" | "pinned">[] = [{ value: "follow", label: "Follow app" }, { value: "pinned", label: "Pinned" }];

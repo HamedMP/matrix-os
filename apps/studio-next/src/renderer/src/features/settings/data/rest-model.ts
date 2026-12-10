@@ -170,6 +170,21 @@ export function viewLine(view: ViewRowInput): string {
   return parts.join(" · ");
 }
 
+// ---- Appearance skins (3g.13) ------------------------------------------------------------------
+
+export type SkinKind = "xp" | "win11" | "agents-first";
+export interface Skin { id: string; name: string; description: string; sandboxed: boolean; kind: SkinKind }
+
+/** Skins and sandboxed layouts from the computer's view registry (`views.list`); built-ins are not skins. */
+export function skinsFromViews(items: readonly { id: string; title: string; description: string; tier: string; skin: boolean; state: string }[]): Skin[] {
+  return items
+    .filter((view) => view.tier !== "builtin" && view.state !== "killed" && (view.skin || view.tier === "sandboxed"))
+    .map((view) => ({
+      id: view.id, name: view.title, description: view.description, sandboxed: view.tier === "sandboxed",
+      kind: view.tier === "sandboxed" ? "agents-first" : view.id.includes("xp") ? "xp" : "win11",
+    }));
+}
+
 // ---- Plugins (17.6) --------------------------------------------------------------------------
 
 const CONTRIBUTION_NAMES: Record<string, [string, string]> = {

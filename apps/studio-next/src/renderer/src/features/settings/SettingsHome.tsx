@@ -9,10 +9,6 @@ import { ShortcutsPage } from "./pages/Shortcuts";
 import { CliPage } from "./pages/Cli";
 import { McpPage } from "./pages/Mcp";
 import { TerminalPage } from "./pages/Terminal";
-import { ViewsPluginsPage } from "./pages/ViewsPlugins";
-import { PluginsHooksPage } from "./pages/PluginsHooks";
-import { CredentialsPage } from "./pages/Credentials";
-import { AutonomyPage } from "./pages/Autonomy";
 import { BrowserPage } from "./pages/Browser";
 import { GitPage } from "./pages/Git";
 import { ImportChatsPage } from "./pages/ImportChats";
@@ -23,6 +19,10 @@ import { VoicePage } from "./pages/Voice";
 import { AccountPage } from "./pages/Account";
 import { BillingPage } from "./pages/Billing";
 import { IdentityPage } from "./pages/Identity";
+import { AutonomyPage } from "./pages/Autonomy";
+import { CredentialsPage } from "./pages/Credentials";
+import { PluginsHooksPage } from "./pages/PluginsHooks";
+import { ViewsPluginsPage } from "./pages/ViewsPlugins";
 import { OrganizationPage } from "./pages/Organization";
 import { SystemPage } from "./pages/System";
 
@@ -108,14 +108,6 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <McpPage />;
     case "terminal":
       return <TerminalPage />;
-    case "views-plugins":
-      return <ViewsPluginsPage />;
-    case "plugins-hooks":
-      return <PluginsHooksPage />;
-    case "credentials":
-      return <CredentialsPage />;
-    case "autonomy":
-      return <AutonomyPage />;
     case "notifications":
       return <NotificationsPage />;
     case "voice":
@@ -140,6 +132,14 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <SystemPage />;
     case "identity":
       return <IdentityPage />;
+    case "views-plugins":
+      return <ViewsPluginsPage />;
+    case "plugins-hooks":
+      return <PluginsHooksPage />;
+    case "credentials":
+      return <CredentialsPage />;
+    case "autonomy":
+      return <AutonomyPage />;
     case "schedules":
       return <Elsewhere page={page} body="Schedules have their own page: what runs when, the last runs and what fires next." open="Open Schedules" rail="schedules" />;
     case "installed-apps":
