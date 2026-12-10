@@ -1,4 +1,6 @@
-import { registerStudioCommand, studioCommands } from "../studio/registry/registries.js";
+import { AgentsSwarm } from "../studio/icon-map.js";
+import { NEW_AGENT_SESSION_SHORTCUT } from "../studio/model/shortcuts.js";
+import { createActions, registerCreateAction, registerStudioCommand, studioCommands } from "../studio/registry/registries.js";
 import type { AgentsInboxStore, RunningCommand } from "./inbox-store.js";
 
 const titles: Record<RunningCommand, string> = {
@@ -9,10 +11,20 @@ const titles: Record<RunningCommand, string> = {
 
 /** Queue the view before opening the registered Agents page, including on its first mount. */
 export function registerRunningCommands(store: () => AgentsInboxStore, openAgents: () => void) {
+  const flag = "studio_v2_agents";
+  const title = "New agent session";
+  const shortcut = NEW_AGENT_SESSION_SHORTCUT;
+  const start = () => { store().runningCommand?.select("new-task"); openAgents(); };
+  if (!createActions.get("new-agent-session")) {
+    registerCreateAction({ id: "new-agent-session", label: title, icon: AgentsSwarm, group: "start", flag, shortcut, run: start });
+  }
+  if (!studioCommands.get("agents.new-session")) {
+    registerStudioCommand({ id: "agents.new-session", title, group: "Agents", flag, shortcut, run: start });
+  }
   for (const command of Object.keys(titles) as RunningCommand[]) {
     const id = `agents.${command}`;
     if (studioCommands.get(id)) continue;
-    registerStudioCommand({ id, title: titles[command], group: "Agents", flag: "studio_v2_agents",
+    registerStudioCommand({ id, title: titles[command], group: "Agents", flag,
       run: () => { store().runningCommand?.select(command); openAgents(); } });
   }
 }
