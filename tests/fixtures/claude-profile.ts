@@ -17,7 +17,7 @@ export type ProfileFixtureMember = {
   email: string; orgId?: string; subscriptionType: string;
 };
 
-export async function claudeProfileWorld(home: string, members: ProfileFixtureMember[]) {
+export async function claudeProfileWorld(home: string, members: ProfileFixtureMember[], runtime = profileRuntime) {
   const bindings = new Map<string, ClaudePoolBinding>();
   const statusByDirectory = new Map<string, Record<string, unknown>>();
   const directories: Record<string, string> = {};
@@ -26,7 +26,7 @@ export async function claudeProfileWorld(home: string, members: ProfileFixtureMe
     directories[member.instanceId] = directory;
     const login = { email: member.email, ...(member.orgId ? { orgId: member.orgId } : {}), subscriptionType: member.subscriptionType };
     statusByDirectory.set(directory, { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", configDirectory: directory, ...login });
-    bindings.set(member.instanceId, { ...profileRuntime, instanceId: member.instanceId, accountRef: member.accountRef, generation: 1,
+    bindings.set(member.instanceId, { ...runtime, instanceId: member.instanceId, accountRef: member.accountRef, generation: 1,
       memberId: member.memberId, kind: member.kind, revoked: false,
       principalFingerprint: createHash("sha256").update(JSON.stringify([member.email, member.orgId ?? null])).digest("hex") });
   }
@@ -39,7 +39,7 @@ export async function claudeProfileWorld(home: string, members: ProfileFixtureMe
     const status = statusByDirectory.get(options.env.CLAUDE_CONFIG_DIR ?? "");
     return { stdout: JSON.stringify(status ?? { loggedIn: false }) };
   });
-  const resolver = createClaudePoolProfileResolver({ runtime: profileRuntime, readBinding, cwd: home, environment: { HOME: home },
+  const resolver = createClaudePoolProfileResolver({ runtime, readBinding, cwd: home, environment: { HOME: home },
     executable: "/test/claude", now, runCommand: runCommand as never, assertProfileAvailable: async () => {} });
   return { bindings, directories, readBinding, runCommand, resolver, statusByDirectory };
 }

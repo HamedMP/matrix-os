@@ -44,6 +44,8 @@ export interface RunAccountView {
 
 export interface ChatRunAccountProof {
   read(): Promise<RunAccountView>;
+  /** Admission proof for one instance, for a source that proves accounts per instance (per-account Claude profiles). */
+  proveInstance?(instance: { driverKind: string; id: string }): Promise<string | null>;
 }
 
 /** Pure projection of one Settings snapshot (a V3 projection: its account ids are V3 account ids). */
@@ -91,7 +93,7 @@ export async function proveRunAccount(proof: ChatRunAccountProof | undefined,
   if (!proof || !poolHarnessForDriver(instance.driverKind)) return null;
   if (instance.driverKind === "matrix_pi") return runAccountView(null).accountFor(instance);
   try {
-    return (await proof.read()).accountFor(instance);
+    return proof.proveInstance ? await proof.proveInstance(instance) : (await proof.read()).accountFor(instance);
   } catch (error: unknown) {
     console.warn("[chat/run-account] Account proof unavailable; recording the run as unverified:",
       error instanceof Error ? error.name : "UnknownError");
