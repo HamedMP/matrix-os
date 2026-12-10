@@ -62,6 +62,7 @@ export function createLaunchProjects(options: {
   homePath: string;
   lookup?: LaunchProjectLookup;
   runtimeSlot?: string;
+  findIndexedProject?(path: string): Promise<string | null | undefined>;
   ensureFolder?(path: string): ReturnType<ResolveFolderProject>;
 }): LaunchProjects {
   const home = resolve(options.homePath);
@@ -85,6 +86,8 @@ export function createLaunchProjects(options: {
         if (record) return record.id;
       }
     }
+    const indexed = await options.findIndexedProject?.(path);
+    if (indexed !== undefined) return indexed ?? undefined;
     // A folder project keeps its files anywhere in the home.
     const slugs = await lookup.slugs();
     if (slugs.length > MAX_PROJECTS_SCANNED) throw new ProjectFenceError("capacity");
@@ -110,6 +113,7 @@ export function createLaunchProjects(options: {
       // Existing unscoped launches can still use Home. A valid folder with
       // unavailable project storage cannot silently bypass project admission.
       if (folder.status === 400) return undefined;
+      if (folder.error.code === "folder_project_limit") throw new TerminalAgentVerbError("folder_project_limit");
       throw new ProjectFenceError(folder.status === 409 ? "conflict" : "unavailable");
     },
   };
