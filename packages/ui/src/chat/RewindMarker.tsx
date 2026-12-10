@@ -15,9 +15,14 @@ export function RewindConfirm({ onConfirm, onCancel, busy = false }: { onConfirm
   );
 }
 
+/** "Rewound N messages", shared by the marker and the hosts' keyboard-revert toast. */
+export function rewoundMessagesLabel(hiddenMessages: number): string {
+  return `Rewound ${hiddenMessages} ${hiddenMessages === 1 ? "message" : "messages"}`;
+}
+
 /** "Rewound N messages · Undo" (34.12, R2). Always visible at the cut, in reserved space, until a new turn. */
 export function RewindMarker({ hiddenMessages, onUndo }: { hiddenMessages: number; onUndo?: () => void }) {
-  const label = `Rewound ${hiddenMessages} ${hiddenMessages === 1 ? "message" : "messages"}`;
+  const label = rewoundMessagesLabel(hiddenMessages);
   return (
     <div role="status" className="my-2 flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }} data-testid="rewind-marker">
       <span className="h-px flex-1" style={{ background: "var(--border-default)" }} aria-hidden="true" />
