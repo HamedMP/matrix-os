@@ -113,6 +113,7 @@ import {
 import type { CollaborativeAppReadinessRepository } from "./collaborative-app-readiness-repository.js";
 import type { CollaborativeAppReadinessRouteDependencies } from "./collaborative-app-readiness-routes.js";
 import { CollaborativeAppShareService } from "./collaborative-app-share-service.js";
+import { ChatScopeStopDrain } from "./chat-scope-stop-drain.js";
 import type { CollaborativeAppShareRepository } from "./collaborative-app-share-repository.js";
 import {
   CollaborationProjectScopeService,
@@ -392,6 +393,8 @@ async function createPreparedGatewayCollaboration(options: {
   let teamComputerTimer: ReturnType<typeof setInterval> | undefined;
   let teamTerminalInfo: ((terminalId: string) => Promise<{ name: string; size?: { cols: number; rows: number } } | null>) | undefined;
   let projectSharing: ProjectSharingService | undefined;
+  /** Spec 2789 §19: resumable drain of shared work still running when a standalone Chat stops sharing. */
+  let chatScopeStopDrain: ChatScopeStopDrain | undefined;
   let projectChatAssignments: ProjectChatAssignmentCoordinator | undefined;
   let projectTransitionCoordinator: ReturnType<typeof createProjectTransitionCoordinator> | undefined;
   let projectGit: ReturnType<typeof createProjectGitBroker> | undefined;
@@ -889,6 +892,19 @@ async function createPreparedGatewayCollaboration(options: {
     register(input: { app: Hono; upgradeWebSocket: UpgradeWebSocket; teamChatSharesEnabled?: () => Promise<boolean> }): void {
       if (registered || closing) throw new Error("Collaboration routes are already registered or shutting down");
       registered = true;
+      chatScopeStopDrain = new ChatScopeStopDrain({
+        db: options.db,
+        cancelSharedRun: async (...args) => {
+          if (!sharedAiOrchestrator) throw new Error("Shared execution orchestrator unavailable");
+          await sharedAiOrchestrator.cancelSharedRun(...args);
+        },
+        reconcileOwnerRuns: async (owner) => sharedAiOrchestrator?.reconcileActiveRuns(owner),
+        startTimer: options.startTimers !== false,
+      });
+      // A stop that committed before a restart resumes its drain beside serving.
+      void chatScopeStopDrain.recoverPending().catch((error: unknown) => {
+        console.warn("[collaboration-stop] startup drain recovery deferred", error instanceof Error ? error.name : "UnknownError");
+      });
       input.app.route("/", createCollaborationRoutes({
         cutoverGuard,
         runtimeId: options.config.runtimeId,
@@ -928,6 +944,7 @@ async function createPreparedGatewayCollaboration(options: {
         ...(organizationDrive ? { organizationDrive } : {}),
         ...(collaborativeAppReadiness ? { collaborativeAppReadiness } : {}),
         ...(input.teamChatSharesEnabled ? { teamChatSharesEnabled: input.teamChatSharesEnabled } : {}),
+        chatScopeStopDrain,
         onScopeCommitted: async (scopeId) => {
           await eventRegistry.broadcastScope(scopeId);
           // Spec 2710: a revoked or removed grant closes that member's live terminal at once.
@@ -1048,7 +1065,10 @@ async function createPreparedGatewayCollaboration(options: {
       participantResolver?.shutdown();
       verifier.shutdown();
       void ownerRuntimeSessions?.shutdown();
+      const drainingStops = chatScopeStopDrain;
+      chatScopeStopDrain = undefined;
       for (const [name, drain] of [
+        ["stop sharing drain", () => drainingStops?.shutdown()],
         ["shared AI", () => drainingSharedAi?.shutdown()],
         ["project transitions", () => drainingTransitions?.shutdown()],
         ["directory outbox", () => outbox.shutdown()],
@@ -1079,6 +1099,10 @@ async function createPreparedGatewayCollaboration(options: {
       // catalog and the file driver through their end hooks, so tearing these down first
       // would pull them out from under a notify that is still in flight.
       closeResourceServices();
+      // Stop-sharing drains finish their pass before the shared runtime they cancel through goes away;
+      // anything left stays accepted and resumes on the next start.
+      await chatScopeStopDrain?.shutdown();
+      chatScopeStopDrain = undefined;
       await sharedAiRuntime?.shutdown();
       sharedAiRuntime = undefined;
       chatExecutionAdapter = undefined;

@@ -274,12 +274,12 @@ export function grantRow(id: string, audience: { kind: "organization" } | { kind
 }
 
 export function queuedTurn(id: string, sharedScopeId: string | null, actorId: string,
-  status: "queued" | "claimed" = "queued", claimedRunId: string | null = null) {
+  status: "queued" | "claimed" = "queued", claimedRunId: string | null = null, sequence = 1) {
   return {
-    id, chat_id: chatId, client_request_id: `req_${id}`, actor_request_id: request(id.length + 100),
-    requesting_actor_id: actorId, collaboration_scope_id: sharedScopeId, accepted_seq: 1, payload_hash: "d".repeat(64),
+    id, chat_id: chatId, client_request_id: `req_${id}`, actor_request_id: request(100 + sequence),
+    requesting_actor_id: actorId, collaboration_scope_id: sharedScopeId, accepted_seq: sequence, payload_hash: "d".repeat(64),
     accepted_auth_epoch: 1, accepted_execution_generation: 1, accepted_execution_eligibility: null,
-    retry_of_queued_turn_id: null, position: id.length, status,
+    retry_of_queued_turn_id: null, position: sequence, status,
     parts: JSON.stringify([{ type: "text", text: "Pending" }]), driver_kind: "claude_code", instance_id: "claude_shared",
     selection: JSON.stringify({ instanceId: "claude_shared", model: "claude-opus-4-6" }),
     interaction_mode: "default", permission_mode: "supervised", execution_root: null, execution_root_fingerprint: null,
@@ -316,8 +316,8 @@ export async function seedSharedChat(fixture: CollaborationTestDatabase): Promis
     decided_at: now.toISOString(), membership_evidence_epoch: "1",
   }).execute();
   await fixture.db.insertInto("chat_queued_turns").values([
-    queuedTurn("qturn_shared_pending", scopeId, actors.editor),
-    queuedTurn("qturn_owner_private", null, actors.owner),
+    queuedTurn("qturn_shared_pending", scopeId, actors.editor, "queued", null, 1),
+    queuedTurn("qturn_owner_private", null, actors.owner, "queued", null, 2),
   ]).execute();
 }
 

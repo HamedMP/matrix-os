@@ -162,6 +162,8 @@ export interface CollaborationRouteOptions {
   collaborativeAppReadiness?: CollaborativeAppReadinessRouteDependencies;
   /** `team_chat_shares` (spec 2789 §19): new standalone org-bound Chat scopes. Absent or failing reads as off. */
   teamChatSharesEnabled?: () => Promise<boolean>;
+  /** Spec 2789 §19: durable drain of shared work still running when a standalone Chat stops sharing. */
+  chatScopeStopDrain?: Pick<import("./chat-scope-stop-drain.js").ChatScopeStopDrain, "drain">;
   resolveParticipant(actorId: string): Promise<Participant>;
   resolveInvitationIdentifier(identifier: string, organizationId: string): Promise<Participant>;
   invitationResolutionRateLimiter?: RateLimiter;

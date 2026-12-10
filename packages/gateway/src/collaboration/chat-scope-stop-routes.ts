@@ -47,8 +47,33 @@ export function registerChatScopeStopRoutes(routes: Hono, options: Collaboration
       }
     }
     await notifyScope(options, scopeId);
+    if (result.drainPending) await drainBriefly(options, { scopeId, actorId, clientRequestId: input.clientRequestId });
     return c.json(CollaborationScopeStopReceiptSchema.parse(result.receipt));
   }));
+}
+
+const STOP_DRAIN_WAIT_MS = 5_000;
+
+/**
+ * One bounded drain attempt after commit, with no database lock held. The receipt reports the committed
+ * stop either way; whatever is left is resumed by the drain sweep, including after a restart.
+ */
+async function drainBriefly(
+  options: CollaborationRouteOptions,
+  key: { scopeId: string; actorId: string; clientRequestId: string },
+): Promise<void> {
+  if (!options.chatScopeStopDrain) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      options.chatScopeStopDrain.drain(key),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, STOP_DRAIN_WAIT_MS); timer.unref?.(); }),
+    ]);
+  } catch (error: unknown) {
+    console.warn("[collaboration-stop] drain deferred to the sweep", error instanceof Error ? error.name : "UnknownError");
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**

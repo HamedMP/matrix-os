@@ -12,9 +12,15 @@
  * - the canonical Chat keeps its lifecycle and history; only its sharing binding is cleared,
  *   which is what returns the owner's AI runs to the private path;
  * - one content-free audit row with counts, plus revoked directory events (eight recipients each,
- *   one revision per event) so every recipient's Team entry is withdrawn.
+ *   one revision per event), each sent as a scope-wide revocation so every Team entry is withdrawn;
+ * - shared work that is already running is not touched here: the operation row stays `accepted`
+ *   as the durable drain marker (chat-scope-stop-drain.ts), and while it is accepted the execution
+ *   guard refuses private owner runs on the Chat and the share path refuses to re-share it.
+ * Lock order is scope row, then Chat row: the same as archive/restore/delete, collaboration commands
+ * and execution-eligibility reconciliation; the share path takes an existing direct scope's row
+ * before the Chat row too.
  * The receipt is stored as the operation result and replayed for the same request id and payload.
- * Callers notify streams only after this returns (after commit).
+ * Callers notify streams and start the drain only after this returns (after commit).
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -22,15 +28,14 @@ import {
   type CollaborationScopeStopReceipt,
 } from "@matrix-os/contracts";
 import { sql, type Kysely, type Transaction } from "kysely";
+import { z } from "zod/v4";
 import type { ChatRepository } from "../chat/repository.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import {
   CollaborationRepositoryError,
   jsonb,
   OPERATION_RETENTION_MS,
-  readOperationReplay,
   requireAcceptedOwner,
-  writeOperation,
 } from "./repository-shared.js";
 
 const OPERATION_KIND = "scope.stop";
@@ -74,6 +79,38 @@ export interface ChatScopeStopResult {
   receipt: CollaborationScopeStopReceipt;
   /** Non-owner actors whose access or entry ended in this commit; empty on replay. */
   revokedActorIds: string[];
+  /**
+   * Shared work of the old generation was still running at commit: the stop's operation stays
+   * `accepted` (the durable drain marker) and the Chat stays fenced until the drain finishes.
+   */
+  drainPending: boolean;
+}
+
+/** The stored operation result: the receipt plus the generation whose shared work the drain fences. */
+const StoredStopSchema = z.object({
+  receipt: CollaborationScopeStopReceiptSchema,
+  fencedGeneration: z.number().int().positive(),
+}).strict();
+
+const ACTIVE_RUN_STATES = ["accepted", "running", "waiting_for_approval", "waiting_for_input"] as const;
+/** Upper bound on running shared work handled per drain pass; the sweep picks up anything beyond. */
+export const MAX_DRAINED_RUNS = 100;
+
+/** Shared work of a scope that is claimed and not finished: a claimed turn whose run is missing or active. */
+export async function findRunningSharedWork(
+  executor: Kysely<OwnerCollaborationDatabase> | Transaction<OwnerCollaborationDatabase>,
+  scopeId: string,
+): Promise<Array<{ queuedTurnId: string; chatId: string; runId: string | null }>> {
+  const rows = await executor.selectFrom("chat_queued_turns as queued")
+    .leftJoin("chat_runs as run", "run.id", "queued.claimed_run_id")
+    .select(["queued.id as queued_id", "queued.chat_id", "queued.claimed_run_id", "run.status as run_status"])
+    .where("queued.collaboration_scope_id", "=", scopeId)
+    .where("queued.status", "=", "claimed")
+    .where((eb) => eb.or([eb("run.id", "is", null), eb("run.status", "in", [...ACTIVE_RUN_STATES])]))
+    .orderBy("queued.created_at").orderBy("queued.id")
+    .limit(MAX_DRAINED_RUNS)
+    .execute();
+  return rows.map((row) => ({ queuedTurnId: row.queued_id, chatId: row.chat_id, runId: row.claimed_run_id }));
 }
 
 interface Recipient {
@@ -120,8 +157,8 @@ export class ChatScopeStopRepository {
       .forUpdate()
       .executeTakeFirst();
     if (!scope || scope.owner_id !== input.actorId) throw new ChatScopeStopError("not_found", "Shared Chat not found");
-    const replay = await readOperationReplay<CollaborationScopeStopReceipt>(trx, input, OPERATION_KIND);
-    if (replay) return { receipt: CollaborationScopeStopReceiptSchema.parse(replay), revokedActorIds: [] };
+    const replay = await readStopReplay(trx, input);
+    if (replay) return { ...replay, revokedActorIds: [] };
     if (scope.kind === "project" || scope.membership_mode !== "direct" || scope.parent_scope_id !== null) {
       throw new ChatScopeStopError("project_access", "Project access is managed on the project");
     }
@@ -217,9 +254,14 @@ export class ChatScopeStopRepository {
       .where("status", "=", "queued")
       .returning("id")
       .execute();
+    const generation = Number(updated.authority_generation);
+    // Already-running shared work of the old generation is cancelled and drained after commit by the
+    // durable drain (never an external call under these locks). While its marker is accepted, the
+    // execution guard refuses private owner runs on this Chat and the share path refuses to re-share it.
+    const drainPending = (await findRunningSharedWork(trx, scope.id)).length > 0;
 
     // The Chat itself stays: same lifecycle and history. Clearing the binding ends the
-    // discussion-only fence, so the owner's runs take the private path again.
+    // discussion-only fence, so the owner's runs take the private path again once nothing is draining.
     const nextChatRevision = Number(chat.revision) + 1;
     const updatedChat = await trx.updateTable("chats").set({
       collaboration: null,
@@ -250,7 +292,6 @@ export class ChatScopeStopRepository {
       .where("scope_id", "=", scope.id)
       .executeTakeFirst();
     const firstSequence = Number(latest?.sequence ?? 0) + 1;
-    const generation = Number(updated.authority_generation);
     for (const [index, group] of chunks.entries()) {
       const eventId = this.createEventId();
       await trx.insertInto("collaboration_events").values({
@@ -301,15 +342,75 @@ export class ChatScopeStopRepository {
       reason_code: `grants:${receipt.revokedGrants};invitations:${receipt.revokedInvitations};queued:${receipt.cancelledQueuedTurns}`,
       created_at: now,
     }).execute();
-    await writeOperation(
-      trx, input, OPERATION_KIND, scope, receipt, now,
-      new Date(nowDate.getTime() + OPERATION_RETENTION_MS).toISOString(),
-    );
+    // The operation row is the receipt store and, while `accepted`, the durable drain marker keyed by
+    // scope and fenced generation; a restart resumes it from here.
+    await trx.insertInto("collaboration_operations").values({
+      scope_id: scope.id,
+      actor_id: input.actorId,
+      client_request_id: input.clientRequestId,
+      operation_kind: OPERATION_KIND,
+      payload_hash: input.payloadHash,
+      status: drainPending ? "accepted" : "completed",
+      result_ref: jsonb(StoredStopSchema.parse({ receipt, fencedGeneration: Number(scope.authority_generation) })),
+      expected_revision: input.expectedRevision,
+      accepted_auth_epoch: Number(scope.auth_epoch),
+      created_at: now,
+      expires_at: new Date(nowDate.getTime() + OPERATION_RETENTION_MS).toISOString(),
+    }).execute();
     return {
       receipt,
       revokedActorIds: recipients.map((recipient) => recipient.actorId).filter((actorId) => actorId !== scope.owner_id),
+      drainPending,
     };
   }
+}
+
+export const STOP_OPERATION_KIND = OPERATION_KIND;
+
+/** True while a stop of this Chat's direct scope still has old shared work to drain. */
+export async function hasPendingStopDrain(
+  executor: Kysely<OwnerCollaborationDatabase> | Transaction<OwnerCollaborationDatabase>,
+  owner: { type: "personal" | "organization"; ownerId: string },
+  chatId: string,
+): Promise<boolean> {
+  const row = await executor.selectFrom("collaboration_operations as operation")
+    .innerJoin("collaboration_scopes as scope", "scope.id", "operation.scope_id")
+    .select("operation.scope_id")
+    .where("scope.owner_type", "=", owner.type)
+    .where("scope.owner_id", "=", owner.ownerId)
+    .where("scope.kind", "=", "chat")
+    .where("scope.resource_id", "=", chatId)
+    .where("operation.operation_kind", "=", OPERATION_KIND)
+    .where("operation.status", "=", "accepted")
+    .limit(1)
+    .executeTakeFirst();
+  return Boolean(row);
+}
+
+export function parseStoredStop(value: unknown): z.infer<typeof StoredStopSchema> {
+  return StoredStopSchema.parse(typeof value === "string" ? JSON.parse(value) as unknown : value);
+}
+
+/** Same request and payload: the original receipt, whatever happened to the scope since. */
+async function readStopReplay(
+  trx: Transaction<OwnerCollaborationDatabase>,
+  input: ChatScopeStopInput,
+): Promise<{ receipt: CollaborationScopeStopReceipt; drainPending: boolean } | null> {
+  const row = await trx.selectFrom("collaboration_operations")
+    .select(["payload_hash", "status", "result_ref"])
+    .where("scope_id", "=", input.scopeId)
+    .where("actor_id", "=", input.actorId)
+    .where("client_request_id", "=", input.clientRequestId)
+    .where("operation_kind", "=", OPERATION_KIND)
+    .executeTakeFirst();
+  if (!row) return null;
+  if (row.payload_hash !== input.payloadHash) {
+    throw new CollaborationRepositoryError("conflict", "Operation key payload changed");
+  }
+  if (row.status === "failed" || row.result_ref === null) {
+    throw new CollaborationRepositoryError("conflict", "Operation has not completed");
+  }
+  return { receipt: parseStoredStop(row.result_ref).receipt, drainPending: row.status === "accepted" };
 }
 
 async function revokeMembers(

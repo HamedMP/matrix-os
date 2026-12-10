@@ -7,6 +7,8 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { toOutbox, type ChatOwner, type ChatOutboxEvent } from "../chat/records.js";
+import { CanonicalChatOrchestrationError, canonicalChatSafeError } from "../chat/orchestration-errors.js";
+import { hasPendingStopDrain } from "./chat-scope-stop.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import type { CollaborationScopeRecord } from "./repository.js";
 import { parseCollaborationAiEligibility } from "./chat-execution-adapter.js";
@@ -565,6 +567,15 @@ async function assertDiscussionOnlyChatExecutionAllowed(
     throw new CollaborationChatScopeError(
       "shared_execution_disabled",
       "AI is unavailable while this shared Chat is in discussion-only mode",
+    );
+  }
+  if (await hasPendingStopDrain(db, owner, chatId)) {
+    // Spec 2789 §19: sharing stopped and old shared work is still draining. Nothing private starts
+    // until it is fenced, so a collaborator's turn never continues under private owner execution;
+    // the owner sees a generic, retryable busy state.
+    throw new CanonicalChatOrchestrationError(
+      canonicalChatSafeError("run_unavailable", "Chat execution is temporarily busy.", true, ["retry"]),
+      503,
     );
   }
 }
