@@ -45,6 +45,7 @@
 .her-source-icon.is-activity { background-image: url("./assets/activity.svg"); }
 [data-studio-theme="dark"] .her-source-icon:is(.is-notion,.is-github,.is-users,.is-credit-card,.is-calendar-clock,.is-activity) { filter: invert(1); }
 .her-source-card { padding: 22px 24px; text-align: start; }
+.mxb-sources__review > .her-source-card { padding: 0; border: 0; background: transparent; }
 .her-source-card header, .her-source-card footer { display: flex; align-items: center; gap: 12px; }
 .her-source-card h2 { font-size: 15px; margin: 0; }
 .her-source-card h3, .her-findings h3 {

@@ -182,7 +182,7 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
           })}
         </ul>
       )}
-      <Dialog tone="studio" open={Boolean(reviewing)} onClose={closeReview} className="ph-no-capture"
+      <Dialog tone="studio" open={Boolean(reviewing)} onClose={closeReview} className="mxb-sources__review ph-no-capture"
         aria-label={reviewing ? NAMES[reviewing.kind] + " access" : undefined}>
         {reviewing && (
           <>
