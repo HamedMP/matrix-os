@@ -111,6 +111,7 @@
     "#bots": "./src/bots/index.ts",
     "#bots/*": "./src/bots/*.ts",
     "#rabbits/*": "./src/rabbits/*.ts",
+    "#academy/*": "./src/academy/*.ts",
     "#chat-event-wire": "./src/chat-event-wire.ts",
     "#sync": "./src/sync.ts",
     "#app-ai": "./src/app-ai.ts",
