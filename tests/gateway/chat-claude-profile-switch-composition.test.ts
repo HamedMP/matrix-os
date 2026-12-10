@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccountPoolRepository } from "../../packages/gateway/src/ai-accounts/repository";
+import { ClaudePoolBindingRepository, claudePoolInstanceId } from "../../packages/gateway/src/ai-accounts/claude-pool-binding-repository";
+import { inspectClaudePoolProfile } from "../../packages/gateway/src/ai-accounts/profile-dirs";
+import { createClaudeNativeAccountMetadataReader } from "../../packages/gateway/src/ai-providers/claude-native-account-metadata";
 import { SwitchEventRepository, createAccountSwitcher, type AccountSwitchPort, type AutomaticSwitchExecutor } from "../../packages/gateway/src/ai-accounts/switch-events";
 import { ACCOUNT_SWITCH_PORT } from "../../packages/gateway/src/lifecycle/register";
 import { startChatAccountSwitchStudio } from "../../packages/gateway/src/chat/account-switch-studio";
@@ -15,6 +18,7 @@ import { ChatRepository } from "../../packages/gateway/src/chat/repository";
 import { createCanonicalChatRuntime } from "../../packages/gateway/src/chat/runtime";
 import type { CanonicalCliSpawn } from "../../packages/gateway/src/chat/cli-process";
 import type { StudioV2ModuleContext } from "../../packages/gateway/src/server/studio-v2-startup";
+import { createGatewayClaudeProfileServices } from "../../packages/gateway/src/server/claude-profile-services";
 import { accountSettings, settingsSource, switchCatalog } from "../fixtures/chat-account-switch";
 import { claudeProfileWorld, fakeClaudeChild } from "../fixtures/claude-profile";
 import { createAccountTestDatabase } from "./ai-accounts/database-fixture";
@@ -47,7 +51,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-type Options = { optedIn?: boolean; lostAck?: boolean; sourceInstance?: string; prepare?: (scene: Scene) => void; gateOff?: boolean };
+type Options = { optedIn?: boolean; lostAck?: boolean; sourceInstance?: string; prepare?: (scene: Scene) => void; gateOff?: boolean; durable?: boolean };
 type Scene = Awaited<ReturnType<typeof claudeProfileWorld>> & { workInstance: string; maxInstance: string;
   rechecks: { counts: Map<string, number>; before?: (n: number, instanceId: string) => void } };
 
@@ -71,25 +75,42 @@ async function scenario(options: Options = {}) {
   const switcher = createAccountSwitcher({ homePath: home, pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
 
   // Two isolated profiles under WS-15's real resolver, bound to the pool members.
+  const maxInstance = options.durable ? claudePoolInstanceId(maxMember!.id) : "claude_code_max";
+  const workInstance = options.durable ? claudePoolInstanceId(workMember!.id) : "claude_code_work";
   const profiles = await claudeProfileWorld(home, [
-    { memberId: maxMember!.id, instanceId: "claude_code_max", accountRef: "account_max", kind: "personal_subscription",
+    { memberId: maxMember!.id, instanceId: maxInstance, accountRef: "account_max", kind: "personal_subscription",
       email: "hamed@example.test", subscriptionType: "max" },
-    { memberId: workMember!.id, instanceId: "claude_code_work", accountRef: "account_work", kind: "team_seat",
+    { memberId: workMember!.id, instanceId: workInstance, accountRef: "account_work", kind: "team_seat",
       email: "hamed@work.example.test", orgId: "org-work", subscriptionType: "enterprise" },
   ], runtime);
-  const scene: Scene = { ...profiles, workInstance: "claude_code_work", maxInstance: "claude_code_max", rechecks: { counts: new Map() } };
+  const scene: Scene = { ...profiles, workInstance, maxInstance, rechecks: { counts: new Map() } };
   const resolver = { resolve: profiles.resolver.resolve, recheck: async (handle: Parameters<typeof profiles.resolver.recheck>[0]) => {
     const n = (scene.rechecks.counts.get(handle.instanceId) ?? 0) + 1;
     scene.rechecks.counts.set(handle.instanceId, n);
     scene.rechecks.before?.(n, handle.instanceId);
     return profiles.resolver.recheck(handle);
   } };
-  const claudeProfiles = createClaudeProfileConsumer({ enabled: options.gateOff !== true, runtime, resolver, readBinding: profiles.readBinding,
-    readRunAdmission: (scope, chatId, runId) => readChatSwitchSourceRun(chatRepository.kysely, scope as typeof owner, chatId, runId) });
+  let claudeProfiles: ReturnType<typeof createClaudeProfileConsumer>;
+  if (options.durable) {
+    const repository = new ClaudePoolBindingRepository(ownerDb, runtime, home);
+    for (const member of [maxMember!, workMember!]) {
+      const isolatedProfile = await inspectClaudePoolProfile(home, member.id);
+      if (!isolatedProfile) throw new Error("Missing isolated test profile");
+      const readMetadata = createClaudeNativeAccountMetadataReader({
+        isolatedProfile, cwd: home, environment: { HOME: home }, executable: "/test/claude", runCommand: profiles.runCommand,
+      });
+      expect(await repository.bind({ memberId: member.id, baseGeneration: 0, metadata: await readMetadata() })).toMatchObject({ status: "bound" });
+    }
+    claudeProfiles = createGatewayClaudeProfileServices({ ...runtime, homePath: home, ownerDb, chatDb: chatRepository.kysely,
+      isEnabled: async () => options.gateOff !== true, runCommand: profiles.runCommand });
+  } else {
+    claudeProfiles = createClaudeProfileConsumer({ enabled: options.gateOff !== true, runtime, resolver, readBinding: profiles.readBinding,
+      readRunAdmission: (scope, chatId, runId) => readChatSwitchSourceRun(chatRepository.kysely, scope, chatId, runId) });
+  }
 
   // The fake Claude CLI: every account but the work profile is at its weekly limit.
-  const maxDir = profiles.directories.claude_code_max!;
-  const workDir = profiles.directories.claude_code_work!;
+  const maxDir = profiles.directories[maxInstance]!;
+  const workDir = profiles.directories[workInstance]!;
   const spawnFn = ((_command, _args, spawnOptions) => fakeClaudeChild(spawnOptions.env.CLAUDE_CONFIG_DIR !== workDir ? WEEKLY_LIMIT : [
     { type: "system", subtype: "init", session_id: "session_work", model: "claude-opus-5" },
     { type: "result", subtype: "success", result: "AST stage done.", session_id: "session_work" },
@@ -103,7 +124,8 @@ async function scenario(options: Options = {}) {
     resolveCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: "shared-login-key" } }) });
 
   const chat = await createCanonicalChatRuntime({
-    repository: chatRepository, homePath: home, catalog: { getCatalog: async () => catalog },
+    repository: chatRepository, homePath: home, catalog: { getCatalog: async () => options.durable
+      ? switchCatalog([maxInstance, workInstance].map(id => ({ id, driverKind: "claude_code" }))) : catalog },
     adapters: new CanonicalChatProviderRegistry([claude]),
     executionRoots: { resolve: async (_owner, ref) => root(String((ref as { projectId: string }).projectId)),
       revalidate: async (_owner, provenance) => root(String((provenance.ref as { projectId: string }).projectId)) },
@@ -125,7 +147,7 @@ async function scenario(options: Options = {}) {
   await chatRepository.create(owner, { id: "chat_parser", clientRequestId: "req_parser_chat", title: "Parser refactor", projectId: "project_alpha" });
   const admitted = await chat.orchestrator.admitTurn(principal, owner, "chat_parser", {
     clientRequestId: "req_parser_turn", baseRevision: 0, parts: [{ type: "text", text: "Refactor the parser into tokenizer and AST stages." }],
-    selection: { instanceId: options.sourceInstance ?? "claude_code_max", model: "claude-opus-5" }, interactionMode: "default",
+    selection: { instanceId: options.sourceInstance ?? maxInstance, model: "claude-opus-5" }, interactionMode: "default",
     permissionMode: "full_access", executionRoot: { kind: "project", projectId: "project_alpha" },
   });
   const settle = async () => { await chat.orchestrator.drain(); await chat.accountSwitch.sink.settled(); await chat.orchestrator.drain(); };
@@ -138,11 +160,12 @@ async function scenario(options: Options = {}) {
 
 describe("Claude Max to a separate work account", () => {
   it("continues the limited task once on the verified work profile with the same model, project and modes", async () => {
-    const s = await scenario();
+    const s = await scenario({ durable: true });
 
     // The Max run used only the Max profile, stopped at its limit and stays paused.
     expect(s.spawns[0]!.env).toMatchObject({ HOME: s.maxDir, CLAUDE_CONFIG_DIR: s.maxDir });
-    expect(await s.runs("chat_parser")).toEqual([expect.objectContaining({ status: "failed", instance_id: "claude_code_max", account_ref: "account_max" })]);
+    expect(await s.runs("chat_parser")).toEqual([expect.objectContaining({ status: "failed", instance_id: s.scene.maxInstance,
+      account_ref: "account_max", claude_profile_generation: 1 })]);
 
     // WS-15 recorded one completed switch to the work member.
     const recorded = await s.events.recent();
@@ -164,8 +187,8 @@ describe("Claude Max to a separate work account", () => {
     expect(spawn!.args.join(" ")).not.toContain("session_max");
 
     const [fork] = await s.forks();
-    expect(await s.runs(fork!.id)).toEqual([expect.objectContaining({ status: "completed", instance_id: "claude_code_work",
-      account_ref: "account_work", interaction_mode: "default", permission_mode: "full_access" })]);
+    expect(await s.runs(fork!.id)).toEqual([expect.objectContaining({ status: "completed", instance_id: s.scene.workInstance,
+      account_ref: "account_work", claude_profile_generation: 1, interaction_mode: "default", permission_mode: "full_access" })]);
     const prompt = await s.chatRepository.kysely.selectFrom("chat_messages").select("parts").where("chat_id", "=", fork!.id)
       .where("role", "=", "user").execute();
     expect(JSON.stringify(prompt)).toContain(CONTINUATION_INSTRUCTION.slice(0, 40));

@@ -15,6 +15,7 @@ export function createGatewayClaudeProfileServices(options: {
   ownerDb: Kysely<unknown> | null;
   chatDb: Kysely<ChatDatabase>;
   isEnabled: () => Promise<boolean>;
+  runCommand?: Parameters<typeof createClaudePoolProfileResolver>[0]["runCommand"];
 }) {
   const { ownerId, machineId, runtimeSlot, homePath, ownerDb, chatDb } = options;
   if (!ownerId || !machineId || !runtimeSlot || !ownerDb) return null;
@@ -23,7 +24,7 @@ export function createGatewayClaudeProfileServices(options: {
   const readBinding = async (instanceId: string) => await options.isEnabled() ? repository.readBinding(instanceId) : null;
   const resolver = createClaudePoolProfileResolver({
     runtime, readBinding, cwd: homePath, executable: "claude",
-    environment: buildAgentRuntimeEnvironment(homePath),
+    environment: buildAgentRuntimeEnvironment(homePath), runCommand: options.runCommand,
   });
   return createClaudeProfileConsumer({
     enabled: true, resolver, runtime, readBinding,
