@@ -38,6 +38,7 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
   }
   const runtime = await startRabbits({
     ownerDb: ctx.chatKysely,
+    homePath: ctx.homePath,
     ...(ctx.osViewState && ctx.env.MATRIX_RUNTIME_SLOT && ctx.env.MATRIX_MACHINE_ID ? { destination: {
       machineId: ctx.env.MATRIX_MACHINE_ID, name: ctx.env.MATRIX_COMPUTER_LABEL?.trim().slice(0, 80) || undefined,
       control: Boolean(ctx.env.UPGRADE_TOKEN && ctx.env.MATRIX_SUBSTRATE !== "owned" && ctx.env.MATRIX_PREVIEW_RUNTIME !== "true"),
