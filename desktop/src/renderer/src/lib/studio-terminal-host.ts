@@ -5,9 +5,11 @@
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
 import { useEffect, useState } from "react";
 import { TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
+import { matrixClientFor } from "./matrix-client";
 import { AppError } from "./errors";
 import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
@@ -122,6 +124,18 @@ function computerClient(computerId: string): ApiClient | null {
   if (computerId === studioComputerIdForSlot(runtimeSlot ?? "primary")) return api;
   const slot = useRuntimeComputers.getState().computers.find((computer) => studioComputerIdForSlot(computer.runtimeSlot) === computerId)?.runtimeSlot;
   return slot ? api.forRuntime(slot) : null;
+}
+
+export async function readStudioResumeCommand(
+  computerId: string,
+  request: AppOsInput<"agents.sessions.resumeCommand">,
+  signal: AbortSignal,
+) {
+  const generation = captureRuntimeGeneration();
+  const api = computerClient(computerId);
+  if (!api) return null;
+  const result = await matrixClientFor(api).agents.sessions.resumeCommand(request, { signal });
+  return isCurrentRuntimeGeneration(generation) ? result : null;
 }
 
 /**
