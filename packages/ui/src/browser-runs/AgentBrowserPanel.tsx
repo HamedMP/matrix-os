@@ -59,13 +59,30 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl, accessSt
   );
 }
 
+/** The Chat's run this computer hasn't listed: the run id, or null when the Chat has none or it's listed here. */
+function chatRunMissingHere(requestedRunId: string | null | undefined, runs: readonly BrowserRun[]): string | null {
+  if (!requestedRunId) return null;
+  return runs.some((run) => run.runId === requestedRunId) ? null : requestedRunId;
+}
+
+const NO_CHAT_RUN = <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
+
 /**
- * The open Chat named its run to the panel (`null`: it has none active) and that run isn't on this computer's
- * list, so following "the active run here" would show another Chat's run. `undefined`: no Chat has spoken.
+ * The open Chat's run isn't on this computer's list (ui-review): name the computer it's on rather than claim no
+ * agent is browsing. One on this computer that isn't listed yet loads until the panel's poll lists it; a run that
+ * can't be read (pruned) leaves the Chat's empty state. Never another Chat's run (Figma 84.6-84.8).
  */
-function chatHasNoRunHere(requestedRunId: string | null | undefined, runs: readonly BrowserRun[]): boolean {
-  if (requestedRunId === undefined) return false;
-  return requestedRunId === null || !runs.some((run) => run.runId === requestedRunId);
+function ChatRunElsewhere({ client, runId, computerId }: { client: BrowserRunsClient; runId: string; computerId: string }) {
+  const run = useSectionResource((signal) => client.get({ runId }, { signal }), `run:${runId}`);
+  if (run.status === "error") return NO_CHAT_RUN;
+  if (!run.data || (normalizeBrowserComputerId(run.data.computerId) ?? run.data.computerId) === computerId) {
+    return <SectionLoading slow={run.slow} label="Loading agent browser" />;
+  }
+  return (
+    <div className="ph-no-capture h-full">
+      <EmptyState icon={Globe} title={`This chat's agent uses ${run.data.computerName}`} description="Its browser window is on that computer, not this one." />
+    </div>
+  );
 }
 
 /**
@@ -93,7 +110,10 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   }, { openRunWindow: onOpenRunWindow });
   const list = runs.data?.runs ?? [];
   const accessState = access.data?.state ?? null;
-  useLiveRefresh(hasActiveRun(list) || health.failing || access.status === "error", reloadAll, health.intervalMs);
+  // Judged on a loaded list only: counting it while the first list loads would poll over that load and restart it.
+  const missingRunId = pinned || !runs.data ? null : chatRunMissingHere(requested?.runId, list);
+  // A Chat's run the list doesn't have yet (just started) keeps the panel polling until it shows.
+  useLiveRefresh(hasActiveRun(list) || missingRunId !== null || health.failing || access.status === "error", reloadAll, health.intervalMs);
   const run = followedRun(list, pinned ?? requested?.runId ?? null, { accessState });
 
   if (!runs.data) {
@@ -102,12 +122,10 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
       ? <SectionError title="Agent browser unavailable" onRetry={reloadAll} />
       : <SectionLoading slow={runs.slow} label="Loading agent browser" />;
   }
-  // The open Chat said it has no active run, or its run is on another computer: show nothing of another Chat's
-  // (Figma 84.6-84.8).
-  if (!pinned && chatHasNoRunHere(requested?.runId, list)) {
-    // Masked like the rest of the panel (session replay never records browser-runs surfaces).
-    return <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
-  }
+  // The open Chat said it has no active run: show nothing of another Chat's (Figma 84.6-84.8). Masked like the
+  // rest of the panel (session replay never records browser-runs surfaces).
+  if (!pinned && requested?.runId === null) return NO_CHAT_RUN;
+  if (missingRunId) return <ChatRunElsewhere key={missingRunId} client={client} runId={missingRunId} computerId={scopedComputerId} />;
   if (!run) return <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
   return (
     <div className="bu-panel st-root ph-no-capture" data-testid="agent-browser-panel">

@@ -159,7 +159,28 @@ describe("Agent browser panel shows only the open Chat's run", () => {
     // Once the Chat shows its run it has named it to the panel; judge the settled panel, not a loading moment.
     await chat.findByTestId("browser-run-card");
     await waitFor(() => expect(panel.queryByTestId("browser-control-bar")).toBeNull());
-    expect(panel.getByText("No agent is browsing for this chat")).toBeTruthy();
+    // ui-review: "No agent is browsing" would be untrue; the panel names the computer the Chat's run is on.
+    expect(await panel.findByText("This chat's agent uses Main computer")).toBeTruthy();
+    expect(panel.queryByText("No agent is browsing for this chat")).toBeNull();
+  });
+
+  // ui-review: the panel only polls while its list has an active run, so a Chat's just-started run that the
+  // first list missed stayed hidden. It keeps polling while the Chat's run is absent from this computer's list.
+  it("picks up the Chat's run once this computer lists it, even with no other active run here", async () => {
+    const base = createBrowserRunsFixtureClient({ now });
+    let listed = false;
+    const client = { ...base, list: async (...args: Parameters<typeof base.list>) => {
+      const page = await base.list(...args);
+      return listed ? page : { ...page, runs: [] };
+    } };
+    act(() => showRunInAgentPanel("run-flights"));
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={40} />).container);
+    // A few poll intervals with the run unlisted: no run shows, and it isn't called another computer's.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(panel.queryByTestId("browser-control-bar")).toBeNull();
+    expect(panel.queryByText(/This chat's agent uses/)).toBeNull();
+    listed = true;
+    expect(await panel.findByText("united.com/en/us/fsr/choose-flights", {}, { timeout: 2000 })).toBeTruthy();
   });
 });
 
