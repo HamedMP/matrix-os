@@ -11,7 +11,11 @@ afterEach(async () => { vi.useRealTimers(); for (const close of cleanup.splice(0
 const OWNER = "user_owner";
 const REF = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 
-async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<unknown>, confirmLease = async () => true) {
+async function fixture(
+  withWorkspace: (run: () => Promise<unknown>) => Promise<unknown>,
+  confirmLease = async () => true,
+  client: "app" | "browser" = "app",
+) {
   const homePath = await mkdtemp(join(tmpdir(), "app-os-lease-"));
   const ownership = createTerminalLiveOwnership();
   cleanup.push(async () => { ownership.close(); await rm(homePath, { recursive: true, force: true }); });
@@ -37,7 +41,7 @@ async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<u
     logBestEffortFailure: vi.fn(),
     logUnexpectedWsSendFailure: vi.fn(),
   }, {
-    principal: { userId: OWNER, source: "jwt" }, terminalRef: REF, client: "app", lease: "exclusive", confirmLease,
+    principal: { userId: OWNER, source: "jwt" }, terminalRef: REF, client, lease: "exclusive", confirmLease,
     cols: 80, rows: 24, fromSeq: 0, binaryInput: false, nativeScroll: false,
   }, sink);
   return {
@@ -54,13 +58,24 @@ async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<u
   };
 }
 
+it("preserves the current writer when a browser reconnect closes during authorization", async () => {
+  const f = await fixture((run) => run(), undefined, "browser");
+  f.session.close();
+  f.list();
+  await f.session.settled;
+
+  expect(f.writer()).toBe("writer");
+  expect(f.onRevoked).not.toHaveBeenCalled();
+  expect(f.attach).not.toHaveBeenCalled();
+});
+
 describe("an app's exclusive lease", () => {
   it("is never claimed when the app closes while its attach is still authorizing", async () => {
     const f = await fixture((run) => run());
     f.session.close();
     f.list();
     // The attach gives up here, after its authorization settled.
-    await vi.waitFor(() => expect(f.detach).toHaveBeenCalled());
+    await f.session.settled;
     expect(f.onRevoked).not.toHaveBeenCalled();
     expect(f.writer()).toBe("writer");
     expect(f.attach).not.toHaveBeenCalled();

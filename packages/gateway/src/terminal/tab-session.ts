@@ -232,6 +232,9 @@ export function createTerminalTabSession(
       consumeSessionAttachment: workspaceSessionRuntimeBridge.consumeSessionAttachment,
       requiresAttachmentToken: (ref) => hasActiveWorkspaceSessionForTerminalRef(homePath, ref),
     });
+    // The socket may have closed while its access checks were pending. A
+    // disconnected viewer must never revoke the lease of the live writer.
+    if (gone()) return;
     const sizeLease = createTerminalSizeLease(terminalRef, (frame) => { stream?.send(frame); });
     const liveKey = `${principal.userId}:${refKey}`;
     const joinLiveOwnership = () => {
@@ -260,7 +263,7 @@ export function createTerminalTabSession(
       sink.send({ ...frame, ownership: role, ...(leaseEpoch === null ? {} : { leaseEpoch }) });
     };
     if (!joinsLate) joinLiveOwnership();
-    // The peer may have left during authorization, before there was a lease for close() to release.
+    // A revocation callback may close the transport during the claim.
     if (gone()) {
       terminalLiveOwnership.detach(liveKey, ownershipViewerId);
       ownershipKey = null;

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import type { UpgradeWebSocket, WSContext, WSEvents } from "hono/ws";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as tabSessions from "../../packages/gateway/src/terminal/tab-session.js";
 import { registerTerminalWebSocketRoutes } from "../../packages/gateway/src/server/terminal-ws-routes.js";
 import { createTerminalLiveOwnership } from "../../packages/gateway/src/terminal-live-ownership.js";
 
@@ -104,15 +105,15 @@ describe("/ws/terminal/tab attach lifecycle", () => {
   it("never reaches the runtime or keeps a viewer when the socket closes during authorization", async () => {
     const authorization = gate();
     const route = tabRoute({ authorization: authorization.passed });
+    const sessions = vi.spyOn(tabSessions, "createTerminalTabSession");
+    onTestFinished(() => { sessions.mockRestore(); });
     const peer = await route.open("&lease=exclusive");
     expect(route.listWorkspaces).toHaveBeenCalledOnce();
 
     peer.disconnect();
-    const attachOwnership = vi.spyOn(route.ownership, "attach");
     authorization.open();
 
-    await vi.waitFor(() => expect(attachOwnership).toHaveBeenCalledOnce());
-    await settle();
+    await sessions.mock.results[0]!.value.settled;
     expect(route.ownership.attachedViewerCount()).toBe(0);
     expect(route.attach).not.toHaveBeenCalled();
     expect(peer.sent).toEqual([]);
