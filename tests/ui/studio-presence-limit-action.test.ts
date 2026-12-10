@@ -3,7 +3,7 @@
 // (launch decision: 'Choose another account' opens Settings › Account pool, no relaunch).
 import { describe, expect, it, vi } from "vitest";
 import { resolveTerminalAgentStatus } from "../../packages/contracts/src/terminal-agent-status.js";
-import { presenceFromAgentStatus, presenceLimitAction } from "../../packages/ui/src/studio/model/terminal-presence.js";
+import { presenceActivity, presenceFromAgentStatus, presenceLimitAction } from "../../packages/ui/src/studio/model/terminal-presence.js";
 import { createStudioHost, openAccountPool } from "../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = 1_796_900_000_000;
@@ -51,5 +51,26 @@ describe("openAccountPool", () => {
     handle.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
     expect(opened).toEqual([["agents-providers", { pool: "claude" }], ["agents-providers", undefined]]);
     warn.mockRestore();
+  });
+});
+
+describe("presenceActivity at a usage limit", () => {
+  const at = { nowMs: Date.UTC(2026, 11, 10, 10, 30), timeZone: "Europe/Berlin", locale: "en-US" };
+
+  it("says when the limit resets, compactly, from the parsed time instead of the agent's long line", () => {
+    const codex = {
+      status: "needs-you" as const, kind: "limit" as const,
+      activity: "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:42 PM.",
+      limit: { window: "unknown" as const, resetsAt: "2026-12-10T14:42:00.000Z" },
+    };
+    expect(presenceActivity(codex, at)).toBe("Usage limit · resets 3:42 PM");
+    const weekly = { ...codex, limit: { window: "week" as const, resetsAt: "2026-12-15T01:00:00.000Z" } };
+    expect(presenceActivity(weekly, at)).toBe("Usage limit · resets Dec 15, 2:00 AM");
+  });
+
+  it("falls back to the agent's line when the reset time is unknown, and leaves other states alone", () => {
+    expect(presenceActivity({ status: "needs-you", kind: "limit", activity: "You've hit your usage limit", limit: { window: "unknown", resetsAt: null } }, at))
+      .toBe("Usage limit · You've hit your usage limit");
+    expect(presenceActivity({ status: "needs-you", kind: "permission", activity: "rm -rf dist" }, at)).toBe("Needs approval · rm -rf dist");
   });
 });
