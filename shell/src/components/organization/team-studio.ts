@@ -14,6 +14,7 @@ import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 import { isLocalOrganizationPreview, useDirectoryWithLocalPreview } from "./local-preview-directory";
+import { openTeamShared, useWebTeamSharedDirectory } from "./team-shared-directory";
 
 const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin }));
 /** Last organization the pane rendered with, for rail and ⌘K handlers outside React. */
@@ -61,6 +62,9 @@ export function registerTeamStudio(host: StudioHost): () => void {
     getActiveOrganization: () => lastActive,
     useInviteLinksEnabled,
     useSidebarFlagLookup: useShellFlagLookup,
+    // ENG-767: Shared with me (shown only while studio_v2_team_sharing is on; registerTeamStudioWith gates it).
+    useSharedDirectory: useWebTeamSharedDirectory,
+    openShared: openTeamShared,
     events: focusEvents,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch((error: unknown) => {
