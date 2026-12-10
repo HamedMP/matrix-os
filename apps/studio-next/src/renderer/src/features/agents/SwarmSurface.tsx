@@ -47,14 +47,17 @@ export function SwarmSurface({ active }: SurfaceProps) {
   if (!active) return null;
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface-base">
-      <header className="flex h-10 shrink-0 items-center gap-3 border-b border-border-default px-4">
-        <h1 className="type-body-strong m-0 text-text-primary">Swarm</h1>
-        <span className="type-small text-text-muted">{rows.length} agents · {computerCount} {computerCount === 1 ? "computer" : "computers"}</span>
+      {/* Beside an open right panel the header narrows: the count truncates and the filter shrinks; nothing paints over the panel. */}
+      <header className="flex h-10 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-b border-border-default px-4">
+        <h1 className="type-body-strong m-0 shrink-0 text-text-primary">Swarm</h1>
+        <span className="type-small min-w-0 truncate whitespace-nowrap text-text-muted">{rows.length} agents · {computerCount} {computerCount === 1 ? "computer" : "computers"}</span>
         <span className="min-w-0 flex-1" />
-        <SegmentedControl<SwarmChip> label="Filter agents by state" variant="plain" value={chip} onChange={setChip}
-          options={CHIPS.map((c) => ({ value: c.id, label: c.label, count: counts[c.id] }))} />
-        <Input aria-label="Filter agents" placeholder="Filter agents" value={query} onChange={(event) => setQuery(event.target.value)} className="w-[220px]" lead={<Icon icon={Search} size={14} className="text-text-muted" />} />
-        <Button variant="primary" size="sm" icon={Plus} onClick={() => openNewAgent()}>New task</Button>
+        <div className="shrink-0">
+          <SegmentedControl<SwarmChip> label="Filter agents by state" variant="plain" value={chip} onChange={setChip}
+            options={CHIPS.map((c) => ({ value: c.id, label: c.label, count: counts[c.id] }))} />
+        </div>
+        <Input aria-label="Filter agents" placeholder="Filter agents" value={query} onChange={(event) => setQuery(event.target.value)} className="w-[220px] min-w-[120px] shrink" lead={<Icon icon={Search} size={14} className="text-text-muted" />} />
+        <Button variant="primary" size="sm" icon={Plus} className="shrink-0" onClick={() => openNewAgent()}>New task</Button>
       </header>
       {visible.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">
