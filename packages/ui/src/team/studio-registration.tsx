@@ -9,7 +9,7 @@
  */
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { LayoutGrid, Link2, Server, UserPlus, Users } from "lucide-react";
+import { ChartNoAxesColumnIncreasing, LayoutGrid, Link2, Server, UserPlus, Users } from "lucide-react";
 import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
@@ -18,6 +18,7 @@ import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { OrganizationEmptyState } from "../settings/organization/OrganizationEmptyState.js";
+import { OrgAnalyticsGallery } from "./OrgAnalyticsGallery.js";
 import type { TeamClient } from "./team-client.js";
 import { registerFactoryPreviews } from "./factory/register-previews.js";
 import { TeamBoardGallery } from "./assignment/TeamBoardGallery.js";
@@ -33,6 +34,7 @@ export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
 export const FLEET_TAB_PATH = "__fleet__";
 export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
 const TEAM_BOARD_PREVIEW_PATH = "__team-board-preview__";
+const TEAM_ANALYTICS_PREVIEW_PATH = "__team-analytics-preview__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -169,6 +171,11 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
       registerStudioCommand({ id: "team.board.preview", group: "Team", title: "Preview Team board", keywords: ["tickets", "assignment"],
         icon: LayoutGrid, flag: TEAM_STUDIO_FLAG,
         run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_BOARD_PREVIEW_PATH }, { title: "Board · matrix-os" }) }),
+      registerTabSurface({ id: `builtin:${TEAM_ANALYTICS_PREVIEW_PATH}`, kind: "builtin", path: TEAM_ANALYTICS_PREVIEW_PATH,
+        title: "Org analytics", icon: ChartNoAxesColumnIncreasing, railId: "team", component: OrgAnalyticsGallery, flag: TEAM_STUDIO_FLAG }),
+      registerStudioCommand({ id: "team.analytics.preview", group: "Team", title: "Preview organization analytics", keywords: ["usage", "ROI", "adoption"],
+        icon: ChartNoAxesColumnIncreasing, flag: TEAM_STUDIO_FLAG,
+        run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_ANALYTICS_PREVIEW_PATH }, { title: "Org analytics" }) }),
     ] : []),
     registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
