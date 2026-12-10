@@ -169,7 +169,10 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }
     // Spec 652 C1: phone push registrations and their registration counter.
-    await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner);
+    // Their own migration scope creates both tables together.
+    if (await hasTable(trx, 'push_devices')) {
+      await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner);
+    }
     await trx.executor.deleteFrom('ai_funded_upstream_preference_audit')
       .where('owner_id', '=', owner).execute();
     await trx.executor.deleteFrom('ai_funded_upstream_preferences')
