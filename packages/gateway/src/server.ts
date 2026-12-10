@@ -1303,6 +1303,7 @@ export async function createGateway(config: GatewayConfig) {
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
     logUnexpectedJsonParseFailure, projectPathAdmission: officeDocuments.projectPathAdmission,
     appFileApprovals: appOs.fileApprovals,
+    personalWrites: { broadcastToOwner },
   });
 
   registerAppIntegrationCapabilities(app, {

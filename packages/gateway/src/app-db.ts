@@ -1,5 +1,5 @@
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { parseAppSlug, isSafeName, type AppSlug } from "./app-db-types.js";
 
@@ -17,6 +17,7 @@ export interface AppDb {
     uniqueIndexes?: string[],
   ): Promise<void>;
   raw(query: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+  transaction<T>(work: (transaction: Transaction<unknown>) => Promise<T>): Promise<T>;
   destroy(): Promise<void>;
 }
 
@@ -215,6 +216,8 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
       const result = await sql.raw(query).execute(kysely);
       return { rows: (result.rows ?? []) as Record<string, unknown>[] };
     },
+
+    transaction: (work) => kysely.transaction().execute(work),
 
     destroy(): Promise<void> {
       destroyPromise ??= (async () => {

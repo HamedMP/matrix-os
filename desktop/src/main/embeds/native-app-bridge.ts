@@ -5,7 +5,10 @@ import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./nativ
 import { registerNativeAppOfficeHomeIpc, type NativeAppOfficeHomeRequester } from "./native-app-office-home";
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
-import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
+import {
+  APP_DATA_CHANGE_CHANNEL, AcceptChoreSwapResultSchema, AppDataChangeSchema, isAppDataChangeForIdentity,
+  MergePeopleResultSchema, PersonalWritesAvailabilitySchema,
+} from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
 import { nativeBrowserProduct } from "../../shared/browser-products";
@@ -15,6 +18,7 @@ import { NATIVE_APP_OPEN_CHAT_CHANNEL, NativeAppOpenChatRequestSchema, type Nati
 import {
   NATIVE_APP_QUERY_CHANNEL,
   NativeAppQuerySchema,
+  isPersonalAppQuery,
   type NativeAppQuery,
 } from "../../shared/native-app-bridge";
 import {
@@ -52,6 +56,12 @@ function parseQueryResponse(query: NativeAppQuery, value: unknown): unknown {
         return z.strictObject({ ids: z.array(z.string().min(1).max(512)).max(200) });
       case "compareAndSwap":
         return z.strictObject({ ok: z.boolean() });
+      case "personalWritesAvailable":
+        return PersonalWritesAvailabilitySchema;
+      case "mergePeople":
+        return MergePeopleResultSchema;
+      case "acceptChoreSwap":
+        return AcceptChoreSwapResultSchema;
       case "update":
       case "bulkUpdate":
       case "delete":
@@ -171,6 +181,11 @@ export function createNativeAppQueryRequester(
   return async (slug, rawQuery) => {
     if (!isSafeAppIdentity(slug)) throw new Error("invalid app identity");
     const query = NativeAppQuerySchema.parse(rawQuery);
+    if ((query.action === "mergePeople" && slug !== "brain-people")
+      || (query.action === "acceptChoreSwap" && slug !== "chores")
+      || (query.action === "personalWritesAvailable" && slug !== "brain-people" && slug !== "chores")) {
+      throw new Error("Personal writes unavailable");
+    }
     const token = options.getToken();
     if (!token) throw new Error("desktop authentication required");
     const origin = new URL(options.getGatewayOrigin());
@@ -421,6 +436,11 @@ export class NativeAppBridge {
     }
     const parsed = NativeAppQuerySchema.safeParse(rawQuery);
     if (!parsed.success) throw new Error("invalid request");
+    if (isPersonalAppQuery(parsed.data)) {
+      const result = await this.options.request(identity.appIdentity, parsed.data);
+      if (this.authorizeCapability(sender) !== identity) throw new Error("not authorized");
+      return result;
+    }
     return this.options.request(identity.appIdentity, parsed.data);
   }
 
