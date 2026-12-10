@@ -448,6 +448,14 @@ pub fn install(
 /// Goes back to the bundle that was in use before the last install, if it
 /// is still the one that was recorded. The two swap places, so a second
 /// roll-back returns to the newer one.
+///
+/// After a roll-back the newer version is still on disk as the kept
+/// bundle, so `install` refuses to fetch that same version again: the way
+/// forward is this function once more, or a release with a newer version.
+///
+/// Like the node's own update, the signed manifest carries no expiry or
+/// sequence number: a release host that keeps serving an old manifest can
+/// hold a machine on an old gateway, though it can never move it back.
 pub fn rollback(paths: &NodePaths) -> Result<Bundle> {
     let mut installed = Installed::load(paths);
     let previous = installed
