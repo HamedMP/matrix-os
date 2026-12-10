@@ -392,7 +392,7 @@ export function SessionRow({
           className="st-row-chevron"
           data-expanded={base.expanded ? "true" : "false"}
           aria-hidden
-          onClick={onToggleChildren ? (event) => { event.stopPropagation(); onToggleChildren(); } : undefined}
+          onClick={onToggleChildren ? (event: MouseEvent<SVGSVGElement>) => { event.stopPropagation(); onToggleChildren(); } : undefined}
         />
       ) : null}
       {logo && !icon && variant !== "split" && variant !== "pane" ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}

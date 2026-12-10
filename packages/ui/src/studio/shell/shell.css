@@ -645,11 +645,13 @@
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
 /* Sidebar option A (Figma 95.1 / 95.1b): Group by under search, the Spaces pane, space squares and group heads. */
 /* Slice 3 (Figma 97.2 `3617:2`): a segmented lens switch (the current lens raised) and a square filter button. */
-.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 6px; flex: none; }
-.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; }
+.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; flex: none; }
+/* QA c12cf3d727: at the default 260px the four lenses must fit beside the filter button (Figma 97.2); below that they
+   shrink and ellipsize instead of sliding under it. */
+.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; overflow: hidden; }
 .st-lens-option {
-  flex: none; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent;
-  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .st-lens-option:hover { color: var(--studio-text-primary); }
 .st-lens-option[aria-checked="true"] {
@@ -723,3 +725,21 @@
 .st-pane-look-slot { position: absolute; box-sizing: border-box; padding: 4px; }
 .st-pane-look-preview { height: 100%; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 10px; }
 .st-pane-look-preview pre { margin: 0; padding: 10px 14px; font: 13px/22px var(--studio-font-mono, monospace); }
+
+/* Figma 25.1 Terminal + menu (3127:74396): New… › New terminal swaps to it; a computer row's + may open it directly. */
+.st-menu[data-panel="terminal-chooser"] { width: 380px; max-width: calc(100vw - 16px); padding: 6px; border-radius: var(--studio-radius-lg); }
+.st-terminal-chooser { display: flex; flex-direction: column; gap: 2px; }
+.st-terminal-chooser-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-terminal-chooser-row { height: auto; min-height: 32px; gap: 10px; padding: 7px 10px; border-radius: var(--studio-radius-md); }
+.st-terminal-chooser-row[data-highlighted] { background: var(--studio-sidebar-selected); }
+.st-terminal-chooser-row > svg:first-child { width: 16px; height: 16px; }
+.st-terminal-chooser-mark { display: inline-flex; flex: none; }
+.st-terminal-chooser-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-terminal-chooser-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.st-terminal-chooser-sub { font: var(--studio-text-small); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-terminal-chooser-row[data-disabled] .st-terminal-chooser-name { color: var(--studio-text-faint); }
+.st-terminal-chooser-install {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; flex: none; border-radius: var(--studio-radius-md);
+  background: var(--studio-action-primary); color: var(--studio-action-primary-fg); font: var(--studio-text-small-medium);
+}
+.st-menu-item .st-terminal-chooser-install svg { width: 12px; height: 12px; color: inherit; }

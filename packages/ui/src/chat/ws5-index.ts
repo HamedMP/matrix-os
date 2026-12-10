@@ -14,6 +14,7 @@ export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type Mast
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
+export { ChatTurnMenu, type ChatTurnMenuProps } from "./ChatTurnMenu.js";
 export { ChatReplyMeta, type ChatReplyMetaProps } from "./ChatReplyMeta.js";
 export { chatReplyMetaFor, chatReplyRuns, type ChatReplyRun } from "./chat-reply-runs.js";
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";

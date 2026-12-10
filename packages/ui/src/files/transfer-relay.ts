@@ -193,7 +193,7 @@ export async function relayTransfer(options: {
         await destMutate.mkdir(folder);
       } catch (error: unknown) {
         if (!(error instanceof FilesProviderError)) throw error;
-        result.failed.push({ path: folder, reason: error.code === "no_access" || error.code === "offline" || error.code === "not_found" ? error.code : "unavailable" });
+        result.failed.push({ path: folder, reason: error.code === "no_access" || error.code === "offline" || error.code === "not_found" ? error.code : error.code === "excluded" ? "no_access" : "unavailable" });
       }
     }
     for (const [index, file] of files.entries()) {
@@ -235,7 +235,8 @@ export async function relayTransfer(options: {
           }
         } catch (error: unknown) {
           if (signal.aborted) return { ...result, status: "cancelled" };
-          const reason = error instanceof FilesProviderError ? error.code : "unavailable";
+          // D9 "excluded" (a folder This computer's Files leaves out) reads as a refused entry in the transfer summary.
+          const reason = error instanceof FilesProviderError ? (error.code === "excluded" ? "no_access" : error.code) : "unavailable";
           if (!(error instanceof FilesProviderError)) console.warn("[files] Transfer entry failed:", error instanceof Error ? error.name : "UnknownError");
           result.failed.push({ path: file.from, reason });
         }
