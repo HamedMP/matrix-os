@@ -8,6 +8,15 @@ require("./lib/unistyles");
 // supplies its own immutable native application identity.
 jest.mock("expo-application", () => ({ applicationId: "com.matrixos.mobile" }));
 
+// expo-network has no native module under jest (its listener cannot be removed);
+// suites see an online phone unless they mock lib/use-phone-offline (M2.12).
+jest.mock("expo-network", () => ({
+  NetworkStateType: { NONE: "NONE", UNKNOWN: "UNKNOWN", WIFI: "WIFI", CELLULAR: "CELLULAR" },
+  useNetworkState: () => ({ type: "WIFI", isConnected: true, isInternetReachable: true }),
+  getNetworkStateAsync: async () => ({ type: "WIFI", isConnected: true, isInternetReachable: true }),
+  addNetworkStateListener: () => ({ remove: () => undefined }),
+}));
+
 jest.mock("react-native-reanimated", () => {
   const { FlatList, ScrollView, Text, View } = require("react-native");
   const mockReact = require("react");

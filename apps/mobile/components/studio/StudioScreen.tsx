@@ -5,7 +5,9 @@ import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
+import { phoneOfflineView } from "@matrix-os/contracts/mobile";
 import { OwnComputerChoice } from "@/components/studio/OwnComputerChoice";
+import { usePhoneOffline } from "@/lib/use-phone-offline";
 import { AddIcon, CloseIcon, SearchIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
 import { MToast } from "@/components/m/Toast";
@@ -110,6 +112,12 @@ export function StudioScreen({ data }: StudioScreenProps) {
   }, [connectedKey, replayOffline]);
   const now = useMinuteClock();
   const showSkeleton = useDelayedFlag(data.loading, mTokens.skeletonDelayMs);
+  // M2.12: with the phone offline, keep the last known state and say how old it is.
+  const phoneOffline = usePhoneOffline();
+  const lastUpdateAt = Object.values(data.states).reduce<number | null>((latest, state) => (
+    state?.kind === "ok" && (latest === null || state.summary.asOf > latest) ? state.summary.asOf : latest
+  ), null);
+  const offlineView = phoneOffline ? phoneOfflineView(lastUpdateAt, now) : null;
 
   const effectiveSelection = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
   const computersById = useMemo(() => Object.fromEntries(data.computers.map((c) => [c.id, c])) as Record<string, StudioComputer>, [data.computers]);
@@ -131,12 +139,17 @@ export function StudioScreen({ data }: StudioScreenProps) {
   const header = (
     <View>
       <StudioNavBar
-        subtitle={data.loading ? undefined : studioSubtitle(data.totals)}
+        subtitle={offlineView ? offlineView.subtitle : data.loading ? undefined : studioSubtitle(data.totals)}
         query={query}
         onQuery={setQuery}
         onNewSession={newSession.show}
       />
-      {data.failed ? (
+      {offlineView ? (
+        <View style={styles.inset}>
+          <MBanner testID="studio-phone-offline" tone="info" message={offlineView.banner} actionLabel="Retry" onAction={() => void data.refresh()} />
+        </View>
+      ) : null}
+      {data.failed && !offlineView ? (
         <View style={styles.inset}>
           <MBanner testID="studio-error" tone="error" message="Couldn't load your computers." actionLabel="Retry" onAction={() => void data.refresh()} />
         </View>
@@ -181,6 +194,7 @@ export function StudioScreen({ data }: StudioScreenProps) {
         onOpenComputer={(computerId) => select(computerId)}
         empty={empty}
         now={now}
+        offline={phoneOffline ? { lastUpdateAt } : undefined}
       />
       {actions.toast ? (
         <MToast testID="studio-toast" message={actions.toast.message} tone={actions.toast.tone} onUndo={actions.toast.undo} />

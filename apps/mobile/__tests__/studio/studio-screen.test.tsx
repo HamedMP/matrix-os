@@ -18,6 +18,8 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   getItem: jest.fn(async () => null),
   setItem: jest.fn(async () => undefined),
 }));
+let mockPhoneOffline = false;
+jest.mock("../../lib/use-phone-offline", () => ({ usePhoneOffline: () => mockPhoneOffline }));
 
 const main: StudioComputer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main Computer", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice" };
 const mac: StudioComputer = { id: "alice:mac", handle: "alice", slot: "mac", label: "This Mac", kind: "owned", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac" };
@@ -105,6 +107,29 @@ describe("Studio screen (M2.1, M2.3)", () => {
     await act(async () => undefined);
     expect(screen.getByTestId("studio-empty")).toBeTruthy();
     expect(screen.queryByText("Nothing running")).toBeNull();
+  });
+
+  it("M2.12: with the phone offline, keeps the last known rows, says how old they are, and holds approvals", async () => {
+    mockPhoneOffline = true;
+    try {
+      const asOf = Date.now() - 2 * 60_000;
+      const sessions = [
+        { id: "w:t1", computerId: main.id, kind: "terminal" as const, name: "fix-ci", agent: "claude", project: "matrix-os", status: "working" as const },
+        { id: "w:t2", computerId: main.id, kind: "terminal" as const, name: "ux-pass", agent: "codex", status: "needs_you" as const },
+      ];
+      const states: Record<string, SummaryState> = { [main.id]: { kind: "ok", summary: { computerId: main.id, running: 1, needsYou: 1, sessions, asOf } } };
+      const value = data({ states, computers: [main] });
+      renderScreen(value);
+      await act(async () => undefined);
+      expect(screen.getByText("Offline · last update 2 min ago")).toBeTruthy();
+      expect(screen.getByText("You're offline · showing last known state")).toBeTruthy();
+      expect(screen.getByText("Approve when you're back online")).toBeTruthy();
+      expect(screen.getByText(/status from 2 min ago/)).toBeTruthy();
+      fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+      expect(value.refresh).toHaveBeenCalled();
+    } finally {
+      mockPhoneOffline = false;
+    }
   });
 
   it("M1.5: offers your own computer through matrix-node, never a cloud computer, and opens pairing", async () => {
