@@ -11,6 +11,7 @@ export { registerAgentStatusSegments } from "./agent-status-segments.js";
 export { useAgentsInbox } from "./use-agents-inbox.js";
 export { createSharedAgentsInbox, useAgentsNeedsYou, type SharedAgentsInbox } from "./shared-inbox.js";
 export { ApprovalCard } from "./ApprovalCard.js";
+export { approveOnce, pendingTerminalApproval } from "./approval-actions.js";
 export { AgentToastCard } from "./AgentToastCard.js";
 export { useAgentToasts, AGENT_TOAST_AUTO_DISMISS_MS, type AgentToasts } from "./agent-toasts.js";
 export { SpawnPicker } from "./SpawnPicker.js";

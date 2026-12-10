@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
+import * as approvalActions from "../../../packages/ui/src/agents";
+import { applyInboxPage, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
 import { ApprovalCard, expiryText } from "../../../packages/ui/src/agents/ApprovalCard";
 import { useAgentToasts } from "../../../packages/ui/src/agents/agent-toasts";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
@@ -67,6 +69,29 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     const conflict = await screen.findByTestId("approval-conflict");
     expect(conflict).toHaveTextContent("Already answered on iPhone: Denied");
     expect(conflict).toHaveTextContent("Your choice: Approved");
+  });
+
+  it("matches the scoped pending offer and keeps an inline decision bound to the displayed prompt", async () => {
+    const approval = await raise();
+    const client = createAgentsClient(gatewayTransport(services));
+    const page = await client.inbox.list();
+    const main = applyInboxPage({ ...emptyComputerInbox("main", "Main"), connection: "live" }, page.items, page.counts, Date.now(), true);
+    const target = { runtimeSlot: "main", workspaceId: approval.workspaceId, tabId: approval.tabId };
+    expect(approvalActions.pendingTerminalApproval([main], { ...target, runtimeSlot: "build" })).toBeNull();
+    expect(approvalActions.pendingTerminalApproval([{ ...main, connection: "offline" }], target)).toBeNull();
+    const item = approvalActions.pendingTerminalApproval([main], target);
+    expect(item?.target).toMatchObject({ kind: "approval", approvalId: approval.id });
+    await services.approvalDecisions.decide({
+      approvalId: approval.id, revision: approval.revision, decision: "deny", actionDigest: DIGEST,
+      sessionGeneration: approval.sessionGeneration, clientRequestId: "phone-req-inline",
+      actor: { kind: "human", via: "mobile_action", device: "iPhone" },
+    });
+    await expect(approvalActions.approveOnce(client, approval, "studio")).rejects.toMatchObject({
+      code: "stale_approval", approval: { id: approval.id, decision: "deny", decidedVia: "iPhone" },
+    });
+    const refreshed = await client.inbox.list();
+    const answered = applyInboxPage(main, refreshed.items, refreshed.counts, Date.now(), true);
+    expect(approvalActions.pendingTerminalApproval([answered], target)).toBeNull();
   });
 
   it("toasts only items that arrive live, never terminal ones (they have their own card), and clears when answered elsewhere", async () => {
