@@ -3,7 +3,7 @@
  * Reconciliation follows the linearizability rule: an incoming item replaces the
  * local one only when its revision is at least as new.
  */
-import { inboxPill, isNeedsYou, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+import { inboxPill, isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
 
 /** Most rows a computer keeps in memory (spec: client store ≤ 1,000 rows per computer). */
 export const INBOX_CLIENT_MAX_ROWS = 1_000;
@@ -129,6 +129,14 @@ export function inboxRowKey(row: { computerId: string; item: Pick<ActivityInboxI
 
 export function inboxComputerUnavailable(computer: ComputerInboxState): boolean {
   return computer.status === "error" || computer.connection === "offline";
+}
+
+export function isWatchdogAlert(item: ActivityInboxItem): boolean {
+  return item.source === "watchdog" && (item.kind === "stalled" || item.kind === "deadlock");
+}
+
+export function isPreventedWait(item: ActivityInboxItem): boolean {
+  return item.source === "watchdog" && item.kind === "info" && item.sourceRef === PREVENTED_WAIT_SOURCE_REF;
 }
 
 export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
