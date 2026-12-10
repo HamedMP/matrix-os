@@ -160,3 +160,14 @@ describe("adoption allow-list", () => {
     expect(h.call).not.toHaveBeenCalled();
   });
 });
+
+describe("un-adopting the last tab", () => {
+  it("removes the emptied adopted workspace too, and keeps one that still has tabs", async () => {
+    const h = await harness([terminal("t1"), terminal("t2")]);
+    const { workspace, tabs } = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] });
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[0]!.id] });
+    expect((await h.store.listWorkspaces()).some((entry) => entry.id === workspace.id)).toBe(true);
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[1]!.id] });
+    expect((await h.store.listWorkspaces()).some((entry) => entry.id === workspace.id)).toBe(false);
+  });
+});
