@@ -66,12 +66,15 @@ export function createFolderInlineMode(deps: FolderModeDeps): InlineCreateMode {
 export interface TerminalModeDeps {
   /** Starts a terminal in `folder` (home-relative) on the computer, named `name` (empty: the host's default) and shows it. */
   open(input: { computerId: string; folder: string; name: string }, signal: AbortSignal): Promise<boolean>;
+  /** App copy when it could not start; "Couldn't start a terminal there. Try again." when absent. */
+  failure?: string;
 }
 
 const TERMINAL_FALLBACK = "Couldn't start a terminal there. Try again.";
 
 /** "Terminal" in the picker: start one in the place's folder; the typed name is optional. */
 export function createTerminalInlineMode(deps: TerminalModeDeps): InlineCreateMode {
+  const failure = deps.failure ?? TERMINAL_FALLBACK;
   return {
     id: "terminal",
     label: "Terminal",
@@ -81,10 +84,10 @@ export function createTerminalInlineMode(deps: TerminalModeDeps): InlineCreateMo
     async submit(value, place, signal) {
       try {
         const started = await deps.open({ computerId: place.computerId, folder: place.parentFolder, name: value.trim() }, signal);
-        return started ? { ok: true, folder: place.parentFolder } : { ok: false, error: TERMINAL_FALLBACK };
+        return started ? { ok: true, folder: place.parentFolder } : { ok: false, error: failure };
       } catch (error: unknown) {
         console.warn("[studio] new terminal in folder failed:", error instanceof Error ? error.name : "UnknownError");
-        return { ok: false, error: TERMINAL_FALLBACK };
+        return { ok: false, error: failure };
       }
     },
   };
