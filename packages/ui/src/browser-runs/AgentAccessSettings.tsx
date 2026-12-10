@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Globe } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import * as Collapsible from "@radix-ui/react-collapsible";
+import { ChevronRight, Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import { Button } from "../Button.js";
 import { SettingsSegmented } from "../settings/SettingsSegmented.js";
@@ -11,6 +12,19 @@ import { computerAccessLine, preapprovalLine } from "./format.js";
 
 export interface AgentAccessSettingsProps {
   client: BrowserRunsClient;
+}
+
+/** Figma 84.16 "Details ▸" disclosure built on Radix Collapsible (no native <details> arrow). */
+function DetailsDisclosure({ children }: { children: ReactNode }) {
+  return (
+    <Collapsible.Root className="bu-details-toggle">
+      <Collapsible.Trigger type="button" className="bu-details-trigger">
+        <span>Details</span>
+        <ChevronRight className="bu-details-chevron" aria-hidden strokeWidth={1.75} />
+      </Collapsible.Trigger>
+      <Collapsible.Content className="bu-details-content">{children}</Collapsible.Content>
+    </Collapsible.Root>
+  );
 }
 
 /**
@@ -73,10 +87,9 @@ export function AgentAccessSettings({ client }: AgentAccessSettingsProps) {
           options={[{ id: "risky", label: "Before risky steps" }, { id: "every_action", label: "Before every action" }]}
           onChange={(next) => { if (saving === null && next !== mode) write("mode", () => client.agentAccess.setMode({ mode: next }), access.reload); }} />
         <p className="bu-settings-sub">Purchases always ask · secrets never typed.</p>
-        <details className="bu-details-toggle">
-          <summary>Details</summary>
+        <DetailsDisclosure>
           <p>Risky steps are sign-ins, purchases, form submits, sends, downloads and deletes. Sign-ins and codes are always yours to enter.</p>
-        </details>
+        </DetailsDisclosure>
       </div>
 
       <div className="bu-card">
@@ -100,10 +113,9 @@ export function AgentAccessSettings({ client }: AgentAccessSettingsProps) {
         <h3>Where agents can't go</h3>
         <p className="bu-settings-sub">Fixed egress rules.</p>
         <span className="bu-caption">Blocks private networks, local services, non-web ports · 50 conn/s.</span>
-        <details className="bu-details-toggle">
-          <summary>Details</summary>
+        <DetailsDisclosure>
           <p>Only http and https. Private, link-local and metadata addresses, localhost and Matrix system ports are always blocked, and every redirect is checked again.</p>
-        </details>
+        </DetailsDisclosure>
       </div>
     </section>
   );
