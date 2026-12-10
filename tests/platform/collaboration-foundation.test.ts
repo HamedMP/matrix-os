@@ -101,6 +101,7 @@ describe('platform schema registration (S01 foundation)', () => {
       'matrix-store',
       'growth',
       'lifecycle',
+      'academy',
     ]);
     expect(PLATFORM_MIGRATION_STEPS.every((step) => typeof step.run === 'function')).toBe(true);
   });
