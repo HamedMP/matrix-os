@@ -274,7 +274,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const allowanceWindows = RefreshQuerySchema.safeParse(context.req.query("includeAllowanceWindows"));
     if (!allowanceWindows.success) return invalidRequest(context);
     const harnessDiscovery = RefreshQuerySchema.safeParse(context.req.query("includeHarnessDiscovery"));
-    if (!harnessDiscovery.success) return invalidRequest(context);
+    const discoverySafety = RefreshQuerySchema.safeParse(context.req.query("includeHarnessDiscoverySafety"));
+    if (!harnessDiscovery.success || !discoverySafety.success) return invalidRequest(context);
     const claudeAccountDetails = RefreshQuerySchema.safeParse(context.req.query("includeClaudeAccountDetails"));
     const capabilities = RefreshQuerySchema.safeParse(context.req.query("includeCapabilities"));
     const modelCapabilities = RefreshQuerySchema.safeParse(context.req.query("includeModelCapabilities"));
@@ -306,9 +307,15 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
         }
         const projected = withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", ownerMetadata && allowanceWindows.data === "true", includeDailyCreditSpend);
         if (includeHarnessDiscovery && options.harnessDiscovery) {
-          projected.harnessDiscovery = options.harnessDiscovery.snapshot({
+          const discovery = options.harnessDiscovery.snapshot({
             canSetPath: canSetPath && snapshot.access.mode === "writable", refresh: refresh.data === "true",
           });
+          // Earlier clients validate the binary discriminator strictly.
+          projected.harnessDiscovery = discoverySafety.data === "true" ? discovery : {
+            ...discovery,
+            harnesses: discovery.harnesses.map(row => row.binary.state === "blocked"
+              ? { ...row, binary: { state: "not_found_on_path" } } : row),
+          };
         }
         return projected;
       };

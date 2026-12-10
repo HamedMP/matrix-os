@@ -40,7 +40,7 @@ function discoveredColumns(entry: ProviderHarnessDiscoveryEntry): Pick<HarnessCa
   return {
     discovery: binary.state === "found"
       ? { state: "found", ...(binary.version ? { version: binary.version } : {}), pathLabel: binary.pathLabel }
-      : { state: binary.state },
+      : { state: binary.state === "blocked" ? "not_found_on_path" : binary.state },
     models: entry.models?.live ? { state: "live", count: entry.models.count }
       : binary.state === "checking" ? { state: "discovering" } : { state: "unknown" },
   };
@@ -49,7 +49,7 @@ function discoveredColumns(entry: ProviderHarnessDiscoveryEntry): Pick<HarnessCa
 /** A discovered harness Matrix can't run yet: its status says what the computer has. */
 function discoveredStatus(entry: ProviderHarnessDiscoveryEntry): string {
   if (entry.binary.state === "checking") return "Checking";
-  if (entry.binary.state === "not_found_on_path") return "Not found";
+  if (entry.binary.state === "not_found_on_path" || entry.binary.state === "blocked") return "Not found";
   return entry.models?.live ? "Ready" : "Found";
 }
 
