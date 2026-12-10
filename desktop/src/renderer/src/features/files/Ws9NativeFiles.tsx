@@ -22,6 +22,7 @@ import {
   filesErrorForStatus,
   previewRangeHeader,
   setFilesListingScope,
+  useFilesNewFolderRequest,
   type FilesComputer,
   type FilesProvider,
 } from "@matrix-os/ui/files-explorer";
@@ -254,10 +255,12 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     if (navigation.driveScopeId) toast("Organization drives are not in this Files view yet.");
   }, [navigation]);
 
+  // Studio's New… › New folder (L7.1): the project's folder on that computer, claimed once.
+  const newFolder = useFilesNewFolderRequest();
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={newFolder ?? request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
     </div>
   );
 }

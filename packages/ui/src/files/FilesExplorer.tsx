@@ -31,6 +31,7 @@ import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFile
 import type { FilesComputer } from "./files-provider";
 import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSelection } from "./selection-model";
 import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
+import { useNewFolderRequest, type FilesExplorerRequest } from "./use-new-folder-request";
 import { virtualWindow } from "./virtual-window";
 import { FilesPreviewPane } from "./FilesPreviewPane";
 import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from "./FilesViews";
@@ -67,7 +68,7 @@ export interface FilesExplorerProps {
    * A folder another surface asked Files to show ("Open in Files", project
    * folders). Each new request object navigates once; the host clears its own request store.
    */
-  request?: { location: FilesLocation } | null;
+  request?: FilesExplorerRequest | null;
   /** Opens a file in its app (editor, preview window…). */
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
@@ -439,12 +440,6 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     setLocation(next);
     setSelection(EMPTY_SELECTION);
   };
-  // A new navigation request moves here once (adjusting state while rendering, not in an effect).
-  const [handledRequest, setHandledRequest] = useState<{ location: FilesLocation } | null>(null);
-  if (request && request !== handledRequest) {
-    setHandledRequest(request);
-    if (computers.some((candidate) => candidate.id === request.location.computerId)) go(request.location);
-  }
   const back = () => {
     const previous = history.back.at(-1);
     if (!previous) return;
@@ -527,6 +522,19 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     },
     open,
   });
+  const startNewFolder = useNewFolderRequest({
+    computers, location, listing: listing.status, go, refresh: () => setReloadKey((key) => key + 1), newFolder: actions.newFolder,
+  });
+  // A new request is handled once (adjusting state while rendering, not in an effect): it navigates, or
+  // for New folder resolves the project's folder first and then starts the inline New folder there.
+  const [handledRequest, setHandledRequest] = useState<FilesExplorerRequest | null>(null);
+  if (request && request !== handledRequest) {
+    setHandledRequest(request);
+    if (computers.some((candidate) => candidate.id === request.location.computerId)) {
+      if (request.action === "new-folder") startNewFolder(request);
+      else go(request.location);
+    }
+  }
   const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
   const menuItems = selectedEntries.length > 0 ? actions.menuItems(selectedEntries) : actions.backgroundItems;
   // The path row's `…` acts on the shown folder, like right-clicking its background.
