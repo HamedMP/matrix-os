@@ -370,6 +370,36 @@ describe("My apps (79.11)", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "More for Folio" }), { key: "Enter" });
     expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Uninstall"]);
   });
+
+  // Codex r10 P1-1 (UI half). Fault: My apps offered Open while the release's database commit was
+  // undecided, so new code could run against the old tables before recovery rolled it back.
+  it("an app whose install isn't settled says it is finishing and offers neither Open nor Uninstall yet", async () => {
+    const port = { installed: async () => ({ items: [{ ...folio, pendingPublication: true }], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), showOnDesktop: vi.fn(async () => undefined), updates: async () => ({ items: [] }) } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Finishing the install · Opens once Maya's Matrix confirms it")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Folio" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More for Folio" })).toBeNull();
+  });
+
+  it("checks again while an install is finishing, and offers Open once it settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let pending = true;
+      const installed = vi.fn(async () => ({ items: [{ ...folio, ...(pending ? { pendingPublication: true } : {}) }], nextCursor: null, computer: { name: "Maya's Matrix" } }));
+      const port = { installed, iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }) } as unknown as StorePort;
+      render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+      await screen.findByText(/Finishing the install/);
+      pending = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(await screen.findByRole("button", { name: "Open Folio" })).toBeTruthy();
+      const calls = installed.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      // Settled: no more checks.
+      expect(installed.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,

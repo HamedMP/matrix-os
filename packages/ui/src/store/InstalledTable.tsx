@@ -51,7 +51,7 @@ export function InstalledTable({ apps, computerName, port, inventory, confirming
         </thead>
         <tbody>
           {sorted.map(app => (
-            <InstalledTableRow key={app.slug} app={app} columns={columns} port={port} inventory={inventory} confirming={confirmingSlug === app.slug}
+            <InstalledTableRow key={app.slug} app={app} computerName={computerName} columns={columns} port={port} inventory={inventory} confirming={confirmingSlug === app.slug}
               removing={Object.hasOwn(removing, app.slug)} onConfirm={onConfirm} onUninstall={onUninstall} onOpenListing={onOpenListing} />
           ))}
         </tbody>
@@ -80,12 +80,15 @@ function SharedCell({ app }: { app: StoreInstalledApp }) {
   return <>{app.sharedWith.map(share => <span key={share.name} className="mxst-summary-chip" data-tone="info">{share.name}</span>)}</>;
 }
 
-function InstalledTableRow({ app, columns, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
-  app: StoreInstalledApp; columns: { shared: boolean; opened: boolean }; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
+function InstalledTableRow({ app, computerName, columns, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
+  app: StoreInstalledApp; computerName: string; columns: { shared: boolean; opened: boolean }; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
   onConfirm(slug: string | null): void; onUninstall(app: StoreInstalledApp): void; onOpenListing?(listingId: string): void;
 }) {
   const summary = installedIntegrationSummary(app, inventory);
   const open = () => port.openApp(app.launchPath, app.name);
+  // Codex r10 P1-1: the release's commit is undecided, so the computer may still take it back; nothing
+  // runs it or removes it until then (the gateway answers busy for both).
+  const pending = app.pendingPublication === true;
   return (
     <>
       <tr aria-busy={removing || undefined} data-quarantined={app.quarantined || undefined}>
@@ -98,6 +101,7 @@ function InstalledTableRow({ app, columns, port, inventory, confirming, removing
         <td>
           {app.quarantined
             ? <span className="mxst-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
+            : pending ? <span className="mxst-muted" role="status">Finishing the install · Opens once {computerName} confirms it</span>
             : <span className="mxst-summary-chip" data-tone={summary.tone}>{summary.label}</span>}
         </td>
         {columns.shared ? (
@@ -105,7 +109,7 @@ function InstalledTableRow({ app, columns, port, inventory, confirming, removing
         ) : null}
         {columns.opened ? <td className="mxst-muted mxst-table__fold">{lastOpenedLabel(app.lastOpenedAt)}</td> : null}
         <td className="mxst-table__actions">
-          {removing ? <span className="mxst-muted" role="status">Removing…</span> : (
+          {removing ? <span className="mxst-muted" role="status">Removing…</span> : pending ? null : (
             <>
               {app.quarantined ? null : <Button variant="ghost" size="sm" aria-label={`Open ${app.name}`} onClick={open}>Open</Button>}
               <Menu align="end" label={`${app.name} actions`} sections={rowMenuSections(app, port, open, onConfirm, onOpenListing)}
