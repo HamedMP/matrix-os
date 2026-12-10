@@ -122,6 +122,17 @@ describe("Studio Connect apps", () => {
 // Figma 3g.20 `3062:18780`: an expired connection gets a banner at the top and its row says Reconnect needed with a
 // Reconnect action. Fault: an expired Gmail looked Connected and quietly stopped working.
 describe("Studio Connect apps · expired", () => {
+  it("skips an unavailable expired app when choosing the banner action", () => {
+    const onConnect = vi.fn();
+    render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail", "stripe"]} expiredIds={["gmail", "stripe"]}
+      canConnect={service => service.id === "stripe"} onConnect={onConnect} />);
+
+    const banner = screen.getByRole("alert");
+    expect(banner.textContent).toContain("Stripe expired");
+    fireEvent.click(within(banner).getByRole("button", { name: "Reconnect" }));
+    expect(onConnect).toHaveBeenCalledExactlyOnceWith("stripe");
+  });
+
   it("flags an expired app and reconnects it", () => {
     const onConnect = vi.fn();
     render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail"]} expiredIds={["gmail"]} onConnect={onConnect} />);

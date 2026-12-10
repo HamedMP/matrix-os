@@ -12,7 +12,7 @@ import {
 import "@matrix-os/ui/agents-providers.css";
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
-import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
+import { createBoundProviderSettingsTransport, createHarnessDiscoveryState, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -119,9 +119,10 @@ function ConnectedAgentsProvidersAdapter({
   // Lead #14d: the card names the computer shown (inventory label), never 'This computer' for a remote one.
   const runtimeLabel = useRuntimeComputers((state) => state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label ?? null);
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
-  const harnessDiscovery = useRef(false);
-  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
-    : createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
+  const [harnessDiscovery] = useState(createHarnessDiscoveryState);
+  const transport = useMemo(() => withHarnessDiscovery(
+    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), harnessDiscovery.isOpen,
+  ), [boundClient, runtimeApi, harnessDiscovery]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
@@ -249,7 +250,7 @@ function ConnectedAgentsProvidersAdapter({
       busy={controller.busy}
       error={controller.error ?? actionError}
       onSelectHarness={controller.onSelectHarness}
-      onHarnessesOpen={(open) => { harnessDiscovery.current = open; if (open) void controller.refresh(); }}
+      onHarnessesOpen={(open) => { harnessDiscovery.setOpen(open); if (open) void controller.refresh(); }}
       onRefresh={() => {
         setActionError(null);
         void controller.refresh();

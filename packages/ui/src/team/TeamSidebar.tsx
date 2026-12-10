@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { OrganizationGroup } from "@matrix-os/contracts";
+import { ChartNoAxesColumnIncreasing, LayoutGrid, Users } from "lucide-react";
 import { useRegistry } from "../studio/registry/create-registry.js";
 import { visibleEntries } from "../studio/registry/registries.js";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
@@ -17,6 +18,7 @@ import { TeamSharedWithMe, type TeamShareDirectory, type TeamSharedLocator } fro
 const sectionTitle = { margin: "10px 8px 2px", fontSize: 11, letterSpacing: "0.04em", color: "var(--matrix-muted-fg)" } as const;
 const row = { display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 8px", fontSize: 13 } as const;
 const detail = { color: "var(--matrix-muted-fg)", fontSize: 12, whiteSpace: "nowrap" } as const;
+const NAV_ICONS = { overview: Users, board: LayoutGrid, analytics: ChartNoAxesColumnIncreasing };
 
 function useGroups(client: TeamClient, organizationId: string): OrganizationGroup[] {
   const [groups, setGroups] = useState<OrganizationGroup[]>([]);
@@ -80,13 +82,15 @@ export function TeamSidebar({ client, organizationId, organizationName, events, 
   return (
     <nav aria-label="Team" style={{ display: "flex", flexDirection: "column", gap: 2, padding: 8, overflowY: "auto", minHeight: 0 }}>
       <SidebarSearch value={query} onChange={setQuery} placeholder="Search team" />
-      {(view?.nav ?? [{ id: "overview" as const, label: "Overview", detail: null }]).map((item) => (
-        <button key={item.id} type="button" onClick={item.id === "overview" ? onOpenOverview : undefined} className="st-sidebar-row"
-          style={{ ...row, border: "none", background: "transparent", color: "inherit", cursor: "pointer", textAlign: "left" }}>
-          <span>{item.label}</span>
+      {(view?.nav ?? [{ id: "overview" as const, label: "Overview", detail: null }]).map((item) => {
+        const Icon = NAV_ICONS[item.id];
+        return <button key={item.id} type="button" onClick={item.id === "overview" ? onOpenOverview : undefined} className="st-sidebar-row"
+          style={{ ...row, alignItems: "center", border: "none", background: "transparent", color: "inherit", cursor: "pointer", textAlign: "left" }}>
+          <Icon aria-hidden size={14} strokeWidth={1.75} style={{ color: "var(--studio-text-muted)", flex: "none" }} />
+          <span style={{ flex: 1 }}>{item.label}</span>
           {item.detail ? <span style={detail}>{item.detail}</span> : null}
-        </button>
-      ))}
+        </button>;
+      })}
       {query.trim() ? null : slots.map((slot) => <slot.component key={slot.id} organizationId={organizationId} organizationName={organizationName} />)}
       {shared && !query.trim() ? <TeamSharedWithMe directory={shared.directory} organizationId={organizationId}
         members={roster.state.status === "ready" ? roster.state.members : []} onOpen={shared.onOpen} /> : null}

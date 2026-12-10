@@ -133,6 +133,25 @@ describe("control from the owner's original Studio pane", () => {
     expect((await screen.findByRole("status")).textContent).toBe("Couldn’t change control.");
     expect(fixture.api.direct.request).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["Web", () => <StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />, "Not now", "dismiss", "owner"],
+    ["Electron", () => <StudioDesktopTerminalSharing {...tab} />, "Hand back", "hand_back", "shared"],
+  ] as const)("%s decides only the request displayed on the original pane", async (_host, mount, button, decision, inputMode) => {
+    ownerPresence("owner");
+    const id = "40000000-0000-4000-8000-000000000001";
+    fixture.ownerEntries[tab.terminalId]!.controlRequest = { id, actorId: "user_riley", incarnation: ownerIncarnation };
+    fixture.api.direct.request.mockImplementation(async (_scopeId, method) => method === "GET"
+      ? { scopeId, incarnation: ownerIncarnation, terminalName: tab.name, owner: { actorId: ownerTarget.actorId, displayName: "Owner" },
+        role: "owner", status: "active", inputMode: "owner" }
+      : { scopeId, incarnation: ownerIncarnation, inputMode });
+    render(mount());
+    expect(screen.getByText("Riley Hart asks for control")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(fixture.api.direct.request).toHaveBeenNthCalledWith(2, scopeId, "POST", `${scopeRoute}/terminal/actions`,
+      expect.objectContaining({ type: "decide_control_request", requestId: id, decision, incarnation: ownerIncarnation }),
+      undefined, undefined, ownerTarget));
+  });
 });
 
 async function openPicker() {

@@ -10,7 +10,7 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, PLAN_INTERACTION_MODE, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { QUEUED_EDIT_PLACEHOLDER, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
@@ -527,6 +527,7 @@ function CanonicalChatWorkspaceContent({
     harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
   const planReply = useDesktopPlanReply({ detail: controller.detail, turns: transcript, activeRun: Boolean(activeRun), draft, setDraft,
+    inPlanMode: !directBotId && selectionAvailable && selection?.interactionMode === PLAN_INTERACTION_MODE,
     focusComposer: () => setLocalComposerFocusRequestId((requestId) => requestId + 1) });
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
@@ -1355,6 +1356,7 @@ function CanonicalChatWorkspaceContent({
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
+              showPlanMode={planReply.showModeNotice}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
               identity={admissionIdentity} events={eventSource} turns={transcript} callbacks={{

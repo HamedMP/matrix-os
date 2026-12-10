@@ -145,7 +145,8 @@ export function SourceControlDiffCard({ file, entry, expanded, viewed, layout, o
         </button>
         <SourceControlLineCounts additions={file.additions} deletions={file.deletions} />
         <Button tone="studio" variant="ghost" size="sm" aria-pressed={viewed} onClick={onToggleViewed}>Viewed</Button>
-        <Menu label={`Actions for ${file.path}`} align="end" sections={[{ id: "file", items }]}
+        {/* The menu is portalled outside the replay-blocked view. Keep the path on its trigger. */}
+        <Menu label="File actions" align="end" sections={[{ id: "file", items }]}
           trigger={<IconButton icon={Ellipsis} label={`More actions for ${file.path}`} />} />
       </header>
       {expanded ? <SourceControlFileDiff path={file.path} entry={entry} layout={layout} onComment={onComment} /> : null}

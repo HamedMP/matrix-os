@@ -7,7 +7,7 @@ import { z } from "zod/v4";
 type ProviderHarnessPathInput = z.infer<typeof ProviderHarnessPathInputSchema>;
 import type { ComputerBinding } from "../computers/computer-binding.js";
 import { managedCreditReadPath, providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
-import { ProviderSettingsTransportError } from "./provider-settings-controller.js";
+import { ProviderSettingsTransportError, type ProviderSettingsTransport } from "./provider-settings-controller.js";
 export { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -155,11 +155,20 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
 }
 
 /**
- * Adds harness discovery (WS-15; it probes the computer's CLIs) to snapshot reads while `flag.current` is set, i.e.
- * while All harnesses (93.7) is open (lead #24e), so ordinary Settings visits never probe.
+ * Adds harness discovery to snapshot reads while All harnesses is open (93.7). The caller supplies the current
+ * choice when the request starts so ordinary Settings visits never probe the computer's CLIs.
  */
-export function withHarnessDiscovery<T extends ValidatedSettingsTransport>(transport: T, flag: { readonly current: boolean }): T {
-  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: flag.current }) };
+export function withHarnessDiscovery<T extends Pick<ProviderSettingsTransport, "getSnapshot">>(transport: T, shouldDiscover: () => boolean): T {
+  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: shouldDiscover() }) };
+}
+
+/** Tracks the catalog view for a mounted adapter, even when its transport is replaced. */
+export function createHarnessDiscoveryState() {
+  let open = false;
+  return {
+    isOpen: () => open,
+    setOpen(next: boolean) { open = next; },
+  };
 }
 
 export function createBoundProviderSettingsTransport(binding: ComputerBinding, onMutation?: () => void): ValidatedSettingsTransport {

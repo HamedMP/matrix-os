@@ -14,6 +14,8 @@
 .desktop-chat-design .matrix-btn-primary:not(:disabled) { background: var(--chat-fg)!important; color: var(--chat-bg)!important; }
 .desktop-chat-design .matrix-btn:disabled { opacity: .45; }
 .desktop-chat-design p { margin: 0; }
+.side-chat-dock { border-left: 1px solid var(--border-default); }
+[data-studio-active] .side-chat-dock { border-left-color: var(--studio-border-default); }
 .side-chat-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px; gap: 14px; }
 .side-chat-transcript { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 14px; overflow-y: auto; }
 /* Figma 5.12 side chat: "Side chat · forked from turn N" header (docked panel) or just the fork meta (inspector tab),

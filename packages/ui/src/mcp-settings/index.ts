@@ -12,6 +12,7 @@ export { useStudioConnectors, type StudioConnectorsState } from "./use-studio-co
 export { useMcpControls } from "./use-mcp-controls";
 export { McpEditRequestProvider, useMcpEditRequest, type McpEditRequest } from "./edit-request";
 export { McpApprovalsCard, type McpApprovals } from "./McpApprovalsCard";
+export { McpAddByUrl, McpStudioPage } from "./McpStudioPage.js";
 export {
   canRetry, describeMcpServer, MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY, MCP_REASON_COPY, MCP_RETRY_LABEL, MCP_SERVERS_UNAVAILABLE_COPY,
   redactLogLine, redactLogLines,

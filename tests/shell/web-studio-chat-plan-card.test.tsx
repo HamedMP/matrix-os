@@ -64,6 +64,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Web Studio Chat plan card (Figma 83.5)", () => {
+  it("shows the Plan mode notice above the transcript while the composer is in Plan mode", async () => {
+    render(<WebChatTabSurface chat={chatState({ planAwaitingApproval: false })} active visible />);
+    expect(screen.queryByRole("status", { name: "Plan mode" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Plan mode" }));
+    const planModeNotice = screen.getByRole("status", { name: "Plan mode" });
+    expect(planModeNotice).toHaveTextContent("Matrix plans first and asks before changing anything");
+    expect(planModeNotice.compareDocumentPosition(screen.getByText("Plan the reconnect fix")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Plan mode ·/ }));
+    expect(screen.queryByRole("status", { name: "Plan mode" })).toBeNull();
+  });
+
   // Fault: the plan stayed a plain reply, the steps were lost, or a second Approve stayed in the composer.
   it("shows the plan reply as the Plan card with its steps and the only Approve plan", async () => {
     const chat = chatState();

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
 import { terminalNameForFolder, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
+import { TerminalCurrentFolderSchema, type TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
 
@@ -18,6 +19,7 @@ export interface ShellSessionSummary {
   workspaceRevision: number;
   projectId?: string;
   cwd: string;
+  currentFolder?: TerminalCurrentFolder | null;
   pinned?: boolean;
   themeOverrideId?: string | null;
   status?: "active" | "exited" | "degraded";
@@ -130,6 +132,8 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
     cwd: record.cwd,
     subtitle: record.name,
   };
+  const folder = TerminalCurrentFolderSchema.nullable().safeParse(record.currentFolder);
+  if (folder.success) shell.currentFolder = folder.data;
   const uiState = record.uiState && typeof record.uiState === "object"
     ? record.uiState as Record<string, unknown>
     : null;
@@ -297,7 +301,7 @@ function rollbackUiPatch(
 }
 
 export async function readShellSessions(api: ApiClient): Promise<ShellSessionSummary[]> {
-  const response = await api.get<{ workspaces: unknown }>("/api/terminal/workspaces");
+  const response = await api.get<{ workspaces: unknown }>("/api/terminal/workspaces?cwd=live");
   return parseShellSessions(response.workspaces);
 }
 

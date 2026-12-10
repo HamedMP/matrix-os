@@ -4,9 +4,12 @@
 // Faults detected: another computer's id opening anything, a relative / overlong / control-character / `..` path
 // passing the bridge, a link arriving before the renderer listens being lost, a link sent twice, other deep links
 // (shared-app, app, auth) taken as folder opens.
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseOpenFolderDeepLink } from "@desktop/shared/open-folder-deep-link-ipc";
-import { createOpenFolderDeepLinks } from "@desktop/main/open-folder-deep-link";
+import { createOpenFolderDeepLinks, registerOpenFolderDeepLinkIpc } from "@desktop/main/open-folder-deep-link";
 
 const schemes = ["matrixos", "matrixos-dev"];
 const link = (path: string, computer = "local") => `matrixos://open?${new URLSearchParams({ computer, path })}`;
@@ -62,4 +65,31 @@ describe("createOpenFolderDeepLinks", () => {
     expect(send).toHaveBeenCalledWith({ kind: "invalid", reason: "computer" });
     expect(links.take()).toEqual({ kind: "invalid", reason: "computer" });
   });
+});
+
+it("resolves a local folder through main IPC and refuses files, symlink escapes, and other windows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "matrix-open-folder-"));
+  const home = join(root, "home");
+  const folder = join(home, "my folder");
+  const outside = join(root, "outside");
+  try {
+    await mkdir(folder, { recursive: true });
+    await mkdir(outside);
+    await writeFile(join(home, "file.txt"), "file");
+    await symlink(folder, join(home, "inside"), "junction");
+    await symlink(outside, join(home, "escape"), "junction");
+    const ipc = { handle: vi.fn<(channel: string, handler: (sender: unknown, payload: unknown) => Promise<unknown>) => void>() };
+    registerOpenFolderDeepLinkIpc(ipc, { home: () => home, take: () => null, isMainWindowSender: (sender) => sender === "main" });
+    const handler = ipc.handle.mock.calls.find(([channel]) => channel === "deeplink:resolve-open-folder")?.[1];
+    expect(handler).toBeTypeOf("function");
+    await expect(handler!("main", { path: home })).resolves.toEqual({ path: "" });
+    await expect(handler!("main", { path: join(home, "inside") })).resolves.toEqual({ path: "my folder" });
+    await expect(handler!("main", { path: join(home, "escape") })).resolves.toEqual({ path: null });
+    await expect(handler!("main", { path: join(home, "file.txt") })).resolves.toEqual({ path: null });
+    await expect(handler!("main", { path: outside })).resolves.toEqual({ path: null });
+    await expect(handler!("main", { path: "a/../b" })).rejects.toThrow("invalid request");
+    await expect(handler!("terminal", { path: folder })).rejects.toThrow("invalid request");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });

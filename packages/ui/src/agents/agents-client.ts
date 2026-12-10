@@ -5,7 +5,7 @@
  */
 import { z } from "zod/v4";
 import { AGENT_REPLY_ACCEPT, AGENT_REPLY_STREAM_QUERY, INBOX_REPING_ACCEPT, INBOX_REPING_STREAM_QUERY, StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { MatrixClientError } from "@matrix-os/client";
+import { listChatDefaultProjects, MatrixClientError, type ChatDefaultProject } from "@matrix-os/client";
 import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
@@ -67,6 +67,7 @@ export interface RunningChats {
 
 export interface AgentsClient {
   chatRuns?(signal: AbortSignal): Promise<RunningChats>;
+  projectChoices?(signal: AbortSignal): Promise<readonly ChatDefaultProject[]>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
     list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal; includeNextRepingAt?: boolean }): Promise<InboxListResponse>;
@@ -194,6 +195,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
   const slotNodes = slot?.agents.nodes;
   const readChildren = slotNodes?.children?.bind(slotNodes);
   return {
+    projectChoices: (signal) => listChatDefaultProjects((path, method) => request(path, { method }, (value) => value, signal)),
     chatRuns: chatNavigation ? async signal => {
       const { items, truncated } = await chatNavigation(signal);
       return { chats: items.flatMap(({ chat, activeRun }) => activeRun ? [{

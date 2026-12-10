@@ -62,7 +62,7 @@ import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
-import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
+import { rememberWebBuiltinRef, useWebWindowRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { useWebAgentsInbox, useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits, webDocumentSlot } from "./use-web-sidebar-sources";
@@ -318,7 +318,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [activeId, focusedWindowId, windows]);
   const activeWindow = windows.find((w) => w.id === activeId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
-  const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
+  const activeRef = useWebWindowRef(activeWindow?.path, COMPUTER_ID);
+  const activeMeta = tabSurfaceMeta(activeRef);
   const activeRail = activeMeta.railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
   const homeRailOffRail = useFollowTabRail(activeId, activeRail, railPane.select, useRailItemOnRail(shellFlagLookup, railCustomize?.prefs), railPane.activeId);
@@ -353,14 +354,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const fileAuthorityRef = useRef<string | null>(null);
   useEffect(() => { panelComputerRef.current = panelComputerId; }, [panelComputerId]);
   const activePath = activeWindow?.path;
-  // The title is a dependency too: Web reuses one window per built-in path, and a new ref there (the next file's
-  // diff) retitles it, so its surface's project is read again.
-  const activeTitle = activeWindow?.title;
   const panelScope = useMemo(
     () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions,
-      builtinProject: (path) => surfaceProjectFor(webWindowRef(path, panelComputerId)) }) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- activeTitle re-reads the retitled window's remembered ref
-    [panelComputerId, activePath, activeTitle, openedTerminal, terminals.sessions],
+      builtinProject: () => surfaceProjectFor(activeRef) }) : null),
+    [panelComputerId, activePath, activeRef, openedTerminal, terminals.sessions],
   );
   const projectPathOf = useMemo(() => projectPathsByComputer(panelComputerId ? [{ computerId: panelComputerId, projects: terminals.projects }] : []), [panelComputerId, terminals.projects]);
   const panelContext = useMemo<RightPanelContext | null>(
@@ -507,7 +504,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const warmTerminals = useWarmTerminalTabs(activeId ?? null, terminalTabIds);
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
   // A folder page tab selects its project or folder group, as a terminal tab selects its row.
-  const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null, placedSources);
+  const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeRef, placedSources);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
@@ -546,7 +543,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const folderHost = useMemo(() => createWebFolderPageHost({
     thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
     openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
-  }), [open]);
+    openChat: chat ? openChatRow : undefined,
+  }), [open, chat, openChatRow]);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
@@ -648,8 +646,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
-          // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
-          if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
+          // Rail actions run before this callback. Only fall back if the full page is still active.
+          const stillOnPage = (useWindowManager.getState().focusedWindowId ?? activeId) === activeId;
+          if (pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
           // Figma 3b.8: Apps opens the Apps tab, or focuses it when it is already open (as on Electron).
           if (id === "apps") open(WEB_APPS_TITLE, WEB_APPS_PATH);

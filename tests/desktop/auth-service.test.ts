@@ -38,7 +38,7 @@ function makeCredentialStore(
 function makeService(opts: {
   credential?: StoredCredential | null;
   profile?: ConnectionProfile | null;
-  now: number | (() => number);
+  now?: number | (() => number);
   fetchFn?: (input: string, init?: RequestInit) => Promise<Response>;
   saveProfile?: (profile: ConnectionProfile) => Promise<void>;
   beforeSaveCredential?: (credential: StoredCredential) => Promise<void>;
@@ -47,12 +47,13 @@ function makeService(opts: {
   const { store, peek } = makeCredentialStore(opts.credential ?? null, opts.beforeSaveCredential);
   let profile = opts.profile ?? null;
   const changes: AuthStatus[] = [];
+  const { now } = opts;
   const auth = new AuthService({
     credentialStore: store,
     platformHost: "https://app.matrix-os.com",
     runtimeSelectionOrigin: "https://api.matrix-os.com",
     ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
-    now: () => (typeof opts.now === "function" ? opts.now() : opts.now),
+    ...(now === undefined ? {} : { now: () => (typeof now === "function" ? now() : now) }),
     loadProfile: async () => profile,
     saveProfile: async (nextProfile) => {
       if (opts.saveProfile) await opts.saveProfile(nextProfile);
@@ -1031,6 +1032,21 @@ describe("AuthService expireSession", () => {
 // first and drops the session only when the platform rejects the token too.
 describe("AuthService confirmSessionExpired", () => {
   const inventoryOk = () => jsonResponse({ items: [], selectedSlot: null, hasMore: false, limit: 20 });
+
+  it("confirms a renderer 401 using the system clock when no clock is injected", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const fetchFn = vi.fn(async () => inventoryOk());
+    const { auth } = makeService({ credential: VALID, profile: PROFILE, fetchFn });
+    try {
+      await auth.init();
+      await auth.confirmSessionExpired();
+      await auth.confirmSessionExpired();
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(auth.getStatus().signedIn).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it("keeps a session the platform still accepts (one operation's 401 is not an expired token)", async () => {
     const fetchFn = vi.fn(async () => inventoryOk());

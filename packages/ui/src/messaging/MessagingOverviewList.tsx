@@ -129,10 +129,6 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
         {open === "slack" ? <div style={{ padding: "0 14px 14px" }}><SlackWorkspacePanel client={client} /></div> : null}
         <ChannelRow name="Your chat apps" detail="Read and reply to your own chats in Matrix. Invite-only for now." divider />
       </div>
-      <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px" }}>Who can message Matrix</h3>
-      <div style={box}>
-        <ChannelRow name="Allowed senders" detail="Only you can message your Matrix from these apps." divider={false} action={<span style={{ fontSize: 13 }}>Only me</span>} />
-      </div>
       <RabbitPreferencesPanel client={client} />
     </section>
   );

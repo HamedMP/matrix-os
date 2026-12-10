@@ -202,6 +202,10 @@
 .st-input::placeholder { color: var(--studio-text-faint); }
 .st-input:focus-visible { border-color: var(--studio-focus-color); }
 .st-input[aria-invalid="true"] { border-color: var(--studio-status-failed); }
+[data-studio-v2]:not([data-studio-pointer-focus]) .st-input[aria-invalid="true"]:focus-visible {
+  outline: var(--studio-focus-outline);
+  outline-offset: var(--studio-focus-offset);
+}
 .st-input:disabled { background: var(--studio-surface-sunken); color: var(--studio-text-faint); cursor: not-allowed; }
 .st-field-label { display: block; margin-bottom: 4px; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
 .st-field-error { margin-top: 4px; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }

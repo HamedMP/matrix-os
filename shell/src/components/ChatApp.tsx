@@ -13,7 +13,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, useChatActionRequest, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, PLAN_INTERACTION_MODE, ArchivedChatsPage, ChatRailSection, useChatActionRequest, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -885,6 +885,7 @@ function ChatAppContent({
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
             approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} approvalAgent={studioTab?.agent} planReply={planReply}
+            inPlanMode={Boolean(studioTab && composerToolbar && providerState.selectionAvailable) && providerState.selected?.interactionMode === PLAN_INTERACTION_MODE}
             replyMeta={studioTab ? (messageId) => chatReplyMetaFor(replyRuns?.get(messageId), providerState.catalog) : undefined} />
         )}</BotTranscriptLayout>
         </BotChatPanel>

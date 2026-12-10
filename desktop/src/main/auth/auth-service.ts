@@ -578,7 +578,7 @@ export class AuthService {
   async confirmSessionExpired(): Promise<void> {
     const credential = this.credential;
     if (!credential) return;
-    const now = this.deps.now();
+    const now = this.now();
     const confirmed = this.confirmedValid;
     if (confirmed?.credential === credential && now - confirmed.at < SESSION_CONFIRM_TTL_MS) {
       this.noteRejectedWhileValid(credential);
@@ -590,14 +590,14 @@ export class AuthService {
       try {
         await this.listRuntimeComputers();
         if (this.credential === credential) {
-          this.confirmedValid = { credential, at: this.deps.now() };
+          this.confirmedValid = { credential, at: this.now() };
           this.checkUnavailableAt = null;
           this.noteRejectedWhileValid(credential);
         }
       } catch (error: unknown) {
         // listRuntimeComputers already dropped the session on a real 401; anything else keeps it until the next report.
         const kept = this.credential === credential;
-        if (kept) this.checkUnavailableAt = this.deps.now();
+        if (kept) this.checkUnavailableAt = this.now();
         console.warn("[auth] session check after a renderer 401:", kept ? "kept (check unavailable)" : "expired",
           error instanceof Error ? error.name : typeof error);
       } finally {
@@ -612,7 +612,7 @@ export class AuthService {
    * refusing a token the platform accepts, so tell the renderer once (it offers 'Sign in again') and start over.
    */
   private noteRejectedWhileValid(credential: StoredCredential): void {
-    const now = this.deps.now();
+    const now = this.now();
     const prior = this.rejectedWhileValid?.credential === credential ? this.rejectedWhileValid.at : [];
     const at = [...prior.filter((time) => now - time < SESSION_REJECTED_WINDOW_MS), now];
     if (at.length < SESSION_REJECTED_LIMIT) {

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settingsPages } from "@matrix-os/ui/settings";
 import { McpServersSection } from "../../desktop/src/renderer/src/features/plugins";
+import { ensureDesktopSettingsPages } from "../../desktop/src/renderer/src/features/settings/studio-settings-pages";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { useIntegrations } from "../../desktop/src/renderer/src/features/integrations/integrations-store";
 import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
@@ -26,6 +28,7 @@ function routeServerList(api: ApiClient, ...lists: unknown[]) {
 function makeApi() {
   return {
     baseUrl: "https://app.matrix-os.com",
+    forSession() { return this; },
     get: vi.fn(async (path: string) => path === "/api/mcp-servers/catalog" ? { presets: [] } : []),
     post: vi.fn(async () => ({
       id: "6bc45f4b-cf18-43ac-a424-c199a43511f4",
@@ -86,6 +89,26 @@ async function expandTools(): Promise<void> {
     expect(screen.getByRole("button", { name: "Add MCP server" })).not.toBeNull();
     expect(await screen.findByText("No connections yet")).not.toBeNull();
     await waitFor(() => expect(useConnection.getState().api!.get).toHaveBeenCalledWith("/api/mcp-servers"));
+  });
+
+  it("keeps the custom server draft when switching between Core MCP and Connectors", async () => {
+    ensureDesktopSettingsPages();
+    const Page = await settingsPages.get("mcp")!.load();
+    render(<Page />);
+
+    const core = await screen.findByRole("tabpanel", { name: "Core MCP" });
+    expect(within(core).getByRole("heading", { name: "Add MCP by URL" })).toBeTruthy();
+    expect(within(core).queryByRole("region", { name: "Your Matrix MCP" })).toBeNull();
+    await waitFor(() => expect(within(core).getByLabelText("MCP server name").matches(":disabled")).toBe(false));
+    fireEvent.change(within(core).getByLabelText("MCP server name"), { target: { value: "Research" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    const connectors = screen.getByRole("tabpanel", { name: "Connectors" });
+    expect(within(connectors).getByRole("region", { name: "Your Matrix MCP" })).toBeTruthy();
+    expect(within(connectors).queryByLabelText("MCP server name")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Core MCP" }));
+    expect((screen.getByLabelText("MCP server name") as HTMLInputElement).value).toBe("Research");
   });
 
   it("creates a remote HTTPS server without writing credentials locally", async () => {

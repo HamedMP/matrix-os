@@ -16,19 +16,21 @@ export function useDesktopPlanReply(input: {
   detail: Parameters<typeof planAwaitingApproval>[0];
   turns: readonly ConversationTurnPresentation[];
   activeRun: boolean;
+  inPlanMode?: boolean;
   draft: string;
   setDraft(text: string): void;
   focusComposer(): void;
-}): { approveRequest: number; callbacks: Pick<ConversationPresentationCallbacks, "renderPlanReply"> } {
+}): { approveRequest: number; showModeNotice: boolean; callbacks: Pick<ConversationPresentationCallbacks, "renderPlanReply"> } {
   const studio = useDesktopStudioV2Chat() === true;
   const [approveRequest, setApproveRequest] = useState(0);
   const final = input.turns.at(-1)?.final;
   const reply = studio && !input.activeRun && planAwaitingApproval(input.detail) && final?.kind === "message" && final.role === "assistant"
     ? final : undefined;
-  if (!reply) return { approveRequest, callbacks: {} };
+  if (!reply) return { approveRequest, showModeNotice: studio && Boolean(input.inPlanMode), callbacks: {} };
   const { draft, setDraft, focusComposer } = input;
   return {
     approveRequest,
+    showModeNotice: false,
     callbacks: {
       renderPlanReply: (message, body) => message.id !== reply.id ? null : (
         <ChatPlanReply markdown={message.markdown} body={body} onApprove={() => setApproveRequest((request) => request + 1)}

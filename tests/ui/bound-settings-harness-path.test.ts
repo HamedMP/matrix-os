@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ComputerBinding } from "../../packages/ui/src/computers/computer-binding";
-import { createBoundProviderSettingsTransport, ProviderSettingsTransportError, withHarnessDiscovery } from "../../packages/ui/src/agents-providers/bound-settings-transport";
+import { createBoundProviderSettingsTransport, createHarnessDiscoveryState, ProviderSettingsTransportError, withHarnessDiscovery } from "../../packages/ui/src/agents-providers/bound-settings-transport";
 import { providerSettingsSnapshotPath } from "../../packages/ui/src/provider-projection-paths";
 
 // WS-15 93.7 (2798 §3.5.1): the snapshot read opts into local harness discovery; Set path is a PUT on the bound
@@ -23,13 +23,14 @@ it("asks for harness discovery, with its safety detail, only when asked", () => 
 
 it("adds discovery to snapshot reads only while the flag is on", async () => {
   const bound = binding(Response.json({}));
-  const flag = { current: false };
-  const transport = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), flag);
+  const discovery = createHarnessDiscoveryState();
+  const transport = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), discovery.isOpen);
   await transport.getSnapshot().catch(() => undefined);
   expect(String(bound.request.mock.calls[0]![0])).not.toContain("includeHarnessDiscovery");
   bound.request.mockResolvedValueOnce(Response.json({}));
-  flag.current = true;
-  await transport.getSnapshot().catch(() => undefined);
+  discovery.setOpen(true);
+  const rebound = withHarnessDiscovery(createBoundProviderSettingsTransport(bound), discovery.isOpen);
+  await rebound.getSnapshot().catch(() => undefined);
   expect(String(bound.request.mock.calls[1]![0])).toContain("includeHarnessDiscovery=true");
 });
 

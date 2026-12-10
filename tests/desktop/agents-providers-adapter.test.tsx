@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@matrix-os/ui", async () => ({
+  ...await import("../../packages/ui/src/provider-projection-paths.js"),
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
   ...await import("../../packages/ui/src/agents-providers/ThisComputerCard.js"),
   ...await import("../../packages/ui/src/agents-providers/harness-catalog-rows.js"),
@@ -219,6 +220,20 @@ describe("desktop shared agents and providers adapter", () => {
     const second = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
     expect(second).toBeTruthy();
     expect(second).not.toBe(first);
+  });
+
+  it("requests discovery on the selected runtime when All harnesses opens without a computer binding", async () => {
+    const read = vi.fn(async (_url: string) => null);
+    useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get: read, post: vi.fn() })) } as never });
+    render(<AgentsProvidersAdapter studioRoutes />);
+
+    const transport = mocks.controller.mock.calls.at(-1)?.[0].transport as { getSnapshot(signal: AbortSignal): Promise<unknown> };
+    const open = mocks.view.mock.calls.at(-1)?.[0] as unknown as { onHarnessesOpen(open: boolean): void };
+    await expect(transport.getSnapshot(new AbortController().signal)).rejects.toThrow();
+    act(() => open.onHarnessesOpen(true));
+    await expect(transport.getSnapshot(new AbortController().signal)).rejects.toThrow();
+
+    expect(read.mock.calls.map(([url]) => String(url).includes("includeHarnessDiscovery=true"))).toEqual([false, true]);
   });
 
   // #14d (QA Laptop): a good capabilities reply was still dropped by the identity check. The check now names the

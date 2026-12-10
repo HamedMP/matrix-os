@@ -48,11 +48,24 @@ export const CollaborationTeamTerminalPresenceSubscribeActionSchema = TeamAction
   type: z.literal("presence_subscribe"),
 }).strict();
 
+export const CollaborationTeamTerminalRequestControlActionSchema = TeamActionBaseSchema.extend({
+  type: z.literal("request_control"),
+}).strict();
+
+export const CollaborationTeamTerminalDecideControlActionSchema = TeamActionBaseSchema.extend({
+  type: z.literal("decide_control_request"),
+  requestId: CollaborationIdSchema,
+  decision: z.enum(["dismiss", "hand_back"]),
+}).strict();
+export type CollaborationTeamTerminalDecideControlAction = z.infer<typeof CollaborationTeamTerminalDecideControlActionSchema>;
+
 export const CollaborationTeamTerminalActionSchema = z.discriminatedUnion("type", [
   ...CollaborationTerminalActionSchema.options,
   ...CollaborationTeamTerminalInputActionSchema.options,
   CollaborationTeamTerminalInputModeActionSchema,
   CollaborationTeamTerminalPresenceSubscribeActionSchema,
+  CollaborationTeamTerminalRequestControlActionSchema,
+  CollaborationTeamTerminalDecideControlActionSchema,
 ]);
 export type CollaborationTeamTerminalAction = z.infer<typeof CollaborationTeamTerminalActionSchema>;
 export type CollaborationTeamTerminalInputAction = z.infer<typeof CollaborationTeamTerminalInputActionSchema>;
@@ -81,6 +94,18 @@ export const CollaborationTeamTerminalInputModeResultSchema = z.object({
   incarnation: CollaborationTerminalIncarnationSchema,
   inputMode: CollaborationTeamTerminalInputModeSchema,
 }).strict();
+
+export const CollaborationTeamTerminalRequestControlResultSchema = CollaborationTeamTerminalInputModeResultSchema.extend({
+  inputMode: z.literal("owner"),
+  requestId: CollaborationIdSchema,
+}).strict();
+
+export const CollaborationTeamTerminalControlRequestSchema = z.object({
+  id: CollaborationIdSchema,
+  incarnation: CollaborationTerminalIncarnationSchema,
+  actorId: CollaborationActorIdSchema,
+}).strict();
+export type CollaborationTeamTerminalControlRequest = z.infer<typeof CollaborationTeamTerminalControlRequestSchema>;
 
 export const TEAM_TERMINAL_MAX_PARTICIPANTS = 32;
 export const TEAM_TERMINAL_MAX_MARKS_SENT = 64;
@@ -129,6 +154,7 @@ const CanonicalTabIdSchema = z.string().regex(/^tt_[a-f0-9]{32}$/);
 export const TeamTerminalOwnerEntrySchema = CollaborationTeamTerminalPresenceStateSchema.extend({
   ref: z.object({ workspaceId: CanonicalWorkspaceIdSchema, tabId: CanonicalTabIdSchema }).strict(),
   scopeId: CollaborationIdSchema,
+  controlRequest: CollaborationTeamTerminalControlRequestSchema.optional(),
 }).strict();
 export type TeamTerminalOwnerEntry = z.infer<typeof TeamTerminalOwnerEntrySchema>;
 
@@ -150,6 +176,8 @@ export const TeamTerminalProjectionSchema = z.object({
   role: CollaborationRoleSchema,
   status: z.enum(["active", "exited"]),
   inputMode: CollaborationTeamTerminalInputModeSchema,
+  /** Returned only for clients that request control capability discovery. */
+  controlRequests: z.literal(true).optional(),
   /** Layer 6: this terminal is one of a whole shared computer's, and this person may open new tabs there. */
   computerShared: z.boolean().optional(),
   canOpenTabs: z.boolean().optional(),

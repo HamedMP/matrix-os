@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NewTaskDialog, taskName } from "../../../packages/ui/src/agents/NewTaskDialog";
-import type { AgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { createAgentsClient, type AgentsClient } from "../../../packages/ui/src/agents/agents-client";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -129,6 +129,25 @@ describe("New task dialog (5.3)", () => {
     expect(second.clientRequestId).toBe(first.clientRequestId);
     expect(started).toHaveBeenCalledWith(node, "build");
     expect(close).toHaveBeenCalled();
+  });
+
+  it("displays the selected computer’s project name and launches with its canonical ID", async () => {
+    const projectId = "proj_Matrix-OS";
+    const request = vi.fn(async () => Response.json({ projects: [{ id: projectId, name: "Matrix OS" }] }));
+    const client = createAgentsClient({ request, socketUrl: () => "" });
+    const spawn = vi.spyOn(client, "spawn").mockResolvedValue({ node: { id: "n1" } as never, replayed: false });
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={vi.fn()} initialComputerId="build"
+      computers={[{ computerId: "build", name: "Build server", client, running: 0 }]}
+      loadProjects={async () => [projectId]} />);
+    fireEvent.change(screen.getByLabelText("Describe the task"), { target: { value: "Check the release notes" } });
+    await screen.findByText("1 on this computer");
+    fireEvent.keyDown(screen.getByRole("button", { name: /No project/ }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix OS" }));
+    expect(screen.getByText("@Matrix OS")).toBeVisible();
+    expect(screen.getByText("Starts Claude on Build server in Matrix OS")).toBeVisible();
+    expect(request).toHaveBeenCalledWith("/api/workspace/projects", expect.objectContaining({ method: "GET" }));
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
   });
 
   it("uses a new request ID when the owner edits a task after a failed start", async () => {

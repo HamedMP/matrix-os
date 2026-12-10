@@ -123,3 +123,9 @@ Xterm 6 schedules one paint per animation frame and merges dirty rows into a con
   - Fields: `sessionRef terminal:<workspaceId>:<tabId>`, `memberId null`, `model "unknown"`, no executor.
   - Screen text cannot attest the account, model or conversation, so nothing resumes automatically. Starting the task on another account is a human click (WS-15 and the UI).
   - A failed hand-off is retried on the next tick.
+
+## S9. Goto state filter (6.7)
+
+- Web and Electron use one filter in `@matrix-os/ui/terminal-search`. All (`a`), Needs you (`b`, including failures), Working (`w`), Idle (`i`), and Done (`d`) narrow the same rows the picker renders and opens with the keyboard. Letter shortcuts are available outside the text field.
+- Use resolved live agent state for the same computer and terminal when available. Otherwise use the directory's explicit state. Lifecycle-only `running` is unclassified and an `exited` directory row has ended. Both are eligible only in All unless `running` has live agent state.
+- Filter state-only results from the existing terminal directory and text results from the existing search. Keep the existing reachability and partial-result messages when narrowing the rows. Changing the filter updates the active option before Enter can attach.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { Dialog } from "../Dialog.js";
 import { Button } from "../Button.js";
@@ -45,17 +45,21 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   const computers = useAgentsInbox(store);
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState<readonly SessionRow[]>([]);
-  const [restoring, setRestoring] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const restoreInFlight = useRef<{ dismissed: boolean } | null>(null);
   const computerKey = computers.map((computer) => computer.computerId).join("|");
   // The archived list is read when the dialog opens or the computers change, not on every stream frame.
-  const latestComputers = useRef(computers);
-  latestComputers.current = computers;
+  const readComputers = useEffectEvent(() => computers);
+
+  useLayoutEffect(() => () => {
+    if (restoreInFlight.current) restoreInFlight.current.dismissed = true;
+  }, [open, store]);
 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void Promise.all(latestComputers.current.map(async (computer) => {
+    void Promise.all(readComputers().map(async (computer) => {
       const client = store.clientFor(computer.computerId);
       if (!client) return [];
       try {
@@ -85,22 +89,26 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   }, [computers, archived, query]);
 
   async function openRow(row: SessionRow) {
-    if (restoring) return;
+    if (restoreInFlight.current) return;
     const key = `${row.computerId}:${row.node.id}`;
     setError(null);
     if (row.node.archived) {
       const client = store.clientFor(row.computerId);
       if (!client) return;
-      setRestoring(true);
+      const attempt = { dismissed: false };
+      restoreInFlight.current = attempt;
+      setRestoringId(key);
       try {
         await client.sessions.restore(row.node.id);
         setArchived((current) => current.filter((entry) => `${entry.computerId}:${entry.node.id}` !== key));
+        if (attempt.dismissed) return;
       } catch (failure: unknown) {
         console.warn("[agents] restore failed:", failure instanceof Error ? failure.name : "unknown_error");
-        setError(`Couldn't restore ${row.node.name}. Try again.`);
+        if (!attempt.dismissed) setError(`Couldn't restore ${row.node.name}. Try again.`);
         return;
       } finally {
-        setRestoring(false);
+        restoreInFlight.current = null;
+        setRestoringId(null);
       }
     }
     onOpen({ kind: "terminal", workspaceId: row.node.workspaceId, tabId: row.node.tabId }, { computerId: row.computerId });
@@ -120,6 +128,8 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
     <ul className="agents-history-list" aria-label="Sessions">
       {rows.map((row, index) => {
         const key = `${row.computerId}:${row.node.id}`;
+        const restoring = restoringId === key;
+        const action = restoring ? "Restoring" : row.node.archived ? "Restore" : "Open";
         const detail = sessionDetail(row.node, row.computerName, projects?.get(row.computerId)?.get(row.node.workspaceId) ?? null);
         return <li key={key} className="agents-history-row" data-first={index === 0 ? "true" : undefined}>
           {row.node.harness && isAgentMarkKind(row.node.harness) ? <span aria-hidden><AgentMark agent={row.node.harness} /></span> : <span className="agents-history-mark" aria-hidden />}
@@ -129,9 +139,9 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
           </span>
           {row.node.archived ? <Pill tone="neutral">Archived</Pill> : null}
           <span className="agents-history-day">{sessionDay(row.node.lastProgressAt)}</span>
-          <Button tone="studio" size="sm" variant={index === 0 ? "primary" : "outline"} disabled={restoring}
-            aria-label={`${row.node.archived ? "Restore" : "Open"} ${row.node.name}`} onClick={() => void openRow(row)}>
-            {row.node.archived ? "Restore" : "Open"}
+          <Button tone="studio" size="sm" variant={index === 0 ? "primary" : "outline"} disabled={restoringId !== null}
+            aria-label={`${action} ${row.node.name}`} aria-busy={restoring || undefined} onClick={() => void openRow(row)}>
+            {restoring ? "Restoring…" : action}
           </Button>
         </li>;
       })}

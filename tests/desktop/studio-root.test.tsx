@@ -148,6 +148,17 @@ describe("Electron Studio root", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
     expect(useTabs.getState().activeTabId).toBe(first);
     expect(shell()).toHaveAttribute("data-sidebar", "open");
+    let release!: ReturnType<typeof registerRailItem>;
+    act(() => { release = registerRailItem({ id: "rabbit-test", label: "Rabbit test", icon: STUDIO_RAIL_ICONS.rabbits,
+      onSelect: () => useTabs.getState().openTab({ kind: "studio", title: "Rabbit test", studioRef: { kind: "builtin", computerId: "local", path: "__rabbit-test__" } }) }); });
+    try {
+      openPage();
+      fireEvent.click(railButton("Rabbit test"));
+      const state = useTabs.getState();
+      expect(state.tabs.find((tab) => tab.id === state.activeTabId)?.title).toBe("Rabbit test");
+    } finally {
+      act(release);
+    }
   });
 
   it("shows Nothing open with actions and no spinner when no tab is open", () => {

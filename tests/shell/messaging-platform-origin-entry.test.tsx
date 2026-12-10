@@ -2,6 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { SettingsSubpageContext } from "@matrix-os/ui/settings";
 const state = vi.hoisted(() => ({ api: { get: vi.fn() }, userId: "synthetic-owner", authGeneration: 2,
   platformHost: "https://messaging-stage.example.com" as string | undefined, runtimeSlot: "review" }));
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -11,6 +12,8 @@ vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "synthetic-owner", s
 vi.mock("@/lib/self-host-mode", () => ({ isSelfHostedRuntime: () => false }));
 vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/messaging/WhatsAppSettingsPanel"),
+  ...await import("../../packages/ui/src/messaging/messaging-client"),
+  useMessagingV2: () => false,
 }));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.clearAllMocks(); state.platformHost = "https://messaging-stage.example.com"; });
 
@@ -53,4 +56,13 @@ it("injects Electron's main-owned auth authority independently of selected compu
   fireEvent.click(chat);
   expect(invoke).toHaveBeenCalledWith("shell:open-external", { url: chat.getAttribute("href") });
   expect(state.api.get).toHaveBeenCalledWith("/api/whatsapp/settings", { maxBytes: 4096 });
+});
+
+it("keeps Electron Studio Messaging content under the Settings breadcrumb", async () => {
+  state.api.get.mockResolvedValue({ connected: false, admission: "public" });
+  const { default: MessagingSection } = await import("../../desktop/src/renderer/src/features/settings/sections/MessagingSection");
+  render(<SettingsSubpageContext.Provider value={vi.fn()}><MessagingSection /></SettingsSubpageContext.Provider>);
+
+  expect(await screen.findByText("Not connected")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Messaging", exact: true })).toBeNull();
 });

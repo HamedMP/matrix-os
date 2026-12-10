@@ -72,16 +72,16 @@ const PAGES: SettingsPage[] = [
     // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: ServerIcon, keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }, { McpStudioPage }, { WebMcpApprovals }, { McpEditRequestProvider }] = await Promise.all([
+      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }, { WebMcpApprovals }, { McpEditRequestProvider, McpStudioPage }] = await Promise.all([
         import("./sections/McpStatusPanel"), import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
-        import("./sections/McpStudioPage"), import("./sections/WebMcpApprovals"), import("@matrix-os/ui/mcp-settings"),
+        import("./sections/WebMcpApprovals"), import("@matrix-os/ui/mcp-settings"),
       ]);
       // Core MCP status (Figma 12.1) lives here, not on Connect apps. Figma 3g.19 splits it into Core MCP / Connectors;
       // its Approvals card (owner policy) follows Add MCP by URL, above the pending external writes.
       return function McpPage() {
-        return <McpStudioPage
-          core={<McpEditRequestProvider><McpStatusPanel /><CustomMcpServersPanel view="core" /><WebMcpApprovals /><ShellExternalMcpApprovalsSection /></McpEditRequestProvider>}
-          connectors={<CustomMcpServersPanel view="connectors" />} />;
+        return <McpStudioPage>{tab => tab === "core"
+          ? <McpEditRequestProvider><McpStatusPanel /><CustomMcpServersPanel view="core" /><WebMcpApprovals /><ShellExternalMcpApprovalsSection /></McpEditRequestProvider>
+          : <CustomMcpServersPanel view="connectors" />}</McpStudioPage>;
       };
     },
   },
