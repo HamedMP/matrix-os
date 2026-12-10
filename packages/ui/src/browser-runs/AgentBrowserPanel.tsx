@@ -93,6 +93,11 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
       ? <SectionError title="Agent browser unavailable" onRetry={reloadAll} />
       : <SectionLoading slow={runs.slow} label="Loading agent browser" />;
   }
+  // The open Chat said it has no active run: show nothing of another Chat's (Figma 84.6-84.8).
+  if (!pinned && requested && requested.runId === null) {
+    // Masked like the rest of the panel (session replay never records browser-runs surfaces).
+    return <div className="ph-no-capture h-full"><EmptyState icon={Globe} title="No agent is browsing for this chat" description="When an agent in this chat opens a page, it shows here." /></div>;
+  }
   if (!run) return <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
   return (
     <div className="bu-panel st-root ph-no-capture" data-testid="agent-browser-panel">

@@ -1,0 +1,123 @@
+import type { ReactElement, ReactNode } from "react";
+import { GitPullRequest } from "lucide-react";
+import type { AttentionAction, AttentionItemRef } from "@matrix-os/contracts/studio";
+import { Button } from "../../Button.js";
+import { isAgentLogoKind } from "../../agent-logo-kind.js";
+import { STUDIO_KIND_ICONS } from "../icon-map.js";
+import { Status } from "../primitives/Status.js";
+import type { SidebarRow } from "../model/session-tree.js";
+import { PaneAgentMark } from "./StudioPaneHeader.js";
+import { StudioAttentionActions } from "./StudioInbox.js";
+
+/**
+ * The scope pages' item list (Figma 97.3, 97.5): the rows the sidebar renders for the scope's group (shelf subheaders,
+ * nested agents, span chips, "+N" and "↳"), as a page list with inline Open and attention actions. Rows open through the
+ * host's sidebar opener, so a page row and its sidebar row do the same thing.
+ */
+
+export type ScopeItemRow = Extract<SidebarRow, { type: "session" | "chat" }>;
+
+export interface ScopeRowsActions {
+  /** The host's sidebar row opener (settle-on-visit included). */
+  onOpen: (row: SidebarRow) => void;
+  /** The host's row context menu (the sidebar's), so right-click offers the same entries. */
+  wrapRow?: (row: SidebarRow, element: ReactElement) => ReactNode;
+  /** Snooze / Archive on a row's attention item; absent while the attention source is not live. */
+  onAttention?: (ref: AttentionItemRef, action: AttentionAction) => void;
+  /** A capped shelf's "Show more" / "Show less" (its row key). */
+  onShowMore?: (key: string) => void;
+}
+
+interface ScopeRowsProps extends ScopeRowsActions {
+  label: string;
+  rows: readonly SidebarRow[];
+  attention: Readonly<Record<string, AttentionItemRef>>;
+  /** Extra links after a row's subline (the computer page's "space factory"). */
+  extra?: (row: ScopeItemRow) => ReactNode;
+}
+
+const isItem = (row: SidebarRow): row is ScopeItemRow => row.type === "session" || row.type === "chat";
+
+function ItemIcon({ row }: { row: ScopeItemRow }) {
+  const raw = row.type === "session" ? row.session.agent : null;
+  const agent = raw === "claude-code" ? "claude" : raw;
+  if (agent && isAgentLogoKind(agent)) return <span className="st-scope-item-icon"><PaneAgentMark agent={agent} size={16} /></span>;
+  const Icon = row.type === "chat" ? STUDIO_KIND_ICONS.chat : row.node ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal;
+  return <span className="st-scope-item-icon" aria-hidden><Icon strokeWidth={1.75} /></span>;
+}
+
+function subline(row: ScopeItemRow): string {
+  if (row.type === "chat") return ["chat", row.chat.meta].filter(Boolean).join(" · ");
+  const parts = [
+    row.linkTo ? `↳ ${row.linkTo.label}` : "",
+    row.node ? (row.node.role === "subagent" ? "subagent" : row.node.project ?? "") : "",
+    row.session.process ?? "",
+    row.session.meta ?? "",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function ItemRow({ row, indent, attentionRef, actions, extra }: { row: ScopeItemRow; indent: number; attentionRef?: AttentionItemRef; actions: ScopeRowsActions; extra?: ReactNode }) {
+  const title = row.type === "chat" ? row.chat.title : row.session.title;
+  const status = row.type === "chat" ? row.chat.status : row.session.status;
+  const inert = row.type === "session" && row.inert;
+  const chip = row.computerChip;
+  const offline = row.type === "session" && row.offline;
+  const extraSpaces = row.type === "session" ? row.extraSpaces : undefined;
+  const name = [title, row.failed ? "failed" : "", chip ?? "", offline ? "offline" : ""].filter(Boolean).join(", ");
+  const sub = subline(row);
+  const { onAttention } = actions;
+  const element = (
+    <li className="st-scope-item" aria-label={name} data-failed={row.failed ? "true" : undefined} data-dim={offline ? "true" : undefined}
+      style={indent > 0 ? { paddingLeft: `calc(12px + ${indent} * 20px)` } : undefined}>
+      <ItemIcon row={row} />
+      <div className="st-scope-item-body">
+        {inert ? <span className="st-scope-item-title">{title}</span>
+          : <button type="button" className="st-scope-item-title" onClick={() => actions.onOpen(row)}>{title}</button>}
+        {sub || extra ? <span className="st-scope-item-sub" data-tone={row.failed ? "failed" : undefined}>{sub}{extra}</span> : null}
+      </div>
+      {extraSpaces ? <span className="st-scope-item-tag">+{extraSpaces} {extraSpaces === 1 ? "space" : "spaces"}</span> : null}
+      {chip ? <span className="st-scope-item-chip">{chip}</span> : null}
+      <div className="st-scope-item-actions">
+        {inert ? null : <Button tone="studio" size="sm" variant="outline" onClick={() => actions.onOpen(row)}>Open</Button>}
+        {attentionRef && onAttention ? <StudioAttentionActions place="waiting" onAction={(action) => onAttention(attentionRef, action)} /> : null}
+      </div>
+      {row.review ? <GitPullRequest className="st-scope-item-pr" role="img" aria-label="Open pull request" strokeWidth={1.75} /> : <Status status={status} />}
+    </li>
+  );
+  return <>{actions.wrapRow ? actions.wrapRow(row, element) : element}</>;
+}
+
+/** The list (one `ul`): subheaders for shelves and sub-groups, item rows indented by nesting, and Show more. */
+export function ScopePageRows({ label, rows, attention, extra, ...actions }: ScopeRowsProps) {
+  const itemDepths = rows.filter(isItem).map((row) => row.depth);
+  const base = itemDepths.length > 0 ? Math.min(...itemDepths) : 0;
+  return (
+    // Titles carry prompt text and project names: keep them out of session replay.
+    <ul className="st-scope-list ph-no-capture" aria-label={label}>
+      {rows.map((row) => {
+        if (isItem(row)) return <ItemRow key={row.key} row={row} indent={Math.max(0, row.depth - base)} attentionRef={attention[row.key]} actions={actions} extra={extra?.(row)} />;
+        if (row.type === "group") {
+          return (
+            <li key={row.key} className="st-scope-subheader" data-group={row.group}>
+              <h3 className="st-scope-subheader-title">
+                {row.shelf ? <span className="st-scope-shelf-dot" data-shelf={row.shelf} aria-hidden /> : null}
+                <span>{row.label}</span>
+                {row.count === undefined ? null : <span className="st-scope-count">{row.count}</span>}
+              </h3>
+            </li>
+          );
+        }
+        if (row.type === "more" && actions.onShowMore) {
+          const onShowMore = actions.onShowMore;
+          return (
+            <li key={row.key} className="st-scope-more">
+              <Button tone="studio" variant="ghost" size="sm" onClick={() => onShowMore(row.key)}>{row.expanded ? "Show less" : `Show ${row.hidden} more`}</Button>
+            </li>
+          );
+        }
+        return null;
+      })}
+    </ul>
+  );
+}

@@ -11,6 +11,7 @@ import { createFileTagsRecentsRepository } from "../../packages/gateway/src/file
 import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
 import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
 import { renameJournalPath } from "../../packages/gateway/src/file-jobs/batch-rename.js";
+import { registerFileVersionRoutes } from "../../packages/gateway/src/files/versions-routes.js";
 
 /**
  * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
@@ -161,14 +162,11 @@ describe("Files state features on a separate root", () => {
     release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
   });
 
-  it("refuses Trash, versions and text search, and writes nothing into the home", async () => {
+  it("refuses versions, and writes nothing into the home", async () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
     const refused = [
-      await post(app, "/api/files/delete", { path: "notes.md" }),
-      await get(app, "/api/files/trash", {}),
       await get(app, "/api/files/versions", { path: "notes.md" }),
-      await get(app, "/api/files/text-search", { q: "Notes" }),
     ];
     for (const response of refused) expect(response.status).toBe(503);
     expect(existsSync(join(home, "notes.md"))).toBe(true);
@@ -247,5 +245,52 @@ describe("File jobs on This computer's home (B2)", () => {
     expect(existsSync(join(home, "system"))).toBe(false);
     expect(renameJournalPath(home, matrixHome).startsWith(`${matrixHome}/`)).toBe(true);
     expect(renameJournalPath(matrixHome, matrixHome)).toBe(join(matrixHome, "system/file-jobs/rename-journal.json"));
+  });
+});
+
+// Part B3: Trash on This computer's home lives in MATRIX_HOME (system/files-trash/account-home), never ~/.trash.
+describe("Trash on This computer's home (B3)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
+  });
+
+  it("moves to Trash in MATRIX_HOME, lists, restores and empties without writing into the home", async () => {
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    const deleted = await post(app, "/api/files/delete", { path: "notes.md" });
+    expect(deleted.status).toBeLessThan(300);
+    const { trashPath } = (await deleted.json()) as { trashPath: string };
+    expect(existsSync(join(home, "notes.md"))).toBe(false);
+    expect(existsSync(join(home, ".trash"))).toBe(false);
+    expect(existsSync(join(matrixHome, "system/files-trash/account-home", trashPath))).toBe(true);
+    const listed = (await (await get(app, "/api/files/trash", {})).json()) as { entries: Array<{ trashPath: string; originalPath: string }> };
+    expect(listed.entries.map((entry) => entry.originalPath)).toEqual(["notes.md"]);
+    expect((await post(app, "/api/files/trash/restore", { trashPath })).status).toBeLessThan(300);
+    expect(existsSync(join(home, "notes.md"))).toBe(true);
+    const again = (await (await post(app, "/api/files/delete", { path: "notes.md" })).json()) as { trashPath: string };
+    expect((await post(app, "/api/files/trash/empty", {})).status).toBeLessThan(300);
+    expect(existsSync(join(matrixHome, "system/files-trash/account-home", again.trashPath))).toBe(false);
+    expect(existsSync(join(home, ".trash"))).toBe(false);
+  });
+});
+
+// Part B4: text search on This computer's home never reads past the exclusions (ripgrep would walk ~/Library).
+describe("Text search on This computer's home (B4)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("finds text in the home but nothing in excluded folders", async () => {
+    mkdirSync(join(home, "Library/Notes"), { recursive: true });
+    writeFileSync(join(home, "Library/Notes/private.txt"), "needle-7f3 in a keychain export\n");
+    writeFileSync(join(home, "projects/site/plan.md"), "the needle-7f3 is here\n");
+    writeFileSync(join(home, ".aws/credentials"), "needle-7f3\n");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    registerFileVersionRoutes(app, { homePath: matrixHome, textSearchRoot: home, enabled: () => true });
+    const response = await get(app, "/api/files/text-search", { q: "needle-7f3" });
+    expect(response.status).toBe(200);
+    const paths = ((await response.json()) as { files: Array<{ path: string }> }).files.map((file) => file.path);
+    expect(paths).toEqual(["projects/site/plan.md"]);
   });
 });

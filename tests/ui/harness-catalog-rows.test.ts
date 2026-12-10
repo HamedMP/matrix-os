@@ -62,10 +62,28 @@ describe("93.7 rows from harness discovery", () => {
     expect(rows[1]).toMatchObject({ id: "cursor", discovery: { state: "blocked" }, status: "Not used" });
   });
 
+  // WS-15 (753b33c6ab): 'Found' means discovery found it; a snapshot-only install is 'Installed · path unverified'.
   it("falls back to the snapshot when discovery is unavailable", () => {
     const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
     const rows = harnessCatalogRows(routeRows.slice(0, 1), facts, discovery({ state: "unavailable", harnesses: [] }));
-    expect(rows).toEqual([expect.objectContaining({ id: "claude_default", discovery: { state: "found", version: "2.0" }, models: { state: "live", count: 3 } })]);
+    expect(rows).toEqual([expect.objectContaining({ id: "claude_default", discovery: { state: "installed", version: "2.0" }, models: { state: "live", count: 3 } })]);
+  });
+
+  // QA c12cf3d727 (qa18): discovery hadn't arrived and Pi/Hermes/OpenClaw (snapshot 'unknown') read 'Checking…' in
+  // Found and Models next to a settled 'Not installed'. 'Checking…' only while a check runs; otherwise it settles.
+  // Fault: a spinner that never ends when the discovery read is slow or fails (the 93.6 fault of 179638d5f5, in 93.7).
+  it("shows Checking for snapshot-unknown rows only while a check runs", () => {
+    const facts = new Map([["catalog:codex", { installState: "unknown" as const, modelCount: null }]]);
+    const [running] = harnessCatalogRows(routeRows.slice(1), facts, undefined, { checking: true });
+    expect(running).toMatchObject({ discovery: { state: "checking" }, models: { state: "discovering" } });
+    const [settled] = harnessCatalogRows(routeRows.slice(1), facts, undefined, { checking: false });
+    expect(settled).toMatchObject({ discovery: { state: "unknown" }, models: { state: "unknown" }, status: "Not installed" });
+  });
+
+  it("keeps Checking while discovery itself reports it is checking", () => {
+    const facts = new Map([["catalog:codex", { installState: "unknown" as const, modelCount: null }]]);
+    const [row] = harnessCatalogRows(routeRows.slice(1), facts, discovery({ state: "checking", harnesses: [] }), { checking: false });
+    expect(row).toMatchObject({ discovery: { state: "checking" } });
   });
 });
 

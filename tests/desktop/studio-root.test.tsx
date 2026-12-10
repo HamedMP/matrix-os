@@ -13,7 +13,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH } = await import("@matrix-os/ui/studio");
   function TabPane({ tab, active, settingsSection }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
@@ -23,6 +23,12 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
     // The real Inbox surface, so the host's StudioInboxContext is exercised.
     if (isStudioInboxRef(tab.studioRef)) return <StudioInboxSurface />;
+    // The real folder page surface, so the host's StudioFolderPageContext is exercised.
+    if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
+    // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
+    if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
+      return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
+    }
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
@@ -843,6 +849,66 @@ describe("Electron Studio root", () => {
       unbind();
       useTerminalAgentEvents.setState({ tabs: {} } as never);
       useShellSessions.setState({ sessions: [] } as never);
+    }
+  });
+
+  // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Electron, the scope tab opened but not shown,
+  // the page not getting the host's sources (it would say "Open this … in Studio"), a page row not opening its terminal
+  // tab, or a project ↗ with no known folder shown as a dead button.
+  it("a group header's ↗ opens the space or computer page from the sidebar's sources; a folderless project has no ↗", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useBoard } = await import("@desktop/renderer/src/stores/board");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const projectsBefore = useBoard.getState().projects;
+    try {
+      useBoard.setState({ projects: [{ id: "p1", slug: "kiki", name: "kiki" }] } as never);
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1, projectId: "kiki" }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
+      const spaceTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio");
+      expect(spaceTab?.studioRef).toMatchObject({ kind: "builtin", path: "__space__" });
+      expect(useTabs.getState().activeTabId).toBe(spaceTab?.id);
+      expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
+      fireEvent.click(within(screen.getByRole("list", { name: "Items in kiki" })).getByRole("button", { name: "Open" }));
+      expect(useTabs.getState().tabs.find((tab) => tab.kind === "terminal")?.sessionName).toBe("main:t1");
+      await groupByComputer();
+      const computerOpen = screen.getAllByRole("button", { name: /^Open / })[0]!;
+      const computerName = computerOpen.getAttribute("aria-label")!.slice("Open ".length);
+      fireEvent.click(computerOpen);
+      const computerTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio" && tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__computer__");
+      expect(useTabs.getState().activeTabId).toBe(computerTab?.id);
+      expect(screen.getByRole("heading", { level: 1, name: computerName })).toBeInTheDocument();
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      expect(screen.queryByRole("button", { name: "Open kiki" })).toBeNull();
+    } finally {
+      unbind();
+      useShellSessions.setState({ sessions: [] } as never);
+      useBoard.setState({ projects: projectsBefore } as never);
+    }
+  });
+
+  // Figma 99.1 (fid-team). Fault: openFolderPage not reaching Electron's host, or the folder tab not getting the host's
+  // StudioFolderPageContext (it would say "Open this folder in Studio").
+  it("openFolderPage opens a folder tab that renders the folder page from Electron's host", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { openFolderPage, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    // A connected current computer (no offline card), whose gateway answers WS-4's folder metadata.
+    useConnection.setState({ api: { forRuntime: () => ({ get: vi.fn(async () => ({ hasMetadata: false, tabs: ["files"] })) }) } as never });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools" }); });
+      const folderTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio");
+      expect(folderTab?.studioRef).toEqual({ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } });
+      expect(await screen.findByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Open this folder in Studio" })).toBeNull();
+    } finally {
+      unbind();
+      useConnection.setState({ api: null });
     }
   });
 

@@ -127,7 +127,7 @@ export function HarnessRail({
     else row.status = "Not installed";
   }
   if (studioSnapshot && catalogView) {
-    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery)}
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery, { checking: catalogRefreshing })}
       onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
   }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;

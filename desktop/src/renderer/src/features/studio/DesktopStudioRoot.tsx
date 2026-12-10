@@ -9,11 +9,13 @@ import {
   useSidebarCollapsed,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, type StudioInboxHost,
+  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
+  openFolderPage, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
+import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
@@ -450,6 +452,27 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
   const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
+  // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
+  const computerLabels = useMemo(() => new Map(computers.map((entry) => [entry.id, entry.label])), [computers]);
+  const folderHost = useMemo(() => createDesktopFolderPageHost({
+    computerName: (id) => computerLabels.get(id) ?? "this computer",
+    openNew: (placeComputerId, path) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: path }, initialMode: "folder" }),
+    openFiles: () => { useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
+  }), [computerLabels]);
+  // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
+  // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
+  const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
+  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderTab });
+  const openScope = (scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); };
+  const scopeHost: StudioScopePageHost = {
+    sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>,
+    openFolder: openFolderTab, openScope,
+    // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
+    canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
+    newTerminal: ({ computerId: id, folder }) => { if (folder !== undefined) void folderHost.openTerminal(id, folder); else void openNewStudioTerminal(id); },
+  };
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   const newMenu = useNewMenuSections({
@@ -493,6 +516,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <StudioPageBackContext.Provider value={backFromPage}>
       <StudioInboxContext.Provider value={inboxHost}>
+      <StudioFolderPageContext.Provider value={folderHost}>
+      <StudioScopePageContext.Provider value={scopeHost}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
@@ -539,6 +564,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioScopePageContext.Provider>
+      </StudioFolderPageContext.Provider>
       </StudioInboxContext.Provider>
       </StudioPageBackContext.Provider>
     </MasterChatsChromeProvider>
@@ -613,6 +640,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
+            onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
           />
         )}
         main={main}

@@ -276,6 +276,15 @@ function recordsOf(facts: TerminalAgentFacts): TerminalAgentRecord[] {
     }));
 }
 
+/**
+ * When the agent last replied (attention "until the agent replies", fid-shell): the core's time of its last
+ * non-working report (a turn end, a question, a limit, an exit). Null while it works and when the core gave no time;
+ * never the read clock (D58). herdr-core stamps `status_ms` when the status changes, so a reply is dated once.
+ */
+export function terminalAgentReplyAt(status: Pick<TerminalAgentStatus, "status" | "reportedAt">): number | null {
+  return status.status === "working" ? null : status.reportedAt;
+}
+
 export function resolveTerminalAgentStatus(facts: TerminalAgentFacts, options: { nowMs: number }): TerminalAgentStatus {
   const { nowMs } = options;
   const explain: string[] = [];

@@ -16,8 +16,9 @@ import {
   useSidebarCollapsed,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
+  openFolderPage, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -47,6 +48,7 @@ import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
+import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
@@ -61,6 +63,7 @@ import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
+import { useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
@@ -329,8 +332,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
-  const openBehind = useCallback((name: string, path: string) => { useWindowManager.getState().openWindow(name, path, 0); }, []);
-  const open = useCallback((name: string, path: string) => { setSettingsOpen(false); openBehind(name, path); }, [openBehind, setSettingsOpen]);
+  const openBehind = useCallback((name: string, path: string, retitle = false) => { useWindowManager.getState().openWindow(name, path, 0, { retitle }); }, []);
+  const open = useCallback((name: string, path: string, retitle = false) => { setSettingsOpen(false); openBehind(name, path, retitle); }, [openBehind, setSettingsOpen]);
   const activate = (id: string) => { setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
   const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
   // Figma 3b.8: the Apps tab opens a picked app as its own tab and keeps itself; Build an app opens Chat.
@@ -366,7 +369,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openTab(ref, options) {
       if (ref.kind === "builtin") {
         rememberWebBuiltinRef(ref);
-        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path);
+        // One window per built-in path on Web: an explicit title (the next file's diff, the next folder) retitles it.
+        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
@@ -457,13 +461,32 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
   const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  // Figma 99.1 folder page (fid-team): this computer's folder metadata, WS-9's Files tab, live terminals and actions.
+  const folderHost = useMemo(() => createWebFolderPageHost({
+    thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
+    openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
+  }), [open]);
+  // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
+  // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
+  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderPage });
+  const scopeHost: StudioScopePageHost = {
+    sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
+    openFolder: openFolderPage,
+    // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
+    canStartTerminal: (computerId) => computerId === COMPUTER_ID,
+    newTerminal: ({ computerId, folder }) => { if (folder !== undefined) folderHost.openTerminal(computerId, folder); else newTerminal(); },
+    openScope: scopeOpener.open,
+  };
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
   };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
+  // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
+  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings });
   const newMenu = useNewMenuSections({
-    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" },
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
   });
   const agentEnabled = useShellMatrixAgentEnabled();
@@ -566,6 +589,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
+            onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
           />}
           </div>
         )}
@@ -579,6 +603,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <MasterChatsChromeProvider value={masterChrome}>
             <StudioInboxContext.Provider value={inboxHost}>
+            <StudioFolderPageContext.Provider value={folderHost}>
+            <StudioScopePageContext.Provider value={scopeHost}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -591,6 +617,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioScopePageContext.Provider>
+            </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>
             </StudioPaneChromeContext.Provider>

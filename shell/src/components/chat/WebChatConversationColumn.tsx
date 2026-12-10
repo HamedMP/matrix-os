@@ -309,7 +309,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
                   submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
                 {!setupControls && msg.role === "assistant" ? <WebReplyMeta meta={props.replyMeta?.(msg.id)} text={msg.content} /> : null}
-                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onOpenChat} /> : null}
+                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} role={msg.role} onOpenChat={onOpenChat} /> : null}
                 <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                 <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                 {review}

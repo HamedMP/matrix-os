@@ -4,6 +4,7 @@
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
 import { useEffect, useState } from "react";
+import { TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
@@ -14,6 +15,7 @@ import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
+import { createComputerTab } from "../features/terminal-window/computer-terminals";
 
 /** Studio-owned pane layout per terminal tab; components subscribe to it directly. */
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
@@ -147,6 +149,30 @@ export async function mkdirStudioFolder(
     console.warn("[studio] new folder failed:", error instanceof AppError ? error.category : error instanceof Error ? error.name : "UnknownError");
     if (error instanceof AppError && (error.category === "offline" || error.category === "timeout")) return { ok: false, code: "offline" };
     return { ok: false, code: error instanceof AppError ? error.detail ?? null : null };
+  }
+}
+
+/**
+ * A terminal that starts in `folder` (home-relative, "" = home) on the window's Matrix computer: fid-team's folder page
+ * "Open terminal here" and the inline row's Terminal mode. Same create as a split (`createComputerTab`), in the `main`
+ * workspace, named after the folder; the new terminal joins the sidebar list. Null for another computer (This computer
+ * and SSH run in the local engine; another Matrix computer's list isn't this window's), an unsafe folder, or a failure.
+ */
+export async function createStudioTerminalInFolder(computerId: string, folder: string): Promise<string | null> {
+  const { api, runtimeSlot } = useConnection.getState();
+  if (!api || computerId !== studioComputerIdForSlot(runtimeSlot ?? "primary")) return null;
+  const cwd = safeHomeRelativeFolder(folder);
+  if (cwd === null) return null;
+  const generation = captureRuntimeGeneration();
+  try {
+    const workspaceId = TerminalWorkspaceIdSchema.parse((await api.post<{ workspace?: { id?: unknown } }>("/api/terminal/workspaces/ensure", {})).workspace?.id);
+    const name = await createComputerTab(api, { workspaceId, cwd }, studioTerminalNames());
+    if (!isCurrentRuntimeGeneration(generation)) return null;
+    adoptStudioSession(name);
+    return name;
+  } catch (error: unknown) {
+    console.warn("[studio] terminal in folder failed:", error instanceof AppError ? error.category : error instanceof Error ? error.name : "UnknownError");
+    return null;
   }
 }
 
