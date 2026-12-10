@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { StudioHost } from "@matrix-os/ui/studio";
-import type { AppsPaneApp, AppsPaneList, AppsPaneSource } from "@matrix-os/ui/store";
+import { recentAppsPaneList, type AppsPaneApp, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
 import { appsQueryOptions } from "@/api/apps";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
@@ -25,6 +25,14 @@ function useWebApps(): AppsPaneList {
   return items ? { status: "ready", items } : { status: "loading" };
 }
 
+/** Recently used on Web: the app windows open now, front-most first (Figma 3b.8). */
+function useWebRecent(): AppsPaneList {
+  const apps = useWebApps();
+  const windows = useWindowManager(state => state.windows);
+  const openPaths = useMemo(() => [...windows].sort((a, b) => b.zIndex - a.zIndex).map(win => normalizeBuiltInAppPath(win.path.replace(/^\/files\//, ""))), [windows]);
+  return useMemo(() => recentAppsPaneList(apps, openPaths, "path"), [apps, openPaths]);
+}
+
 const openWindow = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
 
 /** The Store row is selected while the focused window (Web Studio's active tab) is the Matrix Store. */
@@ -36,6 +44,7 @@ export function createWebAppsPaneSource(host: StudioHost): AppsPaneSource {
   return {
     useApps: useWebApps,
     useStoreOpen: useWebStoreOpen,
+    useRecent: useWebRecent,
     openApp: app => openWebStudioApp(app.path, app.name, { openSettings: section => host.openSettings(section ?? "general"), open: openWindow }),
     // "New app · opens the agent": a new Chat on this computer.
     newApp: () => openWindow("Chat", "__chat__"),
