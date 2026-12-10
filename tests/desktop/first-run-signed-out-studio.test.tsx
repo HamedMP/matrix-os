@@ -4,7 +4,7 @@
 // terminal not opening a tab, the checklist fact not recorded from the real event.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const local = vi.hoisted(() => ({
@@ -15,13 +15,20 @@ const local = vi.hoisted(() => ({
   status: "ready" as "ready" | "unavailable",
 }));
 const agents = vi.hoisted(() => ({ value: { claude: true, codex: false, opencode: false, pi: false } as Record<string, boolean> | null }));
+const feature = vi.hoisted(() => ({ terminalLook: false, ghosttyThemes: [] as unknown[] }));
+vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_terminals" && feature.terminalLook,
+}));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({
   invoke: vi.fn(async (channel: string) => (channel === "local-terminal:agents"
     ? (agents.value ? { status: "ready", agents: agents.value } : { status: "unavailable" })
-    : { value: null })),
+    : channel === "terminal-look:detect-ghostty" ? { themes: feature.ghosttyThemes }
+    : channel === "state:set" ? { ok: true } : { value: null })),
   onEvent: vi.fn(() => () => {}),
 }));
-vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName, followAppTheme }: { sessionName: string; followAppTheme?: boolean }) => <div data-follow-app={followAppTheme ? "true" : undefined}>{`terminal ${sessionName}`}</div> }));
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName, followAppTheme, active, focused, paneTheme }: { sessionName: string; followAppTheme?: boolean; active?: boolean; focused?: boolean; paneTheme?: { background: string } }) =>
+  <div data-follow-app={followAppTheme ? "true" : undefined} data-active={active} data-focused={focused} data-background={paneTheme?.background}>{`terminal ${sessionName}`}</div> }));
 vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({ createPaneAttachManager: () => ({ dispose: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", () => ({
   localSessionName: (id: string) => `local:${id}`,
@@ -40,17 +47,62 @@ vi.mock("@desktop/renderer/src/features/terminal-window/use-ssh-machines", () =>
 
 import { SignedOutStudio } from "@desktop/renderer/src/features/first-run/SignedOutStudio";
 import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
+import { invoke } from "@desktop/renderer/src/lib/operator";
+import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Object.assign(local, { notice: null, createFailure: null, status: "ready" });
   local.retry.mockClear();
+  feature.terminalLook = false;
+  feature.ghosttyThemes = [];
+  vi.mocked(invoke).mockClear();
   agents.value = { claude: true, codex: false, opencode: false, pi: false };
   useFirstRun.setState({ state: { version: 1, completed: true, choice: "this-mac", facts: [] } });
 });
 afterEach(cleanup);
 
 describe("signed-out Studio", () => {
+  it("chooses Paper from the first opened local terminal and keeps that terminal mounted after Continue", async () => {
+    feature.terminalLook = true;
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!);
+    const pane = await screen.findByText("terminal local:t9");
+    const picker = await screen.findByRole("region", { name: "Pick a terminal look" });
+    expect(pane).toHaveAttribute("data-active", "true");
+    expect(pane).toHaveAttribute("data-focused", "false");
+    expect(screen.queryByText("Pick your first agent")).toBeNull();
+    fireEvent.click(within(picker).getByRole("option", { name: /Paper/ }));
+    fireEvent.click(within(picker).getByRole("switch", { name: "Follow app theme" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Pick a terminal look" })).toBeNull());
+    expect(screen.getByText("terminal local:t9")).toBe(pane);
+    expect(pane).toHaveAttribute("data-focused", "true");
+    expect(pane).toHaveAttribute("data-background", "#F4EFE4");
+    expect(invoke).toHaveBeenCalledWith("state:set", {
+      key: "terminalFirstRunLook", value: { themeId: "paper", followAppTheme: false },
+    });
+  });
+
+  it("only imports detected Ghostty themes when requested and lets the first pane use the imported look", async () => {
+    feature.terminalLook = true;
+    const { id, ...paper } = BUILTIN_TERMINAL_THEMES.find(({ id }) => id === "paper")!;
+    expect(id).toBe("paper");
+    feature.ghosttyThemes = [{ ...paper, source: "imported", name: "Ghostty custom" }];
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!);
+    const picker = await screen.findByRole("region", { name: "Pick a terminal look" });
+    const importButton = await within(picker).findByRole("button", { name: "Import" });
+    expect(invoke).not.toHaveBeenCalledWith("state:set", expect.objectContaining({ key: "terminalFirstRunThemes" }));
+    fireEvent.click(importButton);
+    fireEvent.click(await within(picker).findByRole("option", { name: /Ghostty custom/ }));
+    fireEvent.click(within(picker).getByRole("switch", { name: "Follow app theme" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByText("terminal local:t9")).toHaveAttribute("data-background", "#F4EFE4"));
+    expect(invoke).toHaveBeenCalledWith("state:set", {
+      key: "terminalFirstRunThemes", value: [expect.objectContaining({ source: "imported", name: "Ghostty custom" })],
+    });
+  });
   // P0 (Hamed, bugs/electron-signed-out-studio-visual.md): on a Mac the "vibrancy" material made the rail,
   // titlebar and status bar transparent over a window that has no vibrancy (light, while content was dark),
   // and the traffic-light inset was tied to that material.
