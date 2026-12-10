@@ -230,7 +230,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     () => (panelScope ? rightPanelContextFor(panelScope, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)) : null),
     [panelScope, projectPathOf],
   );
-  const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
+  // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
+  const health = fleetHealth([
+    { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection },
+    ...nodeComputers.map((node) => ({ id: node.id, label: node.label, connection: node.connection })),
+  ], true);
 
   // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
