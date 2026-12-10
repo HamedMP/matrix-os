@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
 
@@ -17,6 +17,8 @@ vi.mock("../../shell/src/components/studio/use-shell-studio-flags", async (origi
   useShellFlagLookup: () => () => flags.browserRuns,
 }));
 const { WebChatTabSurface } = await import("../../shell/src/components/chat/WebChatTabSurface");
+const { bindBrowserRunsClient, createBrowserRunsFixtureClient } = await import("../../packages/ui/src/browser-runs/index.js");
+let unbindRuns = () => {};
 
 function chatState(sessionId: string): ChatState {
   return {
@@ -31,8 +33,10 @@ beforeEach(() => {
   flags.browserRuns = true;
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  // The slot renders only with a gateway client bound (the host binds one); the fixture stands in for it here.
+  unbindRuns = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z") }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); unbindRuns(); vi.unstubAllGlobals(); window.localStorage.clear(); });
 
 describe("Browser Use card in the Web Chat transcript", () => {
   // Fault: the swap moved the transcript out of ChatApp and the card mount was lost (or rendered outside the transcript).
@@ -55,5 +59,15 @@ describe("Browser Use card in the Web Chat transcript", () => {
     await screen.findByText("Find me a flight to SFO");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId("browser-run-card")).toBeNull();
+  });
+
+  // #28f 84.7 (t1jb): the failed card had no Retry on Web; it re-runs the run's Chat turn through the chat's retry.
+  it("offers Retry on a failed run and re-runs its Chat turn", async () => {
+    const start = vi.fn(async () => true);
+    const browserRetry = { target: { chatId: "chat-expenses", turnId: "cturn_expenses", runId: "turn-6", busy: false }, start };
+    render(<WebChatTabSurface chat={{ ...chatState("chat-expenses"), browserRetry }} active visible />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
+    expect(start).toHaveBeenCalledWith("cturn_expenses");
   });
 });

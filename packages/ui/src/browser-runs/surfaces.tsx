@@ -156,6 +156,7 @@ export interface ChatBrowserRunsSlotProps {
   onWatch?: (run: BrowserRun) => void;
   onOpenInBrowser?: (url: string, run: BrowserRun) => void;
   onOpenSettings?: () => void;
+  retry?: ChatBrowserRunsProps["retry"];
 }
 
 /**
@@ -164,13 +165,14 @@ export interface ChatBrowserRunsSlotProps {
  * window use the host's bound routes; a route the host lacks hides its action. Renders nothing until a
  * gateway client is bound.
  */
-export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser, onOpenSettings }: ChatBrowserRunsSlotProps) {
+export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser, onOpenSettings, retry }: ChatBrowserRunsSlotProps) {
   const { client, version } = useBrowserRunsClient();
   const navigation = useBrowserRunNavigation();
   if (!client) return null;
   return (
     <ChatBrowserRuns key={`${version}:${chatId}`} client={client} chatId={chatId} variant={variant}
       onOpenInBrowser={onOpenInBrowser ?? navigation.openInBrowser}
-      onWatch={onWatch ?? navigation.watch} onOpenSettings={onOpenSettings ?? navigation.openSettings} onOpenRunWindow={navigation.openRunWindow} />
+      onWatch={onWatch ?? navigation.watch} onOpenSettings={onOpenSettings ?? navigation.openSettings} onOpenRunWindow={navigation.openRunWindow}
+      retry={retry} />
   );
 }

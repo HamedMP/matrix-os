@@ -216,6 +216,7 @@ interface ChatAppProps {
   ) => Promise<boolean>;
   /** Retries a failed turn; resolves false when the retry was not admitted. */
   onRetryTurn?: (turnId: string) => Promise<boolean>;
+  browserRetry?: import("@matrix-os/ui/browser-runs").ChatBrowserRetry;
   composerDraftRequest?: ChatAgentDraftRequest | null;
   onComposerDraftConsumed?: (id: number) => void;
   onProviderSetupAction?: (
@@ -261,6 +262,7 @@ function ChatAppContent({
   browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, canEditQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
+  browserRetry,
   onSubmitInput,
   composerDraftRequest,
   onComposerDraftConsumed,
@@ -880,7 +882,7 @@ function ChatAppContent({
             directBotId={directBotId} projectSetup={projectSetup} setupView={setupView} setupAnswer={setupAnswer} botTranscript={botTranscript}
             routineOrigin={routineOrigin} routineApprovals={routineApprovals} submit={submitWithHermesSetup} onOpenChat={onSwitchConversation}
             openMessageFile={openMessageFile} browserPermissions={browserPermissions} onSubmitInput={onSubmitInput} onSubmitApproval={onSubmitApproval}
-            onRetryTurn={onRetryTurn} recoveryFork={recoveryFork} onStartNewChat={() => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id))}
+            onRetryTurn={onRetryTurn} browserRetry={browserRetry} recoveryFork={recoveryFork} onStartNewChat={() => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id))}
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}

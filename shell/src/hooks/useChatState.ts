@@ -129,6 +129,7 @@ export interface ChatState {
   ) => Promise<boolean>;
   /** Retries a failed turn; resolves false when the retry was not admitted. */
   retryTurn?: (turnId: string) => Promise<boolean>;
+  browserRetry?: import("@matrix-os/ui/browser-runs").ChatBrowserRetry;
 }
 
 export interface ChatSubmitOptions {
