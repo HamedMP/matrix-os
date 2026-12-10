@@ -239,6 +239,11 @@ export function confirmHostedDeliveryDetached(ownerId: string, gatewayUrl: strin
   return queueNativeChange(() => retireDeliveryTarget(ownerId, gatewayUrl));
 }
 
+/** Whether any of this owner's Matrix Cloud computers may still deliver to this phone. */
+export function hasHostedDeliveryTargets(ownerId: string): Promise<boolean> {
+  return queueNativeChange(async () => (await ownerDeliveryTargets(ownerId)).length > 0);
+}
+
 /** Starts a new native scope before a preceding request can mutate the device. */
 export function beginNotificationScope(ownerId: string | null, gatewayUrl: string | null) {
   const version = ++scopeVersion;
