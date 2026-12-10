@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createCanonicalTerminalLaunch } from "../../../packages/gateway/src/terminal/canonical-launch.js";
+import { claudeNativeSessionFacts } from "../../../packages/gateway/src/terminal/native-session-facts.js";
 import { createResumeFacts } from "../../../packages/gateway/src/chat/resume-facts.js";
 import type { TerminalSourcePort, RetainedTerminalStartup } from "../../../packages/gateway/src/terminal/retained-binding.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
@@ -99,7 +100,9 @@ it("publishes the observed native conversation only once its exact terminal is c
   expect(await f.coordinator.readNativeSession(query)).toBeNull();
   await bound?.nativeSessionStarted?.({ nativeSessionId: secondSessionId, cwd }, AbortSignal.timeout(1000));
   f.setNativeSessionPending(false);
-  expect(await f.coordinator.readNativeSession(query)).toEqual({ harness: "claude", nativeSessionId: secondSessionId, cwd: "project" });
+  expect(await f.coordinator.readNativeSession(query)).toEqual({ harness: "claude", nativeSessionId, cwd: "project" });
+  await bound?.nativeSessionStarted?.(null, AbortSignal.timeout(1000));
+  expect(await f.coordinator.readNativeSession(query)).toBeNull();
   await f.store.removeTab(ref);
   const replacement = await f.runtime.createTab(ref.workspaceId, { tabId: ref.tabId, name: "Replacement", cwd: "project" });
   await bound?.nativeSessionStarted?.({ nativeSessionId, cwd }, AbortSignal.timeout(1000));
@@ -108,6 +111,16 @@ it("publishes the observed native conversation only once its exact terminal is c
     available: false, reason: "incarnation_mismatch",
   } });
   expect(await f.coordinator.readNativeSession({ ...query, incarnation: replacement.incarnation! })).toBeNull();
+});
+
+it("withholds a native session when its verified working directory disappeared", async () => {
+  const f = await fixture();
+  const cwd = join(f.home, "removed");
+  await mkdir(cwd);
+  await rm(cwd, { recursive: true });
+  await expect(claudeNativeSessionFacts({
+    nativeSessionId: "e167c027-eaeb-414c-ae73-e66e10625983", cwd,
+  }, f.home)).resolves.toBeNull();
 });
 it("call-before-join is denied without registration; source identity comes only from the actual canonical record", async () => {
   const f = await fixture(), tab = await f.launch();
