@@ -7,7 +7,7 @@ import { SessionRowsHost } from "@/platform/session-rows";
 import { useThemeController } from "@/platform/theme";
 import { useComputersRefresher } from "@/platform/use-computers";
 import { configureTakeoverRails, useWorkspace } from "@/platform/workspace";
-import { GlyphIcon, IconButton } from "@matrix-os/studio-ui";
+import { Button, EmptyState, GlyphIcon, IconButton, InfoTip } from "@matrix-os/studio-ui";
 import { CommandPalette } from "./CommandPalette";
 import { useCommandKeys } from "./commands";
 import { ConfirmHost } from "./confirm";
@@ -133,17 +133,22 @@ const TabPanel = memo(function TabPanel({ tab, active }: { tab: Tab; active: boo
   return (
     <section role="tabpanel" aria-label={tab.title} hidden={!active} className="min-h-0 flex-1 flex-col data-[on=true]:flex" data-on={active}>
       <Suspense fallback={null}>
-        {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface kind={tab.kind} />}
+        {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface tab={tab} />}
       </Suspense>
     </section>
   );
 });
 
-function MissingSurface({ kind }: { kind: string }) {
+/** A restored tab whose kind this build no longer has (a removed feature): say so and offer to close it. */
+function MissingSurface({ tab }: { tab: Tab }) {
   return (
-    <div className="flex flex-1 items-center justify-center">
-      <span className="type-small text-text-muted">Nothing renders “{kind}” tabs yet.</span>
-    </div>
+    <EmptyState
+      className="m-auto"
+      icon={PanelRight}
+      title="This tab can’t open here"
+      description={<span className="inline-flex items-center gap-1">This version of Studio has no “{tab.kind}” view.<InfoTip label="Why">It was saved by another version of Studio. Its work on the computer is untouched.</InfoTip></span>}
+      actions={<Button size="sm" variant="outline" onClick={() => useWorkspace.getState().closeTab(tab.id)}>Close tab</Button>}
+    />
   );
 }
 
