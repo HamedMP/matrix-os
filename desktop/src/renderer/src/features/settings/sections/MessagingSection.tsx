@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { createMessagingClient, MessagingOverviewList, MessagingRequestError, SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel, type MessagingTransport } from "@matrix-os/ui";
+import { useInSettingsFrame } from "@matrix-os/ui/settings";
 import { AppError } from "../../../../../shared/app-error";
 import { createDesktopFeatureFlagSource } from "../../support/desktop-feature-flags";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useConnection } from "../../../stores/connection";
 import { invoke } from "../../../lib/operator";
 export default function MessagingSection() {
+  const inStudioSettings = useInSettingsFrame();
   const api = useConnection((s) => s.api);
   const userId = useConnection((s) => s.userId);
   const generation = useConnection((s) => s.authGeneration);
@@ -20,10 +22,12 @@ export default function MessagingSection() {
   };
   return (
     <>
-      <h2 className="text-xl font-semibold">Messaging</h2>
-      <p className="mb-6 mt-2 text-sm text-muted-foreground">
-        Your own Matrix, in the apps you already use.
-      </p>
+      {inStudioSettings ? null : <>
+        <h2 className="text-xl font-semibold">Messaging</h2>
+        <p className="mb-6 mt-2 text-sm text-muted-foreground">
+          Your own Matrix, in the apps you already use.
+        </p>
+      </>}
       {messagingV2 === null ? <p className="text-sm">Checking connection…</p> : messagingV2 ? (
         <>
           <MessagingOverviewList key={scope} client={messagingClient} onOpen={(url) => { void open(url); }} />
