@@ -265,8 +265,10 @@ describe("an install the Matrix Store paused", () => {
 
 // Codex r10 (r9 P2-2 follow-up). Fault: a plan refused because the app changed since the Store read it
 // said only "Changed elsewhere", with no word on what changed or what to do.
+// Codex r11 P3-1: the same refusal comes for a plan that expired while the dialog was open, so the
+// copy must not claim the app changed.
 describe("an app that changed while the dialog planned it", () => {
-  it("says the app changed and plans again on Check again", async () => {
+  it("says the install needs a fresh check and plans again on Check again", async () => {
     vi.useFakeTimers();
     const h = harness(async () => finished);
     let refuse = true;
@@ -274,7 +276,7 @@ describe("an app that changed while the dialog planned it", () => {
     render(<InstallDialog listing={listing} client={createStoreClient(h.port as unknown as StorePort)} port={h.port} inventory={[]} refreshInventory={vi.fn()} onInstalled={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
     await advance(0);
     const dialog = screen.getByRole("dialog", { name: "Install Notes" });
-    expect(within(dialog).getByRole("alert").textContent).toContain("Notes changed since the Store showed it. Check again to see what it asks for now.");
+    expect(within(dialog).getByRole("alert").textContent).toContain("Notes needs a fresh check before it installs. Check again to see what it asks for now.");
     refuse = false;
     fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
     await advance(0);
