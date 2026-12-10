@@ -181,6 +181,7 @@
     "#kernel-conversations": "./src/kernel-conversations.ts",
     "#provider-settings": "./src/provider-settings.ts",
     "#provider-managed-credit": "./src/provider-managed-credit.ts",
+    "#provider-usage-lines": "./src/provider-usage-lines.ts",
     "#funded-ai": "./src/funded-ai.ts",
     "#funded-ai-pricing": "./src/funded-ai-pricing.ts",
     "#service-worker-retirement": "./src/service-worker-retirement.ts",

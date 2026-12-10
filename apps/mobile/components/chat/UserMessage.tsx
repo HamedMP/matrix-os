@@ -29,6 +29,8 @@ export interface UserMessageProps extends Pick<MessageAttachmentsProps, "renderC
   attachments?: readonly TranscriptAttachment[];
   /** The chat the bubble's long-press menu offers to copy the ID of. */
   chatId?: string | null;
+  /** The message's id, for Fork from here and Rewind to here on its long press. */
+  messageId?: string;
   /**
    * Where a message sent from this phone is, said under it: "sending" once a
    * send takes a while, "failed" when it was not sent. Left out once the
@@ -48,6 +50,7 @@ export function UserMessage({
   text,
   attachments,
   chatId,
+  messageId,
   renderComputerPhoto,
   delivery,
   onRetry,
@@ -58,10 +61,10 @@ export function UserMessage({
   scheduledMessage,
 }: UserMessageProps) {
   const displayText=scheduled&&scheduleEvent?routineOccurrenceOutcome(scheduled):text;
-  const content = !attachments || attachments.length === 0 ? <Bubble text={displayText} chatId={chatId} collapsible={Boolean(scheduled || scheduledMessage)}/> : (
+  const content = !attachments || attachments.length === 0 ? <Bubble text={displayText} chatId={chatId} messageId={messageId} collapsible={Boolean(scheduled || scheduledMessage)}/> : (
     <View testID="user-message-with-attachments" style={styles.group}>
       <MessageAttachments attachments={attachments} renderComputerPhoto={renderComputerPhoto} />
-      {text ? <Bubble text={text} chatId={chatId} /> : null}
+      {text ? <Bubble text={text} chatId={chatId} messageId={messageId} /> : null}
     </View>
   );
   if (!delivery&&!scheduled&&!scheduledMessage) return content;
@@ -76,7 +79,7 @@ export function UserMessage({
   );
 }
 
-function Bubble({ text, chatId,collapsible=false }: { text: string; chatId?: string | null;collapsible?:boolean }) {
+function Bubble({ text, chatId, messageId, collapsible=false }: { text: string; chatId?: string | null; messageId?: string; collapsible?:boolean }) {
   const { theme } = useUnistyles();
   const [expanded,setExpanded]=useState(false);
   const long=collapsible&&(text.length>200||text.split("\n").length>3);
@@ -85,6 +88,7 @@ function Bubble({ text, chatId,collapsible=false }: { text: string; chatId?: str
     // A long press lifts the bubble alone, with its own corners.
     <ChatContextMenu
       chatId={chatId}
+      messageId={messageId}
       messageText={text}
       fit="end"
       cornerRadius={theme.v2.radius.bubble}

@@ -69,6 +69,7 @@ describe("Studio screen (M2.1, M2.3)", () => {
     renderScreen(value);
     await act(async () => undefined);
     expect(screen.getByTestId("studio-section-error-alice:mac")).toBeTruthy();
+    expect(screen.getByText("Couldn't load This Mac")).toBeTruthy();
     expect(screen.queryByTestId("studio-section-error-alice:primary")).toBeNull();
     expect(screen.queryByTestId("studio-error")).toBeNull();
     fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]!);
