@@ -57,6 +57,7 @@ function VerifiedAgentsProvidersView({
   snapshot,
   studioRoutes = false,
   studioDefaults,
+  studioComputer,
   studioAccounts,
   capabilityRefreshRevision,
   selectedHarnessId,
@@ -576,6 +577,8 @@ function VerifiedAgentsProvidersView({
             {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
+        {/* Figma 93.6: the computer's own card, then Defaults (t14m). */}
+        {studioRoutes && !harnessesPage && studioComputer}
         {studioRoutes && !readOnly && !harnessesPage && studioDefaults}
         </div>
         {/* Credit controls advertise their existing connection actions while the table is visible. */}

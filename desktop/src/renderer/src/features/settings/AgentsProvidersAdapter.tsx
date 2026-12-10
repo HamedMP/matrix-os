@@ -1,5 +1,6 @@
 import { invalidateDesktopProviderCatalog, invalidateDesktopChatgptPlanCatalog } from "../chat/provider-catalog-invalidation";
-import { setHarnessPathAndRefresh, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { computerCardName, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { desktopPrivateNetworkClient } from "./sections/PrivateNetworkSection";
 import type { ProviderSettingsSnapshot, ProviderWorkflow } from "@matrix-os/contracts";
 import {
   AgentsProvidersView,
@@ -109,6 +110,7 @@ function ConnectedAgentsProvidersAdapter({
   automaticCreditRefreshEnabled: boolean;
 }) {
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
+  const privateNetwork = useMemo(() => desktopPrivateNetworkClient(runtimeApi), [runtimeApi]);
   const transport = useMemo(() => boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
@@ -213,6 +215,8 @@ function ConnectedAgentsProvidersAdapter({
       studioAccounts={studioAccounts && <>{studioAccounts}{creditDiagnostics}</>}
       studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
+      studioComputer={studioRoutes && <ThisComputerCard key={`${runtimeSlot}:${authGeneration}`} privateNetwork={privateNetwork}
+        name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: navigator.platform })} />}
       snapshot={controller.snapshot}
       discoveryPending={controller.discoveryPending}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}

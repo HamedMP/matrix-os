@@ -403,6 +403,18 @@ it("shows discovered harnesses with version · path and sets a path", async () =
   expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
 });
 
+// t14m 93.6: the This Mac card sits below the harness table and above Defaults, and leaves with the table.
+it("places the computer card above Defaults", () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioComputer={<h2>This Mac</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  expect(headings.indexOf("This Mac")).toBeGreaterThan(-1);
+  expect(headings.indexOf("This Mac")).toBeLessThan(headings.indexOf("Defaults"));
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  expect(screen.queryByRole("heading", { name: "This Mac" })).toBeNull();
+});
+
 // Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.
 it("offers Add account on the Accounts page without a Manage accounts item", async () => {
   const { AccountsOverview } = await import("../../packages/ui/src/ai-accounts/AccountsOverview.js");

@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "../Button.js";
+import { Switch } from "../studio/primitives/Switch.js";
+import type { PrivateNetworkClient, PrivateNetworkStatus } from "../private-network/client.js";
+import { isSafeLinkUrl } from "../private-network/presentation.js";
+
+/** The card's title (t14m: the computer's name): a local node is 'This Mac', the primary hosted one 'Main computer'. */
+export function computerCardName({ local, runtimeSlot, platform }: { local: boolean; runtimeSlot: string; platform: string }): string {
+  if (local) return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
+  return runtimeSlot === "primary" ? "Main computer" : "This computer";
+}
+
+/** Why the private network can't be switched here, or null when it can. */
+function unavailableReason(status: PrivateNetworkStatus): string | null {
+  if (!status.supported || status.state === "unsupported") return "Not available on this computer.";
+  if (status.state === "not-installed") return "Tailscale isn't installed on this computer.";
+  if (status.state === "unavailable") return "The private network isn't answering. Try again later.";
+  return null;
+}
+
+/**
+ * Figma 93.6 'This Mac' (t14m): the selected computer's own settings above Defaults. 'Reach from my devices' is the
+ * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
+ * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
+ */
+export function ThisComputerCard({ name, privateNetwork }: { name: string; privateNetwork: PrivateNetworkClient | null }) {
+  const titleId = useId();
+  const [status, setStatus] = useState<PrivateNetworkStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    if (!privateNetwork) return;
+    const controller = new AbortController();
+    privateNetwork.status(controller.signal).then(
+      (next) => { if (!controller.signal.aborted) setStatus(next); },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[this-computer] private network status failed", failure instanceof Error ? failure.name : typeof failure);
+        setFailed(true);
+      },
+    );
+    return () => { mounted.current = false; controller.abort(); };
+  }, [privateNetwork]);
+
+  async function change(on: boolean) {
+    if (!privateNetwork) return;
+    setBusy(true);
+    setFailed(false);
+    setConfirmOff(false);
+    try {
+      const controller = new AbortController();
+      const next = await (on ? privateNetwork.connect(controller.signal) : privateNetwork.disconnect(controller.signal));
+      if (mounted.current) setStatus(next);
+    } catch (failure: unknown) {
+      console.warn("[this-computer] private network change failed", failure instanceof Error ? failure.name : typeof failure);
+      if (mounted.current) setFailed(true);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  const reason = status ? unavailableReason(status) : privateNetwork ? null : "Not available on this computer.";
+  const connected = status?.state === "connected";
+  const loginUrl = status?.state === "needs-login" && isSafeLinkUrl(status.loginUrl) ? status.loginUrl : null;
+  return (
+    <section aria-labelledby={titleId} className="mx-this-computer">
+      <h3 id={titleId} className="mx-pool__section-title">{name}</h3>
+      <div className="mx-settings-card mx-pool__behavior-card">
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Use my home folder</span>
+            <small>Keeps ~/.claude and ~/.codex logins working</small>
+          </div>
+          <span className="mx-this-computer__tag">Not available yet</span>
+          <Switch label="Use my home folder" checked={false} disabled onCheckedChange={() => undefined} />
+        </div>
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Reach from my devices</span>
+            <small>Private network only. Never the open LAN.</small>
+            {reason ? <small>{reason}</small> : null}
+            {loginUrl ? <small><a href={loginUrl} target="_blank" rel="noopener noreferrer">Finish signing in</a></small> : null}
+            {failed ? <small role="alert" className="mx-this-computer__error">Couldn't reach the private network. Try again.</small> : null}
+          </div>
+          <Switch label="Reach from my devices" checked={connected} disabled={!status || reason !== null || busy}
+            onCheckedChange={(on) => { if (on) void change(true); else setConfirmOff(true); }} />
+        </div>
+        {confirmOff ? (
+          <div className="mx-this-computer__confirm" role="group" aria-label="Turn off reach from my devices">
+            <small>Your other devices lose access to this computer.</small>
+            <Button tone="studio" size="sm" variant="ghost" onClick={() => setConfirmOff(false)}>Cancel</Button>
+            <Button tone="studio" size="sm" variant="primary" onClick={() => { void change(false); }}>Turn off</Button>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}

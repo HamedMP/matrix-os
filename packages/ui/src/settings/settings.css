@@ -475,6 +475,13 @@
 .mx-pool__add-row { padding: 6px 10px; }
 .mx-pool__empty-row { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__behavior-card { padding: 0 16px; }
+/* Figma 93.6 'This Mac': the computer's own switches, above Defaults. */
+.mx-this-computer { margin-top: 24px; }
+.mx-this-computer .mx-pool__toggle > div { flex: 1; min-width: 0; }
+.mx-pool__toggle .mx-this-computer__tag { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 400; color: var(--studio-text-muted); background: var(--studio-surface-sunken, var(--muted, #f1f1f1)); }
+.mx-this-computer__error { color: var(--studio-status-failed) !important; }
+.mx-this-computer__confirm { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 0 12px; }
+.mx-this-computer__confirm small { flex: 1; font-size: 12px; color: var(--studio-text-muted); }
 .mx-pool__behavior-card > .mx-pool__toggle:first-child { border-top: 0; }
 .mx-pool__behavior-card > .mx-pool__toggle { min-height: 44px; padding: 12px 0; }
 .mx-pool__error { margin: 0 0 8px; font-size: 13px; color: var(--studio-text-muted); }
