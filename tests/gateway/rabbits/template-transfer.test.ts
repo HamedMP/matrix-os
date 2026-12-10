@@ -10,7 +10,7 @@ const profile = RabbitProfileSchema.parse({
   look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" },
   status: { state: "idle", asOf: at }, home: { computerId: "build-server", label: "Build server", kind: "ssh", dedicated: true },
   today: { kind: "unknown" }, revision: 3, createdAt: at, updatedAt: at,
-  pronouns: null, purpose: "Read /home/matrix/private and use API_KEY=fixture-credential to check CI.",
+  pronouns: null, purpose: "Read /home/matrix/private and use API_KEY=fixture-credential to check CI from PIXEL@example.com.",
   aspirations: ["Keep CI green"], traitChips: ["Tidy"], sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 },
   autonomy: "full", actionOverrides: { merge_pr: { rule: "ask" }, push_code: { rule: "allow" }, "edit_path:private/**": { rule: "deny" } },
   pausedUntil: null,
@@ -24,7 +24,7 @@ describe("portable RabbitTemplateV1 (34.8)", () => {
     expect(exported.template.approvalRules).toEqual({ merge_pr: "ask" });
     expect(exported.template.triggers).toMatchObject([{ kind: "schedule", enabled: false }]);
     const wire = JSON.stringify(exported.template);
-    expect(wire).not.toMatch(/build-server|pixel@example|fixture-credential|\/home\/matrix|push_code|private\/\*\*/);
+    expect(wire).not.toMatch(/build-server|pixel@example|fixture-credential|\/home\/matrix|push_code|private\/\*\*/i);
     expect(rabbitTemplateDraftPayload(exported.template, homePath)).toEqual({ ...exported.template.character, autonomy: "ask_risky" });
   });
 

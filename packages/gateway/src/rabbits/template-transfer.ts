@@ -29,7 +29,12 @@ export function exportRabbitTemplate(profile: RabbitProfile, triggers: readonly 
     const rule = profile.actionOverrides[action]?.rule;
     if (rule === "ask" || rule === "deny") approvalRules[action] = rule;
   }
-  const scrub = (value: string) => portableText(value, homePath);
+  const identityPatterns = [profile.workIdentity?.email, profile.workIdentity?.slack]
+    .filter((identity): identity is string => Boolean(identity))
+    .map((identity) => new RegExp(identity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
+  const scrub = (value: string) => portableText(
+    identityPatterns.reduce((text, pattern) => text.replace(pattern, "[redacted account]"), value), homePath,
+  );
   const result = RabbitTemplateV1Schema.safeParse({
     schemaVersion: 1,
     character: {
