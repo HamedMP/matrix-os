@@ -8,7 +8,7 @@ import { Button } from "../Button.js";
 import { formatShortcut, statusLabel } from "../studio/primitives/primitive-model.js";
 import { compactAge, isStatusStale, terminalStatusLabel } from "./address-status";
 import { matchesTerminalGotoFilter, TERMINAL_GOTO_FILTERS, terminalGotoStatus, type TerminalGotoFilter } from "./status-filter";
-import { useFanoutSearch, type SearchComputer } from "./use-fanout-search";
+import { useFanoutSearch, type FanoutResult, type SearchComputer } from "./use-fanout-search";
 
 export interface QuickTerminalSearchOpen {
   computer: string;
@@ -36,7 +36,7 @@ export function QuickTerminalSearch(props: {
 }): ReactElement {
   const [query, setQuery] = useState(props.initialQuery ?? "");
   const listId = useId();
-  const [selected, setSelected] = useState(0);
+  const [selection, setSelection] = useState<{ result: FanoutResult; key: string } | null>(null);
   const [filter, setFilter] = useState<TerminalGotoFilter>("all");
   const state = useFanoutSearch(props.computers, query);
   const now = props.now ?? Date.now();
@@ -48,16 +48,21 @@ export function QuickTerminalSearch(props: {
       const live = hit.entry.status === "exited" ? null : liveStatusOf?.(computer.slug, hit.entry.ref);
       const status = terminalGotoStatus({ live: live?.status, directory: hit.entry.status });
       if (!matchesTerminalGotoFilter(filter, status)) return [];
-      return [{ computer, hit, address: `${computer.slug}:${hit.entry.localAddress}`, status, liveStale: live?.stale }];
+      const { workspaceId, tabId } = hit.entry.ref;
+      const key = `${computer.slug}:${workspaceId}:${tabId}:${hit.lineNumber}`;
+      return [{ key, computer, hit, address: `${computer.slug}:${hit.entry.localAddress}`, status, liveStale: live?.stale }];
     }),
   })).filter((group) => group.rows.length > 0), [result, filter, liveStatusOf]);
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
-  const active = Math.min(selected, Math.max(0, rows.length - 1));
+  const selectedKey = selection?.result === result ? selection?.key : rows[0]?.key;
+  // A new search starts at the first result. Live facts may hide that result, but cannot select another terminal.
+  if (result && selectedKey && selection?.result !== result) setSelection({ result, key: selectedKey });
+  const active = rows.findIndex((row) => row.key === selectedKey);
   const header = result ? terminalSearchHeader({ matches: rows.length, searched: result.searched, total: result.total, incomplete: result.incomplete.length > 0 }) : null;
 
   const selectFilter = (value: TerminalGotoFilter) => {
     setFilter(value);
-    setSelected(0);
+    setSelection(null);
   };
 
   const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -79,9 +84,13 @@ export function QuickTerminalSearch(props: {
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "ArrowDown") { event.preventDefault(); setSelected(Math.min(active + 1, Math.max(0, rows.length - 1))); }
-    else if (event.key === "ArrowUp") { event.preventDefault(); setSelected(Math.max(active - 1, 0)); }
-    else if (event.key === "Enter" && rows[active]) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const down = event.key === "ArrowDown";
+      const next = down ? Math.min(active + 1, rows.length - 1) : active < 0 ? rows.length - 1 : Math.max(active - 1, 0);
+      const row = rows[next];
+      if (result && row) setSelection({ result, key: row.key });
+    } else if (event.key === "Enter" && rows[active]) {
       event.preventDefault();
       const row = rows[active]!;
       props.onOpen({ computer: row.computer.slug, address: row.address, hit: row.hit, split: event.metaKey || event.ctrlKey });
@@ -106,19 +115,19 @@ export function QuickTerminalSearch(props: {
         {groups.map((group) => (
           <div key={group.computer.slug} role="group" aria-label={group.computer.label}>
             <div className="matrix-quick-terminal-search__group">{group.computer.label}</div>
-            {group.rows.map(({ hit, address, status, liveStale }) => {
+            {group.rows.map(({ key, hit, address, status, liveStale }) => {
               index += 1;
               const rowIndex = index;
               const stale = liveStale ?? isStatusStale(hit.entry.statusAt, now);
               return (
                 <div
-                  key={`${address}:${hit.lineNumber}`}
+                  key={key}
                   id={`${listId}-${rowIndex}`}
                   role="option"
                   aria-selected={rowIndex === active}
                   aria-label={`${hit.entry.name}, ${address}, ${status ? statusLabel(status) : terminalStatusLabel(hit.entry.status)}`}
                   className="matrix-quick-terminal-search__row"
-                  onPointerEnter={() => setSelected(rowIndex)}
+                  onPointerMove={() => { if (selectedKey !== key) setSelection({ result, key }); }}
                   onClick={(event) => props.onOpen({ computer: group.computer.slug, address, hit, split: event.metaKey || event.ctrlKey })}
                 >
                   <span className="matrix-quick-terminal-search__dot" data-status={status ?? hit.entry.status} data-stale={stale ? "true" : undefined} />
@@ -145,12 +154,12 @@ export function QuickTerminalSearch(props: {
           aria-autocomplete="list"
           aria-expanded={rows.length > 0}
           aria-controls={rows.length > 0 ? listId : undefined}
-          aria-activedescendant={rows.length > 0 ? `${listId}-${active}` : undefined}
+          aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           autoFocus
           aria-label="Find terminal"
           placeholder="Find a terminal by name, address or text"
           value={query}
-          onChange={(event) => { setQuery(event.target.value); setSelected(0); }}
+          onChange={(event) => { setQuery(event.target.value); setSelection(null); }}
           onKeyDown={onKeyDown}
         />
         <span>All machines · {props.computers.length}</span>

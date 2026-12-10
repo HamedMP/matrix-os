@@ -208,6 +208,34 @@ describe("QuickTerminalSearch", () => {
     expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the selected ref when live facts change and requires a new selection if it disappears", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const computers = [computer("main", "Main computer", async () => result([
+      hit("deploy 1", 1, "deploy"), hit("deploy 2", 2, "deploy"), hit("deploy 3", 3, "deploy"),
+    ]))];
+    const picker = (moved: readonly number[]) => <QuickTerminalSearch computers={computers} initialQuery="deploy" onOpen={onOpen} onClose={() => undefined}
+      liveStatusOf={(_computer, ref) => moved.includes(Number(ref.tabId.slice(3))) ? { status: "working", stale: false } : null} />;
+    const view = render(picker([]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const input = screen.getByRole("combobox");
+    fireEvent.click(screen.getByRole("button", { name: "Needs you" }));
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+
+    view.rerender(picker([1]));
+    expect(screen.getByRole("option", { selected: true }).getAttribute("aria-label")).toContain("deploy 2");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "main:main/2" }));
+
+    view.rerender(picker([1, 2]));
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "main:main/3" }));
+  });
+
   it("no skeleton before 150ms, and an unreachable world offers Retry instead of 'No matches'", async () => {
     vi.useFakeTimers();
     const onRetry = vi.fn();
