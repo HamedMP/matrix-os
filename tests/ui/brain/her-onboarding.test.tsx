@@ -112,6 +112,63 @@ describe("Her onboarding (typed path)", () => {
     expect(await screen.findByText("Here's what I can set up for you")).toBeInTheDocument();
   });
 
+  it("keeps Continue disabled while an app decision is awaiting persistence", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "suggestions");
+    const persist = vi.mocked(client.decide).getMockImplementation()!;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(client.decide).mockImplementationOnce(async (...input) => { await waiting; return persist(...input); });
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Accept" }))[0]!);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Accept" }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+
+    await act(async () => finish());
+    expect(await screen.findByText("1 added · 0 not now")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("waits for a source dismissal before sending the reviewed candidate IDs", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "learned");
+    const dismiss = vi.mocked(client.dismissEntity).getMockImplementation()!;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(client.dismissEntity).mockImplementationOnce(async (...input) => { await waiting; return dismiss(...input); });
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Gym" }));
+    const confirm = screen.getByRole("button", { name: "Looks right" });
+    expect(confirm).toBeDisabled();
+    expect(client.confirmLearned).not.toHaveBeenCalled();
+
+    await act(async () => finish());
+    expect(confirm).toBeEnabled();
+    await act(async () => { fireEvent.click(confirm); });
+    expect(vi.mocked(client.confirmLearned).mock.calls[0]![2]).toEqual([{ id: "44444444-4444-4444-8444-444444444444", revision: 1 }]);
+  });
+
+  it("keeps suggestions open and lets the owner retry Continue if the latest counts could not load", async () => {
+    const client = fakeClient();
+    await client.advance("s", 1, "suggestions");
+    const readSuggestions = vi.spyOn(client, "suggestions");
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    const next = await screen.findByRole("button", { name: "Continue" });
+    await waitFor(() => expect(next).toBeEnabled());
+    readSuggestions.mockRejectedValueOnce(new OnboardingRequestError(503, "unavailable"));
+    fireEvent.click(next);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Brain isn't available right now.");
+    expect(next).toBeEnabled();
+    expect(client.completed).toBe(false);
+    fireEvent.click(next);
+    expect(await screen.findByText("Your Brain is ready.")).toBeInTheDocument();
+  });
+
   it("shows the model route instead of 'on your computer' when chips come from a model", async () => {
     render(<HerOnboarding client={fakeClient({ notedBy: { kind: "model", label: "Matrix AI" } })} onClose={vi.fn()} onAsk={vi.fn()} />);
     expect(await screen.findByText("Noting with Matrix AI")).toBeInTheDocument();

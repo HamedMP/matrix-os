@@ -77,6 +77,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const session = phase.kind === "session" ? phase.session : null;
   const stage = phase.kind === "done" || emptyDone ? "done" : session?.stage ?? "hello";
   const sourceStage = stage === "sources" || stage === "analysing";
+  const reviewStage = stage === "learned" || stage === "suggestions";
   const steps = sources || sourceStage ? VISIBLE_STAGES : VISIBLE_STAGES.filter(entry => entry !== "sources" && entry !== "analysing");
   const progress = Math.max(0, steps.findIndex(entry => entry === stage));
 
@@ -88,7 +89,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
       return;
     }
     if (extraSteps.length > 0) setExtraIndex(0);
-    else her.finish();
+    else await her.finish();
   };
   const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
   const showPrivacy = loadPrivacy ? () => navigatePrivacy({ kind: "facts" }, "heading") : onPrivacy;
@@ -96,7 +97,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
 
   const onboarding = (
     <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} sources={sources} voice={voice}
-      onClose={onClose} onAsk={onAsk} onAfterSuggestions={() => { void afterSuggestions(); }}
+      onClose={onClose} onAsk={onAsk} onAfterSuggestions={afterSuggestions}
       onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
       onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
@@ -131,7 +132,7 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   ) : onboarding;
 
   return (
-    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "")} role="region" aria-label="Meet your brain">
+    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "") + (reviewStage ? " her-root--review" : "")} role="region" aria-label="Meet your brain">
       <header className="her-topbar">
         <span className="her-brand">Matrix</span>
         <ol className="her-progress" aria-label={`Step ${progress + 1} of ${steps.length}`}>
@@ -188,7 +189,7 @@ interface HerBodyProps {
   voice: ReturnType<typeof useHerVoice>;
   onClose(): void;
   onAsk(): void;
-  onAfterSuggestions(): void;
+  onAfterSuggestions(): Promise<void>;
   onExtraDone(): void;
   onSeeSuggestionsAgain(): void;
 }

@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import type { BrainNotedChip } from "@matrix-os/contracts/brain";
 
 /** "Noted" chips (C2): tap a chip to correct it, × removes it. Each change is one revision-checked write. */
-export function NotedChips({ noted, disabled, onChange }: { noted: readonly BrainNotedChip[]; disabled: boolean; onChange(next: BrainNotedChip[]): void }) {
+export function NotedChips({ noted, disabled, review, onChange }: { noted: readonly BrainNotedChip[]; disabled: boolean; review?: boolean; onChange(next: BrainNotedChip[]): void }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   if (noted.length === 0) return null;
@@ -14,8 +14,8 @@ export function NotedChips({ noted, disabled, onChange }: { noted: readonly Brai
     onChange(noted.map((entry) => (entry.id === chip.id ? { ...entry, label } : entry)));
   };
   return (
-    <div className="her-noted" aria-label="Noted">
-      <span className="her-noted__label">Noted:</span>
+    <div className={review ? "her-noted her-noted--review" : "her-noted"} aria-label="Noted">
+      {!review && <span className="her-noted__label">Noted:</span>}
       {noted.map((chip) => (
         <span key={chip.id} className="her-chip">
           {editing === chip.id ? (

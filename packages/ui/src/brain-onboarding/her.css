@@ -44,6 +44,25 @@
 .her-body { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 48px 24px; }
 .her-stage { width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
 .her-stage--wide { max-width: 960px; }
+.her-stage--learned, .her-stage--suggestions { max-width: 1220px; }
+.her-root--review { background: radial-gradient(ellipse at 15% 5%, var(--studio-tint-info, transparent), transparent 45%), radial-gradient(ellipse at 88% 90%, var(--her-ok-muted), transparent 60%), var(--her-sunken); }
+.her-review-grid, .her-suggestion-grid { display: grid; width: 100%; gap: 14px; align-items: start; text-align: left; }
+.her-review-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); }
+.her-review-grid > [role="status"] { grid-column: 1 / -1; }
+.her-suggestion-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.her-suggestion-group { width: 100%; text-align: left; }
+.her-suggestion-group .her-suggestion { min-height: 122px; margin-bottom: 0; }
+.her-stage--suggestions .her-footer { margin-top: auto; padding-top: 20px; flex-wrap: wrap; }
+.her-review-card { padding: 14px 16px; }
+.her-review-card header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.her-review-card h2 { font-size: 15px; margin: 0; }
+.her-review-count { color: var(--her-muted); margin-left: auto; }
+.her-review-icon { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--studio-tint-info, var(--her-sunken)); color: var(--studio-tint-text-info, var(--her-muted)); }
+.her-noted--review { display: grid; justify-content: stretch; gap: 8px; }
+.her-noted--review .her-chip { display: flex; justify-content: space-between; gap: 8px; min-height: 36px; border: 0; padding: 0; border-radius: 0; background: transparent; overflow-wrap: anywhere; }
+.her-noted--review .her-chip__text { text-align: left; }
+.her-noted--review .her-chip__detail { display: block; }
+.her-noted--review .her-chip__remove { flex: none; }
 .her-stage--privacy { max-width: 1220px; padding-top: 24px; }
 .her-stage--privacy .her-footer { margin-top: clamp(24px, 12vh, 128px); }
 .her-privacy { width: 100%; }

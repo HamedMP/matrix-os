@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { CalendarDays, Clock, CreditCard, Users, X } from "lucide-react";
 import type { BrainEntity, BrainEntityKind } from "@matrix-os/contracts/brain";
 import type { OnboardingClient } from "./onboarding-client.js";
 
-const GROUPS: ReadonlyArray<{ kind: BrainEntityKind; title: string }> = [
-  { kind: "person", title: "People you write to" },
-  { kind: "subscription", title: "Subscriptions" },
-  { kind: "important_date", title: "Dates" },
-  { kind: "recurring", title: "Recurring" },
+const GROUPS: ReadonlyArray<{ kind: BrainEntityKind; title: string; Icon: typeof Users }> = [
+  { kind: "person", title: "People you write to", Icon: Users },
+  { kind: "subscription", title: "Subscriptions", Icon: CreditCard },
+  { kind: "important_date", title: "Dates", Icon: CalendarDays },
+  { kind: "recurring", title: "Recurring", Icon: Clock },
 ];
 
 const CADENCE: Record<string, string> = { weekly: " a week", monthly: " a month", yearly: " a year", unknown: "" };
@@ -49,33 +49,43 @@ export function learnedDetail(entity: BrainEntity): string | null {
 /** Loads the candidates once; Remove dismisses on the server before it leaves the list. */
 export function useLearnedEntities(client: OnboardingClient) {
   const [entities, setEntities] = useState<BrainEntity[]>([]);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"load" | "dismiss" | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [dismissing, setDismissing] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    setEntities([]);
+    setLoading(true);
+    setError(null);
     client.learnedEntities()
       .then((list) => { if (!cancelled) setEntities(list); })
       .catch((caught: unknown) => {
         console.warn("[brain] learned entities failed:", caught instanceof Error ? caught.name : typeof caught);
-        if (!cancelled) setError(true);
-      });
+        if (!cancelled) setError("load");
+      }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [client]);
   const dismiss = async (entity: BrainEntity) => {
+    if (dismissing) return;
+    setDismissing(true);
     try {
+      setError(null);
       await client.dismissEntity(entity.id, entity.revision);
       setEntities((current) => current.filter((item) => item.id !== entity.id));
     } catch (caught: unknown) {
       console.warn("[brain] dismiss failed:", caught instanceof Error ? caught.name : typeof caught);
-      setError(true);
+      setError("dismiss");
+    } finally {
+      setDismissing(false);
     }
   };
-  return { entities, error, dismiss };
+  return { entities, error, loading, dismissing, dismiss };
 }
 
 /** C5's source groups: what Brain found in connected sources, each removable before "Looks right". */
 export function LearnedSources({ entities, error, busy, onDismiss }: {
   entities: readonly BrainEntity[];
-  error: boolean;
+  error: "load" | "dismiss" | null;
   busy: boolean;
   onDismiss(entity: BrainEntity): void;
 }) {
@@ -83,16 +93,16 @@ export function LearnedSources({ entities, error, busy, onDismiss }: {
   if (groups.length === 0 && !error) return null;
   return (
     <>
-      {error ? <p className="her-subtitle" role="status">Some of what I found could not be loaded. You can still continue.</p> : null}
+      {error ? <p className="her-subtitle" role="status">{error === "load" ? "Some of what I found could not be loaded. You can still continue." : "Couldn't remove that item. Try again before confirming."}</p> : null}
       {groups.map((group) => (
-        <section key={group.kind} className="her-suggestion" aria-label={group.title}>
-          <div className="her-column__label">{group.title} · {group.items.length}</div>
-          <ul className="her-noted her-chips">
+        <section key={group.kind} className="her-card her-review-card" aria-label={group.title}>
+          <header><span className="her-review-icon"><group.Icon size={15} aria-hidden="true" /></span><h2>{group.title}</h2><span className="her-review-count">{group.items.length}</span></header>
+          <ul className="her-noted her-noted--review her-chips">
             {group.items.map((entity) => {
               const extra = learnedDetail(entity);
               return (
                 <li key={entity.id} className="her-chip">
-                  <span>{learnedLabel(entity)}{extra ? <span className="her-chip__detail"> · {extra}</span> : null}</span>
+                  <span>{learnedLabel(entity)}{extra ? <span className="her-chip__detail">{extra}</span> : null}</span>
                   <button type="button" className="her-chip__remove" aria-label={`Remove ${learnedLabel(entity)}`} disabled={busy} onClick={() => onDismiss(entity)}>
                     <X size={12} aria-hidden="true" />
                   </button>
