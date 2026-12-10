@@ -8,6 +8,7 @@ import { subscribeSidebarComputerRename } from "./sidebar-computer-rename.js";
 import { ArchiveRow, ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShelfHeader, ShowAllRow, ZoneRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
+import type { ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
 import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.js";
 import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
 import { sidebarFolderLabel } from "../model/sidebar-items.js";
@@ -69,6 +70,11 @@ export interface SidebarTreeProps {
    * `project` is set for a project row (not the loose Terminals group).
    */
   newMenuFor?: (computerId: string, project?: TreeProject) => readonly MenuSection[];
+  /**
+   * Item 7 (t1jb): a computer whose "+" opens 25.1's terminal chooser (the host launches on it), with the rest of its
+   * New… menu under the chooser; null keeps the New… menu. Wins over `newMenuFor` for that computer's "+".
+   */
+  terminalChooserFor?: (computerId: string) => ComputerTerminalChooser | null;
   /** Inline rename of a terminal row (double-click, F2 or the row menu's Rename); the host saves it. */
   onRenameSession?: (row: Extract<SidebarRow, { type: "session" }>, name: string) => void;
   /** Inline rename of a computer row (Hamed 15:3x: double-click, F2 or the row menu's Rename…); the host saves it. */
@@ -81,6 +87,8 @@ export interface SidebarTreeProps {
   initialHeight?: number;
   /** A group header's ↗ or a pinned scope row: open the scope's page (slice 5). Without it, no ↗ is shown. */
   onOpenScope?: (scope: SidebarScope) => void;
+  /** Which scopes the host has a page for; the others get no ↗ and a pinned row for them opens nothing. All by default. */
+  canOpenScope?: (scope: SidebarScope) => boolean;
   /** "N chats · Show all": open the scope's Chats page. Without it, the row is plain text. */
   onShowAllChats?: (scope: SidebarChatScope) => void;
   /**
@@ -217,7 +225,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -246,7 +254,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   };
   /** What a non-toggle row does on click or Enter: a pinned scope opens its page, Show all its Chats page. */
   const activate = (row: SidebarRow) => {
-    if (row.type === "scope") onOpenScope?.(row.scope);
+    if (row.type === "scope") { if (canOpenScope?.(row.scope) ?? true) onOpenScope?.(row.scope); }
     else if (row.type === "show-all") onShowAllChats?.(row.scope);
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
@@ -282,6 +290,9 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A row menu renders in a portal, so its keys bubble here through React: → opening "Move to project ›" must
+    // not also move the tree's focus (which closes the menu). Only keys from the tree's own DOM drive it.
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     const row = rows[focus];
     if (!row || isFiller(row)) return;
     switch (event.key) {
@@ -356,7 +367,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         else activate(row);
       },
     };
-    const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope ? () => onOpenScope(scope) : undefined);
+    const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope && (canOpenScope?.(scope) ?? true) ? () => onOpenScope(scope) : undefined);
     let element: RowElement;
     let rowStyle = style;
     switch (row.type) {
@@ -366,6 +377,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const chips = editing && renameChips.length > 0 ? renameChips : undefined;
         if (chips) rowStyle = { ...style, height: RENAME_CHIPS_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 };
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
+          chooser={terminalChooserFor?.(row.computer.id) ?? undefined}
           editing={editing} renameChips={chips} rollup={row.rollup}
           onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(computerRow.key); }}
           onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(computerRow.key); }}

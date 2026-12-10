@@ -1,4 +1,4 @@
-import { ArrowTurnBackwardIcon, BubbleChatQuestionIcon, Copy01Icon, GitForkIcon, Reply, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowTurnBackwardIcon, Copy01Icon, GitForkIcon, Reply, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Tooltip } from "../Tooltip.js";
@@ -9,8 +9,6 @@ export interface MessageActionBarProps {
   onFork?: () => void;
   onRewind?: () => void;
   onReply?: () => void;
-  /** 5.12 "Fork side chat": ask on the side, reading the chat only up to this message. */
-  onAskSide?: () => void;
   /** The host's own Copy control, kept last (34.12 order: Fork · Rewind · Reply · Copy). */
   copy?: ReactNode;
   busy?: "fork" | "rewind" | null;
@@ -68,16 +66,15 @@ export function MessageCopyAction({ onCopy }: { onCopy: () => Promise<void> | vo
 
 /**
  * 34.12 message action bar (3148:94694). The host reveals it on hover or focus with opacity in reserved space,
- * so showing it never shifts the transcript.
+ * so showing it never shifts the transcript. Side chat lives in the 5.12 turn menu (ChatTurnMenu), not here.
  */
-export function MessageActionBar({ onFork, onRewind, onReply, onAskSide, copy, busy = null, error = null, label = "Message actions" }: MessageActionBarProps) {
-  if (!onFork && !onRewind && !onReply && !onAskSide && !copy) return null;
+export function MessageActionBar({ onFork, onRewind, onReply, copy, busy = null, error = null, label = "Message actions" }: MessageActionBarProps) {
+  if (!onFork && !onRewind && !onReply && !copy) return null;
   return (
     <div role="toolbar" aria-label={label} className="inline-flex items-center gap-0.5" data-testid="message-action-bar">
       {onFork ? <ActionButton label="Fork" icon={GitForkIcon} onClick={onFork} busy={busy === "fork"} /> : null}
       {onRewind ? <ActionButton label="Rewind" shortcut="⌘⌫" icon={ArrowTurnBackwardIcon} onClick={onRewind} busy={busy === "rewind"} /> : null}
       {onReply ? <ActionButton label="Reply" icon={Reply} onClick={onReply} busy={false} /> : null}
-      {onAskSide ? <ActionButton label="Ask on the side" text="Side chat" shortcut="⌘⇧F" icon={BubbleChatQuestionIcon} onClick={onAskSide} busy={false} /> : null}
       {copy}
       {error ? <span role="alert" className="ml-1 text-xs" style={{ color: DANGER_TEXT_COLOR }}>{error}</span> : null}
     </div>

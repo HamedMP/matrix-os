@@ -14,6 +14,13 @@ export const STUDIO_CHAT_PLACEHOLDER = "Ask anything. @ files, / commands";
 export interface WebStudioComposer {
   /** The project · branch · computer · permission row under the card. */
   contextRow?: ReactNode;
+  /** The active run takes same-run steering (Figma 5.12 Steer now); the per-row Steer now reads the same value. */
+  steerAvailable?: boolean;
+  /**
+   * Set only while this chat is the active tab with its transcript mounted: a composer-focus request for it (Inbox
+   * Reply, `openTab(chat, { composerFocus: true })`) focuses this composer.
+   */
+  focusChatId?: string;
 }
 
 /** Studio's `@` control: starts a mention so the composer's own picker opens. */

@@ -1,13 +1,13 @@
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
-import { capabilityRowStatus, resolvedWorkflowRowStatus } from "./workflow-row-status.js";
+import { capabilityRowStatus } from "./workflow-row-status.js";
 import { AgentRow } from "./AgentRow.js";
 import { StudioRoutesTable, type HarnessRow } from "./StudioRoutesTable.js";
 import { HarnessCatalogTable } from "./HarnessCatalogTable.js";
 import { harnessCatalogFacts, harnessCatalogRows, type HarnessCatalogFacts } from "./harness-catalog-rows.js";
-import { studioCatalogStatus, studioRoutePresentation } from "./studio-route-presentation.js";
+import { studioCatalogStatus } from "./studio-route-presentation.js";
 import { gatewayCreditStaleAfter } from "./utils.js";
-import { resolveHarnessConnection } from "./harness-connection.js";
-import {nativeClaudeConnection, nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
+import { harnessRowStatus, settledHarnessStatus } from "./harness-row-status.js";
+import {nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
 import type { ReactNode } from "react";
 import type {
@@ -75,19 +75,13 @@ export function HarnessRail({
   const facts = new Map<string, HarnessCatalogFacts>();
   const rows: HarnessRow[] = harnesses.map(harness => {
     facts.set(harness.id, harnessCatalogFacts(harness, studioSnapshot));
-    const source = resolveHarnessConnection(harness, accounts, sources).source;
-    const native = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
-    const connection = resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]);
-    const setup = studioSnapshot?.harnessCatalog?.find(entry => entry.harness === harness.harness && entry.available && entry.setupAction === "open_terminal");
-    const route = studioSnapshot && studioRoutePresentation(harness, sources, studioSnapshot,
-      statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now());
+    // The shared rule (harness-row-status) so Web Mobile and Native Mobile show the same status (ws17).
+    const presentation = harnessRowStatus(harness, { sources, accounts, studioSnapshot,
+      statusOverride: statusOverride?.[harness.id], nativeObservation: nativeObservationTime }, now ?? Date.now());
     return {
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
-      status: native ? "Connected" : connection,
-      ...route,
-      ...(setup ? {status: studioCatalogStatus(setup, connection), disabledRoute: harness.configuredEnabled === false,
-        unavailable: route?.unavailable || route?.status === "Route unavailable"} : {}),
+      ...presentation,
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),
@@ -116,18 +110,10 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  // Lead qa14 + dc44611355: a row the loaded snapshot still has as checking settles, from local discovery when All
-  // harnesses asked for it, else as 'Not installed' (never a spinner waiting on a page the owner didn't open).
-  const discovered = studioSnapshot?.harnessDiscovery?.state === "ready" ? studioSnapshot.harnessDiscovery.harnesses : [];
-  for (const row of studioSnapshot ? rows : []) {
-    if (row.status !== "Checking installation") continue;
-    const binary = discovered.find((entry) => entry.id === row.harness)?.binary;
-    if (binary?.state === "blocked") row.status = "Not used";
-    else if (binary?.state === "found") row.status = "Installed";
-    else row.status = "Not installed";
-  }
+  // Inventory and catalog rows settle by the same rule harnessRowStatus applies to configured harnesses.
+  if (studioSnapshot) for (const row of rows) row.status = settledHarnessStatus(row.status, row.harness, studioSnapshot);
   if (studioSnapshot && catalogView) {
-    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery)}
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery, { checking: catalogRefreshing })}
       onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
   }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;

@@ -12,7 +12,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, useChatActionRequest, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -538,6 +538,7 @@ function ChatAppContent({
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
       ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
+      ...(mentionOptions?.steerActiveRun ? { steerActiveRun: true } : {}),
       modelOptions: providerState.selected.selectedOptions,
     });
   };
@@ -651,7 +652,9 @@ function ChatAppContent({
   const chatProject = webProjects.projects.find(project => project.id === chatProjectId || project.slug === chatProjectId);
   const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
-    ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+    ...(studioTab ? { studio: { steerAvailable: canSteerQueuedTurns && Boolean(onSteerQueuedTurn),
+      // Inbox Reply focuses the composer only once this chat is the visible tab and its own transcript is mounted.
+      ...(watchingChat && visible && sessionId && loadedChatId === sessionId && messages.length > 0 ? { focusChatId: sessionId } : {}), contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
       computerControl={collaborationView ? undefined : <WebRunOnControl chatStarted={messages.length > 0 || busy} catalog={providerState.catalog} currentLabel={studioTab.computerLabel} />}
       providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
   const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
@@ -672,6 +675,8 @@ function ChatAppContent({
     },
     toggleInspector: () => setInspectorOpen(value => !value),
   };
+  // Studio row menu Rename (L10.1) opens this chat and asks its header title editor to start.
+  useChatActionRequest(sessionId, "rename", sessionHeaderActions.startRename, Boolean(onRenameConversation && activeConversationTitle && !collaborationView));
   const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
     collaborationSlot: setCollaborationHeaderContainer, projectName: chatProject?.name ?? focusedProject?.name, computerLabel: studioTab?.computerLabel });
 

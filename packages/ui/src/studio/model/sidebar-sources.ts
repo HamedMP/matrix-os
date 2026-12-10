@@ -24,6 +24,7 @@ export interface SidebarNodeLike {
   exitCode: number | null;
   archived: boolean;
   lastProgressAt: string;
+  lastReplyAt?: string | null;
 }
 
 function nodeStatus(node: SidebarNodeLike): StudioStatusKind {
@@ -51,7 +52,9 @@ export function sidebarAgentsFromNodes(computerId: string, runtimeSlot: string, 
     out.push({
       computerId, runtimeSlot, nodeId: node.id, parentNodeId: node.parentNodeId, title: node.name, status,
       terminalId: `${node.workspaceId}:${node.tabId}`, incarnation: incarnation || null, harness: node.harness,
-      live: node.state === "live" || node.state === "starting", updatedAt: node.lastProgressAt, ...(meta ? { meta } : {}),
+      live: node.state === "live" || node.state === "starting", updatedAt: node.lastProgressAt,
+      // A node that sends lastReplyAt (null: no reply yet) replaces the activity heuristic; one that does not keeps it.
+      ...(node.lastReplyAt !== undefined ? { lifecycle: { lastReplyAt: node.lastReplyAt } } : {}), ...(meta ? { meta } : {}),
     });
   }
   return out;

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Computer } from "@matrix-os/client";
+import { createAgentsClient } from "../../packages/ui/src/agents/agents-client.js";
 import { webAgentsSocketFor } from "../../shell/src/lib/matrix-client.js";
 import { desktopAgentsSocketFor } from "../../desktop/src/renderer/src/lib/matrix-client.js";
 
@@ -51,4 +52,36 @@ it("discards a late Web credential when the owner changes during a reconnect", a
   scope.abort();
   finish(Response.json({ token: "expired-owner-fixture", expiresAt: Date.now() + 60_000 }));
   await expect(reconnect).rejects.toThrow();
+});
+
+
+it.each(["web", "electron"] as const)("opens and resumes the %s slot socket with the countdown capability", async (host) => {
+  vi.stubGlobal("window", { location: new URL(origin + "/vm/alice") });
+  vi.stubEnv("NEXT_PUBLIC_E2E_TEST_BYPASS", "");
+  const tokens = vi.fn(async () => Response.json({ token: "fixture-token", expiresAt: Date.now() + 60_000 }));
+  vi.stubGlobal("fetch", tokens);
+  const scope = new AbortController();
+  const socketUrl = host === "web" ? webAgentsSocketFor(secondary, scope.signal)
+    : desktopAgentsSocketFor(origin, secondary, scope.signal);
+  const createSocket = vi.fn((_url: string) => ({
+    readyState: 1, send: vi.fn(), close: vi.fn(), addEventListener: vi.fn(),
+  }));
+  const client = createAgentsClient({ request: vi.fn(), socketUrl, createSocket });
+  for (const [index, cursor] of [null, 37].entries()) {
+    const onClose = vi.fn();
+    const connection = client.stream.open({ cursor, includeNextRepingAt: true, includeLastReplyAt: true, onFrame: vi.fn(), onClose });
+    try {
+      await vi.waitFor(() => expect(createSocket).toHaveBeenCalledTimes(index + 1));
+      const target = new URL(createSocket.mock.calls[index]![0]);
+      expect(target.origin + target.pathname).toBe("wss://app.matrix-os.com/vm/alice/~runtime/build" + path);
+      expect(target.searchParams.get("includeNextRepingAt")).toBe("1");
+      expect(target.searchParams.get("includeLastReplyAt")).toBe("1");
+      expect(target.searchParams.get("after")).toBe(cursor === null ? null : "37");
+      expect(target.searchParams.get("token")).toBe(host === "web" ? "fixture-token" : null);
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      connection.close();
+    }
+  }
+  expect(tokens).toHaveBeenCalledTimes(host === "web" ? 2 : 0);
 });

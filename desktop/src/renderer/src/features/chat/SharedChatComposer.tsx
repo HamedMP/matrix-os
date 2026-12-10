@@ -11,6 +11,7 @@ import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, Cha
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
+import { CHAT_QUEUE_PLACEHOLDER, ChatSteerQueueSwitch, isSteerShortcut, useChatFollowUpMode } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
 import { ChatDictationEditorSlot, ChatDictationMicButton } from "@matrix-os/ui/chat/dictation";
@@ -159,6 +160,7 @@ export function SharedChatComposer({
   chatId = null,
   memorySwitch,
   btw,
+  midRun,
 }: {
   permissionModeRequest?: number;
   /** Bumping this opens the model and provider picker. */
@@ -223,6 +225,11 @@ export function SharedChatComposer({
   memorySwitch?: ReactNode;
   /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
   btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
+  /**
+   * Set while a run is active and the composer queues (Figma 5.12): Studio shows the Steer/Queue switch, ↵ queues and
+   * ⌘↵ submits with `steerActiveRun`, only when `steerAvailable` (the run takes same-run steering).
+   */
+  midRun?: { steerAvailable: boolean };
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -233,7 +240,11 @@ export function SharedChatComposer({
   const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
   const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
   const computerLabel = useConnectedComputerLabel(studioChat);
-  const composerPlaceholder = studioChat && placeholder === DEFAULT_PLACEHOLDER
+  const midRunActive = studioChat && !setupAnswer && Boolean(midRun);
+  const steerAvailable = Boolean(midRun?.steerAvailable);
+  const followUpMode = useChatFollowUpMode({ running: midRunActive, steerAvailable });
+  const composerPlaceholder = midRunActive ? CHAT_QUEUE_PLACEHOLDER
+    : studioChat && placeholder === DEFAULT_PLACEHOLDER
     ? "Ask anything. @ files, / commands"
     : placeholder;
   const currentValue = useRef(value);
@@ -433,8 +444,10 @@ export function SharedChatComposer({
       if (!onAgentMention?.(resource, text.trimEnd(), insert)) insert();
     }
   };
+  const readyToSend = () => !slashMenuOpen && !resourceMenuOpen && !disabled && !speechActive && !blockedDriveContext
+    && (draftCanSubmit || canSendProjectSkill) && !waitingForProvider;
   const onSuggestionKeyDown = (
-    event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+    event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "preventDefault">,
   ): boolean => {
     if (event.key === "Escape" && (slashMenuOpen || resourceMenuOpen)) {
       event.preventDefault();
@@ -442,18 +455,17 @@ export function SharedChatComposer({
       return true;
     }
     if (suggestionCount === 0) {
+      // Figma 5.12: while a run is active ⌘↵ is Steer now and never sends a new turn; a run that can't take
+      // same-run steering gets nothing. A waiting approval has already taken ⌘↵ in the capture phase.
+      if (midRunActive && isSteerShortcut(event)) {
+        event.preventDefault();
+        if (steerAvailable && readyToSend()) submitOrBtw({ ...currentSubmission(), steerActiveRun: true });
+        return true;
+      }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        if (
-          !slashMenuOpen
-          && !resourceMenuOpen
-          && !disabled
-          && !speechActive
-          && !blockedDriveContext
-          && (draftCanSubmit || canSendProjectSkill)
-        ) {
-          if (!waitingForProvider) submitOrBtw(currentSubmission());
-        }
+        // While a run is active ↵ queues, or steers once Steer now is picked in the switch.
+        if (readyToSend()) submitOrBtw(followUpMode.sendSteers ? { ...currentSubmission(), steerActiveRun: true } : currentSubmission());
         return true;
       }
       return false;
@@ -597,7 +609,8 @@ export function SharedChatComposer({
         }}
         onAbort={onAbort}
         busy={busy}
-        submitWhileBusy={submitWhileBusy}
+        /* Figma 5.12: the round action stays Stop for the whole run in Studio; ↵ and ⌘↵ queue or steer the draft. */
+        submitWhileBusy={submitWhileBusy && !midRunActive}
         disabled={disabled}
         canSubmit={!waitingForProvider && !blockedDriveContext && !speechActive && !disabled && (draftCanSubmit || canSendProjectSkill)}
         autoFocus={autoFocus}
@@ -684,6 +697,7 @@ export function SharedChatComposer({
         permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
           openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
           options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}
+      {midRunActive ? <ChatSteerQueueSwitch mode={followUpMode.mode} onModeChange={followUpMode.setMode} steerAvailable={steerAvailable} /> : null}
     </Popover.Anchor>
   );
   return (

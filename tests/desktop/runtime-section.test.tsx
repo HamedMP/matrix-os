@@ -72,7 +72,7 @@ describe("desktop runtime settings", () => {
     await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
     expect(window.operator.invoke).toHaveBeenCalledWith("runtime:list-computers", {});
     expect(screen.getByText("operator-review")).not.toBeNull();
-    expect(screen.getByText("Starting")).not.toBeNull();
+    expect(screen.getByText("operator-preview · Starting")).not.toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("button", { name: "Current computer" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Preview Computer is starting" }).hasAttribute("disabled")).toBe(true);
@@ -144,8 +144,35 @@ describe("desktop runtime settings", () => {
       ? { ...computers, items: computers.items.map((item) => item.runtimeSlot === "primary" ? { ...item, hostedRegion: "eu-central" } : item) }
       : { ok: true });
     render(<RuntimeSection />);
-    expect(await screen.findByText("· eu-central")).toBeTruthy();
-    expect(screen.getAllByText(/· (eu-central|us-east|us-west)/)).toHaveLength(1);
+    expect(await screen.findByText("operator · eu-central")).toBeTruthy();
+    expect(screen.getAllByText(/eu-central|us-east|us-west/)).toHaveLength(1);
+  });
+
+  // Lead (QA c12cf3d727, 01a-computers-laptop-light): Electron Computers showed two 'Your computers' cards, the
+  // switcher and the owned list, with the owned laptop in both. Figma 3g.8 has one list: every computer once, with
+  // Use / Current, rename, its connection state and Add computer. Fault: duplicate cards or a computer listed twice.
+  it("lists every computer once in one 'Your computers' card with Use / Current and rename", async () => {
+    const laptop = { machineId: "6f1c2b9a-0d4e-4c55-9a0b-1d2e3f405162", handle: "operator", runtimeSlot: "owned-1a2b3c4d", name: "QA Laptop",
+      status: "online", lastSeenAt: new Date().toISOString(), os: "linux", arch: "x86_64", agentVersion: "1.0.0", autoSecurityUpdates: true, backupsEnabled: false };
+    window.operator.invoke = vi.fn(async (channel: string) => channel === "runtime:list-computers"
+      ? { ...computers, items: [computers.items[0], { handle: "operator", runtimeSlot: laptop.runtimeSlot, label: "QA Laptop", availability: "available",
+        kind: "owned", gatewayPath: `/vm/operator?runtime=${laptop.runtimeSlot}`, capabilities: [] }] }
+      : { ok: true });
+    const account = { get: vi.fn(async () => ({ computers: [laptop], limit: 3 })), put: vi.fn(), patch: vi.fn(), delete: vi.fn() };
+    const selectRuntime = vi.fn(async () => undefined);
+    useConnection.setState({ selectRuntime, api: { forRuntime: vi.fn(() => account),
+      forSession: vi.fn(() => ({ get: vi.fn(async () => ({ revision: 1, defaultComputer: "primary", keepAgentsRunning: true })), put: vi.fn() })) } as never });
+    render(<RuntimeSection />);
+    expect(await screen.findByRole("button", { name: "Use QA Laptop" })).toBeTruthy();
+    expect(screen.getAllByText("Your computers")).toHaveLength(1);
+    expect(screen.getAllByText("QA Laptop")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Current computer" }).hasAttribute("disabled")).toBe(true);
+    // 3g.8: an owned computer is renamed in its view (chevron); the Main computer in place.
+    expect(screen.getByRole("button", { name: "Open QA Laptop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rename Main Computer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Add computer/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use QA Laptop" }));
+    await waitFor(() => expect(selectRuntime).toHaveBeenCalledWith(laptop.runtimeSlot));
   });
 
   // Figma 3g.8 Defaults on Electron (WS-15 616f386946): read from the owner's Main gateway (primary session), even

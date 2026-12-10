@@ -1,6 +1,6 @@
 import { ChatInspectorResizeHandle as ResizeHandle, ProjectSetupLaunchProvider } from "@matrix-os/ui";
 import { type WorkLayout, type NarrowWorkPane, type WorkResponsiveState, workLayoutForWidth, effectiveNarrowPane, resizeWork, NAVIGATION_WIDTH, MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH, DEFAULT_INSPECTOR_WIDTH, MIN_CHAT_WIDTH, COLLAPSE_RESIZE_THRESHOLD } from "./work-responsive-layout";
-import { chatImportSourceVersionUrl } from "@matrix-os/ui";
+import { chatImportSourceVersionUrl, useChatActionRequest } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
 import { mergeCanonicalChatRecord } from "@matrix-os/ui";
 import type { StartAgentChat } from "@matrix-os/ui";
@@ -743,6 +743,9 @@ function WorkTabContent({
       onOpenBotChat={openBotChat}
     />
   ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, rowFork, selectProject, selectRailChat, layout, showChat]);
+  // Studio row menu Rename (L10.1) opens this chat and asks its title editor to start.
+  useChatActionRequest(initialChatId && !sharedScopeId && initialChatId !== draftTerminalLaunch?.chatId ? initialChatId : null, "rename",
+    () => { setRenameChatError(null); setEditingChatTitle(true); });
   const chromeTitle = useMemo(() => initialChatId && initialChatId !== draftTerminalLaunch?.chatId
     ? <WorkChatTitle title={activeChatTitle} shared={Boolean(sharedScopeId)} editing={editingChatTitle}
         renaming={renamingChatTitle} onCommit={(title) => { void renameActiveChat(title); }}

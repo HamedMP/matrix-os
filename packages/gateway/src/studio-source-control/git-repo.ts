@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -12,6 +11,7 @@ import {
   type StudioSourceControlStatus,
 } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
+import { runBounded } from "./run-bounded.js";
 
 /** A failure the client may show by code; details stay in the gateway log. */
 export class SourceControlError extends Error {
@@ -30,6 +30,8 @@ const DIFF_BYTES = 2 * 1024 * 1024;
 const SMALL_BYTES = 64 * 1024;
 const UNTRACKED_COUNT_BYTES = 256 * 1024;
 const UNTRACKED_COUNTED_FILES = 200;
+/** What a commit message draft may read (WS-5 re-checks it). */
+const DRAFT_DIFF_BYTES = 64 * 1024;
 const MAX_LOCKS = 64;
 const MAX_QUEUE = 4;
 
@@ -110,6 +112,8 @@ export interface StudioSourceControl {
   status(projectDir: string): Promise<StudioSourceControlStatus>;
   diff(projectDir: string, path: string): Promise<StudioSourceControlDiff>;
   commit(projectDir: string, message: string, paths?: readonly string[]): Promise<{ commitId: string }>;
+  /** The unified diff a commit of these paths (all when unnamed) would take, for a message draft; too_large past 64 KiB. */
+  commitDiff(projectDir: string, paths?: readonly string[]): Promise<string>;
   push(projectDir: string): Promise<void>;
   pull(projectDir: string): Promise<void>;
   /** The checked-out branch ("detached" when none) and whether the repo has a remote. */
@@ -136,27 +140,7 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
   }
 
   function exec(command: string, args: readonly string[], cwd: string, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<GitResult> {
-    const maxBytes = limits.maxBytes ?? SMALL_BYTES;
-    return new Promise((done, fail) => {
-      const child = spawn(command, args, {
-        cwd, env, stdio: ["ignore", "pipe", "pipe"], signal: AbortSignal.timeout(limits.timeoutMs ?? LOCAL_TIMEOUT_MS),
-      });
-      const out: Buffer[] = [];
-      const err: Buffer[] = [];
-      let outBytes = 0;
-      let errBytes = 0;
-      let truncated = false;
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (outBytes >= maxBytes) { truncated = true; child.kill("SIGTERM"); return; }
-        out.push(chunk.subarray(0, maxBytes - outBytes));
-        outBytes += chunk.length;
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (errBytes < SMALL_BYTES) { err.push(chunk.subarray(0, SMALL_BYTES - errBytes)); errBytes += chunk.length; }
-      });
-      child.on("error", fail);
-      child.on("close", (code) => done({ code: code ?? -1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), truncated }));
-    });
+    return runBounded(command, args, cwd, env, { timeoutMs: limits.timeoutMs ?? LOCAL_TIMEOUT_MS, maxBytes: limits.maxBytes ?? SMALL_BYTES });
   }
 
   async function must(cwd: string, args: readonly string[], limits?: { timeoutMs?: number; maxBytes?: number }): Promise<GitResult> {
@@ -303,6 +287,42 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     });
   }
 
+  async function commitDiff(projectDir: string, paths?: readonly string[]): Promise<string> {
+    const root = await repoRoot(projectDir);
+    const parsed = await readStatus(root);
+    if (parsed.entries.length === 0) throw new SourceControlError("nothing_to_commit");
+    const byPath = new Map(parsed.entries.map((entry) => [entry.path, entry]));
+    const chosen = paths ? paths.map((path) => byPath.get(path)) : parsed.entries;
+    if (chosen.some((entry) => !entry)) throw new SourceControlError("invalid_request");
+    const entries = chosen as Entry[];
+    const parts: string[] = [];
+    let bytes = 0;
+    const take = (result: GitResult) => {
+      bytes += Buffer.byteLength(result.stdout);
+      if (result.truncated || bytes > DRAFT_DIFF_BYTES) throw new SourceControlError("too_large");
+      parts.push(result.stdout);
+    };
+    const tracked = [...new Set(entries.filter((entry) => entry.status !== "U").flatMap((entry) => (entry.orig ? [entry.orig, entry.path] : [entry.path])))];
+    if (tracked.length > 0) {
+      const result = await git(root, ["diff", "--no-ext-diff", "-U3", parsed.hasHead ? "HEAD" : EMPTY_TREE, "--", ...tracked], { maxBytes: DRAFT_DIFF_BYTES + 1 });
+      if (result.code !== 0) {
+        console.warn("[studio-source-control] draft diff failed", result.code);
+        throw new SourceControlError("unavailable");
+      }
+      take(result);
+    }
+    for (const entry of entries.filter((candidate) => candidate.status === "U")) {
+      const result = await git(root, ["diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", entry.path], { maxBytes: DRAFT_DIFF_BYTES + 1 });
+      // `--no-index` exits 1 when the files differ, which they always do here.
+      if (result.code !== 0 && result.code !== 1) {
+        console.warn("[studio-source-control] draft diff failed", result.code);
+        throw new SourceControlError("unavailable");
+      }
+      take(result);
+    }
+    return parts.join("");
+  }
+
   /** Push the branch (setting its upstream the first time). Call inside the repo's lock. */
   async function pushLocked(root: string, parsed: ParsedStatus): Promise<void> {
     const remotes = (await must(root, ["remote"])).stdout.split("\n").map((name) => name.trim()).filter(Boolean);
@@ -373,5 +393,5 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     });
   }
 
-  return { status, diff, commit, push, pull, branchInfo, createPullRequest };
+  return { status, diff, commit, commitDiff, push, pull, branchInfo, createPullRequest };
 }

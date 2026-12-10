@@ -30,7 +30,8 @@ export interface StudioFolderPageHost {
   /** Agents, terminals and chats whose folder is this one or inside it. */
   useFolderLive(computerId: string, path: string): readonly FolderLiveItem[];
   openLive(id: string): void;
-  openTerminal(computerId: string, path: string): void;
+  /** Omitted while the host has no way to start a terminal in a given folder (the button hides). */
+  openTerminal?(computerId: string, path: string): void;
   openNew?(computerId: string, path: string): void;
   showInFiles?(computerId: string, path: string): void;
   startAgent?(computerId: string, path: string): void;
@@ -94,6 +95,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   }, [readFolder, computerId, path]);
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
   const onNew = at(host.openNew);
+  const onOpenTerminal = at(host.openTerminal);
   const onShowInFiles = at(host.showInFiles);
   const onStartAgent = at(host.startAgent);
   const onNewChat = at(host.newChat);
@@ -113,7 +115,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       live={live}
       onOpenLive={host.openLive}
       onOpenWork={() => setTab("work")}
-      onOpenTerminal={() => host.openTerminal(computerId, path)}
+      {...(onOpenTerminal ? { onOpenTerminal } : {})}
       {...(onNew ? { onNew } : {})}
       {...(onShowInFiles ? { onShowInFiles } : {})}
       {...(onStartAgent ? { onStartAgent } : {})}

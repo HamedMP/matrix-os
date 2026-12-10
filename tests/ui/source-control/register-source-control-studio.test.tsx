@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  resolveTabSurface, RightPanelHost, rightPanelTabs, studioCommands, tabSurfaces, visibleEntries,
+  resolveTabSurface, RightPanelHost, rightPanelTabs, studioCommands, tabSurfaceMeta, tabSurfaces, visibleEntries,
 } from "../../../packages/ui/src/studio/index.js";
 import { registerWebSourceControlStudio } from "../../../shell/src/components/source-control/register-source-control-studio.js";
 import { registerDesktopSourceControlStudio } from "../../../desktop/src/renderer/src/features/source-control/register-source-control-studio.js";
@@ -195,7 +195,11 @@ describe("3h.1 diff tab and the right panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
     expect(host.openTab).toHaveBeenCalledTimes(1);
     const [diffRef, options] = host.openTab.mock.calls[0]!;
-    expect(diffRef).toMatchObject({ kind: "builtin", computerId: "computer:primary", path: "__source-control__" });
+    expect(diffRef).toMatchObject({ kind: "builtin", computerId: "computer:primary", path: "__source-diff__" });
+    // Figma 3h.1: a "(diff)" tab wears the file icon; the ⌘K Source control tab keeps the branch.
+    const { FileText, GitBranch } = await import("lucide-react");
+    expect(tabSurfaceMeta(diffRef).icon).toBe(FileText);
+    expect(tabSurfaceMeta({ ...diffRef, path: "__source-control__", instance: undefined }).icon).toBe(GitBranch);
     expect(diffRef.instance).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
     expect(options).toEqual({ title: "reconnect.ts (diff)" });
     first.unmount();
@@ -209,8 +213,13 @@ describe("3h.1 diff tab and the right panel", () => {
     expect(within(sidebar).getByText("No PR yet for fix-ci")).toBeTruthy();
     expect(within(sidebar).getByRole("textbox", { name: "Commit message" })).toBeTruthy();
     expect(within(getByTestId("page")).queryByRole("complementary", { name: "Source control" })).toBeNull();
-    // The diff tab opens on its file.
+    // The diff tab opens on its file: first, expanded, the other files collapsed (t1jb, Figma 3h.1).
     expect(await within(getByTestId("page")).findByText("const timer = deps.timer ?? setTimeout;", { exact: false })).toBeTruthy();
+    const cards = [...getByTestId("page").querySelectorAll<HTMLElement>("[data-file]")];
+    expect(cards.map((card) => card.dataset.file)).toEqual([
+      "packages/gateway/src/terminal/reconnect.ts", "packages/gateway/src/terminal/reconnect.test.ts", "CHANGELOG.md",
+    ]);
+    expect(cards.map((card) => card.querySelector(".st-sc-card-toggle")?.getAttribute("aria-expanded"))).toEqual(["true", "false", "false"]);
 
     rerender(page(false));
     expect(await within(getByTestId("panel")).findByText("fix-ci · 2 ahead of main")).toBeTruthy();
@@ -251,6 +260,19 @@ describe("3h.1 diff tab and the right panel", () => {
     fireEvent.change(within(sidebar).getByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close" } });
     fireEvent.click(within(sidebar).getByRole("button", { name: "Commit 3 files" }));
     expect(await within(getByTestId("page")).findByText("No changes")).toBeTruthy();
+  });
+
+  // WS-3 projectFor (ee6e8927fb): while a diff tab is active the panel's Files and Search keep the diff's project.
+  it("tells the right panel which project a diff tab belongs to, and nothing for a tab it can't place", async () => {
+    const { host } = await setup();
+    const { surfaceProjectFor } = await import("../../../packages/ui/src/studio/registry/registries.js");
+    render(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...panelContext, project: { id: null, slug: "demo" } }} />);
+    await screen.findByText("fix-ci · 2 ahead of main");
+    fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
+    const [diffRef] = host.openTab.mock.calls[0]!;
+    expect(surfaceProjectFor(diffRef)).toBe("demo");
+    expect(surfaceProjectFor({ ...diffRef, instance: "diff-unknown" })).toBeNull();
+    expect(surfaceProjectFor({ ...diffRef, path: "__source-control__", instance: undefined })).toBeNull();
   });
 
   it("opens the right panel on Source control when ⌘K opens the tab", async () => {

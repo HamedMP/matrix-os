@@ -34,11 +34,13 @@ import {
   type TerminalRuntimeResponse,
 } from "./socket-protocol.js";
 import type { TerminalScreenCapture } from "./screen-capture.js";
+import type { TerminalEndedTabRestart } from "@matrix-os/contracts";
 
 export interface TerminalRuntimeControlApi {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
   archiveEndedTab?(ref: TerminalRef, input: TerminalEndedTabArchiveInput): Promise<TerminalTab>;
+  restartEndedTab?(ref: TerminalRef, input: TerminalEndedTabRestart): Promise<TerminalTab>;
   getCommandState?(ref: TerminalRef, expectedIncarnation?: string): Promise<TerminalCommandState>;
   captureScreen?(input: { workspaceId: string; tabId: string; lines: number }): Promise<TerminalScreenCapture | null>;
   getCommandResult?(ref: TerminalRef, expectedIncarnation: string): Promise<TerminalCommandResult>;
@@ -448,7 +450,10 @@ export class TerminalRuntimeSocketServer {
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
       case "CreateTab": return this.options.runtime.createTab(request.input.workspaceId, request.input);
-      case "GetSnapshot": return this.options.runtime.getSnapshot(request.input);
+      case "GetSnapshot": {
+        const { expectedIncarnation, ...ref } = request.input;
+        return expectedIncarnation ? this.options.runtime.getSnapshot(ref, expectedIncarnation) : this.options.runtime.getSnapshot(ref);
+      }
       // An older runtime API without capture answers null; readers then use the snapshot.
       case "CaptureScreen": return (await this.options.runtime.captureScreen?.(request.input)) ?? null;
       case "GetCommandState": {
@@ -466,6 +471,11 @@ export class TerminalRuntimeSocketServer {
         if (!this.options.runtime.archiveEndedTab) throw new TerminalRuntimeError("unavailable");
         const { workspaceId, tabId, ...input } = request.input;
         return this.options.runtime.archiveEndedTab({ workspaceId, tabId }, input);
+      }
+      case "RestartEndedTab": {
+        if (!this.options.runtime.restartEndedTab) throw new TerminalRuntimeError("unavailable");
+        const { workspaceId, tabId, ...input } = request.input;
+        return this.options.runtime.restartEndedTab({ workspaceId, tabId }, input);
       }
       case "RenameTab": return this.options.runtime.renameTab(
         { workspaceId: request.input.workspaceId, tabId: request.input.tabId },

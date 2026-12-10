@@ -7,6 +7,7 @@ import {
   TerminalTabServerFrameSchema,
   TerminalTabSchema,
   TerminalWorkspaceSchema,
+  type TerminalEndedTabRestart,
   type TerminalPaneAction,
   type TerminalTab,
   type TerminalWorkspace,
@@ -178,8 +179,17 @@ export class TerminalRuntimeSocketClient {
     return TerminalTabSchema.parse(await this.call("CompleteNativeTab", { ...ref, ...input }));
   }
 
-  async getSnapshot(ref: { workspaceId: string; tabId: string }): Promise<unknown> {
-    return this.call("GetSnapshot", ref);
+  async getSnapshot(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<unknown> {
+    return this.call("GetSnapshot", { ...ref, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
+  }
+
+  async restartEndedTab(ref: { workspaceId: string; tabId: string }, input: TerminalEndedTabRestart): Promise<TerminalTab> {
+    try {
+      return TerminalTabSchema.parse(await this.call("RestartEndedTab", { ...ref, ...input }));
+    } catch (error: unknown) {
+      if (error instanceof TerminalRuntimeError && error.code === "invalid_request") throw new TerminalRuntimeError("unavailable");
+      throw error;
+    }
   }
 
   /** The tab's screen read from zellij now, or null when the runtime cannot capture it. */

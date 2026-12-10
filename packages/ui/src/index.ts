@@ -86,7 +86,7 @@ export {
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
 export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
-export { ThisComputerCard, computerCardName, createHarnessHomeClient } from "./agents-providers/ThisComputerCard.js";
+export { ThisComputerCard, computerCardName, createHarnessHomeClient, isHostedMainComputer } from "./agents-providers/ThisComputerCard.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,
@@ -422,6 +422,7 @@ export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./cha
 export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
 export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
 export { ChatSteerQueueSwitch, type ChatSteerQueueSwitchProps, type ChatFollowUpMode } from "./chat/composer/ChatSteerQueueSwitch.js";
+export { CHAT_QUEUE_PLACEHOLDER, isSteerShortcut, useChatFollowUpMode } from "./chat/composer/chat-follow-up-mode.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";

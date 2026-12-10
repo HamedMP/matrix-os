@@ -10,7 +10,7 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -951,14 +951,26 @@ function CanonicalChatWorkspaceContent({
           for (const id of submittedAttachmentIds) attachments.remove(id);
         },
       });
+      const queueing = !editingQueuedTurn && attempt?.operation !== "send";
+      const queued = queueing ? await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted) : null;
       const response = editingQueuedTurn
         ? await controller.updateQueuedTurn(editingQueuedTurn.id, updatedParts, acknowledgeAccepted)
-        : attempt?.operation === "send"
-          ? await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted)
-          : await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted);
+        : queueing
+          ? queued
+          : await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted);
       if (!isCurrentOwner()) return;
       if (!response) return;
       setEditingQueuedTurn(null);
+      // Figma 5.12 Steer now, as on Web: the admitted queued turn moves into the active run. A refused steer leaves
+      // it queued after this turn (the controller reports the failure).
+      const steerTarget = submission.steerActiveRun && canSteerActiveRun && queued && !queued.alreadyClaimed ? queued.queuedTurn.id : null;
+      if (steerTarget) {
+        const steering = { queuedTurnId: steerTarget, action: "steer" as const };
+        setQueuePendingAction(steering);
+        // Clear only this steer's marker: a newer queue action may own the slot by now.
+        try { await controller.steerQueuedTurn(steerTarget); }
+        finally { setQueuePendingAction(current => current === steering ? null : current); }
+      }
     } catch (error) {
       console.warn("[chat] Queue submission unavailable", error instanceof Error ? error.name : "UnknownError");
       if (isCurrentOwner()) setSubmissionError(error instanceof ChatAdmissionUnconfirmed ? CHAT_ADMISSION_UNCONFIRMED : chatSendFailureMessage("submission_failed"));
@@ -1057,8 +1069,11 @@ function CanonicalChatWorkspaceContent({
   const botMention = useBotDraftNavigation({ client: client.agents, scope: draftScope, revision: draftRevision, chatId: routedComposerChatId, projectId, sourceHasAttachments: attachments.items.length > 0, seed: seedChatDraft, open: selectChat,
     restoreNewDraft: () => { controller.startNewChat(); reportedChatId.current = null; onActiveChatChanged?.(null); setGlobalView("draft"); },
   });
+  // Inbox Reply (openTab(chat, { composerFocus: true })): taken once this conversation is the active tab and loaded.
+  const replyFocusRequestId = useChatComposerFocusRequest(controller.detail?.record.chat.id,
+    active && globalView === "conversation" && controller.status !== "loading");
 
-  const renderComposer = (mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
+  const renderComposer =(mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
     const canUseCheckout = !directBotId && !activeRun && !editingQueuedTurn && !verification && !matrixAttachments.pending
       && referenceTokens.length === 0 && attachments.items.length === 0
       && !isMacTerminalProbeDraft(draft) && !isChatElectronPreviewDraft(draft);
@@ -1129,6 +1144,7 @@ function CanonicalChatWorkspaceContent({
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
         busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
+        midRun={activeRun && !editingQueuedTurn && !projectSetup.active ? { steerAvailable: !botIdentityUnknown && canSteerActiveRun } : undefined}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
         catalog={providerCatalog}
@@ -1153,7 +1169,7 @@ function CanonicalChatWorkspaceContent({
           />
         )}
         onNewChat={startNewChat}
-        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId : 0}
+        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId + replyFocusRequestId : 0}
         autoFocus={projectSetup.introduction}
         placeholder={projectSetup.placeholder ?? (editingQueuedTurn
           ? "Edit queued message…"

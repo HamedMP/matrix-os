@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { GitBranch } from "lucide-react";
+import { FileText, GitBranch } from "lucide-react";
 import { STUDIO_LOCAL_COMPUTER_ID, studioComputerKind, type StudioComputerId } from "@matrix-os/contracts/studio";
 import {
   registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
@@ -15,9 +15,12 @@ import { publishSourceControlSidebar, useSourceControlSidebar, type SourceContro
 import type { AgentsInboxStore } from "../agents/inbox-store.js";
 import type { SourceControlReview } from "./use-review-batch.js";
 import { changesCountKey, publishChangesCount, useChangesCount } from "./changes-count.js";
+import { setStudioPrFactsLoader, type StudioPrFactsLoader } from "./pr-facts.js";
 
 export const SOURCE_CONTROL_FLAG = "studio_v2_chat";
 export const SOURCE_CONTROL_TAB_PATH = "__source-control__";
+/** A "<file> (diff)" tab (Figma 3h.1): the same page, opened on one file, with the file icon. */
+export const SOURCE_DIFF_TAB_PATH = "__source-diff__";
 export const SOURCE_CONTROL_RIGHT_PANEL_ID = "changes";
 
 export interface SourceControlScope { computerId: string; projectPath: string | null }
@@ -29,6 +32,8 @@ export interface SourceControlProject { name: string; path: string }
 export interface SourceControlHostOptions {
   /** The computer's projects, for the tab when no project was focused yet. */
   listProjects?(computerId: string): Promise<SourceControlProject[]>;
+  /** The Review shelf's `pr` fact (useStudioPrFacts): the computer's gateway route, or null where it has none. */
+  loadPrFacts?: StudioPrFactsLoader;
 }
 
 const MAX_REMEMBERED = 32;
@@ -49,7 +54,7 @@ function rememberProject(computerId: string, path: string): void {
  * bounded; after a reload the tab opens on the project Changes last showed, with no file picked.
  */
 const MAX_DIFF_TARGETS = 64;
-const diffTargets = new Map<string, { projectPath: string; path: string }>();
+const diffTargets = new Map<string, { projectPath: string; path: string; projectSlug: string | null }>();
 
 function hash32(text: string, seed: number): string {
   let hash = seed >>> 0;
@@ -60,11 +65,11 @@ function hash32(text: string, seed: number): string {
   return hash.toString(36);
 }
 
-function rememberDiffTarget(projectPath: string, path: string): string {
+function rememberDiffTarget(projectPath: string, path: string, projectSlug: string | null): string {
   const key = `${projectPath}\n${path}`;
   const instance = `diff-${hash32(key, 0x811c9dc5)}-${hash32(key, 0x050c5d1f)}`;
   diffTargets.delete(instance);
-  diffTargets.set(instance, { projectPath, path });
+  diffTargets.set(instance, { projectPath, path, projectSlug });
   while (diffTargets.size > MAX_DIFF_TARGETS) {
     const oldest = diffTargets.keys().next().value;
     if (oldest === undefined) break;
@@ -141,6 +146,7 @@ function useSourceControlReview(deps: SourceControlReviewDeps | undefined, compu
  * factory. Idempotent.
  */
 export function registerSourceControlStudio(host: StudioHost, createPort: CreateSourceControlPort, review?: SourceControlReviewDeps, options: SourceControlHostOptions = {}): void {
+  if (options.loadPrFacts) setStudioPrFactsLoader(options.loadPrFacts);
   function ChangesRightPanel({ context }: { context: RightPanelContext }) {
     const { computerId, projectPath } = context;
     const port = useMemo(() => createPort({ computerId, projectPath }), [computerId, projectPath]);
@@ -154,9 +160,9 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     const key = changesCountKey(computerId, projectPath);
     const openDiff = (path: string) => {
       if (!projectPath) return;
-      const instance = rememberDiffTarget(projectPath, path);
+      const instance = rememberDiffTarget(projectPath, path, context.project?.slug ?? null);
       const name = path.split("/").filter(Boolean).at(-1) ?? path;
-      host.openTab({ kind: "builtin", computerId: computerId as StudioComputerId, path: SOURCE_CONTROL_TAB_PATH, instance }, { title: `${name.slice(0, 80)} (diff)` });
+      host.openTab({ kind: "builtin", computerId: computerId as StudioComputerId, path: SOURCE_DIFF_TAB_PATH, instance }, { title: `${name.slice(0, 80)} (diff)` });
     };
     return <SourceControlChangesPanel key={`${computerId}:${projectPath ?? ""}`} port={port} onCount={(count) => publishChangesCount(key, count)} onOpenDiff={openDiff} />;
   }
@@ -196,6 +202,13 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
   }
   if (!tabSurfaces.get(`builtin:${SOURCE_CONTROL_TAB_PATH}`)) {
     registerTabSurface({ id: `builtin:${SOURCE_CONTROL_TAB_PATH}`, kind: "builtin", path: SOURCE_CONTROL_TAB_PATH, title: "Source control", icon: GitBranch, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });
+  }
+  if (!tabSurfaces.get(`builtin:${SOURCE_DIFF_TAB_PATH}`)) {
+    registerTabSurface({
+      id: `builtin:${SOURCE_DIFF_TAB_PATH}`, kind: "builtin", path: SOURCE_DIFF_TAB_PATH, title: "Diff", icon: FileText, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab,
+      // The panel's Files and Search keep the project the diff was opened from (WS-3 projectFor); unknown after a reload.
+      projectFor: (ref) => (ref.kind === "builtin" && ref.instance ? diffTargets.get(ref.instance)?.projectSlug ?? null : null),
+    });
   }
   if (!studioCommands.get("source-control.open")) {
     registerStudioCommand({
