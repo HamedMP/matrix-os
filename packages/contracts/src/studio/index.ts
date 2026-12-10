@@ -11,3 +11,4 @@ export * from "#studio/rail-prefs";
 export * from "#studio/ports";
 export * from "#studio/source-control";
 export * from "#studio/ui-config";
+export * from "#studio/attention";
