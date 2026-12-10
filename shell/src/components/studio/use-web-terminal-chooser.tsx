@@ -52,9 +52,9 @@ function WebTerminalChooserPanel({ onManage, onPlainShell }: { onManage(): void;
   const state = useComputerBinding();
   if (state.status === "bound") return <BoundWebTerminalChooser key={state.binding.generation} binding={state.binding} onManage={onManage} />;
   const connecting = state.status === "connecting";
-  return <TerminalAgentChooser computer={{ id: state.computerId, name: "This computer", kind: "matrix", connection: "connected" }} agents={[]}
+  return <TerminalAgentChooser computer={{ id: state.computerId, name: "This computer", kind: "matrix", connection: connecting ? "reconnecting" : "offline" }} agents={[]}
     note={connecting ? "Connecting to this computer… agents appear when it's ready." : "Couldn't reach this computer. Shell still opens a terminal."}
-    shellShortcut="Alt+Shift+T" onShell={onPlainShell} onStart={() => undefined} onManage={onManage} />;
+    shellAvailable shellShortcut="Alt+Shift+T" onShell={onPlainShell} onStart={() => undefined} onManage={onManage} />;
 }
 
 function BoundWebTerminalChooser({ binding, onManage }: { binding: ComputerBinding; onManage(): void }) {
@@ -65,7 +65,7 @@ function BoundWebTerminalChooser({ binding, onManage }: { binding: ComputerBindi
     kind: slot.startsWith("owned-") ? "owned" : "matrix",
     connection: "connected",
   }, binding, (ref) => openWebAgentRow(ref, ref.runtimeSlot)));
-  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: "This computer", kind: "matrix", connection: "offline" }} agents={[]}
+  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot), kind: "matrix", connection: "offline" }} agents={[]}
     onShell={() => undefined} onStart={() => undefined} onManage={onManage} />;
   return <SourcedTerminalChooser source={source} shellShortcut="Alt+Shift+T" onManage={onManage} onError={onLaunchError} />;
 }

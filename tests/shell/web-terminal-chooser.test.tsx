@@ -66,6 +66,7 @@ describe("Web 25.1 chooser", () => {
     await pickNewTerminal();
     expect(screen.getByText("New terminal on")).toBeInTheDocument();
     expect(screen.getByText(/Connecting to this computer/)).toBeInTheDocument();
+    expect(document.querySelector(".st-terminal-chooser-head .st-machine-chip")).toHaveAttribute("data-state", "reconnecting");
     expect(screen.queryByRole("menuitem", { name: /^Claude/ })).toBeNull();
     const bound = boundStore();
     await act(async () => { store.set(bound.current()); });
@@ -78,6 +79,9 @@ describe("Web 25.1 chooser", () => {
     render(<ComputerBindingContext.Provider value={store}><Harness onManage={vi.fn()} onPlainShell={onPlainShell} /></ComputerBindingContext.Provider>);
     await pickNewTerminal();
     expect(screen.getByText(/Couldn't reach this computer/)).toBeInTheDocument();
+    // t22n: the chip shows the real state (no green dot over "Couldn't reach"), and only one note.
+    expect(document.querySelector(".st-terminal-chooser-head .st-machine-chip")).toHaveAttribute("data-state", "offline");
+    expect(screen.queryByText("Reconnect to start a terminal")).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
     expect(onPlainShell).toHaveBeenCalledTimes(1);
   });

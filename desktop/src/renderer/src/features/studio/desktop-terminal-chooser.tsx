@@ -105,9 +105,9 @@ function DesktopMatrixChooserPanel({ computerId, shellShortcut, onManage, onErro
     return <BoundDesktopChooser key={state.binding.generation} binding={state.binding} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
   }
   const connecting = state.status === "connecting";
-  return <TerminalAgentChooser computer={{ id: computerId, name: computerIdentityStore.nameOf(computerId, "This computer"), kind: "matrix", connection: "connected" }} agents={[]}
+  return <TerminalAgentChooser computer={{ id: computerId, name: computerIdentityStore.nameOf(computerId, "This computer"), kind: "matrix", connection: connecting ? "reconnecting" : "offline" }} agents={[]}
     note={connecting ? "Connecting to this computer… agents appear when it's ready." : "Couldn't reach this computer. Shell still opens a terminal."}
-    shellShortcut={shellShortcut} onShell={() => { void openNewStudioTerminal(); }} onStart={() => undefined} onManage={onManage} />;
+    shellAvailable shellShortcut={shellShortcut} onShell={() => { void openNewStudioTerminal(); }} onStart={() => undefined} onManage={onManage} />;
 }
 
 function BoundDesktopChooser({ binding, shellShortcut, onManage, onError }: { binding: ComputerBinding; shellShortcut?: string; onManage(): void; onError(): void }) {
@@ -118,7 +118,7 @@ function BoundDesktopChooser({ binding, shellShortcut, onManage, onError }: { bi
     kind: slot.startsWith("owned-") ? "owned" : "matrix",
     connection: "connected",
   }, binding, (ref) => openAgentTerminal({ kind: "terminal", workspaceId: ref.workspaceId, tabId: ref.tabId }, ref.runtimeSlot)));
-  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: "This computer", kind: "matrix", connection: "offline" }} agents={[]}
+  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot), kind: "matrix", connection: "offline" }} agents={[]}
     onShell={() => undefined} onStart={() => undefined} onManage={onManage} />;
   return <SourcedTerminalChooser source={source} shellShortcut={shellShortcut} onManage={onManage} onError={onError} />;
 }

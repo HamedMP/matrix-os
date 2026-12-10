@@ -42,6 +42,8 @@ export interface TerminalAgentChooserProps {
   onManage(): void;
   /** A line under the header, e.g. while the computer is still connecting (t1jb: never skip the chooser silently). */
   note?: string;
+  /** Shell can start even when the computer isn't reachable (the host's plain terminal path); defaults to reachable. */
+  shellAvailable?: boolean;
 }
 
 function agentStatus(agent: TerminalChooserAgent, canInstall: boolean): string {
@@ -58,7 +60,7 @@ function agentStatus(agent: TerminalChooserAgent, canInstall: boolean): string {
  * (t1jb), and a computer row's + may open it directly (TerminalAgentChooserMenu). The computer is fixed when the
  * chooser opens; facts that arrive for another computer show as being checked.
  */
-export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell, onStart, onInstall, onManage, note }: TerminalAgentChooserProps) {
+export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell, onStart, onInstall, onManage, note, shellAvailable }: TerminalAgentChooserProps) {
   const [opened] = useState(computer);
   const current = computer.id === opened.id;
   // t22n: an unreachable computer can't start a terminal; say so rather than fail after the click.
@@ -69,9 +71,9 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
         <span>New terminal on</span>
         <MachineChip name={opened.name} kind={opened.kind} connection={opened.connection} />
       </div>
-      {reachable ? null : <p className="st-terminal-chooser-note" role="note">Reconnect to start a terminal</p>}
-      {note ? <p className="st-terminal-chooser-note" role="note">{note}</p> : null}
-      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" disabled={!reachable} onSelect={() => onShell(opened.id)}>
+      {note ? <p className="st-terminal-chooser-note" role="note">{note}</p>
+        : reachable ? null : <p className="st-terminal-chooser-note" role="note">Reconnect to start a terminal</p>}
+      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" disabled={!(shellAvailable ?? reachable)} onSelect={() => onShell(opened.id)}>
         <Terminal aria-hidden strokeWidth={1.75} />
         <span className="st-terminal-chooser-text"><span className="st-terminal-chooser-name">Shell</span></span>
         {shellShortcut ? <Kbd shortcut={shellShortcut} /> : null}
