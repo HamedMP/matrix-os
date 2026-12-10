@@ -1,5 +1,5 @@
 import { invalidateDesktopProviderCatalog, invalidateDesktopChatgptPlanCatalog } from "../chat/provider-catalog-invalidation";
-import { computerCardName, createHarnessHomeClient, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { computerCardName, createHarnessHomeClient, isHostedMainComputer, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
 import { desktopPrivateNetworkClient } from "./sections/PrivateNetworkSection";
 import type { ProviderSettingsSnapshot, ProviderWorkflow } from "@matrix-os/contracts";
 import {
@@ -221,6 +221,7 @@ function ConnectedAgentsProvidersAdapter({
       studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       studioComputer={studioRoutes && <ThisComputerCard key={`${runtimeSlot}:${authGeneration}`} privateNetwork={privateNetwork} harnessHome={harnessHome}
+        hosted={isHostedMainComputer({ local: binding?.kind === "local-node", runtimeSlot })}
         name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: navigator.platform })} />}
       snapshot={controller.snapshot}
       discoveryPending={controller.discoveryPending}

@@ -86,7 +86,7 @@ export {
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
 export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
-export { ThisComputerCard, computerCardName, createHarnessHomeClient } from "./agents-providers/ThisComputerCard.js";
+export { ThisComputerCard, computerCardName, createHarnessHomeClient, isHostedMainComputer } from "./agents-providers/ThisComputerCard.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,
