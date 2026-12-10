@@ -7,7 +7,7 @@ import { z } from "zod/v4";
 type ProviderHarnessPathInput = z.infer<typeof ProviderHarnessPathInputSchema>;
 import type { ComputerBinding } from "../computers/computer-binding.js";
 import { managedCreditReadPath, providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
-import { ProviderSettingsTransportError } from "./provider-settings-controller.js";
+import { ProviderSettingsTransportError, type ProviderSettingsTransport } from "./provider-settings-controller.js";
 export { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -158,7 +158,7 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
  * Adds harness discovery (WS-15; it probes the computer's CLIs) to snapshot reads while `flag.current` is set, i.e.
  * while All harnesses (93.7) is open (lead #24e), so ordinary Settings visits never probe.
  */
-export function withHarnessDiscovery<T extends ValidatedSettingsTransport>(transport: T, flag: { readonly current: boolean }): T {
+export function withHarnessDiscovery<T extends Pick<ProviderSettingsTransport, "getSnapshot">>(transport: T, flag: { readonly current: boolean }): T {
   return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: flag.current }) };
 }
 

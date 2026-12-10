@@ -60,8 +60,9 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
   const fetcher = computer?.fetch;
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
   const harnessDiscovery = useRef(false);
-  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
-    : createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher, boundClient]);
+  const transport = useMemo(() => withHarnessDiscovery(
+    boundClient ?? createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), harnessDiscovery,
+  ), [identityKey, fetcher, boundClient]);
   const privateNetwork = useMemo(() => createPrivateNetworkClient(createShellTransport(identityKey)), [identityKey]);
   const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
   const openTerminal = (sessionId: string) => {

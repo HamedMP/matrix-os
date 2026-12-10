@@ -47,6 +47,7 @@ vi.mock("@matrix-os/ui", async () => ({
     onOpenBrowser,
     onMutate,
     onAddCredit,
+    onHarnessesOpen,
     speechClient,
   }: {
     studioAccounts?: React.ReactNode;
@@ -54,6 +55,7 @@ vi.mock("@matrix-os/ui", async () => ({
     onOpenBrowser: (path: string) => void;
     onMutate: (intent: unknown) => Promise<boolean>;
     onAddCredit: (source: string, packageId: "usd_5", requestId: string) => Promise<void>;
+    onHarnessesOpen: (open: boolean) => void;
     speechClient: BrowserSpeechClient;
   }) => {
     providerControllerState.addCredit = onAddCredit;
@@ -62,6 +64,8 @@ vi.mock("@matrix-os/ui", async () => ({
     <div>
       <h2>Agents &amp; providers</h2>
       {studioAccounts}
+      <button onClick={() => onHarnessesOpen(true)}>All harnesses</button>
+      <button onClick={() => onHarnessesOpen(false)}>Back to providers</button>
       <button onClick={() => onOpenTerminal("provider-login")}>Continue in Terminal</button>
       <button onClick={() => onOpenBrowser("/api/ai/providers/login-attempts/attempt-1/authorize")}>Continue in browser</button>
       <button onClick={() => void onMutate({ type: "start_login", harnessInstanceId: "claude", accountId: null, method: "terminal" })}>Sign in</button>
@@ -106,6 +110,22 @@ afterEach(() => {
 });
 
 describe("Canvas settings sections", () => {
+  it("requests discovery only while All harnesses is open without a computer binding", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<AgentSection studioRoutes />);
+
+    const read = () => expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
+    await read();
+    fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+    expect(providerControllerState.refresh).toHaveBeenCalledOnce();
+    await read();
+    fireEvent.click(screen.getByRole("button", { name: "Back to providers" }));
+    await read();
+
+    expect(fetcher.mock.calls.map(([url]) => String(url).includes("includeHarnessDiscovery=true"))).toEqual([false, true, false]);
+  });
+
   it("uses the displayed computer for checkout and pool changes despite a conflicting query slot", async () => {
     window.history.replaceState({}, "", "/?runtime=review");
     providerControllerState.chat = { gatewayUrl: window.location.origin, authorityKey: "owner-a", isCurrentAuthority: () => true };

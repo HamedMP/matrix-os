@@ -59,7 +59,7 @@ function mapTransportError(error: unknown): DesktopProviderSettingsTransportErro
 }
 
 export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<ProviderSettingsTransport, "getSnapshot" | "mutate"> & {
-  getSnapshot(signal: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderSettingsSnapshot>;
+  getSnapshot(signal: AbortSignal, options?: Parameters<ProviderSettingsTransport["getSnapshot"]>[1]): Promise<ProviderSettingsSnapshot>;
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<ProviderSettingsMutationResponse>;
 } {
   return {
@@ -90,7 +90,7 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
     },
     async getSnapshot(signal, options = {}) {
       try {
-        const value = await api.get<unknown>(providerSettingsSnapshotPath(options.refresh), {
+        const value = await api.get<unknown>(providerSettingsSnapshotPath(options.refresh, options.harnessDiscovery), {
           maxBytes: MAX_RESPONSE_BYTES, headers: { Accept: "application/json" },
           signal,
           timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,

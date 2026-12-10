@@ -120,8 +120,9 @@ function ConnectedAgentsProvidersAdapter({
   const runtimeLabel = useRuntimeComputers((state) => state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label ?? null);
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
   const harnessDiscovery = useRef(false);
-  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
-    : createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
+  const transport = useMemo(() => withHarnessDiscovery(
+    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), harnessDiscovery,
+  ), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
