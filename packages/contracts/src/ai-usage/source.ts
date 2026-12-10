@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { MatrixCreditUsageSchema } from "./credit.js";
 import type { UsageHistory } from "./history-report.js";
 import { readLocalChatJsonl } from "../local-chat-import/jsonl.js";
 import { parseUsageRecords } from "./parser.js";
@@ -120,6 +121,7 @@ export const UsageExportSchema = z.object({
   events: z.array(usageEventSchema).max(MAX_USAGE_EVENTS),
   issues: z.number().int().nonnegative().max(1e9).default(0),
   history: historySchema.optional(),
+  matrixCredit: MatrixCreditUsageSchema.nullable().optional(),
 });
 /** Portable full-history export; consumers must match the authenticated owner before display. */
 export const AiUsageBackupSchema = z.object({
