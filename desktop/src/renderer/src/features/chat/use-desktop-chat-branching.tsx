@@ -37,11 +37,11 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   /** A3: the message the next send replies to (cleared when sent or cancelled). */
   const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
   const activeReply = reply && reply.chatId === chatId ? reply : null;
-  /** A5: the composer's /btw handler and the side sheet shown above the composer. */
+  /** A5: the composer's /btw handler and the side chat, docked by the workspace as its right panel (Figma 5.12). */
   const side = client && chatId ? {
     reply: activeReply ? { messageId: activeReply.messageId, label: activeReply.label, clear: () => setReply(null) } : null,
     onBtw: (question: string) => { void btw.ask(question); },
-    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
+    panel: (onSendToMain: (text: string) => void) => <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
   } : null;
   const callbacks = (openChat: (chatId: string, title?: string) => void, copyText?: (text: string) => Promise<void>): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {

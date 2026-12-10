@@ -224,7 +224,7 @@ export function SharedChatComposer({
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
   /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
-  btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
+  btw?: { onBtw(question: string): void; reply?: { messageId: string; label: string; clear(): void } | null } | null;
   /**
    * Set while a run is active and the composer queues (Figma 5.12): Studio shows the Steer/Queue switch, ↵ queues and
    * ⌘↵ submits with `steerActiveRun`, only when `steerAvailable` (the run takes same-run steering).
@@ -651,7 +651,7 @@ export function SharedChatComposer({
             {attachments ? <ComposerReferenceTokenRow tokens={[]} attachments={attachments} /> : null}
           </>
         ) : null}
-        footer={footer || btw?.sheet ? <>{footer}{btw?.sheet}</> : undefined}
+        footer={footer}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
         controls={dictation?.active ? null : (
           <>

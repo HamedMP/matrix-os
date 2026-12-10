@@ -130,7 +130,7 @@ describe("Work Files and Terminal inspector", () => {
     };
     const replacement = { ...oldClient, getSideChat: vi.fn(async () => ({ threadId: "side_replacement", messages: [] })), askSideChat: vi.fn(async () => ({ threadId: "side_replacement", messages: [] })) };
     const view = render(<SideChatPanel chatId="chat_original" client={oldClient} onSendToMain={vi.fn()} />);
-    await screen.findByText(/Ask about this chat/);
+    await waitFor(() => expect(screen.queryByText("Loading side chat…")).toBeNull());
     fireEvent.change(screen.getByRole("textbox", { name: "Ask side chat" }), { target: { value: "Original private question" } });
     fireEvent.click(screen.getByRole("button", { name: "Send side question" }));
     await waitFor(() => expect(oldClient.createSideChat).toHaveBeenCalledOnce());
@@ -956,7 +956,7 @@ it('retains an unsent native side question through inspector tab switches',async
  const client={getSideChat:vi.fn(async()=>({threadId:null,messages:[]})),createSideChat:vi.fn(),askSideChat:vi.fn()} as unknown as CanonicalChatClient;
  render(<CanonicalChatClientProvider api={connection.api} client={client} runtimeSlot={connection.runtimeSlot} authGeneration={connection.authGeneration}><SideChatDraftContext.Provider value={{pending:null,request:vi.fn(),consume:vi.fn()}}><WorkFilesInspector detail={detail('chat_side_draft')} projects={[]} active/></SideChatDraftContext.Provider></CanonicalChatClientProvider>);
  fireEvent.click(screen.getByRole('button',{name:'Add inspector tab'}));fireEvent.click(screen.getByRole('button',{name:/Side chat/}));
- await screen.findByText(/Ask about this chat/);
+ await waitFor(() => expect(screen.queryByText('Loading side chat…')).toBeNull());
  fireEvent.change(screen.getByRole('textbox',{name:'Ask side chat'}),{target:{value:'Unsent question'}});
  fireEvent.click(screen.getByRole('tab',{name:'Files'}));fireEvent.click(screen.getByRole('tab',{name:'Side chat'}));
  expect((screen.getByRole('textbox',{name:'Ask side chat'}) as HTMLTextAreaElement).value).toBe('Unsent question');

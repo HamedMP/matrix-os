@@ -16,11 +16,15 @@
 .desktop-chat-design p { margin: 0; }
 .side-chat-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px; gap: 14px; }
 .side-chat-transcript { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 14px; overflow-y: auto; }
-/* Figma 5.12 side chat head: "forked from turn N" meta, then the read-only line. */
+/* Figma 5.12 side chat: "Side chat · forked from turn N" header (docked panel) or just the fork meta (inspector tab),
+   then the read-only line. The docked panel's header runs edge to edge like the Figma 40 px header row. */
 .side-chat-head { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--chat-muted); }
-.side-chat-meta { color: var(--chat-muted); }
-.side-chat-note { display: flex; align-items: center; gap: 8px; flex-shrink: 0; border-radius: 8px; padding: 8px 10px; color: var(--chat-muted); background: var(--chat-fill); font-size: 12px; line-height: 16px; }
-.side-chat-note svg { flex-shrink: 0; }
+.side-chat-head:empty { display: none; }
+.side-chat-meta { color: var(--chat-muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.side-chat-header { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: 40px; margin: -16px -16px 0; padding: 0 8px 0 16px; border-bottom: 1px solid var(--chat-input); }
+.side-chat-header-icon { flex-shrink: 0; color: var(--chat-muted); }
+.side-chat-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 17px; }
+.side-chat-reads { flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--chat-muted); }
 .side-chat-user { display: flex; justify-content: flex-end; }
 .side-chat-user p { max-width: 100%; padding: 8px 12px; border-radius: 12px; background: var(--chat-fill); }
 .side-chat-user p, .side-chat-answer p { white-space: pre-wrap; overflow-wrap: anywhere; }
