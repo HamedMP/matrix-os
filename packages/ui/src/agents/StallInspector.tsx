@@ -30,6 +30,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
     return () => controller.abort();
   }, [client, itemId, attempt]);
   const age = detail ? formatAge(detail.lastProgressAt, now) : null;
+  const directory = detail?.cwd === undefined ? null : detail.cwd ? `~/${detail.cwd}` : "~";
   const header = <header className="flex items-center gap-3.5">
     <img alt="" width={64} height={64} src={new URL("./stalled-rabbit.webp", import.meta.url).href} />
     <div className="min-w-0">
@@ -37,7 +38,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
         <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE.stalled}>Stalled{age && age !== "now" ? ` ${age}` : ""}</span>
         <AgentsInfoTip text={`The watchdog checks for progress after ${WATCHDOG_STALL_MINUTES} minutes without output.`} />
       </div>
-      <p className="mt-1 truncate text-xs" style={muted}>{subtitle}</p>
+      <p className="mt-1 truncate text-xs" style={muted}>{directory ? `${subtitle} · ${directory}` : subtitle}</p>
     </div>
   </header>;
   if (failed) return <>{header}<div role="alert" className="flex items-center gap-2 text-xs">

@@ -15,7 +15,8 @@ afterEach(cleanup);
 it("uses the last progress time and preserves the actual waiting line in the frozen terminal output", async () => {
   const lastProgressAt = new Date(Date.now() - 14 * 60_000).toISOString();
   const client = createAgentsClient({ socketUrl: () => "",
-    request: async () => Response.json({
+    request: async path => Response.json({
+      cwd: path.endsWith("?includeCwd=1") ? "projects/ws11" : undefined,
       lastProgressAt, sampledAt: new Date().toISOString(), screenState: "unchanged",
       snapshot: "$ pnpm test\nWaiting for the local test worker…", waits: 0,
     }),
@@ -27,6 +28,7 @@ it("uses the last progress time and preserves the actual waiting line in the fro
   expect(screen.getByText(/^No screen change for 14m \(watchdog: 10m\)$/i)).toBeVisible();
   expect(screen.getByText(/^\d{2}:\d{2} \(14m ago\)$/)).toBeVisible();
   expect(screen.getByText(/^\d{2}:\d{2}$/, { selector: "time" })).toHaveAttribute("datetime", lastProgressAt);
+  expect(screen.getByText("claude · Main computer · ~/projects/ws11")).toBeVisible();
 });
 
 it("places the directional edges inside their titled section and uses a separate label for each kind", async () => {

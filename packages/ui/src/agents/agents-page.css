@@ -42,8 +42,20 @@
 .agents-running-notice { margin-left: auto; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-tabs-row[data-tab="activity"], .agents-tabs-row[data-tab="rabbits"], .agents-tabs-row[data-tab="board"] { border-bottom: 1px solid var(--studio-border-default); }
 
-.agents-stall-signal { border-color: var(--studio-border-default, var(--border)); }
-[data-studio-theme="dark"] .agents-stall-signal { border-color: transparent; background: var(--studio-surface-raised, var(--muted)); }
+.agents-stall-signal {
+  border-color: var(--agents-stall-border, var(--studio-border-default, var(--border)));
+  background: var(--agents-stall-fill, transparent);
+}
+[data-studio-theme="dark"] .agents-page {
+  --agents-stall-border: transparent;
+  --agents-stall-fill: var(--studio-surface-raised, var(--muted));
+}
+@media (prefers-color-scheme: dark) {
+  [data-studio-v2]:not([data-studio-theme]) .agents-page {
+    --agents-stall-border: transparent;
+    --agents-stall-fill: var(--studio-surface-raised, var(--muted));
+  }
+}
 
 /* Activity (Figma 3c.3 `3039:5283`): 380 px list, the selected item's pane on the right. */
 .agents-page[data-tab="activity"] .agents-page-header { padding-top: 20px; }
