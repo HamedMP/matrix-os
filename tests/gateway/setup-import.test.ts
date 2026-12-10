@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -90,6 +90,30 @@ describe("setup import scanner", () => {
     await put(join(root, "oauth_creds.json"), '{"fixture":"synthetic credential data"}');
     const tool = (await scanHome(home)).find((candidate) => candidate.source === "antigravity");
     expect(tool).toMatchObject({ counts: { sessions: 1 }, transcriptFiles: [join(root, "session.json")] });
+  });
+
+  it("finds Claude CLI and embedded Desktop transcripts in the configured XDG directory", async () => {
+    const config = join(home, "fixture-config");
+    const cli = join(config, "claude/projects/second/cli.jsonl");
+    const desktopStore = join(config, "Claude/claude-code-sessions/session-one");
+    const desktop = join(desktopStore, ".claude/projects/app/desktop.jsonl");
+    await put(cli, '{"sessionId":"fixture-cli"}\n');
+    await put(desktop, '{"sessionId":"fixture-desktop"}\n');
+    await put(join(desktopStore, "audit.jsonl"), '{"kind":"synthetic audit entry"}\n');
+
+    const tools = await scanHome(home, { env: { XDG_CONFIG_HOME: config }, platform: "linux" });
+    const claude = tools.find((tool) => tool.source === "claude-code")!;
+    expect(claude.counts.sessions).toBe(14);
+    expect(claude.transcriptFiles).toEqual(expect.arrayContaining([cli, desktop]));
+    expect(claude.transcriptFiles).not.toContain(join(desktopStore, "audit.jsonl"));
+  });
+
+  it("does not treat a same-home directory alias as a separate installed tool profile", async () => {
+    const profile = join(home, "renamed-codex");
+    await rename(join(home, ".codex"), profile);
+    await symlink(profile, join(home, ".codex"));
+    const tools = await scanHome(home);
+    expect(tools.find((tool) => tool.source === "codex")).toMatchObject({ found: false, transcriptFiles: [] });
   });
 });
 
