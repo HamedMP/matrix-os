@@ -12,7 +12,9 @@ import errno
 import os
 import sys
 
-root, trash_name, original = sys.argv[1:]
+root, trash_name, original = sys.argv[1:4]
+# D9: an account-home Files root keeps its Trash in MATRIX_HOME (gateway-owned); otherwise it is root/.trash.
+trash_dir = sys.argv[4] if len(sys.argv) > 4 else None
 parts = original.split("/")
 if any(part in ("", ".", "..") for part in parts):
     sys.exit(1)
@@ -31,7 +33,7 @@ rename.restype = ctypes.c_int
 
 flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 destination = os.open(root, flags)
-source = os.open(".trash", flags, dir_fd=destination)
+source = os.open(trash_dir, flags) if trash_dir else os.open(".trash", flags, dir_fd=destination)
 for name in parts[:-1]:
     try:
         child = os.open(name, flags, dir_fd=destination)
@@ -48,9 +50,9 @@ if rename(source, os.fsencode(trash_name), destination, os.fsencode(parts[-1]), 
     sys.exit(17 if ctypes.get_errno() in (errno.EEXIST, errno.ENOTEMPTY) else 1)
 `;
 
-export async function restoreWithoutReplacing(homePath: string, trashName: string, originalPath: string): Promise<boolean> {
+export async function restoreWithoutReplacing(homePath: string, trashName: string, originalPath: string, trashDir?: string): Promise<boolean> {
   try {
-    await run("/usr/bin/python3", ["-I", "-c", RESTORE_WITHOUT_REPLACING, homePath, trashName, originalPath], {
+    await run("/usr/bin/python3", ["-I", "-c", RESTORE_WITHOUT_REPLACING, homePath, trashName, originalPath, ...(trashDir ? [trashDir] : [])], {
       env: {}, timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 1024,
     });
     return true;

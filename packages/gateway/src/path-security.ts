@@ -66,6 +66,11 @@ const isExcludedRel = (excluded: readonly string[], rel: string) => {
   return excluded.some(path => lower === path || lower.startsWith(`${path}/`));
 };
 
+/** This Files root's excluded subtrees, root-relative and lower case (D9), e.g. for a search tool's skip list. */
+export function filesRootExclusionPaths(homePath: string): readonly string[] {
+  return exclusionsFor(homePath);
+}
+
 /** Whether this Files root leaves anything out (D9); cheap, so callers can skip body inspection otherwise. */
 export function hasFilesRootExclusions(homePath: string): boolean {
   return exclusionsFor(homePath).length > 0;
