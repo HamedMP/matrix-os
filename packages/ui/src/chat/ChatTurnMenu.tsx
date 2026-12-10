@@ -52,7 +52,8 @@ export function ChatTurnMenu({ onRevert, onForkSide, onCopy, children, menuZInde
     const handler = handlers[action];
     if (!handler) return;
     setOpen(false);
-    void Promise.resolve(handler()).catch((error: unknown) => {
+    const settle = async () => { await handler(); };
+    settle().catch((error: unknown) => {
       console.warn(`[chat] Turn ${action} failed:`, error instanceof Error ? error.name : "UnknownError");
     });
   };
