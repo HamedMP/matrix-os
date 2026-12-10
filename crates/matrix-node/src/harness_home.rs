@@ -52,6 +52,29 @@ pub fn resolve(paths: &NodePaths) -> Result<HarnessHomes, Unsupported> {
     Ok(HarnessHomes { native, managed: paths.state_dir.join("harness-home") })
 }
 
+pub const NATIVE_HOME_ENV: &str = "MATRIX_NATIVE_HARNESS_HOME";
+pub const MANAGED_HOME_ENV: &str = "MATRIX_MANAGED_HARNESS_HOME";
+
+/// The pair of variables for the gateway this node starts, or `None` when
+/// the machine does not offer the choice: then neither is set, and the
+/// gateway reads that as unsupported. Asked at every start, so a grant
+/// that was withdrawn since is no longer honoured. The managed folder is
+/// made here, private to this account, before its name is handed over.
+pub fn gateway_env(paths: &NodePaths) -> Option<[(&'static str, PathBuf); 2]> {
+    let homes = resolve(paths).ok()?;
+    crate::fsutil::ensure_private_dir(&homes.managed).ok()?;
+    // Ours, private, and nobody else can swap it or anything above it.
+    let uid = crate::privilege::current_uid();
+    let private = std::fs::symlink_metadata(&homes.managed).is_ok_and(|meta| {
+        use std::os::unix::fs::MetadataExt;
+        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
+    });
+    if !private || !crate::fsutil::dir_is_unreplaceable(&homes.managed, uid) {
+        return None;
+    }
+    Some([(NATIVE_HOME_ENV, homes.native), (MANAGED_HOME_ENV, homes.managed)])
+}
+
 /// `home` must be an absolute path to a real folder that `uid` owns and
 /// that group and others cannot write to. Returned with links resolved.
 pub fn checked_home(home: Option<&Path>, uid: u32) -> Result<PathBuf, Unsupported> {
@@ -145,6 +168,9 @@ mod tests {
         };
         let expected = if me() == 0 { Unsupported::Root } else { Unsupported::NotAFullComputer };
         assert_eq!(resolve(&paths), Err(expected));
+        // No pair, and no folder made for a machine that may not use one.
+        assert_eq!(gateway_env(&paths), None);
+        assert!(!paths.state_dir.join("harness-home").exists());
         // HOME in the environment is never consulted: nothing here reads it.
     }
 }

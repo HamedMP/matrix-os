@@ -723,6 +723,40 @@ mod tests {
     }
 
     #[test]
+    fn the_gateway_gets_both_homes_only_while_the_grant_is_held() {
+        use crate::harness_home::{self, gateway_env, MANAGED_HOME_ENV, NATIVE_HOME_ENV};
+        use std::os::unix::fs::MetadataExt;
+        let uid = crate::privilege::current_uid();
+        let account = harness_home::account_home(uid);
+        if uid == 0 || harness_home::checked_home(account.as_deref(), uid).is_err() {
+            // This account has no home of its own to offer (a build container).
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        node().save(&paths).unwrap();
+        assert_eq!(gateway_env(&paths), None);
+        let mut record = HostRecord {
+            requested: true,
+            grant: Some(Grant { runtime_slot: "owned-3fa91c07".into(), host_epoch: 3 }),
+            node_id: None,
+        };
+        record.save(&paths).unwrap();
+
+        let [(native_name, native), (managed_name, managed)] = gateway_env(&paths).expect("offered");
+        assert_eq!((native_name, managed_name), (NATIVE_HOME_ENV, MANAGED_HOME_ENV));
+        assert_eq!(native, account.unwrap().canonicalize().unwrap());
+        assert_eq!(managed, paths.state_dir.join("harness-home"));
+        let meta = std::fs::metadata(&managed).unwrap();
+        assert!(meta.is_dir() && meta.uid() == uid);
+        assert_eq!(meta.mode() & 0o777, 0o700);
+
+        // Withdrawn: the next start gets neither.
+        HostRecord::remove(&paths).unwrap();
+        assert_eq!(gateway_env(&paths), None);
+    }
+
+    #[test]
     fn a_grant_belongs_to_the_pairing_it_was_issued_to() {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(root.path());
