@@ -47,11 +47,12 @@ export function SourceControlView({ port, onOpenFile, review, initialPath, onSid
     const card = [...(filesRef.current?.querySelectorAll<HTMLElement>("[data-file]") ?? [])].find((element) => element.dataset.file === path);
     card?.scrollIntoView?.({ block: "nearest" });
   };
-  const opened = useRef(false);
+  // Each new initial file is revealed once (Web reuses one window for every "<file> (diff)" open).
+  const revealedInitial = useRef<string | null>(null);
   const initialReady = Boolean(initialPath && files.some((file) => file.path === initialPath));
   useEffect(() => {
-    if (opened.current || !initialPath || !initialReady) return;
-    opened.current = true;
+    if (!initialPath || !initialReady || revealedInitial.current === initialPath) return;
+    revealedInitial.current = initialPath;
     reveal(initialPath);
   }, [initialPath, initialReady, reveal]);
   // Handed over after every render so the panel's sidebar and this page never disagree.

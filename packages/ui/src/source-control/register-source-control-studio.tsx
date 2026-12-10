@@ -163,7 +163,9 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
   function SourceControlTab({ tabRef, tabId, active }: TabSurfaceProps) {
     const computerId = tabRef.computerId;
     const target = tabRef.kind === "builtin" && tabRef.instance ? diffTargets.get(tabRef.instance) : undefined;
-    const [projectPath, setProjectPath] = useState<string | null>(() => target?.projectPath ?? lastProject.get(computerId) ?? null);
+    const [chosenProject, setProjectPath] = useState<string | null>(() => lastProject.get(computerId) ?? null);
+    // A diff tab names its project; Web reuses one window for every diff, so the newest target wins.
+    const projectPath = target?.projectPath ?? chosenProject;
     // Only the active page lends the right panel its sidebar (an inactive tab withdraws it).
     const owner = tabId ?? `source-control:${computerId}:${tabRef.kind === "builtin" ? tabRef.instance ?? "" : ""}`;
     const showing = active !== false;

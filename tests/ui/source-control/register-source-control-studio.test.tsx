@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   resolveTabSurface, RightPanelHost, rightPanelTabs, studioCommands, tabSurfaces, visibleEntries,
@@ -215,6 +215,27 @@ describe("3h.1 diff tab and the right panel", () => {
     rerender(page(false));
     expect(await within(getByTestId("panel")).findByText("fix-ci · 2 ahead of main")).toBeTruthy();
     expect(within(getByTestId("panel")).queryByRole("complementary", { name: "Source control" })).toBeNull();
+  });
+
+  // Web keeps one window per built-in path, so a second "(diff)" open re-renders the same tab with a new ref.
+  it("moves to the newly opened file when the same tab is reused for another diff", async () => {
+    const { host } = await setup();
+    const first = render(panel());
+    await screen.findByText("fix-ci · 2 ahead of main");
+    fireEvent.click(screen.getByRole("button", { name: "packages/gateway/src/terminal/reconnect.ts" }));
+    fireEvent.click(screen.getByRole("button", { name: "CHANGELOG.md" }));
+    first.unmount();
+    const [refA] = host.openTab.mock.calls[0]!;
+    const [refB, optionsB] = host.openTab.mock.calls[1]!;
+    expect(optionsB).toEqual({ title: "CHANGELOG.md (diff)" });
+    expect(refB.instance).not.toBe(refA.instance);
+    const Tab = resolveTabSurface(refA)!.component;
+    const page = (tabRef: typeof refA) => <><Tab tabId="web-window" tabRef={tabRef} active /><div data-testid="panel">{panel()}</div></>;
+    const { rerender, getByTestId } = render(page(refA));
+    const sidebar = await within(getByTestId("panel")).findByRole("complementary", { name: "Source control" });
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: "reconnect.ts" }).getAttribute("aria-current")).toBe("true"));
+    rerender(page(refB));
+    await waitFor(() => expect(within(getByTestId("panel")).getByRole("button", { name: "CHANGELOG.md" }).getAttribute("aria-current")).toBe("true"));
   });
 
   it("commits from the panel sidebar and the diff page shows the same result", async () => {
