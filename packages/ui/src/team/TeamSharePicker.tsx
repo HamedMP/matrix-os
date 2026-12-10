@@ -1,3 +1,4 @@
+import { Folder, MessageSquare, Terminal } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Button } from "../Button.js";
 import { Checkbox } from "../Checkbox.js";
@@ -27,8 +28,9 @@ export interface TeamSharePickerProps {
   members: readonly { actorId: string; displayName: string }[];
   /** The host has verified the producer for this exact resource and organization. */
   ready: boolean;
-  /** Revalidate the resource binding and publish the selected grant through the owning service. */
+  /** Revalidate and publish. Reject with AbortError on deliberate cancellation of the host's review. */
   onConfirm(selection: TeamShareSelection): Promise<void>;
+  onDismiss?(): void;
 }
 
 const MAX_RECIPIENTS = 32;
@@ -44,6 +46,7 @@ const editorSummary = {
   chat: "Editors can post to the team and ask the agent when available.",
   terminal: "Editors can run commands with the same permissions as the shell user on this computer.",
 };
+const resourceIcons = { folder: Folder, project: Folder, chat: MessageSquare, terminal: Terminal };
 
 /** Shared content for the Studio Share popover, anchored by the resource's host. */
 export function TeamSharePicker(props: TeamSharePickerProps) {
@@ -52,65 +55,98 @@ export function TeamSharePicker(props: TeamSharePickerProps) {
   return <ShareChoice key={version} {...props} />;
 }
 
-function ShareChoice({ organization, resource, members, ready, onConfirm }: TeamSharePickerProps) {
-  const titleId = useId();
-  const [audience, setAudience] = useState<TeamShareSelection["audience"]["kind"]>("people");
-  const [role, setRole] = useState<TeamShareSelection["role"]>("viewer");
-  const [actors, setActors] = useState<string[]>([]);
+function useShareConfirmation(onConfirm: TeamSharePickerProps["onConfirm"]) {
   const [status, setStatus] = useState<"idle" | "pending" | "shared" | "error">("idle");
   const inFlight = useRef(false);
-  const selected = new Set(actors);
-  const actorIds = members.filter(({ actorId }) => selected.has(actorId)).map(({ actorId }) => actorId);
-  const locked = !ready || status === "pending" || status === "shared";
-  const canShare = !locked && (audience === "organization" || actorIds.length > 0);
 
-  const confirm = async () => {
-    if (!canShare || inFlight.current) return;
+  const submit = async (selection: TeamShareSelection) => {
+    if (inFlight.current) return;
     inFlight.current = true;
     setStatus("pending");
     try {
-      const { kind, id, runtimeId, version } = resource;
-      await onConfirm({
-        resource: { kind, id, runtimeId, version }, organizationId: organization.id, role,
-        audience: audience === "organization" ? { kind: "organization" } : { kind: "people", actorIds },
-      });
+      await onConfirm(selection);
       setStatus("shared");
     } catch (error: unknown) {
+      if ((error instanceof Error || error instanceof DOMException) && error.name === "AbortError") {
+        setStatus("idle");
+        return;
+      }
       console.warn("[team] share could not be confirmed", error instanceof Error ? error.name : "UnknownError");
       setStatus("error");
     } finally { inFlight.current = false; }
   };
 
+  return { status, submit };
+}
+
+function ShareChoice({ organization, resource, members, ready, onConfirm, onDismiss }: TeamSharePickerProps) {
+  const titleId = useId();
+  const [audience, setAudience] = useState<TeamShareSelection["audience"]["kind"]>("people");
+  const [role, setRole] = useState<TeamShareSelection["role"]>("viewer");
+  const [terminalConsent, setTerminalConsent] = useState(false);
+  const [actors, setActors] = useState<string[]>([]);
+  const { status, submit } = useShareConfirmation(onConfirm);
+  const selected = new Set(actors);
+  const actorIds = members.filter(({ actorId }) => selected.has(actorId)).map(({ actorId }) => actorId);
+  const locked = !ready || status === "pending" || status === "shared";
+  const needsTerminalConsent = resource.kind === "terminal" && audience === "organization" && role === "editor";
+  const canShare = !locked && (audience === "organization" || actorIds.length > 0)
+    && (!needsTerminalConsent || terminalConsent);
+  const ResourceIcon = resourceIcons[resource.kind];
+
+  const confirm = () => {
+    if (!canShare) return;
+    const { kind, id, runtimeId, version } = resource;
+    void submit({
+      resource: { kind, id, runtimeId, version }, organizationId: organization.id, role,
+      audience: audience === "organization" ? { kind: "organization" } : { kind: "people", actorIds },
+    });
+  };
+
   return (
     <section className="ph-no-capture team-share-picker" aria-labelledby={titleId}>
       <header>
-        <h2 id={titleId}>Share {resource.name}</h2>
-        <p>{resource.computerName} · {organization.name}</p>
-        {resource.kind === "folder" ? <p className="team-share-picker-path">{resource.path}</p> : null}
+        <span className="team-share-picker-icon"><ResourceIcon size={16} aria-hidden /></span>
+        <div>
+          <h2 id={titleId}>Share {resource.name}</h2>
+          <p>{resource.computerName} · {organization.name}</p>
+          {resource.kind === "folder" ? <ShareFolderPath path={resource.path} /> : null}
+        </div>
       </header>
       <div className="team-share-picker-fields">
         <RadioGroup aria-label="Share with" value={audience} disabled={locked}
-          onValueChange={(value) => setAudience(value === "organization" ? "organization" : "people")}>
+          onValueChange={(value) => { setAudience(value === "organization" ? "organization" : "people"); setTerminalConsent(false); }}>
           <label><RadioGroupItem tone="studio" value="people" />People</label>
           <label><RadioGroupItem tone="studio" value="organization" />Everyone in {organization.name}</label>
         </RadioGroup>
         {audience === "people" ? <ShareRecipients members={members} actorIds={actorIds} disabled={locked} onChange={setActors} /> : null}
         <RadioGroup aria-label="Access role" value={role} disabled={locked}
-          onValueChange={(value) => setRole(value === "editor" ? "editor" : "viewer")}>
+          onValueChange={(value) => { setRole(value === "editor" ? "editor" : "viewer"); setTerminalConsent(false); }}>
           <label><RadioGroupItem tone="studio" value="viewer" />Viewer</label>
           <label><RadioGroupItem tone="studio" value="editor" />Editor</label>
         </RadioGroup>
         <ShareSummary kind={resource.kind} role={role} />
+        {needsTerminalConsent ? <label className="team-share-picker-consent">
+          <Checkbox tone="studio" checked={terminalConsent} disabled={locked}
+            onCheckedChange={(checked) => setTerminalConsent(checked === true)} />
+          <span>Allow everyone in {organization.name} to run commands in this terminal.</span>
+        </label> : null}
       </div>
       <footer>
         {!ready ? <p role="status">Sharing is unavailable for this resource.</p> : null}
         {status === "error" ? <p role="alert">Couldn’t share this resource. Review the audience and try again.</p> : null}
-        <Button tone="studio" size="md" disabled={!canShare} onClick={() => void confirm()}>
+        {onDismiss ? <Button tone="studio" variant="outline" size="md" disabled={status === "pending"} onClick={onDismiss}>Cancel</Button> : null}
+        <Button tone="studio" size="md" disabled={!canShare} onClick={confirm}>
           {status === "pending" ? "Sharing…" : status === "shared" ? "Shared" : "Share"}
         </Button>
       </footer>
     </section>
   );
+}
+
+function ShareFolderPath({ path }: { path: string }) {
+  const display = path.startsWith("~/") ? path : `~/${path}`;
+  return <p className="team-share-picker-path" title={display}>{display}</p>;
 }
 
 function ShareRecipients({ members, actorIds, disabled, onChange }: {
@@ -146,6 +182,7 @@ function ShareRecipients({ members, actorIds, disabled, onChange }: {
     </ul>
     {visibleMembers.length === 0 ? <p>{search ? "No matching people." : "No people available to share with."}</p> : null}
     {actorIds.length > 0 ? <p>{actorIds.length} selected</p> : null}
+    {atLimit ? <p>You can share with up to {MAX_RECIPIENTS} people at a time.</p> : null}
   </div>;
 }
 
