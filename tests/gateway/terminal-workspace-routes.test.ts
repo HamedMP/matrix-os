@@ -417,6 +417,19 @@ describe("terminal workspace gateway routes", () => {
       { pinned: true, baseRevision: 1 },
     );
 
+    for (const themeOverrideId of ["paper", null]) {
+      const changes = { themeOverrideId, baseRevision: 1 };
+      const response = await app.request(`/api/terminal/workspaces/${workspace.id}/tabs/tt_0123456789abcdef0123456789abcdef/ui-state`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(changes),
+      });
+      expect(response.status).toBe(200);
+      expect(runtime.updateTabUiState).toHaveBeenLastCalledWith(
+        { workspaceId: workspace.id, tabId: "tt_0123456789abcdef0123456789abcdef" }, changes,
+      );
+    }
+
     expect((await app.request(`/api/terminal/workspaces/${workspace.id}`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },

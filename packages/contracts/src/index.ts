@@ -1,3 +1,4 @@
+import { TerminalThemeIdSchema } from "./terminal-themes.js";
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
@@ -234,6 +235,15 @@ export const TerminalNativeHostStateSchema = TerminalNativeHostRefSchema.extend(
 }).strict();
 export type TerminalNativeHostRef = z.infer<typeof TerminalNativeHostRefSchema>;
 
+export const TerminalTabUiStatePatchSchema = z.strictObject({
+  placement: z.enum(["active", "background"]).optional(),
+  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  pinned: z.boolean().optional(),
+  themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
+export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
+
 export const TerminalTabSchema = z.object({
   id: TerminalTabIdSchema,
   workspaceId: TerminalWorkspaceIdSchema,
@@ -263,6 +273,7 @@ export const TerminalTabSchema = z.object({
     placement: z.enum(["active", "background"]).default("active"),
     lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
     pinned: z.boolean().optional(),
+    themeOverrideId: TerminalThemeIdSchema.optional(),
     layoutName: SafeDisplayStringSchema.optional(),
     legacyTabs: z.array(z.object({
       name: SafeDisplayStringSchema.optional(),

@@ -6,6 +6,7 @@ import {
   TerminalNativeHostRefSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -130,12 +131,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     ...RequestBase,
     operation: z.literal("UpdateTabUiState"),
-    input: TerminalRefSchema.extend({
-      placement: z.enum(["active", "background"]).optional(),
-      lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
-      pinned: z.boolean().optional(),
-      baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    }).strict(),
+    input: TerminalRefSchema.extend(TerminalTabUiStatePatchSchema.shape).strict(),
   }).strict(),
   z.object({
     ...RequestBase,

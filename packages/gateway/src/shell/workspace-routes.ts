@@ -15,6 +15,7 @@ import {
   TerminalPaneActionSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
   ThreadIdSchema,
   type TerminalTab,
@@ -70,12 +71,6 @@ const ReorderTabsSchema = z.object({
   tabIds: z.array(TerminalTabIdSchema).max(10_000),
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 }).strict();
-const UiStateSchema = z.object({
-  placement: z.enum(["active", "background"]).optional(),
-  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
-  pinned: z.boolean().optional(),
-  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict();
 const DeleteWorkspaceSchema = z.object({ confirmTerminate: z.boolean() }).strict();
 const PaneActionQuerySchema = z.object({ chatId: CanonicalChatIdSchema.optional() }).strict();
 const PasteAssetsSchema = z.object({
@@ -107,7 +102,7 @@ export interface TerminalWorkspaceRouteRuntime {
   terminateTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   deleteTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   paneAction?(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
-  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof UiStateSchema>): Promise<TerminalTab>;
+  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof TerminalTabUiStatePatchSchema>): Promise<TerminalTab>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
   deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void>;
 }
@@ -470,7 +465,7 @@ export function createTerminalWorkspaceRoutes(options: {
     try {
       if (!options.runtime.updateTabUiState) return c.json({ error: "Terminal operation unavailable" }, 503);
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
-      const input = UiStateSchema.parse(await c.req.json());
+      const input = TerminalTabUiStatePatchSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "write", async () => (
         c.json({ tab: await options.runtime.updateTabUiState!(ref, input) })
