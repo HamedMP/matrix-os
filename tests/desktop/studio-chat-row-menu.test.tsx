@@ -6,6 +6,8 @@
 // offered Pin, Delete without its confirmation or removed before the server confirms, moving/archiving/deleting a
 // running chat, a Move submenu that moves to the current project, Rename/Share that open nothing, a menu that acts on
 // the master chat or on another computer's row, and a stale Delete confirmation that deletes through another computer.
+// Figma 3186:141945 follow-up: a read toggle Figma does not have, Rename ↵ / Delete ⌫ hints missing or not per platform,
+// and a menu Backspace that deletes without the confirmation, acts while the menu is closed or reaches the page.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -95,6 +97,11 @@ async function openRowMenu(title: string) {
 }
 const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((entry) => entry.querySelector(".st-menu-item-label")?.textContent);
 const entry = (menu: HTMLElement, name: string) => within(menu).getByRole("menuitem", { name: new RegExp(`^${name}`) });
+/** The key hint each entry shows, by label (only entries that show one). */
+const hints = (menu: HTMLElement) => Object.fromEntries(within(menu).getAllByRole("menuitem").flatMap((item) => {
+  const hint = item.querySelector(".st-menu-item-shortcut")?.textContent;
+  return hint ? [[item.querySelector(".st-menu-item-label")?.textContent, hint]] : [];
+}));
 /** The active tab is the Chat tab showing this chat. */
 const chatTab = (chatId: string) => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId && tab.kind === "work" && tab.workRoute === "chat" && tab.chatId === chatId);
 
@@ -151,12 +158,68 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
   });
 
-  it("lists the computer's chats and shows the Figma entries in order, with only Delete red", async () => {
+  it("lists the computer's chats and shows the Figma entries in order, with only Delete red and no read toggle", async () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const menu = await openRowMenu("Plan my week");
-    expect(labels(menu)).toEqual(["Rename", "Pin", "Move to project", "Mark as unread", "Fork", "Share…", "Archive", "Delete"]);
+    expect(labels(menu)).toEqual(["Rename", "Pin", "Move to project", "Fork", "Share…", "Archive", "Delete"]);
     expect(entry(menu, "Archive")).not.toHaveAttribute("data-destructive");
     expect(entry(menu, "Delete")).toHaveAttribute("data-destructive", "true");
+  });
+
+  it("Rename and Delete show their keys through the shared formatter, per platform", async () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    let menu = await openRowMenu("Plan my week");
+    expect(hints(menu)).toEqual({ Rename: "Enter", Delete: "Backspace" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      menu = await openRowMenu("Plan my week");
+      expect(hints(menu)).toEqual({ Rename: "↵", Delete: "⌫" });
+    } finally {
+      mac.mockRestore();
+    }
+  });
+
+  it("Backspace in the open menu asks to delete through the confirmation, and never reaches the page", async () => {
+    const pageKeys: string[] = [];
+    const listen = (event: KeyboardEvent) => { pageKeys.push(event.key); };
+    document.addEventListener("keydown", listen);
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const menu = await openRowMenu("Plan my week");
+      fireEvent.keyDown(within(menu).getAllByRole("menuitem")[0]!, { key: "Backspace" });
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveAccessibleName("Delete Plan my week?");
+      expect(client.delete).not.toHaveBeenCalled();
+      expect(pageKeys).not.toContain("Backspace");
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      document.removeEventListener("keydown", listen);
+    }
+  });
+
+  it("Delete opens the confirmation off macOS; Enter on the focused Rename runs Rename", async () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.keyDown(await openRowMenu("Plan my week"), { key: "Delete" });
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(client.delete).not.toHaveBeenCalled();
+    const rename = entry(await openRowMenu("Plan my week"), "Rename");
+    rename.focus();
+    fireEvent.keyDown(rename, { key: "Enter" });
+    expect(chatTab("chat_week")).toBeDefined();
+    expect(takeChatActionRequest("chat_week", "rename")).toBe(true);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("Backspace does nothing while the menu is closed, or for a running chat", async () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.keyDown(await screen.findByRole("treeitem", { name: /Plan my week/ }), { key: "Backspace" });
+    fireEvent.keyDown(await openRowMenu("Long build"), { key: "Backspace" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(client.delete).not.toHaveBeenCalled();
   });
 
   it("a chat row opens its chat", async () => {
@@ -278,12 +341,6 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     fireEvent.click(entry(await openRowMenu("Plan my week"), "Archive"));
     await waitFor(() => expect(client.updateLifecycle).toHaveBeenCalledWith("chat_week", { baseRevision: 3, lifecycle: "archived" }));
     await waitFor(() => expect(screen.queryByRole("treeitem",{ name: /Plan my week/ })).toBeNull());
-  });
-
-  it("Mark as unread updates the chat's read state", async () => {
-    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(entry(await openRowMenu("Plan my week"), "Mark as unread"));
-    await waitFor(() => expect(client.updateReadState).toHaveBeenCalledWith("chat_week", { type: "mark_unread" }));
   });
 
   it("Fork forks the chat and opens the fork", async () => {
