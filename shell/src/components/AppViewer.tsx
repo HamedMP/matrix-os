@@ -17,6 +17,7 @@ import { useCollaborationOrganization } from "@/lib/collaboration-organization-s
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { AppPublicationPending, isPublicationPendingAnswer, useRetryWhilePublicationPending } from "./AppPublicationPending";
 import { AppPageBlocked } from "./AppPageBlocked";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
@@ -230,6 +231,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   // The page whose answer said it is not the owner's own, so it can't run here.
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
+  // The app document the gateway refused because its install or update is still settling.
+  const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
@@ -454,6 +457,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const baseHref = documentBaseHref;
     fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
       .then((response) => {
+        if (isPublicationPendingAnswer(source, response)) {
+          if (!cancelled) setPendingUrl(documentUrl);
+          throw new Error("Publication pending");
+        }
         // A file page runs only when the gateway marks it as the owner's own: Matrix
         // Store code read from a file route stays text and is never put in the frame.
         if (!isRunnableAppDocument(source, response)) {
@@ -472,6 +479,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           // A runnable answer replaces an earlier refusal for the same page (it changed on disk).
           setBlockedUrl(null);
+          setPendingUrl(null);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
             // A legacy page's scripts and styles come from /files/, which answers no credentialed CORS request.
@@ -525,6 +533,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => window.removeEventListener("message", handler);
   }, [slug]);
 
+  const publicationPending = pendingUrl !== null && pendingUrl === documentUrl;
+  useRetryWhilePublicationPending(slug, publicationPending, refreshKey, GATEWAY_URL, setRefreshKey);
+
   // Runtime (slug) apps MUST only ever load through the bridged srcDoc — loading
   // the raw /apps/{slug}/ document in the iframe runs the app in the sandboxed,
   // null-origin context WITHOUT window.MatrixOS injected, so the app's data layer
@@ -540,6 +551,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   }
   if (source.kind === "page" && blockedUrl === documentUrl) {
     return <AppPageBlocked path={path} />;
+  }
+  if (publicationPending) {
+    return <AppPublicationPending />;
   }
 
   return (

@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+
+import React from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AppViewer } from "@/components/AppViewer";
+import { openAppSession } from "@/lib/app-session";
+
+vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
+vi.mock("@/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "none" }) }));
+vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ send: vi.fn(), subscribe: () => () => undefined }) }));
+vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
+vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+
+/**
+ * Outcome (Web Desktop, Web Canvas, Web Mobile): a Store app opened while its install or update is
+ * still settling says so, and opens by itself once the computer has decided.
+ * Fault (ENG-764 Codex r10 P1-1 follow-up): the gateway now refuses an unsettled app's session and
+ * documents with 409. The viewer treated that like any failed load and left an empty frame for
+ * good, with no word of why and no second try.
+ */
+const APP = "<!doctype html><html><head><title>Folio</title></head><body><script>window.ran = true</script></body></html>";
+const PENDING = "<!doctype html><title>Still installing</title><p>This app is still being installed or updated.</p>";
+let settled = false;
+
+beforeEach(() => {
+  settled = false;
+  vi.mocked(openAppSession).mockClear();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes("/api/collaboration/")) return Response.json(null);
+    if (url.endsWith("/apps/folio/")) return settled ? new Response(APP, { headers: { "content-type": "text/html" } }) : new Response(PENDING, { status: 409, headers: { "content-type": "text/html" } });
+    return new Response(null, { status: 404 });
+  }));
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("AppViewer with a Store app that is still finishing", () => {
+  it("says the install is finishing, then opens the app once it has settled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { container } = render(<AppViewer path="apps/folio" />);
+    expect(await screen.findByText("Finishing the install")).toBeTruthy();
+    expect(container.querySelector("iframe")).toBeNull();
+
+    settled = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("window.ran = true"));
+    expect(screen.queryByText("Finishing the install")).toBeNull();
+    // The session the gateway refused while it was pending is asked for again before the retry.
+    expect(vi.mocked(openAppSession).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps checking while it is still pending", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<AppViewer path="apps/folio" />);
+    await screen.findByText("Finishing the install");
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/apps/folio/")).length;
+    const before = asked();
+    for (let i = 0; i < 2; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await waitFor(() => expect(asked()).toBe(before + 2));
+    expect(screen.getByText("Finishing the install")).toBeTruthy();
+  });
+});
