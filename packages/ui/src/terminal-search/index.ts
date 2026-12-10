@@ -6,3 +6,4 @@ export * from "./use-hover-intent";
 export * from "./QuickTerminalSearch";
 export * from "./use-fanout-search";
 export * from "./SearchAllPanel";
+export * from "./line-reveal";
