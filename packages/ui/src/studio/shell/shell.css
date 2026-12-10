@@ -671,7 +671,8 @@
 /* A menu item with a quiet subtitle under its label ("Then by: Status"). */
 .st-menu-item[data-subtitle] { height: auto; min-height: var(--studio-size-row); padding-top: 4px; padding-bottom: 4px; }
 .st-menu-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.st-menu-item-subtitle { font: var(--studio-text-caption); color: var(--studio-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Muted, not faint: faint sat near the contrast floor in Electron Dark (t22n on ENG-767 100.5). */
+.st-menu-item-subtitle { font: var(--studio-text-caption); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Shelf subheaders (97.2): mark, caption, count; quiet, indented, no chevron, not focusable. */
 .st-shelf-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding-right: 8px; }
 .st-shelf-label { font: var(--studio-text-caption); color: var(--studio-text-muted); white-space: nowrap; }
