@@ -883,7 +883,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       ) : canvasToolbarChild ? (
         <header
           data-testid="canvas-toolbar"
-          className="relative flex h-[38px] shrink-0 items-center justify-center gap-0.5 border-b border-white/30 bg-card/70 px-3 text-xs leading-none text-foreground/70 shadow-[0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-xl"
+          className="relative flex h-[38px] shrink-0 items-center justify-center gap-0.5 border-b border-border/60 bg-card/70 px-3 text-xs leading-none text-foreground/70 shadow-[0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-xl"
           style={{ zIndex: SHELL_Z_INDEX.menuBar }}
         >
           {canvasToolbarChild}

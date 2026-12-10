@@ -448,6 +448,9 @@ describe("Desktop launcher dock button by mode", () => {
     const toolbar = await screen.findByTestId("canvas-toolbar");
     expect(toolbar.className).toContain("shrink-0");
     expect(toolbar.className).toContain("items-center");
+    // The divider follows the chosen theme instead of glowing white on a dark palette.
+    expect(toolbar.className).not.toContain("border-white");
+    expect(toolbar.className).toMatch(/\bborder-border\//);
     expect(screen.getByTestId("canvas-zoom-control").parentElement).toBe(toolbar);
     expect(screen.getByTestId("canvas-zoom-slider").parentElement).toBe(toolbar);
   });
