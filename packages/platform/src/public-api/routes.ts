@@ -183,7 +183,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
     c.header('Cache-Control', 'no-store');
     const bearer = apiAccessBearer(c.req.header('authorization'));
-    const managesSlot = name === 'computers.update' || name === 'computers.remove';
+    // Owner-only writes that a cookie alone must not authorize from another site: the app origin and fetch site gate them.
+    const managesSlot = name === 'computers.update' || name === 'computers.remove' || name === 'computers.identity.set';
     let allowCookie = true;
     if (managesSlot) {
       allowCookie = Boolean(deps.appOrigin) && c.req.header('origin') === deps.appOrigin

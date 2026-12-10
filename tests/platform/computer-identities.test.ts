@@ -64,16 +64,38 @@ describe("computer_identities", () => {
     expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🦊" }, revision: 2 }]);
   });
 
-  it("Auto restores the default by removing the row, against the revision read", async () => {
+  // WS-15 P1: a reset must never reuse a revision, or a write read before it lands after it.
+  it("Auto restores the default at a new revision, kept so the next write names it", async () => {
     const r = repo();
     await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
     expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 0 })).toEqual({ status: "conflict" });
     expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 1 }))
-      .toEqual({ status: "committed", state: { computerId: main, identity: null, revision: 0 } });
-    expect(await r.list(alice)).toEqual([]);
-    // Auto on a computer that already has its default is a no-op, not an error.
-    expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 0 }))
-      .toEqual({ status: "committed", state: { computerId: main, identity: null, revision: 0 } });
+      .toEqual({ status: "committed", state: { computerId: main, identity: null, revision: 2 } });
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, revision: 2 }]);
+    expect(await r.set(alice, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 2 }))
+      .toMatchObject({ status: "committed", state: { revision: 3 } });
+    // Auto on a computer that never had a choice stores nothing.
+    expect(await r.set(alice, { computerId: node, identity: null, baseRevision: 0 }))
+      .toEqual({ status: "committed", state: { computerId: node, identity: null, revision: 0 } });
+    expect(await r.list(alice)).toHaveLength(1);
+  });
+
+  it("refuses an edit read before a reset once a newer choice is saved", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
+    // Another client read revision 1 and keeps its picker open.
+    await r.set(alice, { computerId: main, identity: null, baseRevision: 1 });
+    await r.set(alice, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 2 });
+    expect(await r.set(alice, { computerId: main, identity: { color: "lime", emoji: "🐸" }, baseRevision: 1 })).toEqual({ status: "conflict" });
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: { color: "pink", emoji: "🐙" }, revision: 3 }]);
+  });
+
+  it("refuses a delayed first choice after another client chose and reset", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
+    await r.set(alice, { computerId: main, identity: null, baseRevision: 1 });
+    expect(await r.set(alice, { computerId: main, identity: { color: "lime", emoji: "🐸" }, baseRevision: 0 })).toEqual({ status: "conflict" });
+    expect(await r.list(alice)).toEqual([{ computerId: main, identity: null, revision: 2 }]);
   });
 
   it(`refuses a new computer beyond ${MAX_COMPUTER_IDENTITIES} per owner, and still updates existing ones`, async () => {
@@ -84,6 +106,16 @@ describe("computer_identities", () => {
     expect(await r.set(alice, { computerId: "ssh:m1", identity: { color: "cyan", emoji: "🦊" }, baseRevision: 1 }))
       .toMatchObject({ status: "committed" });
     expect(await r.set(bob, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 })).toMatchObject({ status: "committed" });
+  });
+
+  it("keeps the cap exact when first choices on different computers race (t22n)", async () => {
+    await sql`INSERT INTO computer_identities (owner, computer_id, color, emoji, icon, revision, updated_at)
+      SELECT ${alice}, 'ssh:m' || i, 'slate', '🐇', NULL, 1, now() FROM generate_series(1, ${MAX_COMPUTER_IDENTITIES - 1}) AS i`.execute(db.kysely);
+    const r = repo();
+    const results = await Promise.all([main, node].map((computerId) => r.set(alice, { computerId, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 })));
+    expect(results.map((result) => result.status).sort()).toEqual(["committed", "limit"]);
+    const count = await sql<{ n: number }>`SELECT count(*)::int AS n FROM computer_identities WHERE owner = ${alice}`.execute(db.kysely);
+    expect(count.rows[0]!.n).toBe(MAX_COMPUTER_IDENTITIES);
   });
 
   it("drops a stored row it can't read instead of failing the whole list", async () => {
@@ -103,6 +135,36 @@ describe("computer_identities", () => {
     await eraseComputerIdentitiesOwner(db.kysely as never, alice);
     expect(await r.list(alice)).toEqual([]);
     expect(await r.list(bob)).toHaveLength(1);
+  });
+});
+
+// WS-15 P2: the store's own migration scope on the real startup path, and a gen-1 table upgraded in place.
+describe("computer-identities migration", () => {
+  it("is created by platform startup under its own marker, and a restart moves no marker", async () => {
+    const { runPlatformStartupMigrations } = await import("../../packages/platform/src/database/run-migrations.js");
+    const { COMPUTER_IDENTITIES_SCHEMA_REVISION } = await import("../../packages/platform/src/computer-identities/migration.js");
+    const markers = async () => (await sql<{ scope: string; generation: number; fingerprint: string; applied_at: Date }>`
+      SELECT scope, generation, fingerprint, applied_at FROM platform_schema_revisions ORDER BY scope`.execute(db.kysely)).rows;
+    const before = await markers();
+    expect(before.find((row) => row.scope === "computer-identities"))
+      .toMatchObject({ generation: COMPUTER_IDENTITIES_SCHEMA_REVISION.generation, fingerprint: COMPUTER_IDENTITIES_SCHEMA_REVISION.fingerprint });
+    await runPlatformStartupMigrations(db.kysely as never);
+    expect(await markers()).toEqual(before);
+  });
+
+  it("upgrades a gen-1 table in place so a reset can be kept", async () => {
+    await sql`DROP TABLE computer_identities`.execute(db.kysely);
+    await sql`CREATE TABLE computer_identities (owner TEXT NOT NULL, computer_id TEXT NOT NULL CHECK (char_length(computer_id) BETWEEN 1 AND 72),
+      color TEXT NOT NULL CHECK (char_length(color) <= 16), emoji TEXT CHECK (char_length(emoji) <= 16), icon TEXT CHECK (char_length(icon) <= 16),
+      revision INTEGER NOT NULL CHECK (revision > 0), updated_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (owner, computer_id),
+      CHECK ((emoji IS NULL) <> (icon IS NULL)))`.execute(db.kysely);
+    await sql`INSERT INTO computer_identities VALUES (${alice}, ${main}, 'cyan', '🦊', NULL, 1, now())`.execute(db.kysely);
+    await migrateComputerIdentities(db.kysely as never);
+    await migrateComputerIdentities(db.kysely as never);
+    const r = repo();
+    expect(await r.set(alice, { computerId: main, identity: null, baseRevision: 1 })).toMatchObject({ status: "committed", state: { revision: 2 } });
+    await expect(sql`INSERT INTO computer_identities VALUES (${alice}, ${node}, 'cyan', NULL, NULL, 1, now())`.execute(db.kysely))
+      .rejects.toMatchObject({ code: "23514" });
   });
 });
 

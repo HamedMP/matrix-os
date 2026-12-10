@@ -48,8 +48,9 @@ const RevisionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 export const ComputerIdentityRecordSchema = z.strictObject({
   computerId: ComputerIdentityKeySchema,
-  identity: ComputerIdentityChoiceSchema,
-  /** Per-computer revision; a write names the one it read. */
+  /** The chosen identity, or null when the owner restored the default (Auto) and the revision is kept. */
+  identity: ComputerIdentityChoiceSchema.nullable(),
+  /** Per-computer revision; a write names the one it read. It only grows, so a reset never reuses one. */
   revision: RevisionSchema.min(1),
 });
 export type ComputerIdentityRecord = z.infer<typeof ComputerIdentityRecordSchema>;
@@ -70,7 +71,7 @@ export const ComputerIdentitySetInputSchema = z.strictObject({
 });
 export type ComputerIdentitySetInput = z.infer<typeof ComputerIdentitySetInputSchema>;
 
-/** The committed state: the stored identity and its revision, or null at revision 0 after Auto. */
+/** The committed state: the identity (null = the default) and its revision (0 only when nothing was ever stored). */
 export const ComputerIdentitySetOutputSchema = z.strictObject({
   computerId: ComputerIdentityKeySchema,
   identity: ComputerIdentityChoiceSchema.nullable(),
