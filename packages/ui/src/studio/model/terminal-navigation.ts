@@ -19,9 +19,10 @@ export function terminalNavigationStep(event: NavigationKeyLike, mac: boolean): 
 
 /** The terminal row `step` away from `currentKey` in sidebar order, wrapping; from nothing, the first or last. */
 export function adjacentTerminalRow(rows: readonly SidebarRow[], currentKey: string | null, step: 1 | -1): SessionRow | null {
-  const terminals = rows.filter((row): row is SessionRow => row.type === "session" && row.session.kind === "terminal");
+  // Agent rows stand for their terminal (`terminalKey`); inert rows (nothing to open) are skipped.
+  const terminals = rows.filter((row): row is SessionRow => row.type === "session" && !row.inert && (row.session.kind === "terminal" || Boolean(row.terminalKey)));
   if (terminals.length === 0) return null;
-  const index = currentKey ? terminals.findIndex((row) => row.key === currentKey) : -1;
+  const index = currentKey ? terminals.findIndex((row) => row.key === currentKey || row.terminalKey === currentKey) : -1;
   if (index < 0) return step === 1 ? terminals[0]! : terminals.at(-1)!;
   return terminals[(index + step + terminals.length) % terminals.length]!;
 }

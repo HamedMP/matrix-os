@@ -166,7 +166,12 @@ describe("Team Studio registration (D12/D13)", () => {
       expect(host.openTab.mock.calls).toEqual(Array.from({ length: 3 }, () => [tabRef, { title: "Team" }]));
       expect(host.openSettings).not.toHaveBeenCalled();
       const Surface = tabSurfaces.get("builtin:__team__")!.component;
-      render(<Surface tabId="team" tabRef={tabRef} active />);
+      const Pane = sidebarPanes.get("team")!.component;
+      render(<><Pane /><Surface tabId="team" tabRef={tabRef} active /></>);
+      fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+      expect(host.openTab).toHaveBeenCalledTimes(4);
+      expect(host.openTab).toHaveBeenLastCalledWith(tabRef, { title: "Team" });
+      expect(host.openSettings).not.toHaveBeenCalled();
       expect(screen.getByRole("heading", { name: "No organization" })).toBeTruthy();
       expect(screen.getByText("Open an invite link to join.")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Choose organization" }));

@@ -10,7 +10,10 @@ export interface MenuEntry {
   icon?: LucideIcon;
   shortcut?: string;
   destructive?: boolean;
-  /** When set, expose this entry as one choice in a mutually exclusive group. */
+  /**
+   * In a radio section or a submenu: one choice of a mutually exclusive group. In a plain section: an on/off checkbox
+   * item ("Then by: Status"); `onSelect` toggles it.
+   */
   checked?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -29,6 +32,7 @@ export interface MenuSection {
 /** The Radix parts one menu kind renders with; context and dropdown menus share the markup. */
 interface MenuKit {
   Item: typeof ContextMenuPrimitive.Item | typeof DropdownPrimitive.Item;
+  CheckboxItem: typeof ContextMenuPrimitive.CheckboxItem | typeof DropdownPrimitive.CheckboxItem;
   RadioItem: typeof ContextMenuPrimitive.RadioItem | typeof DropdownPrimitive.RadioItem;
   RadioGroup: typeof ContextMenuPrimitive.RadioGroup | typeof DropdownPrimitive.RadioGroup;
   Separator: typeof ContextMenuPrimitive.Separator | typeof DropdownPrimitive.Separator;
@@ -40,12 +44,12 @@ interface MenuKit {
 }
 
 const CONTEXT_KIT: MenuKit = {
-  RadioGroup: ContextMenuPrimitive.RadioGroup, RadioItem: ContextMenuPrimitive.RadioItem,
+  RadioGroup: ContextMenuPrimitive.RadioGroup, RadioItem: ContextMenuPrimitive.RadioItem, CheckboxItem: ContextMenuPrimitive.CheckboxItem,
   Item: ContextMenuPrimitive.Item, Separator: ContextMenuPrimitive.Separator, Label: ContextMenuPrimitive.Label,
   Sub: ContextMenuPrimitive.Sub, SubTrigger: ContextMenuPrimitive.SubTrigger, SubContent: ContextMenuPrimitive.SubContent, Portal: ContextMenuPrimitive.Portal,
 };
 const DROPDOWN_KIT: MenuKit = {
-  RadioGroup: DropdownPrimitive.RadioGroup, RadioItem: DropdownPrimitive.RadioItem,
+  RadioGroup: DropdownPrimitive.RadioGroup, RadioItem: DropdownPrimitive.RadioItem, CheckboxItem: DropdownPrimitive.CheckboxItem,
   Item: DropdownPrimitive.Item, Separator: DropdownPrimitive.Separator, Label: DropdownPrimitive.Label,
   Sub: DropdownPrimitive.Sub, SubTrigger: DropdownPrimitive.SubTrigger, SubContent: DropdownPrimitive.SubContent, Portal: DropdownPrimitive.Portal,
 };
@@ -63,6 +67,14 @@ function EntryBody({ item }: { item: MenuEntry }) {
 function MenuEntryItem({ item, kit, container }: { item: MenuEntry; kit: MenuKit; container?: HTMLElement | null }) {
   const { Item, Sub, SubTrigger, SubContent, Portal } = kit;
   const destructive = item.destructive ? "true" : undefined;
+  if (!item.children && item.checked !== undefined) {
+    return (
+      <kit.CheckboxItem className="st-menu-item" disabled={item.disabled} checked={item.checked} onCheckedChange={() => item.onSelect()}>
+        <EntryBody item={item} />
+        {item.checked ? <Check aria-hidden strokeWidth={1.75} className="st-menu-item-check" /> : null}
+      </kit.CheckboxItem>
+    );
+  }
   if (!item.children) {
     return (
       <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled} onSelect={() => item.onSelect()}>
@@ -183,7 +195,9 @@ export function Menu({ sections, trigger, label, align = "start", open, onOpenCh
     <DropdownPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
-        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}
+          // An item that opened a text field (the sidebar's inline create row) keeps focus there; closing must not steal it.
+          onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={DROPDOWN_KIT} container={container} />
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>

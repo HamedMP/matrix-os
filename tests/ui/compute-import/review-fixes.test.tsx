@@ -158,10 +158,10 @@ describe("UI review fixes on section 87", () => {
     expect(within(screen.getByTestId("import-row-live")).getByText("2 attached · 0 restarted")).toBeTruthy();
   });
 
-  // Fault: on Electron "local" means this Mac, but the scan runs on the Matrix computer.
+  // Fault: on Electron "local" means this computer, but the scan runs on the Matrix computer.
   it("scans the computer the server names and says which one it is", async () => {
     render(<BringYourSetupView client={createSetupImportFixtureClient()} />);
-    expect(await screen.findByText("Scanning This Mac, where your Matrix runs.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "This Mac · 6 tools found" }).getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByText("Scanning This computer, where your Matrix runs.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "This computer · 6 tools found" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

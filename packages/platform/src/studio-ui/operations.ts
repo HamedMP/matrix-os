@@ -1,0 +1,43 @@
+import { appOsFailure, type AppOsCallReply } from '@matrix-os/contracts/app-os';
+import type { UiConfigPatchInput, UiConfigSurface } from '@matrix-os/contracts/studio';
+import { registerPlatformOperationHandler } from '../public-api/operation-handlers.js';
+import type { StudioUiRepository, StudioUiWrite } from './repository.js';
+
+/**
+ * `studio.ui.get|patch|undo|reset` (composable UI). The platform route has validated the input
+ * and resolved the owner from the session before these run. A stale `baseRevision` is
+ * `conflict`, an invalid patch `invalid_request` (its detail names a path, never a value), and
+ * storage failures the generic `unavailable`.
+ */
+export function createStudioUiHandlers(repository: Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset'>) {
+  const reply = (written: StudioUiWrite): AppOsCallReply => (written.status === 'committed'
+    ? { ok: true, result: written.config }
+    : appOsFailure(written.status === 'conflict' ? 'conflict' : 'invalid_request'));
+  const guarded = async (what: string, work: () => Promise<AppOsCallReply>): Promise<AppOsCallReply> => {
+    try {
+      return await work();
+    } catch (err: unknown) {
+      console.warn(`[studio-ui] ${what} failed`, err instanceof Error ? err.name : 'UnknownError');
+      return appOsFailure('unavailable');
+    }
+  };
+  return {
+    get: (owner: string, input: { surface: UiConfigSurface }) =>
+      guarded('read', async () => ({ ok: true, result: await repository.get(owner, input.surface) })),
+    patch: (owner: string, input: { surface: UiConfigSurface } & UiConfigPatchInput) =>
+      guarded('patch', async () => reply(await repository.patch(owner, input.surface, { baseRevision: input.baseRevision, patch: input.patch }))),
+    undo: (owner: string, input: { surface: UiConfigSurface; baseRevision: number }) =>
+      guarded('undo', async () => reply(await repository.undo(owner, input.surface, input))),
+    reset: (owner: string, input: { surface: UiConfigSurface; baseRevision: number }) =>
+      guarded('reset', async () => reply(await repository.reset(owner, input.surface, input))),
+  };
+}
+
+/** Called once at platform startup. */
+export function registerStudioUiOperations(repository: Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset'>): void {
+  const handlers = createStudioUiHandlers(repository);
+  registerPlatformOperationHandler('studio.ui.get', (owner, input) => handlers.get(owner.clerkUserId, input));
+  registerPlatformOperationHandler('studio.ui.patch', (owner, input) => handlers.patch(owner.clerkUserId, input));
+  registerPlatformOperationHandler('studio.ui.undo', (owner, input) => handlers.undo(owner.clerkUserId, input));
+  registerPlatformOperationHandler('studio.ui.reset', (owner, input) => handlers.reset(owner.clerkUserId, input));
+}

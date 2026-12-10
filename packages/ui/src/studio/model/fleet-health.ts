@@ -1,6 +1,7 @@
 import type { MachineConnection } from "../primitives/primitive-model.js";
+import type { StudioComputerIconKind } from "../icon-map.js";
 
-export interface FleetComputer { id: string; label: string; connection: MachineConnection }
+export interface FleetComputer { id: string; label: string; connection: MachineConnection; kind?: StudioComputerIconKind }
 
 export type FleetTone = "ok" | "warn" | "error" | "default";
 
@@ -14,6 +15,8 @@ export interface FleetHealth {
   total: number;
   /** True only when at least one computer exists and every one is connected. Never vacuously true. */
   healthy: boolean;
+  /** With exactly one computer, its kind: the status bar shows that kind's icon beside its name. */
+  kind?: StudioComputerIconKind;
 }
 
 function plural(n: number, word: string): string {
@@ -38,5 +41,10 @@ export function fleetHealth(computers: readonly FleetComputer[], signedIn: boole
     return { text: `${offline.length} computers offline`, tone: "error", reconnecting, offline: offline.length, total, healthy: false };
   }
   const healthy = reconnecting === 0 && computers.every((c) => c.connection === "connected");
+  // Figma section 89 (3435:237907): one computer is named, with its kind for the icon, not counted.
+  if (total === 1) {
+    const only = computers[0]!;
+    return { text: only.label, tone: healthy ? "ok" : "warn", reconnecting, offline: 0, total, healthy, ...(only.kind ? { kind: only.kind } : {}) };
+  }
   return { text: plural(total, "computer"), tone: healthy ? "ok" : "warn", reconnecting, offline: 0, total, healthy };
 }

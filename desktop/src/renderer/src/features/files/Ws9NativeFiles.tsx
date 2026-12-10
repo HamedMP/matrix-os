@@ -22,6 +22,7 @@ import {
   filesErrorForStatus,
   previewRangeHeader,
   setFilesListingScope,
+  useFilesRequest,
   type FilesComputer,
   type FilesProvider,
 } from "@matrix-os/ui/files-explorer";
@@ -30,6 +31,7 @@ import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useFilesNavigation } from "../../stores/files-navigation";
+import { useThisMacFilesComputer } from "./this-mac-files";
 import { isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
 import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-with";
@@ -187,7 +189,7 @@ function computerId(computer: MatrixComputer): string {
  * through a client bound to its own runtime slot, so browsing another computer
  * never switches the app's active computer.
  */
-// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3; `This Mac` (local provider) lands in B2.
+// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3. This computer: this-mac-files (WS-3 binds its transport).
 export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
@@ -198,7 +200,7 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const computers = useMemo<FilesComputer[]>(() => {
+  const matrixComputers = useMemo<FilesComputer[]>(() => {
     if (!api) return [];
     const listed = runtimeComputers.length > 0
       ? runtimeComputers.slice(0, MAX_COMPUTERS)
@@ -216,6 +218,10 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
       provider: computer.runtimeSlot === activeSlot ? nativeFilesProvider(api.forRuntime(computer.runtimeSlot)) : null,
     }));
   }, [activeSlot, api, runtimeComputers]);
+  // This computer first (Phase 1, Hamed 14:5x: no sign-up, starts on the computer it runs on), then Matrix computers.
+  const thisMac = useThisMacFilesComputer();
+  const computers = useMemo(() => [thisMac.computer, ...matrixComputers], [thisMac.computer, matrixComputers]);
+  const startThisMac = thisMac.start;
 
   const openFile = useCallback((computer: FilesComputer, path: string) => {
     const connection = useConnection.getState();
@@ -254,10 +260,13 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     if (navigation.driveScopeId) toast("Organization drives are not in this Files view yet.");
   }, [navigation]);
 
+  // Studio's one-shot Files requests (New folder L7.1, open a folder ENG-758), claimed once.
+  const newFolder = useFilesRequest();
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={newFolder ?? request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences}
+        onStartComputer={startThisMac ? (computer) => { if (computer.kind === "this_mac") startThisMac(); } : undefined} />
     </div>
   );
 }

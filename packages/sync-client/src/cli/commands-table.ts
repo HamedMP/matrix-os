@@ -15,6 +15,7 @@ import { apiCommand } from "./commands/api.js";
 import { computersCommand } from "./commands/computers.js";
 import { viewsCommand } from "./commands/views.js";
 import { themeCommand } from "./commands/theme.js";
+import { uiCommand } from "./commands/ui.js";
 import { tokensCommand } from "./commands/tokens.js";
 import { coreCommand } from "./commands/core.js";
 import { updateCommand } from "./commands/update.js";
@@ -32,6 +33,7 @@ export const subCommands = {
   mac: () => import("./commands/mac.js").then(module => module.macCommand),
   join: () => import("./commands/join.js").then(module => module.joinCommand),
   node: () => import("./commands/node.js").then(module => module.nodeCommand),
+  open: () => import("./commands/open.js").then(module => module.openCommand),
   routines: () => import("./commands/routines.js").then(module => module.routinesCommand),
   login: loginCommand,
   setup: setupCommand,
@@ -59,6 +61,7 @@ export const subCommands = {
   computers: computersCommand,
   views: viewsCommand,
   theme: themeCommand,
+  ui: uiCommand,
   tokens: tokensCommand,
   core: coreCommand,
   preview: previewCommand,

@@ -36,6 +36,21 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     expect(sessions.map((session) => session.cwd ?? null)).toEqual(["projects/fid-team-wt2/repo", null]);
   });
 
+  // WS-1 live cwd (`?cwd=live`): a tab carries `currentFolder { cwd, updatedAt, incarnation }`; a malformed one is
+  // dropped (unknown), never fatal, and null stays null (cleared).
+  it("keeps each tab's live currentFolder fact, dropping malformed ones", () => {
+    const inc = `ti_${"a".repeat(32)}`;
+    const body = { workspaces: [{ id: "tws_p", tabs: [
+      { id: "tt_1", name: "a", status: "running", incarnation: inc, cwd: "code", currentFolder: { cwd: "code/x", updatedAt: "2026-12-10T12:00:00.000Z", incarnation: inc } },
+      { id: "tt_2", name: "b", status: "running", currentFolder: null },
+      { id: "tt_3", name: "c", status: "running", currentFolder: { cwd: 7 } },
+      { id: "tt_4", name: "d", status: "running" },
+    ] }] };
+    expect(webTerminalSessions(body).map((session) => session.currentFolder)).toEqual([
+      { cwd: "code/x", updatedAt: "2026-12-10T12:00:00.000Z", incarnation: inc }, null, undefined, undefined,
+    ]);
+  });
+
   it("returns no sessions for a body that is not a workspace list", () => {
     expect(webTerminalSessions({ error: "x" })).toEqual([]);
   });

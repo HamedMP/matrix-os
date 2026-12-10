@@ -5,7 +5,7 @@ import type {
   OrganizationManagementSummary,
 } from "@matrix-os/contracts";
 import { Button as StudioButton, OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
-import { OrganizationCard, OrganizationSharingCard } from "@matrix-os/ui/settings";
+import { IncompleteOrganizationDirectory, OrganizationCard, OrganizationEmptyState, OrganizationSharingCard } from "@matrix-os/ui/settings";
 import { MoreHorizontal, Plus } from "@renderer/lib/hugeicons";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../design/primitives";
@@ -45,17 +45,6 @@ function OrganizationHeader({ description, switcher }: { description: string; sw
       <SettingsSectionHeader title="Organization" description={description} className="min-w-0" />
       {switcher ? <div className="shrink-0">{switcher}</div> : null}
     </div>
-  );
-}
-
-function NoOrganizationState({ hasOrganizations, switcher }: { hasOrganizations: boolean; switcher: ReactNode }) {
-  return (
-    <>
-      <OrganizationHeader description="Select an organization to see its details and members." switcher={switcher} />
-      <div className="rounded-xl border p-6 text-center" style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
-        {hasOrganizations ? "Choose an organization with the switcher above to manage it here." : "You’re not in an organization yet."}
-      </div>
-    </>
   );
 }
 
@@ -201,8 +190,11 @@ export default function OrganizationSection() {
 
   if (listing.state === "loading" || (organization && directory.state === "loading")) return <p role="status" className="text-sm" style={{ color: "var(--text-tertiary)" }}>Loading organization…</p>;
   if (listing.state === "failed" || directory.state === "failed") return <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>Organization settings are unavailable. Try again.</p>;
+  if (listing.organizations.length === 0) {
+    return listing.complete ? <OrganizationEmptyState /> : <IncompleteOrganizationDirectory onRetry={refresh} />;
+  }
   const switcher = <OrganizationSwitcherMenu organizations={listing.organizations} onChanged={refresh} showSettingsAction={false} />;
-  if (!organization) return <NoOrganizationState hasOrganizations={listing.organizations.length > 0} switcher={switcher} />;
+  if (!organization) return <OrganizationHeader description="Choose an organization to see its members and settings." switcher={switcher} />;
   const selectedMember = directory.members.find((member) => member.actorId === memberActionActorId) ?? null;
   const leave = async () => {
     if (!currentActorId) return;

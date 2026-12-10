@@ -74,7 +74,7 @@ export function registerChatMacTerminal(ipc: Pick<IpcMain, "handle">, options: O
     approve: (context, signal) => requestConsent(context, signal, {
       message: "Approve one Mac terminal check?",
       description: [
-        "The Main agent can run /usr/bin/uname -s once in a new dedicated terminal on this Mac.",
+        "The Main agent can run /usr/bin/uname -s once in a new dedicated terminal on this computer.",
         "Output returns to the same Chat. This permission expires after five minutes.",
       ],
       approveLabel: "Approve Once",
@@ -93,10 +93,10 @@ export function registerChatMacTerminal(ipc: Pick<IpcMain, "handle">, options: O
     approve: (context, signal) => requestConsent(context, signal, {
       message: "Allow background Mac terminal checks?",
       description: [
-        `The Main agent can run these read-only commands up to three times in dedicated terminals on this Mac:\n${MAC_TERMINAL_SYSTEM_CHECKS.join("\n")}`,
+        `The Main agent can run these read-only commands up to three times in dedicated terminals on this computer:\n${MAC_TERMINAL_SYSTEM_CHECKS.join("\n")}`,
         "Checks can run while this Chat is closed. Output returns to this Chat. This permission expires after 15 minutes.",
         ...(options.tryBackgroundPreview ? [
-          "This also allows the Main agent to request an Electron Desktop preview. Every preview still asks for separate approval on this Mac.",
+          "This also allows the Main agent to request an Electron Desktop preview. Every preview still asks for separate approval on this computer.",
         ] : []),
       ],
       approveLabel: "Approve for 15 minutes",

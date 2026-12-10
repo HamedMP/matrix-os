@@ -54,18 +54,25 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
   const ports = current.ports ?? [];
   const [selectedPort, setSelectedPort] = useState<number | null>(null);
   const [simulator, setSimulator] = useState(false);
+  // Without a local simulator the same Figma 3b.15 device toggle sizes the page to a phone and back.
+  const [phone, setPhone] = useState(false);
   const port = ports.find((entry) => entry.port === selectedPort) ?? ports[0] ?? null;
   const showSimulator = simulator && Boolean(source.renderLocalSimulator);
   const counts = port && !showSimulator ? source.console?.(context, port.url) ?? null : null;
   const promote = () => { if (port && !showSimulator) source.onPromote(context, port.url); };
   const targetToggle = source.renderLocalSimulator ? (
     <button type="button" aria-label="Local simulator" aria-pressed={simulator} className={ICON} onClick={() => setSimulator((on) => !on)}
-      style={simulator ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
+      style={simulator ? { background: "var(--bg-selected)" } : undefined}>
       {simulator ? <Smartphone size={14} /> : <Monitor size={14} />}
     </button>
-  ) : null;
+  ) : (
+    <button type="button" aria-label="Phone size" aria-pressed={phone} className={ICON} disabled={!port} onClick={() => setPhone((on) => !on)}
+      style={phone ? { background: "var(--bg-selected)" } : undefined}>
+      {phone ? <Smartphone size={14} /> : <Monitor size={14} />}
+    </button>
+  );
 
-  // 17.5: the simulator's own header (device, OS, "Simulator · This Mac", capture refresh) is the only
+  // 17.5: the simulator's own header (device, OS, "Simulator · This computer", capture refresh) is the only
   // header. B-14 keeps just the target toggle, pinned in that header's top-right corner (36 px row);
   // WS-15's header reserves the space.
   if (showSimulator && source.renderLocalSimulator) {
@@ -80,7 +87,7 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
   return (
     <section aria-label="Browser preview" data-browser-preview="" className="flex h-full min-h-0 flex-col text-[13px]"
       onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); promote(); } }}>
-      <div role="toolbar" aria-label="Preview" data-preview-toolbar="" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <div role="toolbar" aria-label="Preview" data-preview-toolbar="" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle)" }}>
         <button type="button" aria-label="Back" className={ICON} disabled><ArrowLeft size={14} /></button>
         <button type="button" aria-label="Reload" className={ICON} disabled={!port || showSimulator}><RotateCw size={14} /></button>
         <div data-preview-url="" className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
@@ -108,12 +115,17 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
       </div>
       <div data-preview-page="" className="relative min-h-0 flex-1">
         {showSimulator && source.renderLocalSimulator ? source.renderLocalSimulator({ active: true })
-          : port ? source.renderPage(context, port.url)
+          : port ? (
+            <div data-preview-viewport={phone ? "phone" : "desktop"} className={phone ? "mx-auto h-full w-[390px] max-w-full border-x" : "h-full"}
+              style={phone ? { borderColor: "var(--border-subtle)" } : undefined}>
+              {source.renderPage(context, port.url)}
+            </div>
+          )
           : current.ports === null ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Looking for dev servers…</p>
           : current.failed ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Couldn't check for dev servers.</p>
           : <p role="status" className="p-4 text-[12px]" style={MUTED}>No dev server is running on this computer.</p>}
       </div>
-      <div data-preview-console="" className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <div data-preview-console="" className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle)" }}>
         <Terminal size={12} aria-hidden="true" />
         <span className="font-medium" style={{ color: "var(--text-primary, var(--foreground))" }}>Console</span>
         {counts ? <span>{plural(counts.errors, "error")} · {plural(counts.warnings, "warning")}</span> : null}

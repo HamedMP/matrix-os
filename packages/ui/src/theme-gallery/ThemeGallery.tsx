@@ -59,6 +59,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
   const sections = themeGallerySections(themes);
   const [showMore, setShowMore] = useState(false);
   const [custom, setCustom] = useState("");
+  const [customOpen, setCustomOpen] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
   const disabled = Boolean(offline) || active === null;
   const tile = (theme: ThemeSummary) => (
@@ -95,7 +96,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
       </section>
 
       <section>
-        <Heading title="Themes" detail="Data only: base, canvas and accent generate the full palette. Contrast is checked." />
+        <Heading title="Themes" detail="Palette generated from base, canvas, accent." />
         <div className={TILE_GRID}>
           {sections.primary.map(tile)}
           {sections.files.map(tile)}
@@ -128,9 +129,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
           <div>
             <div className="text-[13px] font-medium" style={{ color: PRIMARY }}>Theme files</div>
             <div className="text-[12px]" style={{ color: SECONDARY }}>
-              {sections.files.length + sections.rejected.length === 0
-                ? "No custom themes · Drop a JSON into ~/system/themes"
-                : "Drop a theme JSON into ~/system/themes/ and it appears here."}
+              Drop theme JSON in ~/system/themes/.
               {themes && themes.skipped > 0 ? ` · skipped: too many themes (${themes.skipped})` : ""}
             </div>
           </div>
@@ -139,7 +138,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
       </section>
 
       <section>
-        <Heading title="Accent" detail="Buttons, focus rings and selection. Themes set a default; this overrides it." />
+        <Heading title="Accent" detail="Overrides theme accent for buttons and focus." />
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5" style={{ borderColor: LINE }}>
           {ACCENT_SWATCHES.map((hex) => {
             const selected = active?.accent === hex;
@@ -156,7 +155,10 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
               />
             );
           })}
-          <form
+          {/* Figma 3g.13: the row ends in 'Custom…'; the hex field opens from it. */}
+          {!customOpen ? (
+            <button type="button" disabled={disabled} onClick={() => setCustomOpen(true)} className="ml-auto text-[12px]" style={{ color: PRIMARY }}>Custom…</button>
+          ) : <form
             className="ml-auto flex items-center gap-1.5"
             onSubmit={(event) => {
               event.preventDefault();
@@ -168,10 +170,10 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
             }}
           >
             <label className="sr-only" htmlFor="matrix-custom-accent">Custom accent</label>
-            <input id="matrix-custom-accent" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="#hex" disabled={disabled}
+            <input id="matrix-custom-accent" value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="#hex" disabled={disabled} autoFocus
               className="w-20 rounded border px-1.5 py-0.5 text-[12px]" style={{ borderColor: LINE }} />
-            <button type="submit" disabled={disabled} className="text-[12px]" style={{ color: PRIMARY }}>Custom…</button>
-          </form>
+            <button type="submit" disabled={disabled} className="text-[12px]" style={{ color: PRIMARY }}>Apply accent</button>
+          </form>}
         </div>
         {customError ? <p role="alert" className="mt-1 text-[12px]" style={{ color: "#dc2626" }}>{customError}</p> : null}
       </section>

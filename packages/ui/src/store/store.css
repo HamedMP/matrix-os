@@ -370,7 +370,7 @@ html:not([data-studio-v2]) .matrix-store {
 .mxst-toolbar__note { margin-left: auto; }
 [data-studio-v2] .mxst-toolbar { gap: 8px; padding: 20px 24px 0; min-height: 0; }
 [data-studio-v2] .mxst-body { padding: 28px 24px 32px; }
-[data-studio-v2] .mxst-searchbox { flex: 0 1 360px; max-width: 360px; height: 28px; gap: 6px; padding: 0 6px 0 8px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-base); }
+[data-studio-v2] .mxst-searchbox { flex: 0 1 360px; max-width: 360px; height: var(--studio-size-control, 28px); gap: 6px; padding: 0 6px 0 8px; border-color: var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-base); }
 [data-studio-v2] .mxst-searchbox:focus-within { border-color: var(--studio-ring); }
 [data-studio-v2] .mxst-searchbox input { font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); }
 [data-studio-v2] .mxst-searchbox input::placeholder { color: var(--studio-text-muted); }

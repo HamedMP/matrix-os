@@ -64,9 +64,9 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
     transport.assertCurrent();
     const retryRevocation = pendingRevocation?.origin === origin && pendingRevocation.ownerId === ownerId;
     const fullAccessDetail = pendingRevocation
-      ? "Chat Full Access is blocked on this Mac while a previous revocation needs attention."
-      : "Chats set to Full Access can run Mac Verification on this Mac without asking each time. You can revoke this permission in Mac Pairing.";
-    const buttons = paired ? ["Done", "Disconnect This Mac"] : ["Cancel", "Pair This Mac"];
+      ? "Chat Full Access is blocked on this computer while a previous revocation needs attention."
+      : "Chats set to Full Access can run Mac Verification on this computer without asking each time. You can revoke this permission in Mac Pairing.";
+    const buttons = paired ? ["Done", "Disconnect This computer"] : ["Cancel", "Pair This computer"];
     if (retryRevocation) buttons.push("Retry Chat Full Access Revocation");
     else if (!pendingRevocation) buttons.push(paired
       ? fullAccess ? "Revoke Chat Full Access" : "Allow Chat Full Access"
@@ -74,10 +74,10 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
     const { response } = await showMacActivityDialog(options.window(), {
       title: "Matrix",
       type: "question",
-      message: paired ? "This Mac is paired." : "Pair this Mac?",
+      message: paired ? "This computer is paired." : "Pair this computer?",
       detail: paired
         ? `Paired with ${origin}. ${fullAccess ? "Chat Full Access is allowed. " : ""}${fullAccessDetail}`
-        : `Pair this Mac with ${origin}. ${fullAccessDetail}`,
+        : `Pair this computer with ${origin}. ${fullAccessDetail}`,
       buttons,
       defaultId: 0,
       cancelId: 0,
@@ -93,7 +93,7 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
         await keys.revokeChatFullAccess(scope);
       } catch (error: unknown) {
         console.warn("[desktop-pairing] could not revoke Chat Full Access", error instanceof Error ? error.name : "Error");
-        await show("Chat Full Access could not be revoked.", signal, "Try again in Mac Pairing or disconnect this Mac.");
+        await show("Chat Full Access could not be revoked.", signal, "Try again in Mac Pairing or disconnect this computer.");
         return;
       }
       pendingRevocation = undefined;
@@ -132,7 +132,7 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
       } finally {
         disconnecting = false;
       }
-      await show("This Mac is disconnected.", signal);
+      await show("This computer is disconnected.", signal);
       return;
     }
 
@@ -156,11 +156,11 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
         if (signal.aborted) throw error;
         transport.assertCurrent();
         console.warn("[desktop-pairing] could not save Chat Full Access", error instanceof Error ? error.name : "Error");
-        await show("This Mac is paired.", signal, "Chat Full Access could not be saved. Try again in Mac Pairing.");
+        await show("This computer is paired.", signal, "Chat Full Access could not be saved. Try again in Mac Pairing.");
         return;
       }
     }
-    await show("This Mac is paired.", signal);
+    await show("This computer is paired.", signal);
   }
 
   function cancel() {

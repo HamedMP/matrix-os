@@ -92,7 +92,7 @@ export interface FilesProvider {
   list(path: string, options?: FilesListOptions): Promise<FilesListPage>;
   /**
    * A project's folder as this provider addresses it (home-relative on a gateway), or null when the
-   * computer can't place it. Absent on providers that take the host's absolute folder as is (This Mac).
+   * computer can't place it. Absent on providers that take the host's absolute folder as is (This computer).
    */
   projectRoot?(project: FilesProjectRef, signal?: AbortSignal): Promise<string | null>;
   /** One entry as it is right now (hidden files included); null when nothing is there. */

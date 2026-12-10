@@ -51,7 +51,7 @@ Hamed approved the rest of this design, including "My calls".
   A machine still expands to its projects, and later its Herdr spaces.
 - **Agents:** Needs you, Working, Done, Idle. Needs you rows show the agent's message.
   The agent's logo replaces the generic icon when the agent is known.
-- **Which terminals are agents:** this Mac and ssh machines already report it. Matrix
+- **Which terminals are agents:** this computer and ssh machines already report it. Matrix
   computers will too, through a new `agents` frame.
 - **Done** is for agents: unseen results stay until you look at them. A plain shell
   never sits in Done; one that exited goes to Idle, marked "ended". The mockup's "Done today" becomes "Done", so an unseen result

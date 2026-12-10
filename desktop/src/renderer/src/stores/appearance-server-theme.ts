@@ -47,5 +47,5 @@ export function paintActiveTheme(active: ThemeActive): PaintedTheme {
   root.setAttribute('data-theme-id', paletteId);
   for (const [name, value] of Object.entries(chromeToSemanticVars(variant.chrome, paletteId))) root.style.setProperty(name, value);
   paintStudioPalette(root.style, studioPaletteVars(variant.chrome, effective));
-  return { mode: effective, chrome: variant.chrome, paletteId };
+  return { mode: effective, chrome: variant.chrome, paletteId, variant };
 }

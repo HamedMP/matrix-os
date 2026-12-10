@@ -2,7 +2,7 @@ import { resolveTerminalAgentStatus, type TerminalAgentStatus } from "@matrix-os
 import type { LocalTerminalFact } from "../../../../shared/local-terminals";
 
 /**
- * A This Mac or SSH terminal's status through the one resolver (spec 2772
+ * A This computer or SSH terminal's status through the one resolver (spec 2772
  * agent-status.md): herdr-core's 7501 report, turn and seen turn, and the
  * program in front. `observedAtMs` is when the facts stream last spoke.
  */

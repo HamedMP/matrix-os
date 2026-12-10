@@ -1,6 +1,6 @@
 /* Studio Schedules (Figma 3e.1–3e.4) and the Tasks header (3e.5). Studio tokens only; Light and Dark follow [data-studio-v2]. */
 .sch-header { display: flex; flex-direction: column; gap: 10px; padding: 20px 28px 0; border-bottom: 1px solid var(--studio-border-default); }
-.sch-header-row { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.sch-header-row { display: flex; align-items: center; gap: 10px; min-height: var(--studio-size-row, 28px); }
 .sch-header-tools { min-height: 32px; gap: 20px; }
 .sch-header-tools .st-page-tabs { border-bottom: 0; align-self: stretch; }
 .sch-header-spacer { flex: 1; min-width: 0; }

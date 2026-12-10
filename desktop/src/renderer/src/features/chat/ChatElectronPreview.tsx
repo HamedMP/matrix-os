@@ -15,10 +15,10 @@ import { useMacVerification } from "./ChatMacVerification";
 type PreviewStatus = InvokeResponse<"chat:electron-preview-run">["status"];
 const PREVIEW_STATUS: Record<PreviewStatus, string> = {
   returned: "Electron preview returned to this Chat.",
-  declined: "Electron preview declined on this Mac.",
-  unavailable: "Electron preview is currently unavailable on this Mac.",
+  declined: "Electron preview declined on this computer.",
+  unavailable: "Electron preview is currently unavailable on this computer.",
   failed: "Electron preview could not be completed.",
-  busy: "This Mac is already handling an Electron preview.",
+  busy: "This computer is already handling an Electron preview.",
   "already-handled": "This Electron preview request was already handled.",
   incompatible: "This worktree revision is incompatible with the installed Desktop build.",
 };
@@ -158,7 +158,7 @@ export function useChatElectronPreview({ active, editingQueuedTurn = false, acto
   const status = result?.key === key ? result?.status : null;
   const feedback = canPreview && key ? (
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--text-secondary)]">
-      <span role="status">{status ? PREVIEW_STATUS[status] : "Electron preview pending on this Mac…"}</span>
+      <span role="status">{status ? PREVIEW_STATUS[status] : "Electron preview pending on this computer…"}</span>
       {status === "busy" || status === "unavailable" ? (
         <button type="button" className="rounded px-2 py-1 font-medium hover:bg-[var(--bg-hover)]"
           onClick={() => setRetry(value => value + 1)}>Retry preview</button>

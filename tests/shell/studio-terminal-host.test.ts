@@ -16,7 +16,8 @@ describe("studio terminal host adapter (web)", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ workspaces: [] })).mockResolvedValueOnce(Response.json({ projects: [] }));
     await expect(readStudioTerminalWorkspaces()).resolves.toEqual({ workspaces: [] });
     await expect(readStudioProjects()).resolves.toEqual({ projects: [] });
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["http://gw/api/terminal/workspaces", "http://gw/api/workspace/projects"]);
+    // WS-1 live cwd: the list opts into each tab's incarnation-bound currentFolder (direct owner only).
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["http://gw/api/terminal/workspaces?cwd=live", "http://gw/api/workspace/projects"]);
     for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) expect(init.signal).toBeInstanceOf(AbortSignal);
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await expect(readStudioTerminalWorkspaces()).rejects.toThrow("Request failed (503)");

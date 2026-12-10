@@ -68,6 +68,18 @@ describe("desktop app icon warmup", () => {
     }] })[0]).not.toHaveProperty("iconUrl");
   });
 
+  // The Apps pane keeps apps Matrix ships (manifest author "system") out of Mine (Figma 3b.8).
+  it("marks the apps Matrix ships as built in, and nothing else", () => {
+    const [chess, mine, unknown] = parseApps({ apps: [
+      { slug: "chess", name: "Chess", author: "system" },
+      { slug: "launch-checklist", name: "Launch checklist", author: "maya" },
+      { slug: "todo", name: "Todo" },
+    ] });
+    expect(chess).toMatchObject({ slug: "chess", builtIn: true });
+    expect(mine).not.toHaveProperty("builtIn");
+    expect(unknown).not.toHaveProperty("builtIn");
+  });
+
   it("retains the canonical nested app identity used by Postgres schemas", () => {
     expect(parseApps({ apps: [{
       slug: "2048",

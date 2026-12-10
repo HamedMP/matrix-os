@@ -37,6 +37,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
       getStatus: vi.fn(),
       signOut: vi.fn(),
       expireSession: vi.fn(),
+      confirmSessionExpired: vi.fn(),
       selectRuntime: vi.fn(),
     },
     store: {
@@ -165,6 +166,15 @@ describe("registerIpcHandlers", () => {
       expect(nativeNotifications.show).toHaveBeenCalledOnce();
       expect(open).toHaveBeenCalledOnce();
     } finally { runtime.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  // Visual QA 15:59: a renderer's 401 (e.g. an operation an older platform lacks) is a report, not proof; main confirms
+  // with the platform before dropping the session. Fault: the renderer's report dropping a valid session directly.
+  it("routes the renderer's session-expired report through main's confirmation", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:session-expired")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.confirmSessionExpired).toHaveBeenCalledTimes(1);
+    expect(harness.ctx.auth.expireSession).not.toHaveBeenCalled();
   });
 
   it("returns a generic error when handler implementations throw raw errors", async () => {
