@@ -3,6 +3,19 @@ import { capabilityRowStatus } from "./workflow-row-status.js";
 import { gatewayChatAvailableMicrousd, gatewayPolicyAllowsModel } from "./utils.js";
 
 /** V3 projects the effective source separately from the owner's saved choice. */
+/**
+ * An owner-disabled OpenCode on OpenCode's own free provider whose source isn't listed: its discovery is skipped while
+ * it's off (ENG-787), so the saved free route points at nothing until Turn on enables it and the gateway discovers.
+ * One rule for the row (Disabled · Free) and the panel (Turn on).
+ */
+export function isUndiscoveredFreeOpenCode(
+  harness: Pick<ProviderHarnessInstance, "harness" | "installState"> & Partial<Pick<ProviderHarnessInstance, "configuredEnabled" | "route">>,
+  source: ProviderAccessSource | null | undefined,
+): boolean {
+  return harness.harness === "opencode" && harness.installState === "installed" && harness.configuredEnabled === false
+    && harness.route?.providerId === KEYLESS_OPENCODE_PROVIDER_ID && !source;
+}
+
 export function studioRoutePresentation(harness: ProviderHarnessInstance, sources: ProviderAccessSource[], snapshot: ProviderSettingsSnapshot, connection: string, now: number) {
   const effective = sources.find(item => item.id === harness.accessSourceId);
   const saved = sources.find(item => item.id === harness.configuredAccessSourceId);
@@ -22,7 +35,7 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   const off = harness.installState === "installed" && harness.configuredEnabled === false && harness.harness === "opencode";
   // OpenCode's free models need no sign-in and carry no funding claim (fid-harness fb89990cf3).
   const keyless = isKeylessNativeHarnessRoute(harness, effective)
-    || (off && !effective && harness.harness === "opencode" && harness.route.providerId === KEYLESS_OPENCODE_PROVIDER_ID);
+    || isUndiscoveredFreeOpenCode(harness, effective);
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
     if (keyless && !unavailable && harness.configuredEnabled !== false) status = "Ready";
