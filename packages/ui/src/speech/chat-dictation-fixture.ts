@@ -4,9 +4,10 @@ type Failure = "denied" | "unavailable" | "error";
 export type ChatDictationAction = "open-settings" | "retry";
 export type ChatDictationView =
   | { state: "idle" }
+  | { state: "opening" }
   | { state: "listening"; elapsedMs: number; level: number; confirmed: string; partial: string; releaseHint?: string }
-  | { state: "finishing"; confirmed: string; partial: string }
-  | { state: Failure; action?: ChatDictationAction };
+  | { state: "finishing"; confirmed: string; partial: string; ready?: true }
+  | { state: Failure | "no_speech"; action?: ChatDictationAction };
 
 const IDLE = { state: "idle" } as const;
 const START = "Add a retry helper";
