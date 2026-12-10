@@ -5,12 +5,17 @@ import { useTabs } from "../../stores/tabs";
 import { createDesktopGitUrlMode } from "../board/clone-folder";
 import { activateStudioTab } from "./studio-actions";
 
+/** Shows the tab just opened (Studio's surface switch), as the sidebar's own openers do. */
+function showActiveTab(): void {
+  const active = useTabs.getState().activeTabId;
+  if (active) activateStudioTab(active);
+}
+
 /** Opens (or focuses) a terminal session's Studio tab, as the folder page's "Open terminal here" does. */
 function openTerminalTab(sessionName: string): void {
   const session = useShellSessions.getState().sessions.find((entry) => entry.name === sessionName);
   useTabs.getState().openTab({ kind: "terminal", title: session?.subtitle ?? sessionName, sessionName });
-  const active = useTabs.getState().activeTabId;
-  if (active) activateStudioTab(active);
+  showActiveTab();
 }
 
 /**
@@ -25,7 +30,7 @@ export function desktopInlineCreateModes(): InlineCreateModes {
     createFolderInlineMode({
       homeParent: "projects",
       mkdir: (input, signal) => mkdirStudioFolder({ computerId: input.computerId, name: input.name, parent: input.parentFolder, requestId: input.requestId }, signal),
-      onCreated: ({ computerId, folder }) => openFolderPage({ computerId, path: folder }),
+      onCreated: ({ computerId, folder }) => { openFolderPage({ computerId, path: folder }); showActiveTab(); },
     }),
     createTerminalInlineMode({
       open: async (input) => {
