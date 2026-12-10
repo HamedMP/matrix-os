@@ -22,6 +22,16 @@ beforeEach(async () => {
 });
 afterEach(async () => { await main.close(); await other.close(); });
 
+it("lists a new named program with zero workers before its first goal", async () => {
+  const board = createBoardService({ db: main.db.withTables<MissionDatabase>(), fleet: localFleetSource("same-handle") });
+  const program = await board.createProgram(OWNER, { clientRequestId: randomUUID(), name: "Release" });
+  const read = vi.fn<ReadMissionGoalWorkers>();
+  const result = await board.listGoals(OWNER, { programId: program.id }, async () => inventory,
+    { read, signal: new AbortController().signal });
+  expect(result).toMatchObject({ program: { id: program.id, goalCount: 0, agentCount: 0 }, goals: [] });
+  expect(read).not.toHaveBeenCalled();
+});
+
 it("counts every active program goal on the authorized gateways, even past the visible page, and limits the merged drawer", async () => {
   const db = main.db.withTables<MissionDatabase>();
   const board = createBoardService({ db, fleet: localFleetSource("same-handle") });

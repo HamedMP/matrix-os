@@ -215,11 +215,16 @@ export function createBoardService(deps: BoardServiceDeps) {
     const countsByProgram = counts?.programCounts;
     const toProgram = (entry: (typeof programs)[number]) => {
       const mine = all.filter((row) => row.program_id === entry.program_id);
-      if (countsByProgram && (mine.length !== entry.goals || !countsByProgram.has(entry.program_id))) throw new AgentsError("unavailable");
+      let agentCount = entry.agents ?? 0;
+      if (countsByProgram) {
+        const observed = countsByProgram.get(entry.program_id);
+        if (mine.length !== entry.goals || (entry.goals > 0 && observed === undefined)) throw new AgentsError("unavailable");
+        agentCount = observed ?? 0;
+      }
       const counts = Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, 0])) as Record<GoalRowState, number>;
       for (const row of mine) counts[deriveGoalState(row)] += 1;
       return {
-        id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: countsByProgram?.get(entry.program_id) ?? entry.agents ?? 0, computerCount: entry.computers, counts,
+        id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount, computerCount: entry.computers, counts,
         githubConnected: mine.length === 0 || mine.some((row) => row.github_observed_at !== null),
       };
     };
