@@ -53,6 +53,16 @@ describe("run card copy (browser-use §States, Figma 84.0)", () => {
     expect(controlBarCopy(byId["run-pay"]!).text).toBe("Waiting for you · pay $412.30");
     expect(controlBarCopy(byId["run-2fa"]!)).toMatchObject({ mode: "handoff", text: "2FA needed · you only", actions: ["take_control", "stop"] });
     expect(controlBarCopy({ ...byId["run-flights"]!, state: "owner_control" })).toMatchObject({ mode: "you", text: "You have control · codex paused" });
+    // Fault: ControlBar shows first-use "Allow / Not now" banner even when stored computer access is already allowed or denied.
+    expect(controlBarCopy(byId["run-first"]!, false, true, "unset")).toMatchObject({
+      mode: "waiting", actions: ["allow", "not_now"], text: "Let agents use the browser on Main computer?",
+    });
+    expect(controlBarCopy(byId["run-first"]!, false, true, "allowed")).toMatchObject({
+      mode: "queued", actions: ["stop"], primary: null, text: "Waiting for a browser on Main computer",
+    });
+    expect(controlBarCopy(byId["run-first"]!, false, true, "denied")).toMatchObject({
+      mode: "ended", actions: ["stop"], primary: null, text: "Agent access is off on Main computer",
+    });
   });
 
   it("follows a pinned run, else the newest active one, and groups by computer", async () => {
@@ -60,6 +70,11 @@ describe("run card copy (browser-use §States, Figma 84.0)", () => {
     expect(followedRun(runs, null)?.runId).toBe("run-flights");
     expect(followedRun(runs, "run-done")?.runId).toBe("run-done");
     expect(followedRun([], null)).toBeNull();
+    // Fault: a newer stale first_use run hijacks the panel over active runs when access is already allowed.
+    const newerFirst: BrowserRun = { ...runs.find((r) => r.runId === "run-first")!, startedAt: "2026-12-09T10:00:30.000Z" };
+    const primaryRuns = [...runs.filter((r) => r.computerId === "computer:primary" && r.runId !== "run-first"), newerFirst];
+    expect(followedRun(primaryRuns, null, { accessState: "allowed" })?.runId).toBe("run-flights");
+    expect(followedRun(primaryRuns, null, { accessState: "unset" })?.runId).toBe("run-first");
     expect(groupRunsByComputer(runs).map((group) => [group.computerName, group.live.length, group.queued.length])).toEqual([["Main computer", 5, 0], ["build-server", 2, 1]]);
   });
 });
@@ -92,16 +107,55 @@ describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
     expect(screen.queryByRole("button", { name: "Observe" })).toBeNull();
   });
 
-  // Fault: the followed run asks first use but the panel only offers Stop.
-  it("offers Allow and Not now when the followed run asks first use", async () => {
+  // Fault: the followed run asks first use (when computer access is unset) but the panel only offers Stop.
+  it("offers Allow and Not now when the followed run asks first use and stored access is unset", async () => {
     const client = createBrowserRunsFixtureClient({ now });
     const first = await client.get({ runId: "run-first" });
-    const only = { ...client, list: async () => ({ runs: [first], nextCursor: null }) };
+    const primaryAccess = await client.agentAccess.get({ computerId: "computer:primary" });
+    let currentAccess = { ...primaryAccess, state: "unset" as const };
+    const only = {
+      ...client,
+      list: async () => ({ runs: [first], nextCursor: null }),
+      agentAccess: {
+        ...client.agentAccess,
+        get: async () => currentAccess,
+        set: async (input: Parameters<typeof client.agentAccess.set>[0]) => {
+          const updated = await client.agentAccess.set(input);
+          currentAccess = { ...updated, state: input.state };
+          return currentAccess;
+        },
+      },
+    };
     render(<AgentBrowserPanel client={only} computerId="computer:primary" refreshMs={0} />);
     const bar = await screen.findByTestId("browser-control-bar");
     expect(within(bar).getByText("Let agents use the browser on Main computer?")).toBeTruthy();
     fireEvent.click(within(bar).getByRole("button", { name: "Allow" }));
     await waitFor(async () => expect((await client.agentAccess.get({ computerId: "computer:primary" })).revision).toBe(1));
+  });
+
+  // Fault: Agent browser panel shows "Let agents use the browser on Main computer? Allow / Not now" and follows
+  // a stale first_use run even when stored Agent access for Main computer is already ON ("allowed").
+  it("never shows the first-use Allow banner when stored computer access is already allowed", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const first = await client.get({ runId: "run-first" });
+    const flights = await client.get({ runId: "run-flights" });
+    const newerFirst: BrowserRun = { ...first, startedAt: "2026-12-09T10:00:30.000Z" };
+    // Case A: newer stale first_use alongside a live browsing run -> follows the live browsing run, no first-use prompt.
+    const withBoth = { ...client, list: async () => ({ runs: [newerFirst, flights], nextCursor: null }) };
+    render(<AgentBrowserPanel client={withBoth} computerId="computer:primary" refreshMs={0} />);
+    expect(await screen.findByText("Following codex")).toBeTruthy();
+    expect(screen.queryByText(/Let agents use the browser/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    cleanup();
+
+    // Case B: only a stale first_use run exists while stored access is already "allowed" -> no Allow / Not now banner.
+    const onlyStale = { ...client, list: async () => ({ runs: [newerFirst], nextCursor: null }) };
+    render(<AgentBrowserPanel client={onlyStale} computerId="computer:primary" refreshMs={0} />);
+    const bar = await screen.findByTestId("browser-control-bar");
+    await waitFor(() => expect(within(bar).getByText("Waiting for a browser on Main computer")).toBeTruthy());
+    expect(within(bar).queryByText(/Let agents use the browser/)).toBeNull();
+    expect(within(bar).queryByRole("button", { name: "Allow" })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: "Not now" })).toBeNull();
   });
 
   it("shows the empty state when no agent is browsing, and Retry on failure", async () => {
