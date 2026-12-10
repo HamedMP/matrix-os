@@ -39,6 +39,8 @@ describe("InboxSummaryCard (81.15)", () => {
     (globalThis as { posthog?: unknown }).posthog = { capture };
     render(<InboxSummaryCard summary={summary()} onDraftReplies={onDraftReplies} onMorningRoutine={onMorningRoutine}/>);
     const needs = screen.getByRole("region", { name: "Needs a reply" });
+    expect(needs.closest(".ph-no-capture")).toContainElement(needs);
+    expect(within(needs).getByText("2")).toBeVisible();
     expect(within(needs).getAllByRole("listitem")).toHaveLength(2);
     expect(within(screen.getByRole("region", { name: "Waiting on others" })).getAllByRole("listitem")).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "FYI" })).getByText("Nothing here")).toBeInTheDocument();
@@ -67,6 +69,15 @@ describe("GmailConnectCard (81.14)", () => {
     expect(screen.queryByText(/passed Google's restricted-scope verification/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("can dismiss the contextual Gmail request without opening consent", () => {
+    const onConnect = vi.fn();
+    const onDismiss = vi.fn();
+    render(<GmailConnectCard access={{ state: "connect", verifiedLine: false }} purpose="read your inbox" onConnect={onConnect} onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onConnect).not.toHaveBeenCalled();
   });
 
   it("shows the verified line only when verification is approved", () => {
