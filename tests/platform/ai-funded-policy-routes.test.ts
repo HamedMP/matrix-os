@@ -1398,6 +1398,16 @@ describe("funded AI policy routes", () => {
     expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
     await addon().set({ created_at: "2026-08-29T07:00:00.000Z" }).execute();
     expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 60 } });
+    // Midnight repeats in Havana. Both occurrences are part of the same reporting day.
+    const repeatedDay = { fromDay: "2025-11-02", throughDay: "2025-11-02", timeZone: "America/Havana" };
+    for (const [created_at, expected] of [
+      ["2025-11-02T03:59:59.999Z", 0], ["2025-11-02T04:30:00.000Z", 35], ["2025-11-02T05:30:00.000Z", 35],
+    ] as const) {
+      await addon().set({ created_at }).execute();
+      expect(await (await ledgerUsage(repeatedDay)).json()).toMatchObject({ usage: { spentMicrousd: expected } });
+    }
+    await addon().set({ created_at: "2025-11-01T20:00:00.000Z" }).execute();
+    expect(await (await ledgerUsage({ ...repeatedDay, timeZone: "+05" })).json()).toMatchObject({ usage: { spentMicrousd: 35 } });
     await addon().set({ created_at: "2026-08-30T00:00:00.000Z" }).execute();
     expect(await dailySpend()).toBe(60);
     await db.executor.updateTable("ai_funded_credit_ledger").set({ created_at: "2026-08-29T23:59:59.999Z" })

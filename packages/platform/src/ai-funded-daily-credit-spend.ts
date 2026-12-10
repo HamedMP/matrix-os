@@ -24,12 +24,19 @@ function debitTotal(db: PlatformDB, identity: FundedAiIdentity, asOf: string) {
 }
 
 export async function readCreditUsage(db: PlatformDB, identity: FundedAiIdentity, range: CreditUsageInterval, asOf: string) {
-  // The ledger stores canonical UTC ISO strings. Convert the two local midnights
-  // once so the textual timestamp column remains available to the range index.
-  const midnight = (day: string, offsetDays: number) => sql<string>`to_char(
-    (((${day}::date + ${offsetDays}::int)::timestamp AT TIME ZONE ${range.timeZone}) AT TIME ZONE 'UTC'),
-    'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-  const { spend } = await debitTotal(db, identity, asOf).where("created_at", ">=", midnight(range.fromDay, 0))
-    .where("created_at", "<", midnight(range.throughDay, 1)).executeTakeFirstOrThrow();
+  // The UTC range keeps the owner/machine/slot timestamp index usable. Compare
+  // local dates inside it because some zones turn the clock back at midnight.
+  const utcBound = (day: string, offsetDays: number) => sql<string>`to_char(
+    ${day}::date + ${offsetDays}::int, 'YYYY-MM-DD"T"00:00:00.000"Z"')`;
+  const zone = new Intl.DateTimeFormat("en", { timeZone: range.timeZone }).resolvedOptions().timeZone;
+  // ICU interprets signed offsets as ISO offsets. PostgreSQL text zones use the
+  // opposite POSIX sign, while its interval overload agrees with ISO.
+  const zoneParam = /^[+-]/.test(zone) ? sql`${zone}::interval` : sql`${zone}::text`;
+  const localDate = sql`(created_at::timestamptz AT TIME ZONE ${zoneParam})::date`;
+  const { spend } = await debitTotal(db, identity, asOf)
+    .where("created_at", ">=", utcBound(range.fromDay, -1))
+    .where("created_at", "<", utcBound(range.throughDay, 2))
+    .where(sql<boolean>`${localDate} BETWEEN ${range.fromDay}::date AND ${range.throughDay}::date`)
+    .executeTakeFirstOrThrow();
   return { ...range, asOf, spentMicrousd: exactInteger(spend) };
 }
