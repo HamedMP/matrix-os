@@ -17,7 +17,7 @@ import { RabbitsTab } from "./WebRabbitsTab";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebMobileMoreTab } from "./WebMobileMoreTab";
-import { WebMobileOverlays } from "./web-mobile-overlays";
+import { WEB_MOBILE_TAB_BAR_HEIGHT_PX, WebMobileOverlays } from "./web-mobile-overlays";
 import { isThisComputer } from "./web-mobile-data";
 import { useWebNewSession } from "./use-web-new-session";
 import { WebNewSessionSheet } from "./WebNewSessionSheet";
@@ -73,6 +73,19 @@ function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
       </div>
     </div>
   );
+}
+
+// The tab bar's height plus an 8 px gap: what floating shell sheets (the install prompt) sit above.
+const BOTTOM_CHROME = `${WEB_MOBILE_TAB_BAR_HEIGHT_PX + 8}px`;
+
+/** While the tab bar shows, tells page-wide floating sheets to clear it (`--mx-bottom-chrome`). */
+function useBottomChrome(tabBarShown: boolean) {
+  useEffect(() => {
+    if (!tabBarShown) return;
+    const root = document.documentElement;
+    root.style.setProperty("--mx-bottom-chrome", BOTTOM_CHROME);
+    return () => root.style.removeProperty("--mx-bottom-chrome");
+  }, [tabBarShown]);
 }
 
 /** M5 Chat on Web Mobile, full screen inside Studio with "‹ Studio" back. */
@@ -149,6 +162,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   });
 
   const thisComputer = data.computers.find((computer) => isThisComputer(computer, gateway));
+  useBottomChrome(!chatOpen && !openSession);
   if (chatOpen) {
     // A shared app opened from Chat needs the classic launcher's app frame.
     return <WebMobileChatScreen onBack={() => setChatOpen(false)} onOpenSharedApp={onClassic} />;
