@@ -9,6 +9,7 @@ import {
   RunShareSnapshotSchema,
   RunShareStoreRequestSchema,
   type RunSharePublished,
+  type RunShareLinks,
   type RunShareSnapshot,
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
@@ -81,6 +82,35 @@ export function createRunShareRoutes(deps: {
   const now = deps.now ?? (() => new Date());
   const viewLimiter = createBoundedRateLimiter(VIEWS_PER_MINUTE);
   const origin = deps.shareOrigin ?? 'https://matrix.page';
+
+  app.get('/internal/growth/runtimes/:handle/run-shares', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    try {
+      const machine = await authenticateRuntime(c, deps.db, deps.platformSecret);
+      if (!machine) return growthError(c, 401, 'unauthorized');
+      if (!await deps.gates.enabled('runShares', machine.clerkUserId)) return growthError(c, 503, 'unavailable');
+      const rows = await deps.db.executor.selectFrom('growth_run_shares')
+        .select(['id', 'view_count', sql<string | null>`snapshot->>'title'`.as('title')])
+        .where('clerk_user_id', '=', machine.clerkUserId)
+        .where('revoked_at', 'is', null)
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .limit(RUN_SHARE_MAX_ACTIVE)
+        .execute();
+      const links: RunShareLinks['links'] = rows.map(row => ({
+        kind: 'run_page',
+        id: row.id,
+        title: row.title?.slice(0, 120) || 'Run share',
+        access: 'Anyone with the link',
+        expiresAt: null,
+        views: row.view_count,
+      }));
+      return c.json({ links });
+    } catch (error: unknown) {
+      console.warn('[growth] run share list failed', error instanceof Error ? error.name : 'unknown');
+      return growthError(c, 503, 'unavailable');
+    }
+  });
 
   app.post('/internal/growth/runtimes/:handle/run-shares',
     bodyLimit({ maxSize: STORE_BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {

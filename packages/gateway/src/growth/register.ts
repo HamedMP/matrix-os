@@ -8,6 +8,8 @@ import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
 import { bootstrapFirstRun, createFirstRunService } from './first-run.js';
 import { registerRunShareRoutes, type ProductAnalytics } from './run-share-routes.js';
+import { registerRunShareOperations } from './run-share-operations.js';
+import { registerGrowthAvailability } from './availability-operation.js';
 import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
@@ -155,7 +157,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     : c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401)));
 
   // C1 "Share what it did" (R-SHR-1..3).
-  registerRunShareRoutes({
+  const reviews = registerRunShareRoutes({
     app: options.app, owner, milestones, platform, terminals: options.terminals, log,
     ...(options.analytics ? { analytics: options.analytics } : {}),
     homePath: options.homePath ?? env.MATRIX_HOME ?? '/home/matrix/home',
@@ -261,10 +263,14 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     }
   });
 
+  const stopGrowthAvailability = registerGrowthAvailability({ env, ownerIds, enabled: growthEnabled });
+  const stopRunShareOperations = registerRunShareOperations({ ownerIds, enabled: growthEnabled, platform, reviews, log });
   return {
     milestones,
     creditBalanceUsd,
     async close() {
+      stopRunShareOperations();
+      stopGrowthAvailability();
       detach?.();
       await milestones.close();
     },

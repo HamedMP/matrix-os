@@ -341,8 +341,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId, project: activeProject }); }, [activeId, activeProject]);
   // WS-16 growth surfaces bind to this page's gateway (the selected VM prefix kept) and are registered again, with
   // the banner outlet remounted, for a new signed-in owner, so a previous owner's state or open dialog never carries over.
-  const growthScope = `${startup.cacheScope?.userId ?? ""}\u0000${getGatewayUrl()}`;
-  useEffect(() => registerGrowthStudioSurfaces(createGatewayGrowthClient({ baseUrl: getGatewayUrl() })), [growthScope]);
+  const growthOwner = startup.cacheScope?.userId;
+  const growthGateway = getGatewayUrl();
+  const growthScope = `${growthOwner ?? ""}\u0000${growthGateway}`;
+  const runLinksEnabled = shellFlagLookup("studio_v2_growth") && Boolean(growthOwner);
+  useEffect(() => registerGrowthStudioSurfaces(
+    createGatewayGrowthClient({ baseUrl: growthGateway }),
+    runLinksEnabled ? getShellMatrixClient().growth.runShares : undefined,
+  ), [growthGateway, growthScope, runLinksEnabled]);
   // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
   const health = fleetHealth([
     { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection, kind: "matrix" as const },

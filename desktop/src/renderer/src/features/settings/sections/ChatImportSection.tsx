@@ -1,33 +1,25 @@
 import { LocalChatImportDisplayError } from "@matrix-os/contracts/local-chat-import";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ChatImportPanel, type NativeChatImportAdapter } from "@matrix-os/ui";
+import { useGrowthEnabled } from "@matrix-os/ui/growth";
 import { invoke, onEvent } from "../../../lib/operator";
+import { createSessionMatrixClient } from "../../../lib/matrix-client";
 import { useConnection } from "../../../stores/connection";
 import { useTabs } from "../../../stores/tabs";
 import { createDesktopChatGptUploadTransport } from "./chatgpt-upload-transport";
-/** Studio v2 growth probe (spec 2793 D1): the gateway mounts it only with the umbrella on; failure reads as off. */
-function useGrowthSources(): boolean {
-    const api = useConnection(state => state.api);
-    const [enabled, setEnabled] = useState(false);
-    useEffect(() => {
-        let cancelled = false;
-        if (!api) { setEnabled(false); return; }
-        api.get<{ enabled?: boolean }>("/api/growth/enabled")
-            .then(body => { if (!cancelled) setEnabled(body?.enabled === true); })
-            .catch((error: unknown) => { if (!cancelled) setEnabled(false); void error; });
-        return () => { cancelled = true; };
-    }, [api]);
-    return enabled;
-}
 export default function ChatImportSection() {
-    const sourcesV2 = useGrowthSources();
     const api = useConnection(state => state.api);
-    // Spec 2793 D2: ChatGPT exports upload to the connected computer through the desktop API client.
-    const chatgptUpload = useMemo(() => sourcesV2 && api ? createDesktopChatGptUploadTransport(api) : undefined, [api, sourcesV2]);
-    const connected = useConnection(state => Boolean(state.api));
     const runtimeSlot = useConnection(state => state.runtimeSlot);
     const authGeneration = useConnection(state => state.authGeneration);
     const userId = useConnection(state => state.userId);
+    const readAvailability = useMemo(() => {
+        if (!api || !userId) return null;
+        const client = createSessionMatrixClient(api, { runtimeSlot, authGeneration });
+        return (signal: AbortSignal) => client.growth.availability.get({}, { signal });
+    }, [api, userId, runtimeSlot, authGeneration]);
+    const sourcesV2 = useGrowthEnabled(readAvailability);
+    // Spec 2793 D2: ChatGPT exports upload to the connected computer through the desktop API client.
+    const chatgptUpload = useMemo(() => sourcesV2 && api ? createDesktopChatGptUploadTransport(api) : undefined, [api, sourcesV2]);
     const native = useMemo<NativeChatImportAdapter>(() => {
         const session = { runtimeSlot, authGeneration };
         const pause = (discardSelections = false) => { void invoke("runtime:chat-import-pause", { ...session, discardSelections }).catch((error: unknown) => console.warn("Chat import stop unavailable", error instanceof Error ? error.name : "UnknownError")); };
@@ -80,7 +72,7 @@ export default function ChatImportSection() {
                 }
             } };
     }, [runtimeSlot, authGeneration, userId]);
-    if (!connected)
+    if (!api)
         return <p>Connect to your Matrix computer to import a Chat.</p>;
-    return <ChatImportPanel key={`${userId ?? "signed-out"}:${runtimeSlot}:${authGeneration}`} native={native} sourcesV2={sourcesV2} chatgptUpload={chatgptUpload} deviceLabel={navigator.platform.startsWith("Mac") ? "this computer" : "this computer"} onOpenChat={(chatId, title) => useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false })}/>;
+    return <ChatImportPanel key={`${userId ?? "signed-out"}:${runtimeSlot}:${authGeneration}`} native={native} sourcesV2={sourcesV2} chatgptUpload={chatgptUpload} deviceLabel="this computer" onOpenChat={(chatId, title) => useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false })}/>;
 }

@@ -3,9 +3,9 @@ import React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import type { RunSharePreview } from "../../../packages/contracts/src/growth/index.js";
+import { MatrixClientError } from "@matrix-os/client";
+import type { RunShareReview } from "../../../packages/contracts/src/growth/index.js";
 import { RunShareDialog } from "../../../packages/ui/src/growth/RunShareDialog.js";
-import { GrowthClientError } from "../../../packages/ui/src/growth/growth-client.js";
 
 /**
  * Share review (spec 2793 R-SHR-2). Faults detected: publishing before the
@@ -18,8 +18,9 @@ beforeAll(() => {
 });
 afterEach(() => cleanup());
 
-const PREVIEW: RunSharePreview = {
+const PREVIEW: RunShareReview = {
   runRef: "main_tab-1-t1",
+  reviewId: "00000000-0000-4000-8000-000000000001",
   snapshot: {
     title: "OpenCode finished a task", harness: "opencode", outcome: "completed", durationSeconds: 240,
     steps: ["Ran the tests in [file path removed]", "Fixed null customer", "48 passed"],
@@ -29,9 +30,9 @@ const PREVIEW: RunSharePreview = {
 
 function client(overrides = {}) {
   return {
-    previewRunShare: vi.fn(async () => PREVIEW),
-    publishRunShare: vi.fn(async () => ({ id: "opencode-finished-a-task-Ab3dE6gH9k", url: "https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k" })),
-    revokeRunShare: vi.fn(async () => undefined),
+    preview: vi.fn(async () => PREVIEW),
+    publish: vi.fn(async () => ({ id: "opencode-finished-a-task-Ab3dE6gH9k", url: "https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k" })),
+    revoke: vi.fn(async () => ({ revoked: true } as const)),
     ...overrides,
   };
 }
@@ -41,11 +42,11 @@ describe("RunShareDialog", () => {
     const c = client();
     render(<RunShareDialog client={c} runRef="main_tab-1-t1" onClose={vi.fn()} />);
     expect(await screen.findByText("Removed before anyone sees it: 3 paths, 1 repository, 2 names")).toBeInTheDocument();
-    expect(c.publishRunShare).not.toHaveBeenCalled();
+    expect(c.publish).not.toHaveBeenCalled();
     expect(screen.getByRole("switch")).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Remove step 2" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
-    expect(c.publishRunShare).toHaveBeenCalledWith({ runRef: "main_tab-1-t1", removeSteps: [1], showName: false });
+    expect(c.publish).toHaveBeenCalledWith({ runRef: "main_tab-1-t1", reviewId: PREVIEW.reviewId, removeSteps: [1], showName: false });
     expect(await screen.findByText("https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k")).toBeInTheDocument();
   });
 
@@ -82,7 +83,7 @@ describe("RunShareDialog", () => {
       expect(screen.getByRole("button", { name: "Copy link" })).toBeEnabled();
       if (name === "AbortError") expect(screen.queryByText(/Couldn’t open sharing/)).not.toBeInTheDocument();
       else expect(screen.getByRole("status")).toHaveTextContent(/copy the link/i);
-      expect(c.publishRunShare).toHaveBeenCalledTimes(1);
+      expect(c.publish).toHaveBeenCalledTimes(1);
     } finally {
       if (original) Object.defineProperty(navigator, "share", original);
       else Reflect.deleteProperty(navigator, "share");
@@ -90,7 +91,7 @@ describe("RunShareDialog", () => {
   });
 
   it("explains a refused share (Google data) instead of offering Publish", async () => {
-    render(<RunShareDialog client={client({ previewRunShare: vi.fn(async () => { throw new GrowthClientError("forbidden"); }) })} runRef="x" onClose={vi.fn()} />);
+    render(<RunShareDialog client={client({ preview: vi.fn(async () => { throw new MatrixClientError("denied"); }) })} runRef="x" onClose={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/private Google data/);
     expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
   });
@@ -101,7 +102,32 @@ describe("RunShareDialog", () => {
     await screen.findByText(/Removed before anyone sees it/);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Remove page" })); });
-    expect(c.revokeRunShare).toHaveBeenCalledWith({ id: "opencode-finished-a-task-Ab3dE6gH9k" });
+    expect(c.revoke).toHaveBeenCalledWith({ id: "opencode-finished-a-task-Ab3dE6gH9k" });
     expect(screen.getByText(/The page is gone/)).toBeInTheDocument();
+  });
+
+  it("asks the owner to review a replacement snapshot before making another publish request", async () => {
+    const c = client();
+    c.publish.mockRejectedValueOnce(new MatrixClientError("conflict"));
+    render(<RunShareDialog client={c} runRef={PREVIEW.runRef} onClose={vi.fn()} />);
+    await screen.findByText(/Removed before anyone sees it/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 2" }));
+    fireEvent.click(screen.getByRole("switch"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    const reviewAgain = await screen.findByRole("button", { name: "Review again" });
+    expect(screen.getByRole("alert")).toHaveTextContent(/review changed or expired/);
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+
+    const nextReviewId = "00000000-0000-4000-8000-000000000002";
+    c.preview.mockResolvedValueOnce({ ...PREVIEW, reviewId: nextReviewId });
+    fireEvent.click(reviewAgain);
+    const publish = await screen.findByRole("button", { name: "Publish" });
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Remove step 2" })).toBeVisible();
+    fireEvent.click(publish);
+    expect(c.publish).toHaveBeenLastCalledWith({
+      runRef: PREVIEW.runRef, reviewId: nextReviewId, showName: false, removeSteps: [],
+    });
   });
 });
