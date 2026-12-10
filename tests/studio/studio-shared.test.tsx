@@ -44,6 +44,8 @@ function scope(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+/** A host read: the scope plus the runtime of the signed direct session that answered (here, the tab's). */
+const read = (overrides: Record<string, unknown> = {}) => ({ scope: scope(overrides), runtimeId: LOCATOR.runtimeId });
 
 const SHARED_REF: StudioSharedTabRef = {
   kind: "shared", resourceKind: "terminal", scopeId: SCOPE_ID, runtimeId: LOCATOR.runtimeId, ownerId: LOCATOR.ownerId,
@@ -166,7 +168,7 @@ describe("the shared surface registration", () => {
 
 describe("verifyStudioSharedScope", () => {
   it("accepts the exact scope for the selected organization", () => {
-    expect(verifyStudioSharedScope(scope(), LOCATOR, ORG)).toMatchObject({ status: "ok", role: "editor", generation: 4 });
+    expect(verifyStudioSharedScope(read(), LOCATOR, ORG)).toMatchObject({ status: "ok", role: "editor", generation: 4 });
   });
 
   it.each<[string, Record<string, unknown>, string | null, string]>([
@@ -179,15 +181,22 @@ describe("verifyStudioSharedScope", () => {
     ["no read capability", { capabilities: { read: false, discuss: false, manageMembers: false, requestAi: false } }, ORG, "revoked"],
     ["a malformed body", { revision: "x" }, ORG, "not_found"],
   ])("refuses %s", (_name, change, organizationId, reason) => {
-    expect(verifyStudioSharedScope(scope(change), LOCATOR, organizationId)).toEqual({ status: "unavailable", reason });
+    expect(verifyStudioSharedScope(read(change), LOCATOR, organizationId)).toEqual({ status: "unavailable", reason });
   });
 
   it("refuses without a selected organization", () => {
-    expect(verifyStudioSharedScope(scope(), LOCATOR, null)).toEqual({ status: "unavailable", reason: "wrong_org" });
+    expect(verifyStudioSharedScope(read(), LOCATOR, null)).toEqual({ status: "unavailable", reason: "wrong_org" });
   });
 
   it("accepts a newer authority generation as a fresh resolution", () => {
-    expect(verifyStudioSharedScope(scope({ authorityGeneration: "9" }), LOCATOR, ORG)).toMatchObject({ status: "ok", generation: 9 });
+    expect(verifyStudioSharedScope(read({ authorityGeneration: "9" }), LOCATOR, ORG)).toMatchObject({ status: "ok", generation: 9 });
+  });
+
+  // WS-11 (ENG-767): exact-runtime restore. The read must name the runtime its signed direct session reached; a bare
+  // scope (no runtime) can't prove it and is refused.
+  it("refuses a bare scope that names no runtime", () => {
+    expect(verifyStudioSharedScope(scope(), LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
+    expect(verifyStudioSharedScope({ scope: scope() }, LOCATOR, ORG)).toEqual({ status: "unavailable", reason: "not_found" });
   });
 
   it("checks a read that names its runtime against the tab's runtime (logical forms agree)", () => {
@@ -200,7 +209,7 @@ describe("verifyStudioSharedScope", () => {
 
 describe("createStudioSharedReauthorize", () => {
   it("reads the exact scope with an abortable signal and verifies it", async () => {
-    const readScope = vi.fn(async () => scope());
+    const readScope = vi.fn(async () => read());
     const reauthorize = createStudioSharedReauthorize(readScope);
     const result = await reauthorize(LOCATOR, { organizationId: ORG, signal: new AbortController().signal });
     expect(result).toMatchObject({ status: "ok" });
@@ -208,7 +217,7 @@ describe("createStudioSharedReauthorize", () => {
   });
 
   it("makes no request without a selected organization", async () => {
-    const readScope = vi.fn(async () => scope());
+    const readScope = vi.fn(async () => read());
     const result = await createStudioSharedReauthorize(readScope)(LOCATOR, { organizationId: null, signal: new AbortController().signal });
     expect(result).toEqual({ status: "unavailable", reason: "wrong_org" });
     expect(readScope).not.toHaveBeenCalled();

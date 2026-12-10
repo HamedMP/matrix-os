@@ -126,7 +126,8 @@ export interface CollaborationDirectClient {
     conditions?: DirectDeleteConditions): Promise<unknown>;
   subscribeEvents(scopeId: string, handlers: DirectEventHandlers): () => void;
   subscribeTerminal(scopeId: string, handlers: DirectTerminalHandlers): () => void;
-  describe(scopeId: string): { state: DirectScopeState; origin: string | null; expiresAt: string | null };
+  /** `runtimeId`: the runtime of the scope's signed direct session (validated against the platform ticket), or null. */
+  describe(scopeId: string): { state: DirectScopeState; origin: string | null; expiresAt: string | null; runtimeId: string | null };
   /** Closes one scope's session (or all) on the home, best effort. */
   close(scopeId?: string): void;
   /** Test seam: the in-memory proof key for a scope; the private key is not extractable. */
@@ -554,7 +555,10 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     subscribeTerminal: streams.subscribeTerminal,
     describe: (scopeId) => {
       const entry = scopes.get(scopeId);
-      return { state: entry?.state ?? "idle", origin: entry?.connected?.origin ?? null, expiresAt: entry?.connected?.session.expiresAt ?? null };
+      return {
+        state: entry?.state ?? "idle", origin: entry?.connected?.origin ?? null, expiresAt: entry?.connected?.session.expiresAt ?? null,
+        runtimeId: entry?.connected?.session.runtimeId ?? null,
+      };
     },
     close: (scopeId) => {
       if (scopeId) closeScope(scopeId);

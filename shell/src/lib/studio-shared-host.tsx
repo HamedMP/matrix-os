@@ -6,7 +6,7 @@
 // Studio view dirs so the view-import ratchet holds.
 import { useMemo, type ReactNode } from "react";
 import type { CollaborationDirectApi } from "@matrix-os/ui";
-import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost } from "@matrix-os/ui/studio";
+import { renderStudioSharedPlaceholder, StudioSharedContext, useStudioSharedHost, type StudioSharedScopeRead } from "@matrix-os/ui/studio";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -14,8 +14,11 @@ import { bindWebSharedTerminal } from "@/components/studio/web-shared-window";
 
 /** `GET /api/collaboration/scopes/:scopeId` on the scope's owner runtime, abortable by the caller. */
 export function readShellSharedScope(api: Pick<CollaborationDirectApi, "direct">) {
-  return (scopeId: string, signal: AbortSignal): Promise<unknown> =>
-    api.direct.request(scopeId, "GET", `/api/collaboration/scopes/${encodeURIComponent(scopeId)}`, undefined, undefined, signal);
+  return async (scopeId: string, signal: AbortSignal): Promise<StudioSharedScopeRead> => {
+    const scope = await api.direct.request(scopeId, "GET", `/api/collaboration/scopes/${encodeURIComponent(scopeId)}`, undefined, undefined, signal);
+    // The runtime this signed direct session reached (checked against the platform-signed ticket at exchange).
+    return { scope, runtimeId: api.direct.describe(scopeId).runtimeId };
+  };
 }
 
 /** Provides StudioSharedContext around Web Studio's tab panels; the organization is the live verified membership. */

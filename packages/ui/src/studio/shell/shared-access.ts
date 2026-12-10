@@ -7,10 +7,10 @@ import { StudioSharedLocatorSchema, type StudioSharedLocator } from "./shared-op
  * runtime (`GET /api/collaboration/scopes/:scopeId`, routed by the platform to the scope's registered runtime), never
  * a directory row; this module verifies the answer against the tab's locator and the live selected organization.
  *
- * Runtime: the scope body (CollaborationScopeSchema, strict) names no runtime. A host whose read knows the runtime it
- * reached returns `{ scope, runtimeId }` and the runtime is compared with the tab's (logical forms, so `vps:<id>` and
- * `vps-<id>` agree); a mismatch is unavailable. Today's hosts return the bare scope: there the runtime check relies on
- * platform routing (the platform issues the ticket for the scope's registered runtime, and that runtime answers).
+ * Runtime: the scope body (CollaborationScopeSchema, strict) names no runtime, so hosts return `{ scope, runtimeId }`
+ * with the runtime of the signed direct session that answered (validated against the platform-signed ticket in the
+ * direct client's exchange). It must equal the tab's runtime in logical form (`vps:<id>` and `vps-<id>` agree); a missing
+ * or different runtime is unavailable, so a tab persisted for one runtime never restores against another (WS-11).
  */
 export interface StudioSharedScopeRead { scope: unknown; runtimeId?: unknown }
 export type StudioSharedRole = "viewer" | "editor" | "owner";
@@ -73,13 +73,11 @@ function isScopeRead(raw: unknown): raw is StudioSharedScopeRead {
  */
 export function verifyStudioSharedScope(raw: unknown, locator: StudioSharedLocator, organizationId: string | null): StudioSharedAccess {
   if (!organizationId) return unavailable("wrong_org");
-  let body = raw;
-  if (isScopeRead(raw)) {
-    const { runtimeId } = raw;
-    if (runtimeId !== undefined && (typeof runtimeId !== "string" || toLogicalRuntimeId(runtimeId) !== toLogicalRuntimeId(locator.runtimeId))) return unavailable("not_found");
-    body = raw.scope;
-  }
-  const parsed = CollaborationScopeSchema.safeParse(body);
+  // Exact runtime: the read must name the signed session's runtime, and it must be the tab's.
+  if (!isScopeRead(raw)) return unavailable("not_found");
+  const { runtimeId } = raw;
+  if (typeof runtimeId !== "string" || toLogicalRuntimeId(runtimeId) !== toLogicalRuntimeId(locator.runtimeId)) return unavailable("not_found");
+  const parsed = CollaborationScopeSchema.safeParse(raw.scope);
   if (!parsed.success) return unavailable("not_found");
   const scope = parsed.data;
   if (scope.id !== locator.scopeId || scope.ownerId !== locator.ownerId || scope.kind !== locator.kind) return unavailable("not_found");
