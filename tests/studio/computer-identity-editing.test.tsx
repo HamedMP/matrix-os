@@ -176,3 +176,27 @@ describe("Settings rows and the computer page", () => {
     expect(screen.getByRole("button", { name: "Change icon and color for build-server" })).toBeInTheDocument();
   });
 });
+
+// fid-settings asked: the Main computer row and owned rows of Settings › Computers (3g.8) lead with the editable mark
+// too, keyed as the sidebar keys them (computer:primary, computer:<runtimeSlot>); their chevron still opens the detail.
+describe("Settings › Computers Main and owned rows", () => {
+  it("lead with the editable mark and keep the chevron to the detail", async () => {
+    const { OwnedComputersPanel } = await import("../../packages/ui/src/owned-computers/OwnedComputersPanel.js");
+    const { HostedComputerRow } = await import("../../packages/ui/src/owned-computers/HostedComputerRow.js");
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    const owned = { machineId: "0a1b2c3d-0000-4000-8000-000000000001", handle: "alice", runtimeSlot: "owned-0a1b2c3d", name: "Lab server", status: "online",
+      lastSeenAt: null, os: null, arch: null, agentVersion: null, autoSecurityUpdates: true, backupsEnabled: false };
+    const transport = { get: vi.fn(async () => ({ computers: [owned], limit: 3 })), patch: vi.fn(), remove: vi.fn() };
+    const onOpenMain = vi.fn();
+    render(<><OwnedComputersPanel scope="owner" transport={transport as never} leadingRow={<HostedComputerRow computerId="computer:primary" name="Main computer" detail="Matrix computer" connection="connected" onOpen={onOpenMain} />} /><ComputerIdentityEditor /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Change icon and color for Lab server" }));
+    const picker = await screen.findByRole("dialog", { name: "Icon and color" });
+    expect(within(picker).getByLabelText("Computer name")).toHaveTextContent("Lab server");
+    fireEvent.click(within(picker).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Change icon and color for Main computer" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Main computer" }));
+    expect(onOpenMain).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Open Lab server" })).toBeInTheDocument();
+  });
+});
